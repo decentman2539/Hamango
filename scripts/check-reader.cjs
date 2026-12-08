@@ -505,6 +505,24 @@ async function verifyListNavigation(page, base) {
   }
   assert(page.url().includes('/book/' + ids[1] + '/read'))
   await page.keyboard.press('Escape')
+  await page.getByRole('link', {name:'阅读上一本'}).click()
+  await page.getByAltText('第 4 页', {exact:true}).evaluate(image => image.decode())
+  const lastSaved = page.waitForResponse(r => r.url() === positions[0] &&
+    r.request().method() === 'PUT' && r.request().postDataJSON().page === 10)
+  await page.keyboard.press('End')
+  await page.getByAltText('第 10 页', {exact:true}).evaluate(image => image.decode())
+  assert((await lastSaved).ok())
+  await page.keyboard.press('Escape')
+  assert(await page.getByRole('button', {name:'下一页', exact:true}).isDisabled())
+  await page.getByRole('link', {name:'阅读下一本'}).click()
+  await page.getByAltText('第 1 页', {exact:true}).evaluate(image => image.decode())
+  await page.goBack()
+  await page.getByAltText('第 10 页', {exact:true}).evaluate(image => image.decode())
+  await page.goForward()
+  await page.getByAltText('第 1 页', {exact:true}).evaluate(image => image.decode())
+  // Restore the unfinished first volume used by the subsequent series-status scenario.
+  assert((await page.request.put(positions[0], {data:{page:4,block:0}})).ok())
+  await page.keyboard.press('Escape')
   const back = page.getByRole('link', {name: '← ' + listName})
   const settings = page.getByRole('button', {name:'阅读设置'})
   for (const control of [back, settings]) {
