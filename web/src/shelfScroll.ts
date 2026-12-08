@@ -14,3 +14,17 @@ export function restoreShelfScroll(path:string) {
 export function clearShelfScroll() {
   pending = undefined
 }
+
+// Store row positions per browser entry so a fresh visit starts at the first card.
+export function historyPositions<T>() {
+  const entries = new Map<string, T>()
+  return {
+    key: (path: string) => JSON.stringify([window.history.state?.position, path]),
+    get: (key: string) => entries.get(key),
+    save(key: string, value: T) {
+      entries.delete(key)
+      entries.set(key, value)
+      if (entries.size > 20) entries.delete(entries.keys().next().value!)
+    }
+  }
+}

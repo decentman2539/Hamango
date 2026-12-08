@@ -1,10 +1,15 @@
+<script lang="ts">
+import {historyPositions} from './shelfScroll'
+const positions = historyPositions<Record<string, number>>()
+</script>
+
 <script setup lang="ts">
 import {computed,nextTick,watch,ref} from 'vue'
 import {coverURL,seriesPath,type Book} from './library'
 
 import {restoreShelfScroll} from './shelfScroll'
 import {waitForLibraryProgress} from './readStatus'
-import {useRoute, useRouter} from 'vue-router'
+import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter} from 'vue-router'
 const route=useRoute()
 const router=useRouter()
 const props=defineProps<{historyOnly?:boolean}>()
@@ -14,8 +19,21 @@ const history=ref<HistoryEntry[]>([]), ongoing=ref<HistoryEntry[]>([])
 const newest=ref<Card[]>([]),series=ref<Card[]>([])
 const error=ref(''), loading=ref(true), retry=ref(0), hasNext=ref(false)
 const page=computed(()=>Math.max(1,Number(route.query.page)||1))
+const dashboard = ref<HTMLElement>()
+let entry = ''
+function rememberRows() {
+  if (props.historyOnly || loading.value || error.value) return
+  const offsets: Record<string, number> = {}
+  dashboard.value?.querySelectorAll<HTMLElement>('[data-home-row]').forEach(row => {
+    offsets[row.dataset.homeRow!] = row.scrollLeft
+  })
+  positions.save(entry, offsets)
+}
+onBeforeRouteLeave(rememberRows)
+onBeforeRouteUpdate(rememberRows)
 function refresh(){retry.value++}
 watch([()=>props.historyOnly,page,retry],async ([historyOnly,currentPage],_,cleanup)=>{
+ entry = positions.key(route.fullPath)
  const controller=new AbortController()
  cleanup(()=>controller.abort())
  error.value=''
@@ -45,7 +63,14 @@ watch([()=>props.historyOnly,page,retry],async ([historyOnly,currentPage],_,clea
    loading.value=false
    if(!error.value){
     await nextTick()
-    if(!controller.signal.aborted)restoreShelfScroll(route.fullPath)
+    if (controller.signal.aborted) return
+    const offsets = positions.get(entry)
+    if (offsets) {
+      dashboard.value?.querySelectorAll<HTMLElement>('[data-home-row]').forEach(row => {
+        row.scrollLeft = offsets[row.dataset.homeRow!] ?? 0
+      })
+    }
+    restoreShelfScroll(route.fullPath)
    }
   }
  }
@@ -58,7 +83,7 @@ const sections=computed(()=>[
 ].filter(section => section.items.length > 0))
 </script>
 <template>
-<div class="wrap" :class="{'shelf-ready':!loading && !error}">
+<div ref="dashboard" class="wrap" :class="{'shelf-ready':!loading && !error}">
   <div class="row"><h1>{{props.historyOnly?'历史记录':'主页'}}</h1><RouterLink to="/library">我的书库 →</RouterLink></div>
   <p v-if="error" role="alert">{{error}} <button @click="refresh">重试</button></p>
   <template v-if="historyOnly">
@@ -75,7 +100,7 @@ const sections=computed(()=>[
     <p v-else-if="!error && !sections.length">书库中还没有书籍</p>
     <section v-for="section in sections" :key="section.name" class="home-section">
     <h2>{{section.name}}</h2>
-    <div class="carousel"><RouterLink v-for="item in section.items" :key="item.link" :to="item.link" class="card">
+    <div class="carousel" :data-home-row="section.name"><RouterLink v-for="item in section.items" :key="item.link" :to="item.link" class="card">
       <div class="card-cover">
         <img :src="coverURL(item.book)" alt="" loading="lazy">
         <progress v-if="'progress' in item" :value="Number(item.progress)" :max="item.book.pages" :aria-label="item.title+' 阅读进度'"></progress>

@@ -1,6 +1,7 @@
 <script lang="ts">
+import {historyPositions} from './shelfScroll'
 interface SearchPosition {pages:number; left:number}
-const positions = new Map<string, Record<string, SearchPosition>>()
+const positions = historyPositions<Record<string, SearchPosition>>()
 </script>
 
 <script setup lang="ts">
@@ -50,9 +51,7 @@ function remember(){
   for(const row of rows.value){
     snapshot[row.endpoint]=row.restore ?? {pages:row.page-1,left:carousel(row.endpoint)?.scrollLeft ?? 0}
   }
-  positions.delete(entry)
-  positions.set(entry,snapshot)
-  if(positions.size>20) positions.delete(positions.keys().next().value!)
+  positions.save(entry,snapshot)
 }
 onBeforeRouteLeave(remember)
 onBeforeRouteUpdate(remember)
@@ -107,7 +106,7 @@ watch(()=>route.fullPath,async (_,__,cleanup)=>{
   const controller=new AbortController()
   cleanup(()=>controller.abort())
   signal=controller.signal
-  entry=JSON.stringify([window.history.state?.position,route.fullPath])
+  entry=positions.key(route.fullPath)
   const snapshot=positions.get(entry)
   ready.value=false
   selected.value=[]
