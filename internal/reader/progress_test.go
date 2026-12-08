@@ -95,3 +95,43 @@ func TestLocationIsAtomicWithPage(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestMarkSeriesScopedToReaderAndLibrary(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec("CREATE TABLE shelf(id TEXT PRIMARY KEY,library_id INTEGER,series TEXT,pages INTEGER); INSERT INTO shelf VALUES('a',1,'Moon',5),('b',1,'Moon',3),('c',2,'Moon',8)")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = p.Save(2, "a", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err = p.MarkSeries(1, 1, "Moon", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		book string
+		want int
+	}{{"a", 5}, {"b", 3}, {"c", 0}} {
+		page, err := p.RecordedPage(1, tc.book)
+		if err != nil || page != tc.want {
+			t.Fatal(tc, page, err)
+		}
+	}
+	if err = p.MarkSeries(1, 1, "Moon", false); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := p.RecordedPage(2, "a"); err != nil || got != 2 {
+		t.Fatal(got, err)
+	}
+	if got, err := p.RecordedPage(1, "a"); err != nil || got != 0 {
+		t.Fatal(got, err)
+	}
+}

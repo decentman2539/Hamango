@@ -6,6 +6,8 @@ import {coverURL} from './library'
 
 const props=defineProps<{library:string;series:string}>()
 interface Reading { coverId:string; modified:string; bookId:string; page:number; total:number; completed:number }
+const emit=defineEmits<{changed:[]}>()
+const saving=ref(false), saveError=ref(false)
 const reading=ref<Reading>()
 const failed=ref(false)
 async function load() {
@@ -16,6 +18,19 @@ async function load() {
     reading.value=await response.json()
   } catch {failed.value=true}
 }
+async function mark(completed:boolean) {
+  saving.value=true
+  saveError.value=false
+  try {
+    const response=await fetch('/api/series/reading?'+new URLSearchParams(props), {
+      method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(completed)
+    })
+    if(!response.ok)throw Error()
+    emit('changed')
+    await load()
+  }catch{saveError.value=true}
+  finally{saving.value=false}
+}
 onMounted(load)
 </script>
 <template>
@@ -24,6 +39,11 @@ onMounted(load)
     <div><p>已读 {{reading.completed}} / {{reading.total}} 卷</p>
       <RouterLink v-if="reading.bookId" class="primary" :to="'/book/'+reading.bookId+'/read'">{{reading.page ? '继续阅读' : '开始阅读'}}</RouterLink>
       <span v-else>全系列已读完</span>
+      <div class="actions">
+        <button v-if="reading.completed<reading.total" :disabled="saving" @click="mark(true)">全系列标记已读</button>
+        <button v-if="reading.completed || reading.page" :disabled="saving" @click="mark(false)">全系列标记未读</button>
+      </div>
+      <p v-if="saveError" role="alert">系列进度保存失败，请重试</p>
       <SeriesCoverButton v-if="user?.admin" :library="Number(library)" :series="series" book-id="" @saved="load"/>
     </div>
   </section>

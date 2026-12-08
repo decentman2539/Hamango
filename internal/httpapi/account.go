@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"mangagopher/internal/access"
@@ -153,6 +154,33 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(visible)
+	})
+	mux.HandleFunc("PUT /api/series/reading", func(w http.ResponseWriter, r *http.Request) {
+		account, err := requestUser(accounts, r)
+		if err != nil {
+			http.Error(w, "请登录", 401)
+			return
+		}
+		library, err := strconv.ParseInt(r.URL.Query().Get("library"), 10, 64)
+		series := r.URL.Query().Get("series")
+		if err != nil || library <= 0 || series == "" {
+			http.Error(w, "需要指定书库和系列", 400)
+			return
+		}
+		if !account.CanRead(library) {
+			http.NotFound(w, r)
+			return
+		}
+		var completed *bool
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 128)).Decode(&completed) != nil || completed == nil {
+			http.Error(w, "无效阅读状态", 400)
+			return
+		}
+		if err := progress.MarkSeries(account.ID, library, series, *completed); err != nil {
+			http.Error(w, "无法保存系列进度", 500)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("/api/books/{id}/progress", func(w http.ResponseWriter, r *http.Request) {
 		u, err := requestUser(accounts, r)
