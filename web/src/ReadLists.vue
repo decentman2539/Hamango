@@ -3,6 +3,7 @@ import {computed, onMounted, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {message,coverURL,type Book} from './library'
 import {user} from './session'
+import {waitForLibraryProgress} from './readStatus'
 import {getSummaries,saveReadList,type ListSummary} from './readlists'
 
 const route = useRoute()
@@ -45,6 +46,8 @@ watch([selected,memberPage,retry],async ([list,page],_,cleanup)=>{
  members.value=[]
  if(!list)return
  try{
+  await waitForLibraryProgress()
+  controller.signal.throwIfAborted()
   const response=await fetch('/api/readlists/'+list.id+'/members?page='+page,{signal:controller.signal})
   if(!response.ok)throw Error()
   const result=await response.json()
