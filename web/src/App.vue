@@ -66,7 +66,7 @@ function submit(){const q=search.value.trim();if(q)router.push({path:'/search',q
   <RouterLink v-if="user?.admin" to="/manage/libraries" @click="menu?.hidePopover()">管理书库</RouterLink>
   <RouterLink to="/collections" @click="menu?.hidePopover()">系列合集</RouterLink>
   <RouterLink to="/readlists" @click="menu?.hidePopover()">阅读列表</RouterLink>
-  <button v-if="user?.admin" :disabled="scanning" @click="menu?.hidePopover();scan()">扫描书库</button>
+  <button v-if="user?.admin" :disabled="scanning" @click="menu?.hidePopover();scan()">扫描全部书库</button>
   <RouterLink v-if="user?.admin" to="/manage/readers/new" @click="menu?.hidePopover()">添加读者</RouterLink>
   <RouterLink to="/account/api-keys" @click="menu?.hidePopover()">API 密钥</RouterLink>
   <RouterLink to="/account/password" @click="menu?.hidePopover()">修改密码</RouterLink>
