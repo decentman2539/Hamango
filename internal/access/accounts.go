@@ -66,6 +66,9 @@ func (a *Accounts) Create(email, password string, claim bool) error {
 	}
 	return err
 }
+
+const SessionLifetime = 30 * 24 * time.Hour
+
 func (a *Accounts) Login(email, password string) (string, error) {
 	var hash []byte
 	var id int64
@@ -79,7 +82,7 @@ func (a *Accounts) Login(email, password string) (string, error) {
 	}
 	token := base64.RawURLEncoding.EncodeToString(raw)
 	digest := sha256.Sum256([]byte(token))
-	result, err := a.db.Exec("INSERT INTO sessions(hash,user_id,expires) SELECT ?,id,? FROM users WHERE id=? AND password=?", digest[:], time.Now().Add(30*24*time.Hour).Unix(), id, hash)
+	result, err := a.db.Exec("INSERT INTO sessions(hash,user_id,expires) SELECT ?,id,? FROM users WHERE id=? AND password=?", digest[:], time.Now().Add(SessionLifetime).Unix(), id, hash)
 	if err != nil {
 		return "", err
 	}

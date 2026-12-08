@@ -56,7 +56,10 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 					return
 				}
 			}
-			var credentials struct{ Email, Password string }
+			var credentials struct {
+				Email, Password string
+				Remember        bool
+			}
 			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&credentials) != nil {
 				http.Error(w, "无效请求", 400)
 				return
@@ -76,7 +79,11 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 				http.Error(w, "邮箱或密码错误", 401)
 				return
 			}
-			http.SetCookie(w, &http.Cookie{Name: "mg_session", Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil, MaxAge: 30 * 24 * 3600})
+			maxAge := 0
+			if credentials.Remember {
+				maxAge = int(access.SessionLifetime.Seconds())
+			}
+			http.SetCookie(w, &http.Cookie{Name: "mg_session", Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil, MaxAge: maxAge})
 			w.WriteHeader(204)
 		})
 	}
