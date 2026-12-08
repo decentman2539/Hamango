@@ -2,7 +2,7 @@
 import {onMounted,onUnmounted,ref,watch} from 'vue'
 const props=defineProps<{src:string; page:number; target?:{fragment:string;block?:number}}>()
 const emit=defineEmits<{load:[];error:[]}>()
-interface TextRun {text:string; bold?:boolean; italic?:boolean}
+interface TextRun {text?:string; break?:boolean; bold?:boolean; italic?:boolean}
 interface Block {runs?:TextRun[]; kind:string; text?:string; image?:string; anchors?:string[]}
 const blocks=ref<Block[]>()
 const imageURL=ref('')
@@ -51,7 +51,7 @@ onUnmounted(()=>{request.abort();if(imageURL.value)URL.revokeObjectURL(imageURL.
   <article ref="chapterElement" v-else-if="blocks" class="chapter" :aria-label="'第 '+page+' 章'">
     <template v-for="(block,i) in blocks" :key="i">
       <img v-if="block.image" :src="block.image" :alt="block.text || ''">
-      <component v-else :is="/^h[1-6]$/.test(block.kind)?block.kind:'p'"><template v-if="block.runs"><span v-for="(run,j) in block.runs" :key="j" :class="{bold:run.bold,italic:run.italic}">{{run.text}}</span></template><template v-else>{{block.text}}</template></component>
+      <component v-else :is="/^h[1-6]$/.test(block.kind)?block.kind:'p'"><template v-if="block.runs"><template v-for="(run,j) in block.runs" :key="j"><br v-if="run.break"><span v-else :class="{bold:run.bold,italic:run.italic}">{{run.text}}</span></template></template><template v-else>{{block.text}}</template></component>
     </template>
   </article>
 </template>

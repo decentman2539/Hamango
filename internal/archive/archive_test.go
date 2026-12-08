@@ -216,7 +216,7 @@ func TestChapterEmphasis(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = io.WriteString(w, "<html><body><p>读 <strong>这<em>里</em></strong> 。</p><p>普通</p></body></html>"); err != nil {
+	if _, err = io.WriteString(w, "<html><body><p>读 <strong>这<em>里</em><br/><br/>下一行</strong> 。</p><p>普通</p></body></html>"); err != nil {
 		t.Fatal(err)
 	}
 	if err = z.Close(); err != nil {
@@ -230,7 +230,7 @@ func TestChapterEmphasis(t *testing.T) {
 	if err != nil || len(blocks) != 2 {
 		t.Fatal(blocks, err)
 	}
-	want := []textRun{{Text: "读 "}, {Text: "这", Bold: true}, {Text: "里", Bold: true, Italic: true}, {Text: " 。"}}
+	want := []textRun{{Text: "读 "}, {Text: "这", Bold: true}, {Text: "里", Bold: true, Italic: true}, {Break: true}, {Break: true}, {Text: "下一行", Bold: true}, {Text: " 。"}}
 	if !reflect.DeepEqual(blocks[0].Runs, want) || blocks[1].Text != "普通" {
 		t.Fatal(blocks)
 	}

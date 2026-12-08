@@ -68,7 +68,8 @@ func epubPath(document, href string) (string, error) {
 }
 
 type textRun struct {
-	Text   string `json:"text"`
+	Break  bool   `json:"break,omitempty"`
+	Text   string `json:"text,omitempty"`
 	Bold   bool   `json:"bold,omitempty"`
 	Italic bool   `json:"italic,omitempty"`
 }
@@ -107,7 +108,7 @@ func epubBlocks(file *zip.File, svg bool, track bool) ([]chapterBlock, error) {
 		finishRun()
 		for len(runs) > 0 {
 			runs[0].Text = strings.TrimLeftFunc(runs[0].Text, unicode.IsSpace)
-			if runs[0].Text != "" {
+			if runs[0].Break || runs[0].Text != "" {
 				break
 			}
 			runs = runs[1:]
@@ -115,14 +116,14 @@ func epubBlocks(file *zip.File, svg bool, track bool) ([]chapterBlock, error) {
 		for len(runs) > 0 {
 			last := len(runs) - 1
 			runs[last].Text = strings.TrimRightFunc(runs[last].Text, unicode.IsSpace)
-			if runs[last].Text != "" {
+			if runs[last].Break || runs[last].Text != "" {
 				break
 			}
 			runs = runs[:last]
 		}
 		if len(runs) > 0 {
 			block := chapterBlock{source: source, Kind: kind, Anchors: anchors}
-			if len(runs) == 1 && !runs[0].Bold && !runs[0].Italic {
+			if len(runs) == 1 && !runs[0].Break && !runs[0].Bold && !runs[0].Italic {
 				block.Text = runs[0].Text
 			} else {
 				block.Runs = runs
@@ -157,12 +158,18 @@ func epubBlocks(file *zip.File, svg bool, track bool) ([]chapterBlock, error) {
 			case "em", "i":
 				finishRun()
 				italic++
+			case "br":
+				finishRun()
+				runs = append(runs, textRun{Break: true})
+				if track && source == "" {
+					source = trail.path()
+				}
 			case "script", "style", "iframe", "object":
 				if err := dec.Skip(); err != nil {
 					return nil, err
 				}
 				continue
-			case "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "li", "br", "blockquote", "img", "image":
+			case "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "li", "blockquote", "img", "image":
 				flush()
 			}
 			if track {
@@ -177,7 +184,7 @@ func epubBlocks(file *zip.File, svg bool, track bool) ([]chapterBlock, error) {
 			}
 			switch t.Name.Local {
 
-			case "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "li", "br", "blockquote":
+			case "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "li", "blockquote":
 				kind = t.Name.Local
 			case "img", "image":
 				block := chapterBlock{source: trail.path(), Kind: "image", Anchors: anchors}
