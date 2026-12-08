@@ -44,27 +44,31 @@ const pageFailed = ref(false)
 watch([book, n], () => { pageFailed.value = false })
 const ready=ref(false)
 const resumeFailed = ref(false)
+const slowResume = ref(false)
 const resumeAttempt = ref(0)
 watch([book,privateMode,resumeAttempt],async ([b,incognito],_,cleanup)=>{
- let active=true
- cleanup(()=>{active=false})
+ const request = new AbortController()
+ slowResume.value = false
+ const timer = window.setTimeout(() => { slowResume.value = true }, 400)
+ cleanup(() => { request.abort(); window.clearTimeout(timer) })
  resumeFailed.value=false
  ready.value=false
  anchorTarget.value=undefined
- if(!b)return
  try{
+  if(!b)return
   let page=1
   if(!incognito){
    await waitForProgress(b.id)
-   if(!active)return
-   const response=await fetch('/api/books/'+b.id+'/progress?location=true')
+   if(request.signal.aborted)return
+   const response=await fetch('/api/books/'+b.id+'/progress?location=true', {signal:request.signal})
    if(!response.ok)throw Error()
    const position=await response.json()
    page=position.page
-   if(active && position.block>0)anchorTarget.value={page,fragment:'',block:position.block}
+   if(!request.signal.aborted && position.block>0)anchorTarget.value={page,fragment:'',block:position.block}
   }
-  if(active){n.value=page;ready.value=true}
- }catch{if(active)resumeFailed.value=true}
+  if(!request.signal.aborted){n.value=page;ready.value=true}
+ }catch{if(!request.signal.aborted)resumeFailed.value=true}
+ finally{window.clearTimeout(timer)}
 },{immediate:true})
 function move(delta:number){if(book.value)n.value=Math.min(book.value.pages,Math.max(1,n.value+delta))}
 let recordedScrollTop: number | undefined
@@ -234,6 +238,7 @@ onUnmounted(() => {
         <p role="alert">无法读取阅读进度</p>
         <button @click="resumeAttempt++">重新读取进度</button>
       </div>
+      <span v-else-if="!ready && slowResume" role="status" class="render-status">正在读取阅读进度…</span>
       <div v-else-if="ready && pageFailed" class="page-error" @click.stop>
         <p role="alert">无法读取第 {{n}} 页</p>
         <button @click="pageFailed=false">重新加载本页</button>

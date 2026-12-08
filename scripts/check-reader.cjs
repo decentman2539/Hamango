@@ -80,6 +80,27 @@ async function verifySkippedPage(page, base) {
   }
   await page.reload()
   await page.getByAltText('第 3 页', {exact:true}).evaluate(img => img.decode())
+  await page.goto(detail)
+  let finishResume
+  const waiting = new Promise(resolve => { finishResume = resolve })
+  const resumeURL = progress + '?location=true'
+  const failResume = async route => {
+    if (route.request().method() !== 'GET') return route.continue()
+    await waiting
+    await route.fulfill({status:503})
+  }
+  await page.route(resumeURL, failResume)
+  await page.getByRole('link', {name:'阅读', exact:true}).click()
+  try {
+    await page.getByRole('status').filter({hasText:'正在读取阅读进度'}).waitFor({timeout:2000})
+  } finally {
+    finishResume()
+  }
+  const retryResume = page.getByRole('button', {name:'重新读取进度'})
+  await retryResume.waitFor()
+  await page.unroute(resumeURL, failResume)
+  await retryResume.click()
+  await page.getByAltText('第 3 页', {exact:true}).evaluate(img => img.decode())
   console.log('通过：跳过加载中的第 2 页，刷新后从第 3 页续读。')
 }
 
