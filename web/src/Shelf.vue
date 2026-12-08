@@ -2,7 +2,7 @@
 import {user} from "./session"
 import {computed,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {books,libraries,pageURL,scan,scanning,message,type Book} from './library'
+import {books,libraries,coverURL,scan,scanning,message,type Book} from './library'
 const route=useRoute()
 const router=useRouter()
 const current=computed(()=>libraries.value.find(lib=>lib.id===Number(route.params.library)))
@@ -33,5 +33,5 @@ const results=computed(()=>(selected.value.length?filtered.value:books.value).fi
 </script>
 <template><div class="wrap"><div class="row"><h1>{{route.params.series || (route.query.q ? '搜索结果' : current?.name || '全部书库')}}</h1><div class="actions"><button @click="panel=!panel" :aria-expanded="panel">筛选{{selected.length ? " · "+selected.length : ""}}</button><button v-if="user?.admin" @click="scan" :disabled="scanning">扫描书库</button></div></div>
 <fieldset v-if="panel"><legend>标签</legend><label v-for="tag in candidates" :key="tag"><input type="checkbox" :checked="selected.includes(tag)" @change="toggle(tag)">{{tag}}</label><span v-if="!candidates.length">尚无标签</span></fieldset>
-<p>{{results.length}} 本书</p><div class="grid"><RouterLink class="card" v-for="b in results" :key="b.id" :to="'/book/'+b.id"><img :src="pageURL(b)" alt="" loading="lazy"><strong>{{b.title}}</strong><small>{{b.series}} · {{b.pages}} 页</small></RouterLink></div>
+<p>{{results.length}} 本书</p><div class="grid"><RouterLink class="card" v-for="b in results" :key="b.id" :to="'/book/'+b.id"><img :src="coverURL(b)" alt="" loading="lazy"><strong>{{b.title}}</strong><small>{{b.series}} · {{b.pages}} 页</small></RouterLink></div>
 <p v-if="!results.length">没有找到书籍</p></div></template>

@@ -1,0 +1,108 @@
+package reader
+
+import (
+	"bytes"
+	"database/sql"
+	"errors"
+	"image"
+	"image/jpeg"
+	_ "image/png"
+	"sync"
+
+	"mangagopher/internal/archive"
+)
+
+type Covers struct {
+	db       *sql.DB
+	generate sync.Mutex
+}
+
+func NewCovers(db *sql.DB) (*Covers, error) {
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS covers (
+ book_id TEXT PRIMARY KEY, page INTEGER NOT NULL DEFAULT 1,
+ version TEXT NOT NULL DEFAULT '', thumbnail BLOB) WITHOUT ROWID`)
+	return &Covers{db: db}, err
+}
+
+func (c *Covers) Select(id string, page, total int) error {
+	if page < 1 || page > total {
+		return errors.New("封面页码超出范围")
+	}
+	_, err := c.db.Exec(`INSERT INTO covers(book_id,page) VALUES(?,?) ON CONFLICT(book_id)
+ DO UPDATE SET page=excluded.page,thumbnail=NULL,version=''`, id, page)
+	return err
+}
+
+func (c *Covers) Image(id, path, version string, total int) ([]byte, error) {
+	c.generate.Lock()
+	defer c.generate.Unlock()
+	var selected int
+	var storedVersion string
+	var thumbnail []byte
+	err := c.db.QueryRow("SELECT page,version,thumbnail FROM covers WHERE book_id=?", id).Scan(&selected, &storedVersion, &thumbnail)
+	if errors.Is(err, sql.ErrNoRows) {
+		selected = 1
+	} else if err != nil {
+		return nil, err
+	}
+	if storedVersion == version && len(thumbnail) > 0 {
+		return thumbnail, nil
+	}
+	page := selected
+	if page > total {
+		page = 1
+	}
+	data, err := renderCover(path, page)
+	if err != nil {
+		return nil, err
+	}
+	_, err = c.db.Exec(`INSERT INTO covers(book_id,page,version,thumbnail) VALUES(?,?,?,?)
+ ON CONFLICT(book_id) DO UPDATE SET version=excluded.version,thumbnail=excluded.thumbnail WHERE covers.page=excluded.page`, id, selected, version, data)
+	return data, err
+}
+
+func renderCover(path string, page int) ([]byte, error) {
+	volume, err := archive.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer volume.Close()
+	if page < 1 || page > len(volume.Pages) {
+		return nil, errors.New("封面页不存在")
+	}
+	file := volume.Pages[page-1]
+	stream, err := file.Open()
+	if err != nil {
+		return nil, err
+	}
+	config, _, err := image.DecodeConfig(stream)
+	stream.Close()
+	if err != nil {
+		return nil, err
+	}
+	if config.Width < 1 || config.Height < 1 || int64(config.Width) > 32000000/int64(config.Height) {
+		return nil, errors.New("封面图像尺寸过大")
+	}
+	stream, err = file.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer stream.Close()
+	source, _, err := image.Decode(stream)
+	if err != nil {
+		return nil, err
+	}
+	scale := min(1.0, 320.0/float64(config.Width), 480.0/float64(config.Height))
+	width := max(1, int(float64(config.Width)*scale))
+	height := max(1, int(float64(config.Height)*scale))
+	target := image.NewRGBA(image.Rect(0, 0, width, height))
+	bounds := source.Bounds()
+	for y := 0; y < height; y++ {
+		for x := 0; x < width; x++ {
+			target.Set(x, y, source.At(bounds.Min.X+x*bounds.Dx()/width, bounds.Min.Y+y*bounds.Dy()/height))
+		}
+	}
+	var output bytes.Buffer
+	err = jpeg.Encode(&output, target, &jpeg.Options{Quality: 85})
+	return output.Bytes(), err
+}

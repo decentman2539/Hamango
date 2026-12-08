@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed, onMounted, ref} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
-import {books,message,pageURL} from './library'
+import {books,message,coverURL} from './library'
 import {user} from './session'
 import {getReadLists,saveReadList,type ReadList} from './readlists'
 
@@ -76,7 +76,7 @@ function reorder(index:number, offset:number) {
     </form>
     <ol class="lists"><li v-for="(id,i) in selected.books" :key="id">
       <div class="actions"><template v-if="byID.has(id)">
-        <img :src="pageURL(byID.get(id)!)" alt="" width="48">
+        <img :src="coverURL(byID.get(id)!)" alt="" width="48">
         <RouterLink :to="'/book/'+id+'/read?list='+selected.id">{{byID.get(id)?.title}}</RouterLink>
       </template><span v-else>书籍已移出书库</span>
       <template v-if="user?.admin">

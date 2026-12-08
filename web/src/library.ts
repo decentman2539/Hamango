@@ -8,6 +8,14 @@ export const books=ref<Book[]>([])
 export const message=ref('')
 export const loading=ref(true)
 export const scanning=ref(false)
+const coverRevisions = ref<Record<string, number>>({})
+export function coverURL(book: Book) {
+  const revision = coverRevisions.value[book.id] ?? 0
+  return '/api/books/'+book.id+'/cover?v='+encodeURIComponent(book.modified)+'-'+revision
+}
+export function refreshCover(book: Book) {
+  coverRevisions.value[book.id] = (coverRevisions.value[book.id] ?? 0) + 1
+}
 export const pageURL=(b:Book,n=1)=>'/api/books/'+b.id+'/pages/'+n
 export async function load(){
  loading.value=true

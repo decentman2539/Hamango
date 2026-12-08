@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,onMounted,ref} from 'vue'
-import {books,pageURL,seriesPath,type Book} from './library'
+import {books,coverURL,seriesPath,type Book} from './library'
 
 const props=defineProps<{historyOnly?:boolean}>()
 interface HistoryEntry {bookId:string;page:number;readAt:number}
@@ -44,14 +44,14 @@ const sections=computed(()=>[
   <template v-if="historyOnly">
     <p v-if="!loading && !error && !history.length">暂无阅读记录</p>
     <ol class="history"><li v-for="entry in history" :key="entry.bookId">
-      <RouterLink :to="'/book/'+entry.bookId+'/read'"><img :src="pageURL(entry.book)" alt=""><span><strong>{{entry.book.title}}</strong><small>{{entry.page===entry.book.pages?'已读完':'第 '+entry.page+' 页'}} · {{entry.book.pages}} 页</small></span></RouterLink>
+      <RouterLink :to="'/book/'+entry.bookId+'/read'"><img :src="coverURL(entry.book)" alt=""><span><strong>{{entry.book.title}}</strong><small>{{entry.page===entry.book.pages?'已读完':'第 '+entry.page+' 页'}} · {{entry.book.pages}} 页</small></span></RouterLink>
       <time v-if="entry.readAt">{{new Date(entry.readAt).toLocaleString()}}</time>
     </li></ol>
   </template>
   <template v-else><section v-for="section in sections" :key="section.name" class="home-section">
     <h2>{{section.name}}</h2>
     <div class="carousel"><RouterLink v-for="item in section.items" :key="item.link" :to="item.link" class="card">
-      <img :src="pageURL(item.book)" alt="" loading="lazy"><strong>{{item.title}}</strong><small>{{item.note}}</small>
+      <img :src="coverURL(item.book)" alt="" loading="lazy"><strong>{{item.title}}</strong><small>{{item.note}}</small>
     </RouterLink></div>
     <p v-if="!section.items.length && !loading && !error">暂无书籍</p>
   </section></template>

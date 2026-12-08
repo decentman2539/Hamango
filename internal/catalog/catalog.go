@@ -121,6 +121,10 @@ func (lib *Library) refresh() (scan.Report, error) {
 	return report, nil
 }
 
+func (b Book) FileVersion() string {
+	return fmt.Sprintf("%d-%d", b.Bytes, b.version.Modified.UnixNano())
+}
+
 func (lib *Library) List() []Book {
 	lib.mu.RLock()
 	defer lib.mu.RUnlock()

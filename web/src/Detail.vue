@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import CoverPicker from './CoverPicker.vue'
 import BookMetadata from './BookMetadata.vue'
 import {user} from "./session"
 import {computed,ref,watch} from 'vue'
 import {useRoute} from 'vue-router'
-import {books,libraries,pageURL,seriesPath,message} from './library'
+import {books,libraries,coverURL,seriesPath,message} from './library'
 const route=useRoute()
 const book=computed(()=>books.value.find(b=>b.id===route.params.id))
 const siblings=computed(()=>books.value.filter(b=>b.libraryId===book.value?.libraryId && b.series===book.value?.series))
@@ -36,7 +37,7 @@ async function saveTags() {
 <template><template v-if="book"><nav><RouterLink :to="seriesPath(book)">← 系列</RouterLink><div class="actions">
 <RouterLink v-if="siblings[index-1]" :to="'/book/'+siblings[index-1].id">上一卷</RouterLink>
 <RouterLink v-if="siblings[index+1]" :to="'/book/'+siblings[index+1].id">下一卷</RouterLink></div></nav>
-<div class="detail"><img class="cover" :src="pageURL(book)" alt="封面"><article><RouterLink :to="seriesPath(book)">{{book.series}}</RouterLink> · <RouterLink :to="'/library/'+book.libraryId">在 {{libraries.find(lib=>lib.id===book?.libraryId)?.name}} 中</RouterLink>
+<div class="detail"><div><img class="cover" :src="coverURL(book)" alt="封面"><CoverPicker v-if="user?.admin" :key="book.id" :book="book"/></div><article><RouterLink :to="seriesPath(book)">{{book.series}}</RouterLink> · <RouterLink :to="'/library/'+book.libraryId">在 {{libraries.find(lib=>lib.id===book?.libraryId)?.name}} 中</RouterLink>
 <h1>{{book.title}}</h1><p>第 {{book.number || index+1}} 卷 · {{book.pages}} 页</p><div class="actions"><RouterLink class="primary" :to="'/book/'+book.id+'/read'">阅读</RouterLink>
 <RouterLink :to="'/book/'+book.id+'/read?incognito=true'">无痕阅读</RouterLink><a :href="'/api/books/'+book.id+'/file'" download>下载</a></div>
 <BookMetadata :key="book.id" :book="book"/>
