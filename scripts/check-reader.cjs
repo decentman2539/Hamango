@@ -1262,11 +1262,28 @@ with ZipFile(volume, "a") as book:
     assert.equal((await admin.request.get(pageURL, {headers})).status(), 304)
     assert.equal((await fetch(pageURL, {headers})).status, 401)
     const file = path.join(temp, '.local/library/分页验收/分页样书01.cbz')
-    fs.copyFileSync(path.join(temp, '.local/library/Amber Coast.cbz'), file)
+    execFileSync('python3', ['-c', `
+import os, shutil, sys
+old = os.stat(sys.argv[1])
+shutil.copyfile(sys.argv[2], sys.argv[1])
+os.utime(sys.argv[1], ns=(old.st_atime_ns, old.st_mtime_ns))
+assert os.stat(sys.argv[1]).st_mtime_ns == old.st_mtime_ns
+assert os.stat(sys.argv[1]).st_size != old.st_size
+`, file, path.join(temp, '.local/library/Amber Coast.cbz')])
     const changed = await admin.request.get(pageURL, {headers})
     assert.equal(changed.status(), 200)
     assert.notEqual(changed.headers().etag, validator)
     assert(!(await first.body()).equals(await changed.body()))
+    await admin.goto(base + '/#/library?q=分页样书01')
+    const replacedCard = admin.locator('.volume-card .card').filter({hasText:sample.title})
+    await replacedCard.getByText('· 4 页', {exact:true}).waitFor()
+    await admin.getByRole('button', {name:'扫描书库', exact:true}).click()
+    await replacedCard.getByText('· 6 页', {exact:true}).waitFor()
+    await replacedCard.locator('img').evaluate(image => image.decode())
+    const freshCover = await admin.request.get(coverURL, {headers:{'If-None-Match':replacement.headers().etag}})
+    assert.equal(freshCover.status(), 200)
+    const preview = await admin.request.get(coverURL + '?page=2')
+    assert(preview.ok() && (await freshCover.body()).equals(await preview.body()))
     const positionURL = base + '/api/books/' + sample.id + '/progress?location=true'
     await reader.goto(base + '/#/book/' + sample.id + '/read')
     await reader.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
