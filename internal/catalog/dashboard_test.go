@@ -46,3 +46,40 @@ func TestDashboardFiltersBeforeLimiting(t *testing.T) {
 		t.Fatalf("series %+v %v", series, err)
 	}
 }
+
+func TestShelfReadingStateUsesCurrentReader(t *testing.T) {
+	store, err := OpenTags(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err = store.db.Exec(shelfSchema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.db.Exec("INSERT INTO shelf VALUES ('a',1,'S','A','a',2,''),('b',1,'S','B','b',2,''),('c',1,'S','C','c',2,'')"); err != nil {
+		t.Fatal(err)
+	}
+	progress, err := reader.New(store.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = progress.Save(1, "a", 1); err != nil {
+		t.Fatal(err)
+	}
+	if err = progress.Save(1, "b", 2); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		user   int64
+		states []string
+		total  int
+		first  string
+	}{
+		{1, []string{"unread"}, 1, "c"}, {1, []string{"reading"}, 1, "a"}, {1, []string{"read"}, 1, "b"}, {1, []string{"unread", "reading"}, 2, "a"}, {2, []string{"unread"}, 3, "a"},
+	} {
+		got, err := store.Shelf(ShelfFilter{Libraries: []int64{1}, UserID: tc.user, States: tc.states, Limit: 1})
+		if err != nil || got.Total != tc.total || len(got.Items) != 1 || got.Items[0].ID != tc.first {
+			t.Fatalf("%+v: %+v %v", tc, got, err)
+		}
+	}
+}

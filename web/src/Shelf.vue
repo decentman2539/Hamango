@@ -9,6 +9,9 @@ const router=useRouter()
 const current=computed(()=>libraries.value.find(lib=>lib.id===Number(route.params.library)))
 const panel=ref(false)
 const selected=computed(()=>[route.query.tag].flat().filter((tag):tag is string=>typeof tag==='string'))
+const stateOptions = [{value:'unread',label:'未读'},{value:'reading',label:'阅读中'},{value:'read',label:'已读'}]
+const states=computed(()=>[route.query.state].flat().filter((state):state is string=>typeof state==='string'))
+const filterCount=computed(()=>selected.value.length+states.value.length)
 const page=computed(()=>{
  const value=Number(route.query.page)
  return Number.isSafeInteger(value)&&value>0?value:1
@@ -27,6 +30,7 @@ const query=computed(()=>{
  params.set('page',String(page.value))
  if(route.params.series)params.set('series',String(route.params.series))
  if(route.query.q)params.set('q',String(route.query.q))
+ for(const state of states.value)params.append('state',state)
  for(const tag of selected.value)params.append('tag',tag)
  return params.toString()
 })
@@ -65,13 +69,15 @@ watch([panel,scope,retry],async ([open,params],_,onCleanup)=>{
   if(!controller.signal.aborted)candidates.value=tags
  }catch{if(!controller.signal.aborted)tagError.value=true}
 })
-function toggle(tag:string){
- const tags=selected.value.includes(tag)?selected.value.filter(t=>t!==tag):[...selected.value,tag]
- router.push({query:{...route.query,page:undefined,tag:tags}})
+function toggle(key:'tag'|'state',value:string){
+ const current=key==='tag'?selected.value:states.value
+ const values=current.includes(value)?current.filter(item=>item!==value):[...current,value]
+ router.push({query:{...route.query,page:undefined,[key]:values}})
 }
 </script>
-<template><div class="wrap"><div class="row"><h1>{{route.params.series || (route.query.q ? '搜索结果' : current?.name || '全部书库')}}</h1><div class="actions"><button @click="panel=!panel" :aria-expanded="panel">筛选{{selected.length ? " · "+selected.length : ""}}</button><button v-if="user?.admin" @click="scan" :disabled="scanning">扫描书库</button></div></div>
-<fieldset v-if="panel"><legend>标签</legend><label v-for="tag in candidates" :key="tag"><input type="checkbox" :checked="selected.includes(tag)" @change="toggle(tag)">{{tag}}</label><button v-if="tagError" @click="retry++">重新加载标签</button><span v-else-if="!candidates.length">尚无标签</span></fieldset>
+<template><div class="wrap"><div class="row"><h1>{{route.params.series || (route.query.q ? '搜索结果' : current?.name || '全部书库')}}</h1><div class="actions"><button @click="panel=!panel" :aria-expanded="panel">筛选{{filterCount ? " · "+filterCount : ""}}</button><button v-if="user?.admin" @click="scan" :disabled="scanning">扫描书库</button></div></div>
+<fieldset v-if="panel"><legend>阅读状态</legend><label v-for="option in stateOptions" :key="option.value"><input type="checkbox" :checked="states.includes(option.value)" @change="toggle('state',option.value)">{{option.label}}</label></fieldset>
+<fieldset v-if="panel"><legend>标签</legend><label v-for="tag in candidates" :key="tag"><input type="checkbox" :checked="selected.includes(tag)" @change="toggle('tag',tag)">{{tag}}</label><button v-if="tagError" @click="retry++">重新加载标签</button><span v-else-if="!candidates.length">尚无标签</span></fieldset>
 <p v-if="error" role="alert">{{error}} <button @click="retry++">重试</button></p>
 <p v-else-if="loading">正在加载书架…</p>
 <template v-else><p>{{total}} 本书</p><div class="grid shelf-ready"><RouterLink class="card" v-for="b in results" :key="b.id" :to="'/book/'+b.id"><img :src="coverURL(b)" alt="" loading="lazy"><strong>{{b.title}}</strong><small>{{b.series}} · {{b.pages}} 页</small></RouterLink></div>

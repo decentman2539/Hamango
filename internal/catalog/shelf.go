@@ -17,7 +17,11 @@ func indexBook(tx *sql.Tx, b Book) error {
 	return err
 }
 
+var ErrReadState = errors.New("无效阅读状态")
+
 type ShelfFilter struct {
+	UserID         int64
+	States         []string
 	ExcludeList    int64
 	Libraries      []int64
 	Tags           []string
@@ -54,6 +58,23 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 	}
 	scope, args := libraryFilter(q.Libraries)
 	where := " FROM shelf WHERE " + scope
+	if len(q.States) > 0 {
+		conditions := make([]string, 0, len(q.States))
+		for _, state := range q.States {
+			switch state {
+			case "unread":
+				conditions = append(conditions, "p.page IS NULL")
+			case "reading":
+				conditions = append(conditions, "p.page < shelf.pages")
+			case "read":
+				conditions = append(conditions, "p.page >= shelf.pages")
+			default:
+				return result, ErrReadState
+			}
+		}
+		where = " FROM shelf LEFT JOIN progress p ON p.book_id=shelf.id AND p.user_id=? WHERE " + scope + " AND (" + strings.Join(conditions, " OR ") + ")"
+		args = append([]any{q.UserID}, args...)
+	}
 	if q.ExcludeList > 0 {
 		where += " AND id NOT IN (SELECT member.value FROM readlists l JOIN json_each(l.books) member WHERE l.id=?)"
 		args = append(args, q.ExcludeList)

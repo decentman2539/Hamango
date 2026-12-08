@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"mangagopher/internal/catalog"
 	"net/http"
 	"strconv"
@@ -55,7 +56,7 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 			if query.Has("page") {
 				page, err = strconv.Atoi(query.Get("page"))
 			}
-			if err != nil || page < 1 || page > 100000000 || len(query["tag"]) > 64 {
+			if err != nil || page < 1 || page > 100000000 || len(query["tag"]) > 64 || len(query["state"]) > 3 {
 				http.Error(w, "无效筛选或页码", 400)
 				return
 			}
@@ -74,8 +75,12 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 						return
 					}
 				}
-				response, err = store.Shelf(catalog.ShelfFilter{ExcludeList: exclude, Libraries: allowed, Search: query.Get("q"), Series: query.Get("series"), Tags: query["tag"], Limit: 24, Offset: (page - 1) * 24})
+				response, err = store.Shelf(catalog.ShelfFilter{UserID: currentUser(r).ID, States: query["state"], ExcludeList: exclude, Libraries: allowed, Search: query.Get("q"), Series: query.Get("series"), Tags: query["tag"], Limit: 24, Offset: (page - 1) * 24})
 			}
+		}
+		if errors.Is(err, catalog.ErrReadState) {
+			http.Error(w, err.Error(), 400)
+			return
 		}
 		if err != nil {
 			http.Error(w, "书架查询失败", 500)
