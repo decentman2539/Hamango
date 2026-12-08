@@ -117,6 +117,37 @@ async function verifySkippedPage(page, base) {
   await page.reload()
   await page.getByAltText('第 2 页', {exact:true}).evaluate(img => img.decode())
   console.log('通过：漫画页请求失败时保留第 3 页进度，重试后从第 2 页续读。')
+
+  let releaseWrite
+  const waitingWrite = new Promise(resolve => { releaseWrite = resolve })
+  const holdThirdPage = async route => {
+    if (route.request().method() === 'PUT' && route.request().postDataJSON().page === 3) await waitingWrite
+    await route.continue()
+  }
+  await page.route(resumeURL, holdThirdPage)
+  const writesPage = number => request => request.url() === resumeURL &&
+    request.method() === 'PUT' && request.postDataJSON().page === number
+  const thirdStarted = page.waitForRequest(writesPage(3))
+  let fourthStarted = false
+  const trackFourth = request => { if (writesPage(4)(request)) fourthStarted = true }
+  page.on('request', trackFourth)
+  try {
+    await page.keyboard.press('ArrowRight')
+    await thirdStarted
+    await page.keyboard.press('ArrowRight')
+    await page.getByAltText('第 4 页', {exact:true}).evaluate(img => img.decode())
+    assert.equal(fourthStarted, false, '第 3 页仍未保存时不应发送第 4 页写入')
+    const fourthSaved = page.waitForResponse(response => writesPage(4)(response.request()))
+    releaseWrite()
+    assert((await fourthSaved).ok())
+  } finally {
+    releaseWrite()
+    page.off('request', trackFourth)
+    await page.unroute(resumeURL, holdThirdPage)
+  }
+  await page.reload()
+  await page.getByAltText('第 4 页', {exact:true}).evaluate(img => img.decode())
+  console.log('通过：延迟第 3 页的保存后仍可翻到第 4 页，刷新后恢复第 4 页。')
 }
 
 async function verifyBatchFilters(page, base) {
@@ -489,6 +520,10 @@ async function saveTitleWhileLeaving(page, newTitle, leave) {
 }
 
 async function verifyFinishFromDashboard(page, base) {
+  const books = await (await page.request.get(base + '/api/books')).json()
+  const book = books.find(item => item.title === 'Moon Atlas')
+  assert((await page.request.put(base + '/api/books/' + book.id + '/progress?location=true',
+    {data:{page:2, block:0}})).ok())
   await page.goto(base + '/#/')
   const ongoing = page.locator('[data-home-row="继续阅读"]').getByRole('link', {name:/Moon Atlas/})
   await ongoing.click()
