@@ -1338,6 +1338,17 @@ with ZipFile(volume, "a") as book:
     const headers = {'If-None-Match':validator}
     assert.equal((await admin.request.get(pageURL, {headers})).status(), 304)
     assert.equal((await fetch(pageURL, {headers})).status, 401)
+    await reader.goto(base + '/#/book/' + sample.id + '/read')
+    async function firstPagePixels() {
+      return reader.getByAltText('第 1 页', {exact:true}).evaluate(async img => {
+        await img.decode()
+        const canvas = document.createElement('canvas')
+        canvas.width = canvas.height = 64
+        canvas.getContext('2d').drawImage(img, 0, 0, 64, 64)
+        return canvas.toDataURL()
+      })
+    }
+    const originalPixels = await firstPagePixels()
     const file = path.join(temp, '.local/library/分页验收/分页样书01.cbz')
     execFileSync('python3', ['-c', `
 import os, shutil, sys
@@ -1362,8 +1373,8 @@ assert os.stat(sys.argv[1]).st_size != old.st_size
     const preview = await admin.request.get(coverURL + '?page=2')
     assert(preview.ok() && (await freshCover.body()).equals(await preview.body()))
     const positionURL = base + '/api/books/' + sample.id + '/progress?location=true'
-    await reader.goto(base + '/#/book/' + sample.id + '/read')
-    await reader.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
+    await reader.reload()
+    assert.notEqual(await firstPagePixels(), originalPixels, '同一页续读应显示替换后的漫画')
     let finishSaving
     const delayed = new Promise(resolve => { finishSaving = resolve })
     await reader.route(positionURL, async route => {
