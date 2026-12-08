@@ -172,17 +172,21 @@ func renderCover(ctx context.Context, path string, page int) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	orientation := 1
 	if format == "jpeg" {
 		metadata, err := open()
 		if err != nil {
 			return nil, err
 		}
-		orientation := jpegOrientation(metadata)
+		orientation = jpegOrientation(metadata)
 		metadata.Close()
-		source = orientCover(source, orientation)
 	}
 	bounds := source.Bounds()
-	scale := min(1.0, 320.0/float64(bounds.Dx()), 480.0/float64(bounds.Dy()))
+	maxWidth, maxHeight := 320.0, 480.0
+	if orientation >= 5 && orientation <= 8 {
+		maxWidth, maxHeight = maxHeight, maxWidth
+	}
+	scale := min(1.0, maxWidth/float64(bounds.Dx()), maxHeight/float64(bounds.Dy()))
 	width := max(1, int(float64(bounds.Dx())*scale))
 	height := max(1, int(float64(bounds.Dy())*scale))
 	target := source
@@ -190,6 +194,6 @@ func renderCover(ctx context.Context, path string, page int) ([]byte, error) {
 		target = imaging.Resize(source, width, height, imaging.Box)
 	}
 	var output bytes.Buffer
-	err = jpeg.Encode(&output, target, &jpeg.Options{Quality: 85})
+	err = jpeg.Encode(&output, orientCover(target, orientation), &jpeg.Options{Quality: 85})
 	return output.Bytes(), err
 }
