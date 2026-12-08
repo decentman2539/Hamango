@@ -1,0 +1,80 @@
+"""Measure Linux server RSS while scanning separate synthetic CBZ files."""
+import argparse
+import json
+import socket
+import subprocess
+import tempfile
+import time
+import zipfile
+from http.cookiejar import CookieJar
+from pathlib import Path
+from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("binary", type=Path)
+parser.add_argument("--books", type=int, default=50000)
+parser.add_argument("--idle", type=int, default=30, help="idle seconds after rescanning")
+args = parser.parse_args()
+if args.books < 1 or args.idle < 0:
+    parser.error("expected positive book count and nonnegative idle time")
+
+with tempfile.TemporaryDirectory() as temp:
+    root = Path(temp) / "library"
+    root.mkdir()
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    address = f"127.0.0.1:{port}"
+    client = build_opener(ProxyHandler({}), HTTPCookieProcessor(CookieJar()))
+
+    def request(path, data=None):
+        body = json.dumps(data).encode() if data is not None else None
+        req = Request(f"http://{address}{path}", data=body, headers={"Content-Type": "application/json"})
+        with client.open(req, timeout=60) as response:
+            return response.read()
+
+    server = subprocess.Popen([args.binary.resolve(), "-library", root, "-database",
+                               Path(temp) / "db", "-listen", address], stderr=subprocess.PIPE, text=True)
+    try:
+        if "0 books," not in server.stderr.readline():
+            raise RuntimeError("empty library failed to start")
+        for attempt in range(100):
+            try:
+                request("/healthz")
+                break
+            except OSError:
+                if server.poll() is not None or attempt == 99:
+                    raise
+                time.sleep(.05)
+        request("/api/claim", {"email": "scan@example.test", "password": "scan-benchmark"})
+        with zipfile.ZipFile("internal/archive/testdata/panels.epub") as fixture:
+            image = fixture.read("OPS/z.png")
+        for index in range(args.books):
+            folder = root / str(index // 17)
+            if index % 17 == 0:
+                folder.mkdir()
+            with zipfile.ZipFile(folder / f"{index}.cbz", "w") as archive:
+                archive.writestr("1.png", image)
+                archive.comment = str(index).encode()
+
+        def memory():
+            fields = Path(f"/proc/{server.pid}/status").read_text().splitlines()
+            return {line.split(":")[0]: int(line.split()[1]) / 1024
+                    for line in fields if line.startswith(("VmRSS:", "VmHWM:"))}
+
+        print("before (MiB)", memory(), flush=True)
+        for expected in [args.books, 0]:
+            task_id = json.loads(request("/api/library/scan", {}))["id"]
+            while True:
+                job = next(j for j in json.loads(request("/api/tasks")) if j["id"] == task_id)
+                if job["state"] != "running":
+                    break
+                time.sleep(.2)
+            if (job["state"], job["report"]["books"], job["report"]["opened"]) != ("done", args.books, expected):
+                raise RuntimeError(job)
+            print(job["report"], job["finished"] - job["started"], "ms", memory(), flush=True)
+        time.sleep(args.idle)
+        print("idle (MiB)", memory())
+    finally:
+        server.terminate()
+        server.wait()
