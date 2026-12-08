@@ -3,6 +3,9 @@ export interface VolumeMetadata { title:string; number:string; writer:string; su
 export interface Book extends VolumeMetadata { archiveMetadata:VolumeMetadata; edits:Partial<VolumeMetadata>;id:string; libraryId:number; added:number; title:string; series:string; pages:number; source:string; modified:string; bytes:number; tags:string[]}
 export interface LibrarySource { id:number; name:string }
 export const libraries=ref<LibrarySource[]>([])
+export function cardSeries(book: Pick<Book, 'series' | 'title'>) {
+  return book.series === book.title ? undefined : book.series
+}
 export const seriesPath=(book:Pick<Book,'libraryId'|'series'>)=>'/library/'+book.libraryId+'/series/'+encodeURIComponent(book.series)
 export const message=ref('')
 export const loading=ref(true)

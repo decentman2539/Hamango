@@ -7,7 +7,7 @@ const positions = historyPositions<Record<string, SearchPosition>>()
 <script setup lang="ts">
 import {computed, nextTick, ref, watch} from 'vue'
 import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute} from 'vue-router'
-import {completedScan, coverURL, libraries, seriesPath} from './library'
+import {completedScan, cardSeries,coverURL, libraries, seriesPath} from './library'
 
 import {loadShelfPage, loadSeriesPage} from './shelfPages'
 import {user} from './session'
@@ -78,7 +78,7 @@ async function load(row:Row) {
       const data = await loadShelfPage(user.value.id, params.toString(), request)
       if (request.aborted) return
       for (const item of data.items) {
-        row.cards.push({book:{id:item.id,pages:item.pages},title:item.title,path:'/book/'+item.id,subtitle:item.series === item.title ? undefined : item.series,image:coverURL(item)})
+        row.cards.push({book:{id:item.id,pages:item.pages},title:item.title,path:'/book/'+item.id,subtitle:cardSeries(item),image:coverURL(item)})
       }
       row.more = row.page * 24 < data.total
     } else {

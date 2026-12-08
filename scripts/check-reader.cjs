@@ -581,7 +581,7 @@ async function verifyListNavigation(page, base) {
 async function verifyDashboardRename(page, base) {
   await page.goto(base + '/#/')
   const recent = page.locator('[data-home-row="最近添加的书籍"]')
-  await recent.getByRole('link', {name:/Fern Valley/}).click()
+  await recent.getByRole('link', {name:'Fern Valley', exact:true}).click()
   await saveTitleWhileLeaving(page, '林谷手记', async () => {
     await page.goBack()
     await page.getByRole('heading', {name:'主页', exact:true}).waitFor()

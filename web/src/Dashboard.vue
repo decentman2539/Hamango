@@ -7,7 +7,7 @@ const positions = historyPositions<Record<string, number>>()
 import {vNearbyCover} from './nearbyCover'
 import {routePage} from './pagination'
 import {computed,nextTick,watch,ref} from 'vue'
-import {coverURL,seriesPath,type Book} from './library'
+import {cardSeries,coverURL,seriesPath,type Book} from './library'
 
 import {restoreShelfScroll} from './shelfScroll'
 import {waitForLibraryWrites} from './bookEdits'
@@ -79,7 +79,7 @@ watch([()=>props.historyOnly,page,retry],async ([historyOnly,currentPage],_,clea
 },{immediate:true})
 const sections=computed(()=>[
   {name:'继续阅读',items:ongoing.value.map(e=>({book:e.book,title:e.book.title,link:'/book/'+e.book.id+'/read',progress:e.page,note:'第 '+e.page+' 页 / '+e.book.pages+' 页'}))},
-  {name:'最近添加的书籍',items:newest.value.map(b=>({book:b,title:b.title,link:'/book/'+b.id,note:b.series}))},
+  {name:'最近添加的书籍',items:newest.value.map(b=>({book:b,title:b.title,link:'/book/'+b.id,note:cardSeries(b)}))},
   {name:'最近添加的系列',items:series.value.map(b=>({book:b,title:b.series,link:seriesPath(b),note:''}))},
   {name:'最近阅读的书籍',items:history.value.map(e=>({book:e.book,title:e.book.title,link:'/book/'+e.book.id,note:e.page>=e.book.pages?'已读完':'第 '+e.page+' 页'}))}
 ].filter(section => section.items.length > 0))
