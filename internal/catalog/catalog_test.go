@@ -541,7 +541,7 @@ func TestOfflineScanRetainsInvalidArchiveVersion(t *testing.T) {
 		t.Fatalf("unchanged after remount: %+v %v", report, err)
 	}
 	report, err = lib.Scan(true)
-	if err != nil || report.Opened != 1 || len(report.Errors) != 1 || !strings.Contains(report.Errors[0], "Damaged.cbz") {
+	if err != nil || report.Opened != 1 || report.OpenReasons["retry"] != 1 || len(report.Errors) != 1 || !strings.Contains(report.Errors[0], "Damaged.cbz") {
 		t.Fatalf("retry online: %+v %v", report, err)
 	}
 }

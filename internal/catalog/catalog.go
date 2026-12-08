@@ -152,13 +152,17 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 			id := book.ID
 			path := filepath.Join(source.Path, file.Relative)
 			file.Modified = file.Modified.UTC()
-			if previous, ok := lib.invalidZIP[path]; ok && previous == file && !retryFailed {
+			previous, wasInvalid := lib.invalidZIP[path]
+			unchangedInvalid := wasInvalid && previous == file
+			if unchangedInvalid && !retryFailed {
 				invalidZIP[path] = file
 				reportFileError(file.Relative, zip.ErrFormat)
 				continue
 			}
 			reason := ""
 			switch {
+			case unchangedInvalid:
+				reason = "retry"
 			case !exists:
 				reason = "unindexed"
 			case book.version != file || book.Path != path:

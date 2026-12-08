@@ -4,7 +4,7 @@ import {recentTasks,scan,scanning,scanStateLabels,type ScanJob} from './library'
 import {user} from './session'
 
 const reasonLabels: Record<string,string> = {
- unindexed:'尚无索引', changed:'文件变化', analyzer:'解析器更新', retry:'重试元数据'
+ unindexed:'尚无索引', changed:'文件变化', analyzer:'解析器更新', retry:'重试解析'
 }
 function openReasons(report: ScanJob['report']) {
  return Object.entries(report.openReasons ?? {}).map(([key,count]) => reasonLabels[key] + ' ' + count).join('、')

@@ -772,6 +772,8 @@ async function verifyScanWarning(page, base, temp) {
   await warning.getByText(/检查 2 个目录/).waitFor({timeout:2000})
   await warning.getByText('（尚无索引 1）', {exact:true}).waitFor()
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await warning.getByRole('button', {name:'重新扫描'}).click()
+  await page.locator('.scan-job').first().getByText('（重试解析 1）', {exact:true}).waitFor()
   fs.copyFileSync(path.join(temp, '.local/library/Fern Valley.cbz'), file)
   await warning.getByRole('button', {name:'重新扫描'}).click()
   await page.locator('.scan-job').first().getByText('已完成', {exact:true}).waitFor()
