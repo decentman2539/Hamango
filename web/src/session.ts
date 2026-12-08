@@ -1,6 +1,6 @@
 import {ref} from 'vue'
 
-export interface User { id:number; email:string; admin:boolean }
+export interface User { id:number; email:string; admin:boolean; download:boolean }
 export const user=ref<User>()
 export const claim=ref(false)
 export async function refreshSession(){

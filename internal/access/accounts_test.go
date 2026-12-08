@@ -145,3 +145,40 @@ func TestResetReaderPassword(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestDownloadPermissionIsIndependentOfLibraryAccess(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	accounts, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = accounts.Create("reader@example.test", "initial password", false); err != nil {
+		t.Fatal(err)
+	}
+	token, err := accounts.Login("reader@example.test", "initial password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := accounts.Resolve(token)
+	if err != nil || !user.Download {
+		t.Fatal(user, err)
+	}
+	for _, enabled := range []bool{false, true} {
+		if err = accounts.SetDownload(user.ID, enabled); err != nil {
+			t.Fatal(err)
+		}
+		user, err = accounts.Resolve(token)
+		if err != nil || user.Download != enabled || !user.CanRead(1) || user.CanRead(2) {
+			t.Fatal(user, err)
+		}
+		readers, err := accounts.Readers()
+		if err != nil || len(readers) != 1 || readers[0].Download != enabled {
+			t.Fatal(readers, err)
+		}
+	}
+}

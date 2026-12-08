@@ -35,6 +35,24 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(users)
 	})
+	mux.HandleFunc("PUT /api/readers/{user}/download", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("user"), 10, 64)
+		var allowed *bool
+		if err != nil || id < 1 || json.NewDecoder(http.MaxBytesReader(w, r.Body, 64)).Decode(&allowed) != nil || allowed == nil {
+			http.Error(w, "无效权限", 400)
+			return
+		}
+		err = accounts.SetDownload(id, *allowed)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			http.Error(w, "无法保存下载权限", 500)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("PUT /api/readers/{user}/password", func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("user"), 10, 64)
 		var body struct{ Replacement string }
@@ -230,6 +248,10 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		book, ok := lib.Lookup(r.PathValue("id"))
 		if !ok || !currentUser(r).CanRead(book.LibraryID) {
 			http.NotFound(w, r)
+			return
+		}
+		if !currentUser(r).Download {
+			http.Error(w, "没有原文件下载权限", 403)
 			return
 		}
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(book.Path)}))

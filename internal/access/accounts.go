@@ -17,6 +17,7 @@ type User struct {
 	ID          int64          `json:"id"`
 	Email       string         `json:"email"`
 	Permissions map[int64]bool `json:"permissions,omitempty"`
+	Download    bool           `json:"download"`
 	Admin       bool           `json:"admin"`
 }
 type Accounts struct{ db *sql.DB }
@@ -24,7 +25,19 @@ type Accounts struct{ db *sql.DB }
 func New(db *sql.DB) (*Accounts, error) {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE NOT NULL,password BLOB NOT NULL,admin INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS sessions(hash BLOB PRIMARY KEY,user_id INTEGER NOT NULL,expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS library_permissions(user_id INTEGER NOT NULL,library_id INTEGER NOT NULL,allowed INTEGER NOT NULL,PRIMARY KEY(user_id,library_id));`)
-	return &Accounts{db}, err
+	if err != nil {
+		return nil, err
+	}
+	var present bool
+	if err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('users') WHERE name='download')").Scan(&present); err != nil {
+		return nil, err
+	}
+	if !present {
+		if _, err = db.Exec("ALTER TABLE users ADD COLUMN download INTEGER NOT NULL DEFAULT 1"); err != nil {
+			return nil, err
+		}
+	}
+	return &Accounts{db}, nil
 }
 func (a *Accounts) Unclaimed() (bool, error) {
 	var empty bool
@@ -82,7 +95,7 @@ func (a *Accounts) Login(email, password string) (string, error) {
 func (a *Accounts) Resolve(token string) (User, error) {
 	digest := sha256.Sum256([]byte(token))
 	var u User
-	err := a.db.QueryRow("SELECT u.id,u.email,u.admin FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.hash=? AND s.expires>?", digest[:], time.Now().Unix()).Scan(&u.ID, &u.Email, &u.Admin)
+	err := a.db.QueryRow("SELECT u.id,u.email,u.admin,u.download FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.hash=? AND s.expires>?", digest[:], time.Now().Unix()).Scan(&u.ID, &u.Email, &u.Admin, &u.Download)
 	if err == nil && !u.Admin {
 		u.Permissions, err = a.permissions(u.ID)
 	}

@@ -38,7 +38,7 @@ async function saveTags() {
 <RouterLink v-if="detail?.next" :to="'/book/'+detail.next">下一卷</RouterLink></div></nav>
 <div class="detail"><div><img class="cover" :src="coverURL(book)" alt="封面"><CoverPicker v-if="user?.admin" :key="book.id" :book="book"/><SeriesCoverButton v-if="user?.admin" :key="book.id+'-series'" :library="book.libraryId" :series="book.series" :book-id="book.id"/></div><article><RouterLink :to="seriesPath(book)">{{book.series}}</RouterLink> · <RouterLink :to="'/library/'+book.libraryId">在 {{libraries.find(lib=>lib.id===book?.libraryId)?.name}} 中</RouterLink>
 <h1>{{book.title}}</h1><p>第 {{book.number || detail?.position}} 卷 · {{book.pages}} 页</p><div class="actions"><RouterLink class="primary" :to="'/book/'+book.id+'/read'">阅读</RouterLink>
-<RouterLink :to="'/book/'+book.id+'/read?incognito=true'">无痕阅读</RouterLink><a :href="'/api/books/'+book.id+'/file'" download>下载</a></div>
+<RouterLink :to="'/book/'+book.id+'/read?incognito=true'">无痕阅读</RouterLink><a v-if="user?.download" :href="'/api/books/'+book.id+'/file'" download>下载</a></div>
 <ReadStatus :key="book.id" :id="book.id" :pages="book.pages"/>
 <BookMetadata @saved="refresh" :key="book.id" :book="book"/>
 <section class="metadata"><h2>标签</h2>

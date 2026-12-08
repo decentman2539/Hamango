@@ -31,14 +31,14 @@ func (a *Accounts) permissions(user int64) (map[int64]bool, error) {
 }
 
 func (a *Accounts) Readers() ([]User, error) {
-	rows, err := a.db.Query("SELECT id,email FROM users WHERE admin=0 ORDER BY email")
+	rows, err := a.db.Query("SELECT id,email,download FROM users WHERE admin=0 ORDER BY email")
 	if err != nil {
 		return nil, err
 	}
 	var users = []User{}
 	for rows.Next() {
 		var user User
-		if err := rows.Scan(&user.ID, &user.Email); err != nil {
+		if err := rows.Scan(&user.ID, &user.Email, &user.Download); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -61,6 +61,18 @@ func (a *Accounts) Readers() ([]User, error) {
 func (a *Accounts) SetPermission(user, library int64, allowed bool) error {
 	result, err := a.db.Exec(`INSERT INTO library_permissions(user_id,library_id,allowed) SELECT id,?,? FROM users WHERE id=? AND admin=0
  ON CONFLICT(user_id,library_id) DO UPDATE SET allowed=excluded.allowed`, library, allowed, user)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err == nil && n == 0 {
+		return sql.ErrNoRows
+	}
+	return err
+}
+
+func (a *Accounts) SetDownload(user int64, allowed bool) error {
+	result, err := a.db.Exec("UPDATE users SET download=? WHERE id=? AND admin=0", allowed, user)
 	if err != nil {
 		return err
 	}
