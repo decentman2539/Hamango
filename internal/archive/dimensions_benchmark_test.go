@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"io"
@@ -35,6 +36,12 @@ func BenchmarkCBZDeflatedPageDimensions(b *testing.B) {
 	benchmarkPageHeaders(b, zip.Deflate, "png", func(w io.Writer, img image.Image) error {
 		return png.Encode(w, img)
 	}, png.DecodeConfig)
+}
+
+func BenchmarkCBZGIFHeaders(b *testing.B) {
+	benchmarkPageHeaders(b, zip.Store, "gif", func(w io.Writer, img image.Image) error {
+		return gif.Encode(w, img, &gif.Options{NumColors: 16})
+	}, gif.DecodeConfig)
 }
 
 // The JPEG decoder reports the encoded dimensions, including when EXIF requests rotation.
