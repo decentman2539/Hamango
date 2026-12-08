@@ -64,3 +64,39 @@ func BenchmarkReadListSummaries(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkReadListMemberPage(b *testing.B) {
+	db, err := OpenDatabase(filepath.Join(b.TempDir(), "catalog"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer db.Close()
+	lists, err := NewReadLists(db)
+	if err != nil {
+		b.Fatal(err)
+	}
+	if _, err = db.Exec(shelfSchema + `WITH RECURSIVE nums(n) AS (
+		VALUES(1) UNION ALL SELECT n+1 FROM nums WHERE n<50000
+	) INSERT INTO shelf SELECT CAST(n AS TEXT),1+n%2,'','','',1,'' FROM nums`); err != nil {
+		b.Fatal(err)
+	}
+	list := ReadList{Name: "Ordered"}
+	for i := 128; i > 0; i-- {
+		list.Books = append(list.Books, fmt.Sprint(i))
+	}
+	if err := lists.Save(&list); err != nil {
+		b.Fatal(err)
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		ids, err := lists.MemberIDs(list.ID, 24, false, []int64{1})
+		if err != nil || len(ids) != 24 {
+			b.Fatal(ids, err)
+		}
+		for pos, id := range ids {
+			if id != fmt.Sprint(80-2*pos) {
+				b.Fatalf("unexpected member at %d: %s", pos, id)
+			}
+		}
+	}
+}

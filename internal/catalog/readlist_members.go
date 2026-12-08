@@ -12,12 +12,14 @@ type ListSummary struct {
 	Count    int    `json:"count"`
 }
 
-func listMemberScope(admin bool, libraries []int64) (string, []any) {
+func listMemberRows(admin bool, libraries []int64) (string, []any) {
+	const members = " FROM readlists list CROSS JOIN json_each(list.books) member"
 	if admin {
-		return "", nil
+		return members, nil
 	}
 	where, args := libraryFilter(libraries)
-	return " JOIN shelf ON shelf.id=member.value AND " + where, args
+	// Visit only books named in this list, then check library access.
+	return members + " CROSS JOIN shelf ON shelf.id=member.value AND " + where, args
 }
 
 func (l *ReadLists) Summaries(id int64, admin bool, libraries []int64) ([]ListSummary, error) {
@@ -25,10 +27,8 @@ func (l *ReadLists) Summaries(id int64, admin bool, libraries []int64) ([]ListSu
 	query := "SELECT list.id,list.name,list.revision,json_array_length(list.books) FROM readlists list"
 	if !admin {
 		var scope string
-		scope, args = libraryFilter(libraries)
-		// Look up each member by its book ID before testing its library.
-		query = "SELECT list.id,list.name,list.revision,count(*) FROM readlists list " +
-			"CROSS JOIN json_each(list.books) member CROSS JOIN shelf ON shelf.id=member.value AND " + scope
+		scope, args = listMemberRows(false, libraries)
+		query = "SELECT list.id,list.name,list.revision,count(*)" + scope
 	}
 	if id != 0 {
 		query += " WHERE list.id=?"
@@ -53,8 +53,8 @@ func (l *ReadLists) Summaries(id int64, admin bool, libraries []int64) ([]ListSu
 	return result, rows.Err()
 }
 func (l *ReadLists) MemberIDs(id int64, offset int, admin bool, libraries []int64) ([]string, error) {
-	scope, args := listMemberScope(admin, libraries)
-	query := "SELECT member.value FROM readlists list JOIN json_each(list.books) member" + scope + " WHERE list.id=? ORDER BY member.key LIMIT 24 OFFSET ?"
+	scope, args := listMemberRows(admin, libraries)
+	query := "SELECT member.value" + scope + " WHERE list.id=? ORDER BY member.key LIMIT 24 OFFSET ?"
 	rows, err := l.db.Query(query, append(args, id, offset)...)
 	if err != nil {
 		return nil, err
