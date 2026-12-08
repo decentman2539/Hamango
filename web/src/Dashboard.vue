@@ -54,7 +54,8 @@ const sections=computed(()=>[
   <div class="row"><h1>{{props.historyOnly?'历史记录':'主页'}}</h1><RouterLink to="/library">我的书库 →</RouterLink></div>
   <p v-if="error" role="alert">{{error}} <button @click="refresh">重试</button></p>
   <template v-if="historyOnly">
-    <p v-if="!loading && !error && !history.length">暂无阅读记录</p>
+    <p v-if="loading" role="status">正在加载阅读记录…</p>
+    <p v-else-if="!error && !history.length">暂无阅读记录</p>
     <ol class="history" :class="{'shelf-ready':!loading && !error}"><li v-for="entry in history" :key="entry.book.id">
       <RouterLink :to="'/book/'+entry.book.id+'/read'"><img :src="coverURL(entry.book)" alt=""><span><strong>{{entry.book.title}}</strong><small>{{entry.page>=entry.book.pages?'已读完':'第 '+entry.page+' 页'}} · {{entry.book.pages}} 页</small></span></RouterLink>
       <time v-if="entry.readAt">{{new Date(entry.readAt).toLocaleString()}}</time>
