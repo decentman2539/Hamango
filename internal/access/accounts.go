@@ -1,0 +1,83 @@
+package access
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"errors"
+	"net/mail"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+)
+
+type User struct {
+	ID          int64          `json:"id"`
+	Email       string         `json:"email"`
+	Permissions map[int64]bool `json:"permissions,omitempty"`
+	Admin       bool           `json:"admin"`
+}
+type Accounts struct{ db *sql.DB }
+
+func New(db *sql.DB) (*Accounts, error) {
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE NOT NULL,password BLOB NOT NULL,admin INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS sessions(hash BLOB PRIMARY KEY,user_id INTEGER NOT NULL,expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS library_permissions(user_id INTEGER NOT NULL,library_id INTEGER NOT NULL,allowed INTEGER NOT NULL,PRIMARY KEY(user_id,library_id));`)
+	return &Accounts{db}, err
+}
+func (a *Accounts) Unclaimed() (bool, error) {
+	var empty bool
+	err := a.db.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM users)").Scan(&empty)
+	return empty, err
+}
+func (a *Accounts) Create(email, password string, claim bool) error {
+	email = strings.ToLower(strings.TrimSpace(email))
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != email || len(password) < 8 || len(password) > 72 {
+		return errors.New("邮箱或密码格式无效")
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	result, err := a.db.Exec("INSERT INTO users(email,password,admin) SELECT ?,?,? WHERE NOT ? OR NOT EXISTS(SELECT 1 FROM users)", email, hash, claim, claim)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if n != 1 {
+		return errors.New("管理员已创建")
+	}
+	return err
+}
+func (a *Accounts) Login(email, password string) (string, error) {
+	var hash []byte
+	var id int64
+	err := a.db.QueryRow("SELECT id,password FROM users WHERE email=?", strings.ToLower(strings.TrimSpace(email))).Scan(&id, &hash)
+	if err != nil || bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil {
+		return "", errors.New("邮箱或密码错误")
+	}
+	raw := make([]byte, 32)
+	if _, err = rand.Read(raw); err != nil {
+		return "", err
+	}
+	token := base64.RawURLEncoding.EncodeToString(raw)
+	digest := sha256.Sum256([]byte(token))
+	_, err = a.db.Exec("INSERT INTO sessions(hash,user_id,expires) VALUES(?,?,?)", digest[:], id, time.Now().Add(30*24*time.Hour).Unix())
+	return token, err
+}
+func (a *Accounts) Resolve(token string) (User, error) {
+	digest := sha256.Sum256([]byte(token))
+	var u User
+	err := a.db.QueryRow("SELECT u.id,u.email,u.admin FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.hash=? AND s.expires>?", digest[:], time.Now().Unix()).Scan(&u.ID, &u.Email, &u.Admin)
+	if err == nil && !u.Admin {
+		u.Permissions, err = a.permissions(u.ID)
+	}
+	return u, err
+}
+func (a *Accounts) Logout(token string) error {
+	digest := sha256.Sum256([]byte(token))
+	_, err := a.db.Exec("DELETE FROM sessions WHERE hash=?", digest[:])
+	return err
+}

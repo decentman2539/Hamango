@@ -1,0 +1,62 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"mangagopher/internal/catalog"
+)
+
+func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalog.Library) {
+	mux.HandleFunc("GET /api/readlists", func(w http.ResponseWriter, r *http.Request) {
+		lists, err := store.All()
+		if err != nil {
+			http.Error(w, "无法读取阅读列表", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if !currentUser(r).Admin {
+			visible := lists[:0]
+			for _, list := range lists {
+				items := list.Books[:0]
+				for _, id := range list.Books {
+					if b, ok := lib.Lookup(id); ok && currentUser(r).CanRead(b.LibraryID) {
+						items = append(items, id)
+					}
+				}
+				if len(items) > 0 {
+					list.Books = items
+					visible = append(visible, list)
+				}
+			}
+			lists = visible
+		}
+		json.NewEncoder(w).Encode(lists)
+	})
+	mux.HandleFunc("POST /api/readlists", func(w http.ResponseWriter, r *http.Request) {
+		var list catalog.ReadList
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&list) != nil {
+			http.Error(w, "无效阅读列表", 400)
+			return
+		}
+		for _, id := range list.Books {
+			if _, ok := lib.Lookup(id); !ok {
+				http.Error(w, "书籍已移出书库", 400)
+				return
+			}
+		}
+		err := store.Save(&list)
+		switch {
+		case errors.Is(err, catalog.ErrInvalidList):
+			http.Error(w, err.Error(), 400)
+		case errors.Is(err, catalog.ErrStaleList):
+			http.Error(w, err.Error(), 409)
+		case err != nil:
+			http.Error(w, "无法保存阅读列表", 500)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(list)
+		}
+	})
+}

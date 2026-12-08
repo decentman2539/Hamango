@@ -1,0 +1,169 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"strings"
+
+	"mangagopher/internal/access"
+	"mangagopher/internal/catalog"
+	"mangagopher/internal/reader"
+)
+
+type scopeKey struct{}
+
+func currentUser(r *http.Request) access.User { return r.Context().Value(scopeKey{}).(access.User) }
+
+func sessionToken(r *http.Request) string {
+	cookie, err := r.Cookie("mg_session")
+	if err != nil {
+		return ""
+	}
+	return cookie.Value
+}
+
+func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.Progress, lib *catalog.Library) http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
+		empty, err := accounts.Unclaimed()
+		if err != nil {
+			http.Error(w, "cannot read accounts", 500)
+			return
+		}
+		state := map[string]any{"claim": empty}
+		if u, err := accounts.Resolve(sessionToken(r)); err == nil {
+			state["user"] = u
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(state)
+	})
+	for _, action := range []string{"claim", "login", "users"} {
+		mux.HandleFunc("POST /api/"+action, func(w http.ResponseWriter, r *http.Request) {
+			if action == "users" {
+				u, err := accounts.Resolve(sessionToken(r))
+				if err != nil || !u.Admin {
+					http.Error(w, "需要管理员权限", 403)
+					return
+				}
+			}
+			if action == "claim" {
+				empty, err := accounts.Unclaimed()
+				if err != nil || !empty {
+					http.Error(w, "管理员已创建", 409)
+					return
+				}
+			}
+			var credentials struct{ Email, Password string }
+			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&credentials) != nil {
+				http.Error(w, "无效请求", 400)
+				return
+			}
+			if action != "login" {
+				if err := accounts.Create(credentials.Email, credentials.Password, action == "claim"); err != nil {
+					http.Error(w, "邮箱或密码无效，或账号已存在", 400)
+					return
+				}
+				if action == "users" {
+					w.WriteHeader(201)
+					return
+				}
+			}
+			token, err := accounts.Login(credentials.Email, credentials.Password)
+			if err != nil {
+				http.Error(w, "邮箱或密码错误", 401)
+				return
+			}
+			http.SetCookie(w, &http.Cookie{Name: "mg_session", Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil, MaxAge: 30 * 24 * 3600})
+			w.WriteHeader(204)
+		})
+	}
+	mux.HandleFunc("POST /api/logout", func(w http.ResponseWriter, r *http.Request) {
+		if err := accounts.Logout(sessionToken(r)); err != nil {
+			http.Error(w, "退出失败", 500)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: "mg_session", Path: "/", MaxAge: -1, HttpOnly: true})
+		w.WriteHeader(204)
+	})
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		u, err := accounts.Resolve(sessionToken(r))
+		if err != nil {
+			http.Error(w, "请登录", 401)
+			return
+		}
+		if r.Method != "GET" && r.Method != "HEAD" && !u.Admin {
+			http.Error(w, "需要管理员权限", 403)
+			return
+		}
+		app.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), scopeKey{}, u)))
+	})
+	mux.HandleFunc("GET /api/me/history", func(w http.ResponseWriter, r *http.Request) {
+		user, err := accounts.Resolve(sessionToken(r))
+		if err != nil {
+			http.Error(w, "请登录", 401)
+			return
+		}
+		history, err := progress.History(user.ID)
+		if err != nil {
+			http.Error(w, "无法读取历史记录", 500)
+			return
+		}
+		visible := history[:0]
+		for _, entry := range history {
+			if book, ok := lib.Lookup(entry.BookID); ok && user.CanRead(book.LibraryID) {
+				entry.Page = min(entry.Page, book.Pages)
+				visible = append(visible, entry)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(visible)
+	})
+	mux.HandleFunc("/api/books/{id}/progress", func(w http.ResponseWriter, r *http.Request) {
+		u, err := accounts.Resolve(sessionToken(r))
+		if err != nil {
+			http.Error(w, "请登录", 401)
+			return
+		}
+		b, ok := lib.Lookup(r.PathValue("id"))
+		if !ok || !u.CanRead(b.LibraryID) {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.Method {
+		case "GET":
+			page, err := progress.Page(u.ID, b.ID)
+			if err != nil {
+				http.Error(w, "无法读取进度", 500)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(min(page, b.Pages))
+		case "PUT":
+			var page int
+			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&page) != nil || page < 1 || page > b.Pages {
+				http.Error(w, "无效页码", 400)
+				return
+			}
+			if err := progress.Save(u.ID, b.ID, page); err != nil {
+				http.Error(w, "无法保存进度", 500)
+				return
+			}
+			w.WriteHeader(204)
+		default:
+			w.Header().Set("Allow", "GET, PUT")
+			w.WriteHeader(405)
+		}
+	})
+	mux.Handle("/", app)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			w.Header().Set("Cache-Control", "private, no-store")
+			if r.Method != "GET" && r.Method != "HEAD" && r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+				http.Error(w, "cross-site request", 403)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
+}

@@ -1,0 +1,29 @@
+<script setup lang="ts">
+import {ref} from 'vue'
+import {claim} from './session'
+const props=defineProps<{createReader?:boolean}>()
+const emit=defineEmits<{done:[]}>()
+const email=ref(''), password=ref(''), error=ref(''), busy=ref(false)
+async function submit(){
+ busy.value=true
+ error.value=''
+ try{
+  const action=props.createReader?'users':claim.value?'claim':'login'
+  const response=await fetch('/api/'+action,{
+    method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({email:email.value,password:password.value})
+  })
+  if(!response.ok)throw Error((await response.text()).trim())
+  password.value=''
+  emit('done')
+ }catch(e){error.value=e instanceof Error?e.message:'请求失败'}
+ finally{busy.value=false}
+}
+</script>
+<template><form class="account" @submit.prevent="submit">
+<h1>{{createReader?'添加读者':claim?'创建管理员账号':'登录 MangaGopher'}}</h1>
+<label>邮箱<input required type="email" autocomplete="username" v-model="email"></label>
+<label>密码<input required :minlength="createReader||claim?8:1" type="password" :autocomplete="createReader||claim?'new-password':'current-password'" v-model="password"></label>
+<small v-if="createReader||claim">密码至少 8 个字符</small>
+<p role="alert" v-if="error">{{error}}</p><button class="primary" :disabled="busy">{{createReader?'添加读者':claim?'创建并登录':'登录'}}</button>
+</form></template>

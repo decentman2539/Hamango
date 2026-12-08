@@ -1,0 +1,15 @@
+import {createApp} from 'vue'
+import {createRouter,createWebHashHistory} from 'vue-router'
+import App from './App.vue'
+import ReadLists from './ReadLists.vue'
+import Dashboard from './Dashboard.vue'
+import Libraries from './Libraries.vue'
+import Shelf from './Shelf.vue'
+import Detail from './Detail.vue'
+import Reader from './Reader.vue'
+import './style.css'
+const router=createRouter({history:createWebHashHistory(),routes:[
+ {path:'/readlists/:id?',component:ReadLists},{path:'/',component:Dashboard},{path:'/history',component:Dashboard,props:{historyOnly:true}},{path:'/manage/libraries',component:Libraries},{path:'/library/:library?',component:Shelf},{path:'/library/:library/series/:series',component:Shelf},{path:'/series/:series',component:Shelf},
+ {path:'/book/:id',component:Detail},{path:'/book/:id/read',component:Reader}
+],scrollBehavior(_to,_from,saved){return saved || {top:0}}})
+createApp(App).use(router).mount('#app')

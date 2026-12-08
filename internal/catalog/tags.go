@@ -1,0 +1,119 @@
+package catalog
+
+import (
+	"database/sql"
+	"slices"
+	"strings"
+
+	_ "github.com/mattn/go-sqlite3"
+)
+
+type Tags struct{ db *sql.DB }
+
+func OpenTags(path string) (*Tags, error) {
+	db, err := sql.Open("sqlite3", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS book_tags (
+ book_id TEXT NOT NULL, tag TEXT NOT NULL,
+ PRIMARY KEY(book_id,tag)
+ ) WITHOUT ROWID;
+ CREATE INDEX IF NOT EXISTS tags_by_name ON book_tags(tag,book_id);`)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	return &Tags{db}, nil
+}
+
+func (s *Tags) Close() error { return s.db.Close() }
+
+func cleanTags(input []string) []string {
+	tags := make([]string, 0, len(input))
+	for _, tag := range input {
+		if tag = strings.TrimSpace(tag); tag != "" {
+			tags = append(tags, tag)
+		}
+	}
+	slices.Sort(tags)
+	return slices.Compact(tags)
+}
+
+func (s *Tags) Replace(id string, input []string) error {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("DELETE FROM book_tags WHERE book_id=?", id); err != nil {
+		return err
+	}
+	for _, tag := range cleanTags(input) {
+		if _, err = tx.Exec("INSERT INTO book_tags(book_id,tag) VALUES(?,?)", id, tag); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (s *Tags) Match(input []string) (map[string]bool, error) {
+	tags := cleanTags(input)
+	if len(tags) == 0 {
+		return nil, nil
+	}
+	args := make([]any, 0, len(tags)+1)
+	for _, tag := range tags {
+		args = append(args, tag)
+	}
+	args = append(args, len(tags))
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(tags)), ",")
+	rows, err := s.db.Query("SELECT book_id FROM book_tags WHERE tag IN ("+placeholders+") GROUP BY book_id HAVING COUNT(*)=?", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids[id] = true
+	}
+	return ids, rows.Err()
+}
+
+func (s *Tags) Books(lib *Library, filter []string) ([]Book, error) {
+	ids, err := s.Match(filter)
+	if err != nil {
+		return nil, err
+	}
+	books := lib.List()
+	selected := books[:0]
+	positions := make(map[string]int, len(books))
+	for _, book := range books {
+		if ids != nil && !ids[book.ID] {
+			continue
+		}
+		positions[book.ID] = len(selected)
+		book.Tags = []string{}
+		selected = append(selected, book)
+	}
+	rows, err := s.db.Query("SELECT book_id,tag FROM book_tags ORDER BY book_id,tag")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, tag string
+		if err := rows.Scan(&id, &tag); err != nil {
+			return nil, err
+		}
+		if index, ok := positions[id]; ok {
+			selected[index].Tags = append(selected[index].Tags, tag)
+		}
+	}
+	return selected, rows.Err()
+}

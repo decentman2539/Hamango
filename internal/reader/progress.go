@@ -1,0 +1,62 @@
+package reader
+
+import (
+	"database/sql"
+	"time"
+)
+
+type Progress struct{ db *sql.DB }
+
+func New(db *sql.DB) (*Progress, error) {
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS progress(user_id INTEGER NOT NULL, book_id TEXT NOT NULL, page INTEGER NOT NULL CHECK(page>0), PRIMARY KEY(user_id,book_id)) WITHOUT ROWID`)
+	if err != nil {
+		return nil, err
+	}
+	var present bool
+	err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('progress') WHERE name='read_at')").Scan(&present)
+	if err != nil {
+		return nil, err
+	}
+	if !present {
+		if _, err = db.Exec("ALTER TABLE progress ADD COLUMN read_at INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return nil, err
+		}
+	}
+	_, err = db.Exec("CREATE INDEX IF NOT EXISTS progress_history ON progress(user_id,read_at DESC,book_id)")
+	return &Progress{db}, err
+}
+func (p *Progress) Page(user int64, book string) (int, error) {
+	var page int
+	err := p.db.QueryRow("SELECT page FROM progress WHERE user_id=? AND book_id=?", user, book).Scan(&page)
+	if err == sql.ErrNoRows {
+		return 1, nil
+	}
+	return page, err
+}
+func (p *Progress) Save(user int64, book string, page int) error {
+	_, err := p.db.Exec("INSERT INTO progress(user_id,book_id,page,read_at) VALUES(?,?,?,?) ON CONFLICT(user_id,book_id) DO UPDATE SET page=excluded.page,read_at=excluded.read_at", user, book, page, time.Now().UnixMilli())
+	return err
+}
+
+type HistoryEntry struct {
+	BookID string `json:"bookId"`
+	Page   int    `json:"page"`
+	ReadAt int64  `json:"readAt"`
+}
+
+func (p *Progress) History(user int64) ([]HistoryEntry, error) {
+	rows, err := p.db.Query("SELECT book_id,page,read_at FROM progress WHERE user_id=? ORDER BY read_at DESC,book_id", user)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	history := []HistoryEntry{}
+	for rows.Next() {
+		var entry HistoryEntry
+		if err := rows.Scan(&entry.BookID, &entry.Page, &entry.ReadAt); err != nil {
+			return nil, err
+		}
+		history = append(history, entry)
+	}
+	return history, rows.Err()
+}

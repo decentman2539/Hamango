@@ -1,21 +1,53 @@
 package main
 
 import (
+	"database/sql"
 	"flag"
 	"log"
+	"mangagopher/internal/access"
 	"mangagopher/internal/catalog"
 	"mangagopher/internal/httpapi"
+	"mangagopher/internal/reader"
 	"net/http"
+	"os"
+	"path/filepath"
 )
 
 func main() {
 	dir := flag.String("library", ".local/library", "local CBZ directory")
 	addr := flag.String("listen", "127.0.0.1:18082", "HTTP listen address")
+	state := flag.String("database", ".local/catalog.sqlite", "SQLite application database")
 	flag.Parse()
-	lib, err := catalog.Load(*dir)
+	if err := os.MkdirAll(filepath.Dir(*state), 0700); err != nil {
+		log.Fatal(err)
+	}
+	tags, err := catalog.OpenTags(*state)
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("%d books, http://%s", len(lib.Books), *addr)
-	log.Fatal(http.ListenAndServe(*addr, httpapi.Handler(lib)))
+	defer tags.Close()
+	db, err := sql.Open("sqlite3", *state)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	accounts, err := access.New(db)
+	if err != nil {
+		log.Fatal(err)
+	}
+	progress, err := reader.New(db)
+	if err != nil {
+		log.Fatal(err)
+	}
+	lists, err := catalog.NewReadLists(db)
+	if err != nil {
+		log.Fatal(err)
+	}
+	lib, err := catalog.Load(*dir, db)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("%d books, http://%s", len(lib.List()), *addr)
+	log.Fatal(http.ListenAndServe(*addr, httpapi.Handler(lib, tags, accounts, progress, lists)))
 }

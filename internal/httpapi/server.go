@@ -3,22 +3,132 @@ package httpapi
 import (
 	"encoding/json"
 	"io"
+	"mangagopher/internal/access"
 	"mangagopher/internal/archive"
 	"mangagopher/internal/catalog"
+	"mangagopher/internal/reader"
+	"mime"
 	"net/http"
+	"path/filepath"
 	"strconv"
 )
 
-func Handler(lib *catalog.Library) http.Handler {
+func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts, progress *reader.Progress, lists *catalog.ReadLists) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /api/books", func(w http.ResponseWriter, r *http.Request) {
+	registerReadLists(mux, lists, lib)
+	mux.HandleFunc("GET /api/readers", func(w http.ResponseWriter, r *http.Request) {
+		if !currentUser(r).Admin {
+			http.Error(w, "需要管理员权限", 403)
+			return
+		}
+		users, err := accounts.Readers()
+		if err != nil {
+			http.Error(w, "无法读取账号", 500)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(lib.Books)
+		json.NewEncoder(w).Encode(users)
+	})
+	mux.HandleFunc("PUT /api/readers/{user}/libraries/{library}", func(w http.ResponseWriter, r *http.Request) {
+		uid, e1 := strconv.ParseInt(r.PathValue("user"), 10, 64)
+		id, e2 := strconv.ParseInt(r.PathValue("library"), 10, 64)
+		var allowed *bool
+		if e1 != nil || e2 != nil || json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&allowed) != nil || allowed == nil {
+			http.Error(w, "无效权限", 400)
+			return
+		}
+		sources, err := lib.Sources()
+		if err != nil {
+			http.Error(w, "无法读取书库", 500)
+			return
+		}
+		for _, source := range sources {
+			if source.ID == id {
+				if err := accounts.SetPermission(uid, id, *allowed); err != nil {
+					http.Error(w, "无法保存权限", 400)
+					return
+				}
+				w.WriteHeader(204)
+				return
+			}
+		}
+		http.NotFound(w, r)
+	})
+	mux.HandleFunc("GET /api/libraries", func(w http.ResponseWriter, r *http.Request) {
+		sources, err := lib.Sources()
+		if err != nil {
+			http.Error(w, "无法读取书库", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		visible := sources[:0]
+		for _, source := range sources {
+			if currentUser(r).CanRead(source.ID) {
+				visible = append(visible, source)
+			}
+		}
+		json.NewEncoder(w).Encode(visible)
+	})
+	mux.HandleFunc("POST /api/libraries", func(w http.ResponseWriter, r *http.Request) {
+		var input struct{ Name, Path string }
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil {
+			http.Error(w, "无效书库", 400)
+			return
+		}
+		source, err := lib.AddLibrary(input.Name, input.Path)
+		if err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(201)
+		json.NewEncoder(w).Encode(source)
+	})
+	mux.HandleFunc("GET /api/books", func(w http.ResponseWriter, r *http.Request) {
+		books, err := tags.Books(lib, r.URL.Query()["tag"])
+		if err != nil {
+			http.Error(w, "cannot load book tags", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		visible := books[:0]
+		for _, book := range books {
+			if currentUser(r).CanRead(book.LibraryID) {
+				visible = append(visible, book)
+			}
+		}
+		json.NewEncoder(w).Encode(visible)
+	})
+	mux.HandleFunc("PUT /api/books/{id}/tags", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if _, ok := lib.Lookup(id); !ok {
+			http.NotFound(w, r)
+			return
+		}
+		var values []string
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&values); err != nil || values == nil {
+			http.Error(w, "expected tag array", 400)
+			return
+		}
+		if err := tags.Replace(id, values); err != nil {
+			http.Error(w, "cannot save tags", 500)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("POST /api/library/scan", func(w http.ResponseWriter, r *http.Request) {
+		report, err := lib.Refresh()
+		if err != nil {
+			http.Error(w, "cannot read library", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(report)
 	})
 	mux.HandleFunc("GET /api/books/{id}/pages/{page}", func(w http.ResponseWriter, r *http.Request) {
-		book, ok := lib.ByID[r.PathValue("id")]
+		book, ok := lib.Lookup(r.PathValue("id"))
 		n, err := strconv.Atoi(r.PathValue("page"))
-		if !ok || err != nil || n < 1 || n > book.Pages {
+		if !ok || !currentUser(r).CanRead(book.LibraryID) || err != nil || n < 1 || n > book.Pages {
 			http.NotFound(w, r)
 			return
 		}
@@ -42,6 +152,15 @@ func Handler(lib *catalog.Library) http.Handler {
 		w.Header().Set("Content-Type", archive.ImageType(page.Name))
 		io.Copy(w, stream)
 	})
-	mux.Handle("GET /", http.FileServer(http.Dir("web")))
-	return mux
+	mux.HandleFunc("GET /api/books/{id}/file", func(w http.ResponseWriter, r *http.Request) {
+		book, ok := lib.Lookup(r.PathValue("id"))
+		if !ok || !currentUser(r).CanRead(book.LibraryID) {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(book.Path)}))
+		http.ServeFile(w, r, book.Path)
+	})
+	mux.Handle("GET /", http.FileServer(http.Dir("web/dist")))
+	return withAccounts(mux, accounts, progress, lib)
 }
