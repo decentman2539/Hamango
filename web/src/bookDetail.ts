@@ -52,20 +52,25 @@ export function useBookDetail() {
   watch([() => route.params.id, revision], async ([id], _, cleanup) => {
     const request = new AbortController()
     cleanup(() => request.abort())
-    detail.value = undefined
+    if (detail.value?.book.id !== id) detail.value = undefined
     error.value = ''
     try {
       await waitForBookEdits(String(id))
       if (request.signal.aborted) return
       const response = await fetch('/api/books/' + encodeURIComponent(String(id)), {signal: request.signal})
       if (!response.ok) {
-        if (!request.signal.aborted) error.value = response.status === 404 ? '书籍不存在' : '无法加载卷册'
+        if (!request.signal.aborted) {
+          if (response.status < 500) detail.value = undefined
+          error.value = response.status === 404 ? '书籍不存在' : '无法加载卷册'
+        }
         return
       }
       const result: Detail = await response.json()
       if (!request.signal.aborted) detail.value = result
     } catch {
-      if (!request.signal.aborted) error.value = '无法加载卷册'
+      if (!request.signal.aborted) {
+        error.value = '无法加载卷册'
+      }
     }
   }, {immediate:true})
   return {detail, book: computed(() => detail.value?.book), error, refresh}
