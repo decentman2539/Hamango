@@ -123,3 +123,34 @@ func BenchmarkReadListMemberPage(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkLongReadListMove(b *testing.B) {
+	db, err := OpenDatabase(filepath.Join(b.TempDir(), "catalog"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer db.Close()
+	lists, err := NewReadLists(db)
+	if err != nil {
+		b.Fatal(err)
+	}
+	list := ReadList{Name: "Ordered"}
+	for i := range 10000 {
+		list.Books = append(list.Books, fmt.Sprintf("%064x", i))
+	}
+	if err := lists.Save(&list); err != nil {
+		b.Fatal(err)
+	}
+	book := list.Books[5000]
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		action := "up"
+		if i%2 == 1 {
+			action = "down"
+		}
+		if err := lists.ChangeMember(list.ID, list.Revision+int64(i), book, action); err != nil {
+			b.Fatal(err)
+		}
+	}
+}

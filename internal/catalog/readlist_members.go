@@ -97,6 +97,9 @@ func (l *ReadLists) AppendBooks(id, revision int64, books []string) (int, error)
 	}
 	original := len(list.Books)
 	for _, book := range books {
+		if book == "" {
+			return 0, ErrInvalidList
+		}
 		if !seen[book] {
 			list.Books = append(list.Books, book)
 			seen[book] = true
@@ -106,7 +109,7 @@ func (l *ReadLists) AppendBooks(id, revision int64, books []string) (int, error)
 	if added == 0 {
 		return 0, nil
 	}
-	if err := l.Save(&list); err != nil {
+	if err := l.saveValidated(&list); err != nil {
 		return 0, err
 	}
 	return added, nil
@@ -120,7 +123,7 @@ func (l *ReadLists) ChangeMember(id, revision int64, book, action string) error 
 	index := slices.Index(list.Books, book)
 	switch action {
 	case "add":
-		if index >= 0 {
+		if book == "" || index >= 0 {
 			return ErrInvalidList
 		}
 		list.Books = append(list.Books, book)
@@ -141,5 +144,5 @@ func (l *ReadLists) ChangeMember(id, revision int64, book, action string) error 
 	default:
 		return ErrInvalidList
 	}
-	return l.Save(&list)
+	return l.saveValidated(&list)
 }

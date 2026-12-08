@@ -98,13 +98,17 @@ func (l *ReadLists) Save(list *ReadList) error {
 	if list.Name == "" {
 		return ErrInvalidList
 	}
-	seen := map[string]bool{}
+	seen := make(map[string]bool, len(list.Books))
 	for _, id := range list.Books {
 		if id == "" || seen[id] {
 			return ErrInvalidList
 		}
 		seen[id] = true
 	}
+	return l.saveValidated(list)
+}
+
+func (l *ReadLists) saveValidated(list *ReadList) error {
 	if list.Books == nil {
 		list.Books = []string{}
 	}
