@@ -32,6 +32,7 @@ async function logout() {
   }
 }
 async function signedOut(notice=''){
+ search.value = ''
  libraries.value=[];user.value=undefined;message.value=notice
  await router.replace('/')
 }
