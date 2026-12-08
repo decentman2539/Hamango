@@ -33,3 +33,6 @@
 }
 #site-menu > :is(:hover,:focus-visible) { background: #373737; }
 #site-menu > [aria-current="page"] { background: #383129; color: #ffd38b; }
+
+header > form {min-width:0}
+header > form input {max-width:100%}

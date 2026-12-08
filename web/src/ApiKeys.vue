@@ -1,6 +1,18 @@
 <script setup lang="ts">
-const syncURL=location.origin+"/koreader"
 import {onMounted,ref} from 'vue'
+const syncURL = location.origin + '/koreader'
+const secretInput = ref<HTMLInputElement>()
+const copyState = ref<'idle' | 'copied' | 'manual'>('idle')
+async function copySecret() {
+  try {
+    await navigator.clipboard.writeText(secret.value)
+    copyState.value = 'copied'
+  } catch {
+    secretInput.value?.focus()
+    secretInput.value?.select()
+    copyState.value = 'manual'
+  }
+}
 interface Key { id:number; label:string }
 const keys=ref<Key[]>([])
 const label=ref(''), secret=ref(''), error=ref('')
@@ -25,6 +37,7 @@ async function create(){
     if(!response.ok)throw Error((await response.text()).trim())
     const key=await response.json()
     keys.value.push({id:key.id,label:key.label})
+    copyState.value='idle'
     secret.value=key.key
     label.value=''
   }catch(e){error.value=e instanceof Error?e.message:'无法创建密钥'}
@@ -45,30 +58,59 @@ async function revoke(id:number){
 onMounted(load)
 </script>
 <template>
-<section class="wrap">
+<section class="wrap key-page">
   <h1>API 密钥</h1>
-  <p><a href="/opds/v2/catalog">OPDS 2.0 书库目录</a></p>
-  <p>KOReader 进度同步：服务器地址 <code>{{syncURL}}</code>，用户名填 API 密钥，密码可填任意值。选择按文件内容匹配。</p>
   <p v-if="error" role="alert">{{error}} <button v-if="!ready" @click="load">重试</button></p>
   <template v-if="ready">
-    <form @submit.prevent="create">
+    <form class="key-form" @submit.prevent="create">
       <label>密钥名称 <input v-model.trim="label" required placeholder="例如：平板阅读器"></label>
-      <button :disabled="busy">创建密钥</button>
+      <button class="primary" :disabled="busy || !label">创建密钥</button>
     </form>
-    <section v-if="secret">
-      <label>新密钥（仅显示一次） <input readonly :value="secret" @focus="($event.target as HTMLInputElement).select()"></label>
-      <p>在客户端的 X-API-Key 请求头中使用此密钥。</p>
-      <button @click="secret=''">已保存</button>
+    <section v-if="secret" class="new-key">
+      <label>新密钥（仅显示一次）<input ref="secretInput" readonly :value="secret" @focus="($event.target as HTMLInputElement).select()"></label>
+      <div class="actions">
+        <button @click="copySecret">{{copyState === 'copied' ? '已复制' : '复制密钥'}}</button>
+        <button @click="secret=''">已保存</button>
+        <span v-if="copyState === 'manual'" role="status">密钥已选中，请手动复制。</span>
+      </div>
     </section>
     <p v-if="!keys.length">暂无密钥</p>
-    <ul><li v-for="key in keys" :key="key.id">
-      {{key.label}}
-      <template v-if="confirming===key.id">
-        <button :disabled="busy" @click="revoke(key.id)">确认撤销</button>
-        <button :disabled="busy" @click="confirming=undefined">取消</button>
-      </template>
-      <button v-else :disabled="busy" @click="confirming=key.id">撤销</button>
-    </li></ul>
+    <ul v-else class="key-list">
+      <li v-for="key in keys" :key="key.id">
+        <span>{{key.label}}</span>
+        <div v-if="confirming === key.id" class="key-actions">
+          <button :disabled="busy" @click="revoke(key.id)">确认撤销</button>
+          <button :disabled="busy" @click="confirming=undefined">取消</button>
+        </div>
+        <button v-else :disabled="busy" @click="confirming=key.id">撤销</button>
+      </li>
+    </ul>
   </template>
+  <details class="connection">
+    <summary>连接阅读器</summary>
+    <dl>
+      <dt>OPDS 2.0</dt><dd><a href="/opds/v2/catalog">书库目录</a></dd>
+      <dt>KOReader</dt><dd><code>{{syncURL}}</code><p>用户名填写 API 密钥，密码可填任意值。文档匹配选择文件内容。</p></dd>
+      <dt>API 请求头</dt><dd><code>X-API-Key</code></dd>
+    </dl>
+  </details>
 </section>
 </template>
+<style scoped>
+.key-page {max-width: 52rem}
+.key-page h1 {margin-bottom: 24px}
+.key-form, .key-actions {display: flex; align-items: end; gap: 8px}
+.key-form label {flex: 1; min-width: 0}
+.key-page label {display: grid; gap: 6px}
+.key-page input {width: 100%; font: inherit}
+.new-key {display: grid; gap: 12px; background: #262626; padding: 16px; margin-top: 16px; border-radius: 6px}
+.key-list {list-style: none; margin: 16px 0; padding: 0}
+.key-list li {display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid #404040; padding: 10px 0}
+.key-list li span, .connection dd {overflow-wrap: anywhere}
+.key-list button {white-space: nowrap}
+.connection {margin-top: 24px}
+.connection summary {cursor: pointer; padding: 8px 0}
+.connection dl {margin: 12px 0; grid-template-columns: auto minmax(0,1fr)}
+.connection p {margin: 6px 0 0}
+.connection a {text-decoration: underline}
+</style>
