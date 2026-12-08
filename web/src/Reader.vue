@@ -160,9 +160,14 @@ const scaleOptions = [
 async function changePreference(key: keyof Preferences, event: Event) {
   const input = event.target as HTMLInputElement | HTMLSelectElement
   const value = input instanceof HTMLInputElement ? input.checked : input.value
+  const hadFocus = document.activeElement === input
   await savePreferences({[key]: value})
   if (input instanceof HTMLInputElement) input.checked = preferences.value.swipe
   else input.value = String(preferences.value[key])
+  await nextTick()
+  if (hadFocus && input.isConnected && document.activeElement === document.body) {
+    input.focus({preventScroll:true})
+  }
 }
 
 async function savePreferences(change: Partial<Preferences>) {

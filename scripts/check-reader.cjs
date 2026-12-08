@@ -514,8 +514,24 @@ async function verifyListNavigation(page, base) {
     await settings.click()
     const saved = page.waitForResponse(r => r.url().endsWith('/api/me/reader-preferences') &&
       r.request().method() === 'PUT')
-    await page.getByLabel('阅读方向').selectOption(direction)
+    const settingsPanel = page.locator('.reader-options')
+    const box = await settingsPanel.boundingBox()
+    assert(box.x >= 0 && box.x + box.width <= page.viewportSize().width)
+    await directionControl.focus()
+    let release
+    const hold = new Promise(resolve => { release = resolve })
+    await page.route('**/api/me/reader-preferences', async route => {
+      await hold
+      await route.continue()
+    }, {times:1})
+    try {
+      await directionControl.selectOption(direction)
+      await page.waitForFunction(() => document.querySelector('.reader-options select').disabled)
+      await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+    } finally { release() }
     assert((await saved).ok())
+    await page.waitForFunction(() => !document.querySelector('.reader-options select').disabled)
+    assert(await directionControl.evaluate(select => document.activeElement === select), '保存阅读方向后应保留键盘焦点')
     await page.keyboard.press('Escape')
   }
   await page.route('**/api/me/reader-preferences', route => route.fulfill({status:503}), {times:1})
