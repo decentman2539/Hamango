@@ -50,6 +50,39 @@ async function checkCancellation(env, start, leave) {
   assert.fail('离开页面两秒后，旧 PDF 渲染进程仍在运行')
 }
 
+async function verifySkippedPage(page, base) {
+  await page.goto(base + '/#/library')
+  await page.locator('.volume-card .card').filter({hasText:'Moon Atlas'}).click()
+  const detail = page.url()
+  const progress = base + '/api/books/' + new URL(detail).hash.split('/').pop() + '/progress'
+  assert((await page.request.delete(progress)).ok())
+  await page.getByRole('link', {name:'阅读', exact:true}).click()
+  await page.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const pattern = '**/pages/2?*'
+  await page.route(pattern, async route => {
+    await gate
+    await route.continue()
+  })
+  try {
+    const requested = page.waitForRequest(r => new URL(r.url()).pathname.endsWith('/pages/2'))
+    await page.keyboard.press('ArrowRight')
+    await requested
+    const saved = page.waitForResponse(r => r.url() === progress + '?location=true' &&
+      r.request().method() === 'PUT' && r.request().postDataJSON().page === 3)
+    await page.keyboard.press('ArrowRight')
+    await page.getByAltText('第 3 页', {exact:true}).evaluate(img => img.decode())
+    assert((await saved).ok())
+  } finally {
+    release()
+    await page.unrouteAll({behavior:'wait'})
+  }
+  await page.reload()
+  await page.getByAltText('第 3 页', {exact:true}).evaluate(img => img.decode())
+  console.log('通过：跳过加载中的第 2 页，刷新后从第 3 页续读。')
+}
+
 async function verifyBatchFilters(page, base) {
   await page.goto(base + '/#/library?filters=open&state=unread')
   const cards = page.locator('.volume-card')
@@ -287,6 +320,7 @@ async function verify() {
     await verifyEpubImage(admin, base)
     await verifySeriesMark(admin, base)
     await verifyBatchFilters(reader, base)
+    await verifySkippedPage(reader, base)
   } finally {
     await browser?.close()
     await stop()
