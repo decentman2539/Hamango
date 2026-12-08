@@ -39,7 +39,7 @@ func (c *Covers) Select(id string, page, total int) error {
 		return errors.New("封面页码超出范围")
 	}
 	_, err := c.db.Exec(`INSERT INTO covers(book_id,page) VALUES(?,?) ON CONFLICT(book_id)
- DO UPDATE SET page=excluded.page,thumbnail=NULL,version=''`, id, page)
+ DO UPDATE SET page=excluded.page,thumbnail=NULL,version='' WHERE covers.page<>excluded.page`, id, page)
 	return err
 }
 

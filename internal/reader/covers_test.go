@@ -84,6 +84,9 @@ func TestCoverSelectionAndCache(t *testing.T) {
 	if b <= r {
 		t.Fatal("expected blue second page")
 	}
+	if err := store.Select("demo", 2, 2); err != nil {
+		t.Fatal(err)
+	}
 	cached, err := store.Image(context.Background(), "demo", "missing", "1", 2)
 	if err != nil || !bytes.Equal(cached, second) {
 		t.Fatal("cache miss", err)
