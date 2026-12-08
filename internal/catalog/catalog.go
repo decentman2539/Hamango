@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -186,7 +187,7 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 						invalidZIP[path] = file
 					}
 					reportFileError(file.Relative, err)
-					if exists && errors.Is(err, fs.ErrPermission) {
+					if exists && (errors.Is(err, fs.ErrPermission) || errors.Is(err, exec.ErrNotFound)) {
 						// Retain the last readable version so the next scan retries analysis.
 						book.apply(edits[id])
 						byID[id] = len(books)

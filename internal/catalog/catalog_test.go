@@ -688,3 +688,46 @@ func checkUnreadableBook(t *testing.T, ext string) {
 		t.Fatalf("restored: %+v, %v", report, err)
 	}
 }
+
+func TestPDFAnalyzerUnavailableDuringRefresh(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "Colors.pdf")
+	raw, err := os.ReadFile("../archive/testdata/colors.pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lib.List()) != 1 {
+		t.Fatal("expected initial PDF scan to succeed")
+	}
+	old := lib.List()[0]
+	modified := old.version.Modified.Add(time.Second)
+	if err := os.Chtimes(path, modified, modified); err != nil {
+		t.Fatal(err)
+	}
+	binPath := os.Getenv("PATH")
+	t.Setenv("PATH", t.TempDir())
+	report, err := lib.Refresh()
+	if err != nil || len(report.Errors) != 1 {
+		t.Fatalf("missing pdfinfo: %+v, %v", report, err)
+	}
+	if got, ok := lib.Lookup(old.ID); !ok || got.FileVersion() != old.FileVersion() {
+		t.Fatal("missing pdfinfo removed the previous PDF analysis")
+	}
+	t.Setenv("PATH", binPath)
+	report, err = lib.Refresh()
+	if err != nil || report.OpenReasons["changed"] != 1 || len(report.Errors) != 0 {
+		t.Fatalf("restored pdfinfo: %+v, %v", report, err)
+	}
+}
