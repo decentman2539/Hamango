@@ -380,8 +380,37 @@ async function verifyListNavigation(page, base) {
   assert(notice.y + notice.height <= footer.y, '手机阅读提示遮住了翻页栏')
   await page.getByRole('button', {name: '重新加载书单导航'}).click({timeout: 2500})
   await page.keyboard.press('Escape')
-  await page.getByRole('link', {name: '阅读下一本'}).click()
-  await page.getByAltText('第 1 页', {exact: true}).evaluate(img => img.decode())
+  const positions = ids.map(id => base + '/api/books/' + id + '/progress?location=true')
+  let releaseFirst
+  const firstPending = new Promise(resolve => { releaseFirst = resolve })
+  const savingFourth = request => request.url() === positions[0] &&
+    request.method() === 'PUT' && request.postDataJSON().page === 4
+  const holdFirst = async route => {
+    if (savingFourth(route.request())) await firstPending
+    await route.continue()
+  }
+  await page.route(positions[0], holdFirst)
+  try {
+    const firstStarted = page.waitForRequest(savingFourth)
+    await page.keyboard.press('ArrowRight')
+    await firstStarted
+    const secondSaved = page.waitForResponse(r => r.url() === positions[1] &&
+      r.request().method() === 'PUT' && r.request().postDataJSON().page === 1)
+    await page.getByRole('link', {name: '阅读下一本'}).click()
+    await page.getByAltText('第 1 页', {exact: true}).evaluate(img => img.decode())
+    assert((await secondSaved).ok())
+    const firstSaved = page.waitForResponse(r => savingFourth(r.request()))
+    releaseFirst()
+    assert((await firstSaved).ok())
+    for (const [index, expected] of [4, 1].entries()) {
+      const position = await page.request.get(positions[index])
+      assert(position.ok())
+      assert.equal((await position.json()).page, expected)
+    }
+  } finally {
+    releaseFirst()
+    await page.unroute(positions[0], holdFirst)
+  }
   assert(page.url().includes('/book/' + ids[1] + '/read'))
   await page.keyboard.press('Escape')
   const back = page.getByRole('link', {name: '← ' + listName})
