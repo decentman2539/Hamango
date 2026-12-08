@@ -25,20 +25,25 @@ const groups=[
 interface Row {restore?:SearchPosition; name:string; endpoint:string; cards:Card[]; page:number; more:boolean; loading:boolean; failed:boolean}
 const rows=ref<Row[]>([])
 const awaitingFirstPage = computed(() => rows.value.some(row => row.loading && row.page === 1))
-const repeatedSeries = computed(() => {
-  const seen = new Set<string>()
-  const repeated = new Set<string>()
-  for (const card of rows.value.find(row => row.endpoint === '/api/series')?.cards ?? []) {
-    if (seen.has(card.title)) repeated.add(card.title)
-    seen.add(card.title)
+const subtitles = computed(() => {
+  const labels = new Map<string,string>()
+  const names = new Map(libraries.value.map(library => [library.id, library.name]))
+  for (const row of rows.value) {
+    const firstLibrary = new Map<string,number>()
+    const ambiguous = new Set<string>()
+    for (const card of row.cards) {
+      if (card.libraryId === undefined) continue
+      const previous = firstLibrary.get(card.title)
+      if (previous !== undefined && previous !== card.libraryId) ambiguous.add(card.title)
+      firstLibrary.set(card.title, card.libraryId)
+    }
+    for (const card of row.cards) {
+      const name = card.libraryId && ambiguous.has(card.title) ? names.get(card.libraryId) : undefined
+      labels.set(card.path, [name, card.subtitle].filter(Boolean).join(' · '))
+    }
   }
-  return repeated
+  return labels
 })
-function seriesLibrary(card:Card) {
-  if (card.libraryId && repeatedSeries.value.has(card.title)) {
-    return libraries.value.find(library => library.id === card.libraryId)?.name
-  }
-}
 const route=useRoute()
 const query=computed(()=>String(route.query.q || '').trim())
 let signal:AbortSignal
@@ -79,7 +84,7 @@ async function load(row:Row) {
       const data = await loadShelfPage(user.value.id, params.toString(), request)
       if (request.aborted) return
       for (const item of data.items) {
-        row.cards.push({book:{id:item.id,pages:item.pages},title:item.title,path:'/book/'+item.id,subtitle:cardSeries(item),image:coverURL(item)})
+        row.cards.push({libraryId:item.libraryId,book:{id:item.id,pages:item.pages},title:item.title,path:'/book/'+item.id,subtitle:cardSeries(item),image:coverURL(item)})
       }
       row.more = row.page * 24 < data.total
     } else {
@@ -159,7 +164,7 @@ watch([()=>route.fullPath, scanRevision],async ([path], [previousPath], cleanup)
               :disabled="saving" :aria-label="'选择 '+card.title">
             <RouterLink :to="card.path">
             <img v-if="card.image" v-nearby-cover="card.image" alt="">
-            <strong class="card-title" :title="card.title">{{card.title}}</strong><small v-if="card.subtitle"><template v-if="seriesLibrary(card)">{{seriesLibrary(card)}} · </template>{{card.subtitle}}</small>
+            <strong class="card-title" :title="card.title">{{card.title}}</strong><small v-if="subtitles.get(card.path)">{{subtitles.get(card.path)}}</small>
           </RouterLink>
           </div>
         </div>
