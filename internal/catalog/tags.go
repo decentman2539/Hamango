@@ -5,13 +5,19 @@ import (
 	"slices"
 	"strings"
 
-	_ "github.com/mattn/go-sqlite3"
+	"github.com/mattn/go-sqlite3"
 )
+
+func init() {
+	sql.Register("catalog-sqlite3", &sqlite3.SQLiteDriver{ConnectHook: func(conn *sqlite3.SQLiteConn) error {
+		return conn.RegisterFunc("unicode_lower", strings.ToLower, true)
+	}})
+}
 
 type Tags struct{ db *sql.DB }
 
 func OpenTags(path string) (*Tags, error) {
-	db, err := sql.Open("sqlite3", path)
+	db, err := sql.Open("catalog-sqlite3", path)
 	if err != nil {
 		return nil, err
 	}

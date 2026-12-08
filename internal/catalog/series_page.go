@@ -1,6 +1,9 @@
 package catalog
 
-import "errors"
+import (
+	"errors"
+	"strings"
+)
 
 type SeriesCard struct {
 	SeriesRef
@@ -22,8 +25,8 @@ func (s *Tags) SeriesPage(libraries []int64, search string, limit, offset int) (
 	scope, args := libraryFilter(libraries)
 	groups := "SELECT DISTINCT library_id,series FROM shelf WHERE " + scope
 	if search != "" {
-		groups += " AND instr(lower(series),lower(?))>0"
-		args = append(args, search)
+		groups = "SELECT library_id,series FROM (" + groups + ") WHERE instr(unicode_lower(series),?)>0"
+		args = append(args, strings.ToLower(search))
 	}
 	tx, err := s.db.Begin()
 	if err != nil {

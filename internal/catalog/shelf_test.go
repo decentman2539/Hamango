@@ -102,30 +102,30 @@ func TestSeriesPageGroupsByLibraryBeforePaging(t *testing.T) {
 	}
 	defer store.Close()
 	root := t.TempDir()
-	fixture(t, root, "Moon/01.cbz")
-	fixture(t, root, "Moon/02.cbz")
-	fixture(t, root, "Other/01.cbz")
+	fixture(t, root, "Étoile/01.cbz")
+	fixture(t, root, "Étoile/02.cbz")
+	fixture(t, root, "星/01.cbz")
 	lib, err := Load(root, store.db)
 	if err != nil {
 		t.Fatal(err)
 	}
 	second := t.TempDir()
-	fixture(t, second, "Moon/03.cbz")
+	fixture(t, second, "Étoile/03.cbz")
 	if _, err = lib.AddLibrary("Second", second); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = lib.Refresh(); err != nil {
 		t.Fatal(err)
 	}
-	page, err := store.SeriesPage([]int64{1, 2}, "moon", 1, 1)
-	if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0].SeriesRef != (SeriesRef{2, "Moon"}) {
+	page, err := store.SeriesPage([]int64{1, 2}, "éTOILE", 1, 1)
+	if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0].SeriesRef != (SeriesRef{2, "Étoile"}) {
 		t.Fatalf("%+v %v", page, err)
 	}
-	first, err := store.SeriesPage([]int64{1}, "moon", 1, 0)
+	first, err := store.SeriesPage([]int64{1}, "éTOILE", 1, 0)
 	if err != nil || len(first.Items) != 1 || first.Items[0].Volumes != 2 || first.Items[0].CoverID != lib.List()[0].ID {
 		t.Fatalf("%+v %v", first, err)
 	}
-	page, err = store.SeriesPage([]int64{1}, "moon", 1, 1)
+	page, err = store.SeriesPage([]int64{1}, "éTOILE", 1, 1)
 	if err != nil || page.Total != 1 || len(page.Items) != 0 {
 		t.Fatalf("%+v %v", page, err)
 	}
