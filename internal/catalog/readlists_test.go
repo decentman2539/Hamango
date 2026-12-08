@@ -165,3 +165,27 @@ func TestReadListRenameAndDelete(t *testing.T) {
 		t.Fatalf("reused identity %d", replacement.ID)
 	}
 }
+
+func TestSearchCollectionNamesRespectsSeriesLibrary(t *testing.T) {
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	collections, err := NewCollections(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec(shelfSchema + "INSERT INTO shelf VALUES ('a',1,'Moon','Book','book',3,'')"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{1, 2} {
+		if err := collections.Save(&Collection{Name: "Night", Series: []SeriesRef{{id, "Moon"}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	found, err := collections.rows.SearchNames("NIGHT", []int64{1}, false, 0)
+	if err != nil || len(found) != 1 || found[0].ID != 1 {
+		t.Fatal(found, err)
+	}
+}
