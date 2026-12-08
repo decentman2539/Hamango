@@ -30,6 +30,9 @@ func (v *Volume) Close() error {
 	return nil
 }
 func (v *Volume) add(name string, open func() (io.ReadCloser, error)) {
+	if strings.HasPrefix(path.Base(name), "._") || strings.Contains("/"+name, "/__MACOSX/") {
+		return
+	}
 	file := member{name, open}
 	if ImageType(name) != "" {
 		v.Pages = append(v.Pages, file)
@@ -40,7 +43,7 @@ func (v *Volume) add(name string, open func() (io.ReadCloser, error)) {
 }
 
 // AnalysisVersion changes when a cached page count, order or archive metadata can change.
-const AnalysisVersion = 4
+const AnalysisVersion = 5
 
 func ImageType(name string) string {
 	switch strings.ToLower(path.Ext(name)) {
