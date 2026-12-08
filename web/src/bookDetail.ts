@@ -5,6 +5,7 @@ import {completedScan, type Book} from './library'
 import {waitForBookEdits} from './bookEdits'
 
 interface Detail {
+  fileVersion: string
   book: Book
   previous: string
   next: string

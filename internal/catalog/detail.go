@@ -3,14 +3,15 @@ package catalog
 import "database/sql"
 
 type BookDetail struct {
-	Book     Book   `json:"book"`
-	Previous string `json:"previous"`
-	Next     string `json:"next"`
-	Position int    `json:"position"`
+	FileVersion string `json:"fileVersion"`
+	Book        Book   `json:"book"`
+	Previous    string `json:"previous"`
+	Next        string `json:"next"`
+	Position    int    `json:"position"`
 }
 
 func (s *Tags) Detail(book Book) (BookDetail, error) {
-	detail := BookDetail{Book: book}
+	detail := BookDetail{Book: book, FileVersion: book.FileVersion()}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return detail, err

@@ -7,9 +7,11 @@ import EpubContents from './EpubContents.vue'
 import BookLoadStatus from './BookLoadStatus.vue'
 import {useBookDetail} from './bookDetail'
 import {waitForProgress,writeProgress} from './readStatus'
-import {bookVersion,pageURL,message} from './library'
+import {message} from './library'
 const route=useRoute(),n=ref(1)
 const {book,detail,error,refresh}=useBookDetail()
+const fileVersion = computed(() => encodeURIComponent(detail.value?.fileVersion ?? ''))
+const pageURL = computed(() => '/api/books/'+book.value?.id+'/pages/'+n.value+'?v='+fileVersion.value)
 const privateMode=computed(()=>route.query.incognito==='true')
 interface ListNavigation { id:number; name:string; previous:string; next:string }
 const list=ref<ListNavigation>()
@@ -325,10 +327,10 @@ onUnmounted(() => {
         <p role="alert">无法读取第 {{n}} 页</p>
         <button @click="pageFailed=false">重新加载本页</button>
       </div>
-      <EpubPage :bottom-inset="bottomInset" :inset="controls ? chapterInset : 0" ref="epubPage" v-else-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="pageURL(book,n)" :src="pageURL(book,n)" :page="n" :target="anchorTarget" @jump="jumpToEntry" @load="record" @error="pageFailed=true"/>
+      <EpubPage :bottom-inset="bottomInset" :inset="controls ? chapterInset : 0" ref="epubPage" v-else-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="pageURL" :src="pageURL" :page="n" :target="anchorTarget" @jump="jumpToEntry" @load="record" @error="pageFailed=true"/>
       <RenderedImage v-else-if="ready && book.source.toLowerCase().endsWith('.pdf')" :key="book.id+':'+n"
-        :src="pageURL(book,n)" :alt="'第 '+n+' 页'" @load="record()" @error="pageFailed=true"/>
-      <img v-else-if="ready" :key="book.id+':'+n" :src="pageURL(book,n)" :alt="'第 '+n+' 页'" @load="record(anchorTarget?.block ?? 0)" @error="pageFailed=true">
+        :src="pageURL" :alt="'第 '+n+' 页'" @load="record()" @error="pageFailed=true"/>
+      <img v-else-if="ready" :key="book.id+':'+n" :src="pageURL" :alt="'第 '+n+' 页'" @load="record(anchorTarget?.block ?? 0)" @error="pageFailed=true">
     </div>
     <button ref="controlsButton" class="show-controls" v-if="!controls" aria-keyshortcuts="M" @click="toggleControls">显示工具栏</button>
     <template v-if="controls">
@@ -337,7 +339,7 @@ onUnmounted(() => {
         <RouterLink v-else :title="book.title" :to="'/book/'+book.id">← {{book.title}}</RouterLink>
         <span v-if="privateMode">无痕阅读</span>
         <div class="actions">
-          <EpubContents v-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id" :src="'/api/books/'+book.id+'/contents?v='+bookVersion(book)" :page="n" :fragment="anchorTarget?.fragment" @jump="jumpToEntry"/>
+          <EpubContents v-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id" :src="'/api/books/'+book.id+'/contents?v='+fileVersion" :page="n" :fragment="anchorTarget?.fragment" @jump="jumpToEntry"/>
           <button aria-keyshortcuts="F" title="全屏 (F)" @click="fullscreen">全屏</button>
           <button ref="settingsButton" :aria-expanded="settings" aria-keyshortcuts="S" title="阅读设置 (S)" @click="toggleSettings">阅读设置</button>
           <button ref="controlsButton" aria-keyshortcuts="M" @click="toggleControls">隐藏工具栏</button>
