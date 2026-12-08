@@ -1,0 +1,41 @@
+# Developer configuration and credentials
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+.idea/
+.vscode/
+.DS_Store
+
+# Local libraries, generated samples, application state and diagnostics
+/.local/
+*.cbz
+*.zip
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.log
+*.prof
+
+# Go binaries, frontend packages and build output
+/bin/
+/mangagopher
+*.test
+coverage.out
+coverage/
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# Local project notes and operator records; publish documentation explicitly.
+/AGENTS.md
+/doc/*
+!/doc/logging.md
