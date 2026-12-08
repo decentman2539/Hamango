@@ -196,9 +196,9 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
     </form>
     <form v-if="user?.admin" class="actions" @submit.prevent="change(addition,'add')">
       <label>搜索卷册 <input type="search" v-model="search"></label>
-      <label>卷册 <select v-model="addition" required><option value="" disabled>选择书籍</option>
+      <div class="volume-field"><label for="readlist-volume">卷册</label> <select id="readlist-volume" v-model="addition" required><option value="" disabled>选择书籍</option>
         <option v-for="book in candidates" :key="book.id" :value="book.id">{{book.series}} · {{book.title}}</option>
-      </select></label><button :disabled="busy || !addition">添加卷册</button>
+      </select></div><button :disabled="busy || !addition">添加卷册</button>
       <template v-if="total>24"><button type="button" :disabled="candidatePage===1" @click="candidatePage--">上一页候选</button><span>{{candidatePage}} / {{Math.ceil(total/24)}}</span><button type="button" :disabled="candidatePage*24>=total" @click="candidatePage++">下一页候选</button></template>
     </form>
     <p v-if="candidateError || memberError">{{candidateError || memberError}} <button @click="retry++">重试</button></p>
@@ -228,7 +228,7 @@ ol img { object-fit: contain; }
 .primary { display: inline-block; margin: 8px 0 16px; }
 @media (max-width: 600px) {
   .actions, nav { gap: 8px; }
-  form.actions label { display: grid; gap: 4px; width: 100%; }
+  form.actions :is(label, .volume-field) { display: grid; gap: 4px; width: 100%; }
   form.actions :is(select, input) { width: 100%; max-width: 100%; }
   ol { padding-inline-start: 28px; }
   ol .actions { display: grid; grid-template-columns: auto minmax(0, 1fr); }
