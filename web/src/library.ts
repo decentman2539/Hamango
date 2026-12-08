@@ -70,7 +70,8 @@ export async function scan(retryFailed = false){
    const task=(await recentTasks()).find(item=>item.id===jobID)
    if(!task)throw Error()
    if(task.state!=='running'){
-    if (task.report.opened > 0) coverScanRevision.value = task.id
+    const newArchives = task.report.openReasons?.unindexed ?? 0
+    if (task.report.opened > newArchives) coverScanRevision.value = task.id
     await load()
     completedScan.value = task.id
     if(task.state==='done'){
