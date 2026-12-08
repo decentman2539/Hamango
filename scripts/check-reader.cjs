@@ -380,6 +380,11 @@ async function verifyListNavigation(page, base) {
     assert((await saved).ok())
     await page.keyboard.press('Escape')
   }
+  await page.route('**/api/me/reader-preferences', route => route.fulfill({status:503}), {times:1})
+  await page.keyboard.press('c')
+  const preferenceError = page.locator('.reader-message').filter({hasText:'无法保存阅读设置'})
+  await preferenceError.waitFor({timeout:2000})
+  assert(await page.locator('.reader-stage.scale-screen').isVisible())
   for (const [key, field, value] of [
     ['c','scale','width'], ['c','scale','original'], ['c','scale','screen'],
     ['r','direction','rtl'], ['l','direction','ltr'], ['r','direction','rtl']
@@ -390,6 +395,7 @@ async function verifyListNavigation(page, base) {
     assert((await saved).ok())
     const persisted = await (await page.request.get(base + '/api/me/reader-preferences')).json()
     assert.equal(persisted[field], value)
+    await preferenceError.waitFor({state:'hidden', timeout:2000})
   }
   const advance = page.waitForResponse(r => r.url().includes('/progress') &&
     r.request().method() === 'PUT' && r.request().postDataJSON()?.page === 2)

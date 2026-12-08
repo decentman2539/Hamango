@@ -115,6 +115,7 @@ function dismissSettings() {
 }
 const controls = ref(false)
 const saving = ref(false)
+const preferenceSaveFailed = ref(false)
 const preferencesState = ref<'loading' | 'ready' | 'failed'>('loading')
 const stage = ref<HTMLElement>()
 const viewport = ref<HTMLElement>()
@@ -176,8 +177,9 @@ async function savePreferences(change: Partial<Preferences>) {
     })
     if (!response.ok) throw Error()
     preferences.value = updated
+    preferenceSaveFailed.value = false
   } catch {
-    message.value = '无法保存阅读设置'
+    preferenceSaveFailed.value = true
   } finally {
     saving.value = false
   }
@@ -346,6 +348,7 @@ onUnmounted(() => {
       <button @click="record(failedSave.block)">重试保存进度</button>
       <button @click="failedSave=undefined">关闭</button>
     </p>
+    <p v-else-if="preferenceSaveFailed" role="alert" class="reader-message">无法保存阅读设置 <button @click="preferenceSaveFailed=false">关闭</button></p>
     <p v-else-if="message" role="status" class="reader-message">{{message}} <button @click="message=''">关闭</button></p>
     <p v-else-if="navigationFailed" role="alert" class="reader-message">无法加载书单导航
       <button @click="navigationAttempt++">重新加载书单导航</button>
