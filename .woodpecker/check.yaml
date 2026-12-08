@@ -13,7 +13,7 @@ steps:
       - go build -o .local/check-server ./cmd/mangagopher
 
   - name: frontend
-    image: node:22-alpine
+    image: node:22-bookworm-slim
     commands:
       - cd web
       - npm ci
