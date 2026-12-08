@@ -894,7 +894,7 @@ async function verifyScanWarning(page, base, temp) {
 
 }
 
-async function verifyAddedLibrary(page, base, temp) {
+async function verifyAddedLibrary(page, reader, base, temp) {
   const primary = (await (await page.request.get(base + '/api/books')).json())
     .find(book => book.title === '分页样书01')
   assert(primary)
@@ -969,6 +969,36 @@ async function verifyAddedLibrary(page, base, temp) {
   assert.equal(new URL(page.url()).hash, '#/library', '已离开合集，延迟返回的保存结果不应跳转')
   await page.goto(base + '/' + collectionPath)
   await page.getByRole('heading', {name:'跨库新版'}).waitFor()
+  await reader.goto(base + '/' + collectionPath)
+  const readerLinks = reader.getByRole('link', {name:new RegExp(primary.series)})
+  await readerLinks.first().waitFor()
+  assert.equal(await readerLinks.count(), 1)
+  const {user} = await (await reader.request.get(base + '/api/session')).json()
+  const sources = await (await page.request.get(base + '/api/libraries')).json()
+  const secondLibrary = sources.find(source => source.name === '第二书库')
+  const grant = await page.request.put(base + '/api/readers/' + user.id + '/libraries/' + secondLibrary.id, {data:true})
+  assert(grant.ok())
+  await reader.reload()
+  await readerLinks.nth(1).waitFor()
+  const countBefore = (await (await page.request.get(base + '/api/books')).json()).length
+  fs.renameSync(seriesFolder, path.join(temp, 'removed-series'))
+  await page.goto(base + '/#/library')
+  await page.getByRole('button', {name:'扫描书库', exact:true}).click()
+  await page.getByRole('status').filter({hasText:'扫描完成，书库中有 ' + (countBefore - 1) + ' 本书'}).waitFor()
+  await reader.reload()
+  await readerLinks.first().waitFor()
+  assert.equal(await readerLinks.count(), 1)
+  assert((await readerLinks.first().getAttribute('href')).includes('/library/' + primary.libraryId + '/series/'))
+  await page.goto(base + '/' + collectionPath)
+  await page.getByRole('button', {name:'编辑合集'}).click()
+  await page.getByText('已选系列', {exact:true}).click()
+  const removedMember = page.locator('details p').filter({hasText:'第二书库'})
+  await removedMember.getByRole('button', {name:'移出'}).click()
+  await page.getByRole('button', {name:'保存合集'}).click()
+  await page.getByRole('heading', {name:'跨库新版'}).waitFor()
+  assert.equal(await links.count(), 1)
+  await links.first().click()
+  await page.getByRole('heading', {name:primary.series, exact:true}).waitFor()
 
 }
 
@@ -1711,7 +1741,7 @@ assert os.stat(sys.argv[1]).st_size != old.st_size
     }
     await reader.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
     assert(await reader.getByRole('link', {name:'当前库名', exact:true}).isVisible(), '上一账号的改名响应覆盖了当前书库')
-    await verifyAddedLibrary(admin, base, temp)
+    await verifyAddedLibrary(admin, reader, base, temp)
 
   } finally {
     await browser?.close()
