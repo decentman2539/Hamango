@@ -31,6 +31,10 @@ func cacheAnalysis(tx *sql.Tx, b Book) error {
 }
 
 func (lib *Library) restoreAnalysis() error {
+	var count int
+	if err := lib.db.QueryRow("SELECT count(*) FROM shelf").Scan(&count); err != nil {
+		return err
+	}
 	rows, err := lib.db.Query(`SELECT s.id,s.search,s.library_id,s.series,s.pages,s.modified,coalesce(d.added,0),
  a.path,a.relative,a.bytes,a.modified_ns,a.metadata FROM shelf s
  LEFT JOIN discovery d ON d.book_id=s.id LEFT JOIN archive_analysis a ON a.book_id=s.id`)
@@ -38,8 +42,9 @@ func (lib *Library) restoreAnalysis() error {
 		return err
 	}
 	defer rows.Close()
-	lib.byID = make(map[string]int)
-	lib.restoredSearch = make(map[string]string)
+	lib.books = make([]Book, 0, count)
+	lib.byID = make(map[string]int, count)
+	lib.restoredSearch = make(map[string]string, count)
 	for rows.Next() {
 		var b Book
 		var indexed string

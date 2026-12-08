@@ -30,7 +30,10 @@ with tempfile.TemporaryDirectory() as directory:
             line = server.stderr.readline().strip()
             if "50000 books," not in line:
                 raise RuntimeError(line)
-            print(f"{binary} {time.monotonic() - start:.3f}s {line}", flush=True)
+            elapsed = time.monotonic() - start
+            status = Path(f"/proc/{server.pid}/status").read_text().splitlines()
+            peak_kib = next(int(row.split()[1]) for row in status if row.startswith("VmHWM:"))
+            print(f"{binary} {elapsed:.3f}s peak {peak_kib / 1024:.1f} MiB {line}", flush=True)
         finally:
             server.terminate()
             server.wait()
