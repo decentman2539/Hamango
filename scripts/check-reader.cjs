@@ -903,10 +903,12 @@ async function verifyAddedLibrary(page, base, temp) {
   assert((await page.request.put(progress, {data:{page:2,block:0}})).ok())
   const directory = path.join(temp, 'second-library')
   fs.mkdirSync(directory)
-  fs.copyFileSync(path.join(temp, '.local/library', primary.source), path.join(directory, filename))
+  const seriesFolder = path.join(directory, primary.series)
+  fs.mkdirSync(seriesFolder)
+  fs.copyFileSync(path.join(temp, '.local/library', primary.source), path.join(seriesFolder, filename))
   const metadataDir = path.join(directory, '__MACOSX')
   fs.mkdirSync(metadataDir)
-  fs.copyFileSync(path.join(directory, filename), path.join(metadataDir, filename))
+  fs.copyFileSync(path.join(seriesFolder, filename), path.join(metadataDir, filename))
   fs.writeFileSync(path.join(directory, '._' + filename), 'macOS sidecar fixture')
   await page.goto(base + '/#/manage/libraries')
   await page.getByLabel('书库名称', {exact:true}).fill('第二书库')
@@ -930,6 +932,44 @@ async function verifyAddedLibrary(page, base, temp) {
   await page.getByAltText('第 1 页', {exact:true}).evaluate(image => image.decode())
   await page.goto(base + '/#/book/' + primary.id + '/read')
   await page.getByAltText('第 2 页', {exact:true}).evaluate(image => image.decode())
+  await page.goto(base + '/#/collections')
+  await page.getByRole('button', {name:'创建合集'}).click()
+  await page.getByLabel('合集名称').fill('跨库验收')
+  await page.getByLabel('搜索系列').fill(primary.series)
+  const choices = page.getByRole('checkbox', {name:new RegExp(primary.series)})
+  await choices.nth(1).waitFor()
+  assert.equal(await choices.count(), 2)
+  await choices.first().check()
+  await choices.last().check()
+  await page.getByRole('button', {name:'保存合集'}).click()
+  await page.getByRole('heading', {name:'跨库验收'}).waitFor()
+  const collectionPath = new URL(page.url()).hash
+  const links = page.getByRole('link', {name:new RegExp(primary.series)})
+  assert.equal(new Set(await links.evaluateAll(nodes => nodes.map(a => a.hash))).size, 2)
+  await page.getByRole('button', {name:'编辑合集'}).click()
+  await page.getByLabel('合集名称').fill('跨库新版')
+  let release, markStored
+  const hold = new Promise(resolve => { release = resolve })
+  const stored = new Promise(resolve => { markStored = resolve })
+  await page.route('**/api/collections', async route => {
+    const response = await route.fetch()
+    markStored(response.status())
+    await hold
+    await route.fulfill({response})
+  }, {times:1})
+  await page.getByRole('button', {name:'保存合集'}).click()
+  assert.equal(await stored, 200)
+  const saved = page.waitForResponse(r => r.request().method()==='POST' && r.url().endsWith('/api/collections'))
+  try {
+    await page.evaluate(() => { location.hash = '/library' })
+    await page.locator('.volume-card').first().waitFor()
+  } finally { release() }
+  await saved
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+  assert.equal(new URL(page.url()).hash, '#/library', '已离开合集，延迟返回的保存结果不应跳转')
+  await page.goto(base + '/' + collectionPath)
+  await page.getByRole('heading', {name:'跨库新版'}).waitFor()
+
 }
 
 async function verifyPagedShelfReturn(page, base, temp) {

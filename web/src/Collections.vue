@@ -70,7 +70,10 @@ async function refresh(){
 watch(()=>route.params.id, (_,__,cleanup)=>{
  draft.value=undefined
  refresh()
- cleanup(()=>pending?.abort())
+ cleanup(()=>{
+  pending?.abort()
+  draft.value=undefined
+ })
 },{immediate:true})
 function edit(c:Collection={id:0,revision:0,name:'',series:[]}){
  search.value=''
@@ -85,15 +88,24 @@ async function submit(remove=false){
   const response=remove
    ?await fetch('/api/collections/'+c.id+'?revision='+c.revision,{method:'DELETE'})
    :await fetch('/api/collections',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)})
+  if(draft.value!==c)return
   if(!response.ok){
-   if(response.status===409){await refresh();draft.value=undefined}
-   throw Error((await response.text()).trim())
+   const reason=(await response.text()).trim()
+   if(draft.value!==c)return
+   if(response.status===409){
+    await refresh()
+    if(draft.value!==c)return
+    draft.value=undefined
+   }
+   message.value=reason
+   return
   }
   const path=remove?'/collections':'/collections/'+(await response.json()).id
+  if(draft.value!==c)return
   draft.value=undefined
   if(route.path===path)await refresh()
   else await router.push(path)
- }catch(e){message.value=e instanceof Error?e.message:'无法保存合集'}
+ }catch(e){if(draft.value===c)message.value=e instanceof Error?e.message:'无法保存合集'}
  finally{busy.value=false}
 }
 </script>
