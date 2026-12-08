@@ -1694,10 +1694,12 @@ with ZipFile(volume, "a") as book:
       }
       if (checkCopy) {
         assert.notEqual(destination.id, book.id)
+        await admin.setViewportSize({width:320, height:640})
         for (const [route, cards] of [['library', '.volume-card a'], ['search', '.search-card a']]) {
           await admin.goto(base + '/#/' + route + '?q=' + encodeURIComponent(book.title))
           const duplicate = admin.locator(cards).filter({hasText:'Duplicate.cbz'})
           await duplicate.waitFor({timeout:2500})
+          assert(await duplicate.getByText('Duplicate.cbz', {exact:true}).isVisible(), '同目录副本只需显示文件名')
           assert.equal(await duplicate.getAttribute('href'), '#/book/' + destination.id)
         }
         const copyDetail = base + '/api/books/' + destination.id

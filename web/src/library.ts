@@ -11,14 +11,21 @@ export function cardSubtitles<T extends {title:string; libraryId?:number; source
   cards: T[], subtitle: (card:T) => string | undefined
 ) {
   const sameEdition = (card:T) => JSON.stringify([card.libraryId, card.title, subtitle(card)])
-  const editionCounts = new Map<string,number>()
+  const editions = new Map<string, {count:number; directory:string | null}>()
   const firstLibrary = new Map<string,number>()
   const ambiguous = new Set<string>()
   for (const card of cards) {
     if (card.libraryId === undefined) continue
     if (card.source) {
       const key = sameEdition(card)
-      editionCounts.set(key, (editionCounts.get(key) ?? 0) + 1)
+      const directory = card.source.slice(0, card.source.lastIndexOf('/') + 1)
+      const group = editions.get(key)
+      if (group) {
+        group.count++
+        if (directory !== group.directory) group.directory = null
+      } else {
+        editions.set(key, {count:1, directory})
+      }
     }
     const previous = firstLibrary.get(card.title)
     if (previous !== undefined && previous !== card.libraryId) ambiguous.add(card.title)
@@ -27,7 +34,11 @@ export function cardSubtitles<T extends {title:string; libraryId?:number; source
   const names = new Map(libraries.value.map(source => [source.id, source.name]))
   return new Map(cards.map(card => {
     const library = card.libraryId && ambiguous.has(card.title) ? names.get(card.libraryId) : undefined
-    const label = card.source && (editionCounts.get(sameEdition(card)) ?? 0) > 1 ? card.source : subtitle(card)
+    const group = editions.get(sameEdition(card))
+    let label = subtitle(card)
+    if (card.source && group && group.count > 1) {
+      label = card.source.slice(group.directory?.length ?? 0)
+    }
     return [card, [library, label].filter(Boolean).join(' · ')]
   }))
 }
