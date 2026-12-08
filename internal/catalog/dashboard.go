@@ -15,7 +15,7 @@ func (s *Tags) ReadingCards(user int64, libraries []int64, incomplete bool, limi
 		return nil, errors.New("invalid pagination")
 	}
 	scope, args := libraryFilter(libraries)
-	query := "SELECT " + cardColumns + ",page,read_at FROM progress JOIN shelf ON shelf.id=progress.book_id WHERE " + scope + " AND user_id=?"
+	query := "SELECT " + cardColumns + ",min(page,pages),read_at FROM progress JOIN shelf ON shelf.id=progress.book_id WHERE " + scope + " AND user_id=?"
 	if incomplete {
 		query += " AND page<pages"
 	}

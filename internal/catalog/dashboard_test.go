@@ -25,7 +25,7 @@ func TestDashboardFiltersBeforeLimiting(t *testing.T) {
 		t.Fatal(err)
 	}
 	books := lib.List()
-	if err := progress.Save(7, books[0].ID, 1); err != nil {
+	if err := progress.Save(7, books[0].ID, 3); err != nil {
 		t.Fatal(err)
 	}
 	if err := progress.Save(8, books[1].ID, 1); err != nil {
@@ -39,6 +39,9 @@ func TestDashboardFiltersBeforeLimiting(t *testing.T) {
 		got, err := store.ReadingCards(7, tc.scope, tc.incomplete, 12, 0)
 		if err != nil || len(got) != tc.count {
 			t.Fatalf("history %+v %v", got, err)
+		}
+		if len(got) > 0 && got[0].Page != books[0].Pages {
+			t.Fatalf("shortened volume has %d pages, history reports page %d", books[0].Pages, got[0].Page)
 		}
 	}
 	series, err := store.RecentCards([]int64{1}, true)
