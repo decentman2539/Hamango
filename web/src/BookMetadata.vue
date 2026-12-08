@@ -15,7 +15,9 @@ const editing=ref(false)
 const saving=ref(false)
 const draft=ref<Partial<VolumeMetadata>>({})
 
+let original: Partial<VolumeMetadata> = {}
 function openEditor(){
+  original = {...props.book.edits}
   draft.value={...props.book.edits}
   editing.value=true
 }
@@ -26,7 +28,11 @@ function toggle(key:Field, event:Event){
 async function save(){
   saving.value=true
   try{
-    await updateBookMetadata(props.book.id, draft.value)
+    const changes: Partial<Record<Field, string | null>> = {}
+    for (const {key} of fields) {
+      if (draft.value[key] !== original[key]) changes[key] = draft.value[key] ?? null
+    }
+    await updateBookMetadata(props.book.id, changes)
     emit('saved')
     editing.value=false
   } catch(e){message.value=e instanceof Error?e.message:'无法保存元数据'}

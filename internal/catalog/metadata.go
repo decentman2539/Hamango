@@ -35,11 +35,39 @@ func (book *Book) apply(edit MetadataEdit) {
 }
 
 func (lib *Library) SetMetadata(id string, edit MetadataEdit) (Book, error) {
+	return lib.updateMetadata(id, func(MetadataEdit) (MetadataEdit, error) { return edit, nil })
+}
+
+func (lib *Library) PatchMetadata(id string, changes map[string]*string) (Book, error) {
+	return lib.updateMetadata(id, func(edit MetadataEdit) (MetadataEdit, error) {
+		for field, value := range changes {
+			switch field {
+			case "title":
+				edit.Title = value
+			case "number":
+				edit.Number = value
+			case "writer":
+				edit.Writer = value
+			case "summary":
+				edit.Summary = value
+			default:
+				return MetadataEdit{}, errors.New("未知元数据字段")
+			}
+		}
+		return edit, nil
+	})
+}
+
+func (lib *Library) updateMetadata(id string, change func(MetadataEdit) (MetadataEdit, error)) (Book, error) {
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
 	book, ok := lib.Lookup(id)
 	if !ok {
 		return Book{}, sql.ErrNoRows
+	}
+	edit, err := change(book.Edits)
+	if err != nil {
+		return Book{}, err
 	}
 	if edit.Title != nil && strings.TrimSpace(*edit.Title) == "" {
 		return Book{}, errors.New("书名不能为空")

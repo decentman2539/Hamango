@@ -26,8 +26,8 @@ export function updateBookTags(id: string, add: string[], remove: string[]) {
   return saveEdit(id, 'tags', 'PATCH', {add, remove})
 }
 
-export function updateBookMetadata(id: string, edits: Partial<VolumeMetadata>) {
-  return saveEdit(id, 'metadata', 'PUT', edits)
+export function updateBookMetadata(id: string, edits: Partial<Record<keyof VolumeMetadata, string | null>>) {
+  return saveEdit(id, 'metadata', 'PATCH', edits)
 }
 
 export function waitForBookEdits(id?: string) {
