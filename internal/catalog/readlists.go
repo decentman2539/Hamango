@@ -160,3 +160,25 @@ func checkListRevision(result sql.Result, err error) error {
 	}
 	return err
 }
+
+type ListReading struct {
+	BookID string `json:"bookId"`
+	Page   int    `json:"page"`
+}
+
+func (l *ReadLists) Reading(listID, user int64, libraries []int64) (ListReading, error) {
+	scope, args := libraryFilter(libraries)
+	query := `SELECT book.id, coalesce(p.page,0)
+ FROM readlists AS list JOIN json_each(list.books) AS member
+ JOIN shelf AS book ON book.id=member.value
+ LEFT JOIN progress AS p ON p.book_id=book.id AND p.user_id=?
+ WHERE list.id=? AND (p.page IS NULL OR p.page<book.pages) AND ` + scope + `
+ ORDER BY (p.page IS NOT NULL) DESC,p.read_at DESC,member.key LIMIT 1`
+	var reading ListReading
+	params := append([]any{user, listID}, args...)
+	err := l.db.QueryRow(query, params...).Scan(&reading.BookID, &reading.Page)
+	if errors.Is(err, sql.ErrNoRows) {
+		return reading, nil
+	}
+	return reading, err
+}

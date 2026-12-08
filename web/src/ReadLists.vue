@@ -19,6 +19,7 @@ const total=ref(0), candidates=ref<Card[]>([]), cards=ref<Card[]>([])
 const candidateError=ref(''), memberError=ref(''), retry=ref(0)
 const byID=computed(()=>new Map(cards.value.map(book=>[book.id,book])))
 const memberOffset=computed(()=>(memberPage.value-1)*24)
+const reading=ref<{bookId:string;page:number}>()
 const members=ref<string[]>([])
 const memberPages=computed(()=>Math.max(1,Math.ceil((selected.value?.count??0)/24)))
 watch(memberPages,count=>{memberPage.value=Math.min(memberPage.value,count)})
@@ -28,6 +29,7 @@ watch([selected,memberPage,retry],async ([list,page],_,cleanup)=>{
  const controller=new AbortController()
  cleanup(()=>controller.abort())
  cards.value=[]
+ reading.value=undefined
  memberError.value=''
  members.value=[]
  if(!list)return
@@ -35,7 +37,7 @@ watch([selected,memberPage,retry],async ([list,page],_,cleanup)=>{
   const response=await fetch('/api/readlists/'+list.id+'/members?page='+page,{signal:controller.signal})
   if(!response.ok)throw Error()
   const result=await response.json()
-  if(!controller.signal.aborted){cards.value=result.cards;members.value=result.ids}
+  if(!controller.signal.aborted){cards.value=result.cards;members.value=result.ids;reading.value=result.reading}
  }catch{if(!controller.signal.aborted)memberError.value='无法读取书单成员'}
 },{immediate:true})
 watch([selected,search,candidatePage,retry],async ([list,q,page],_,cleanup)=>{
@@ -131,6 +133,9 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
       <button :disabled="busy" @click="editName=selected.name;editMode='rename'">重命名</button>
       <button :disabled="busy" @click="editMode='delete'">删除书单</button>
     </div></div>
+    <RouterLink v-if="reading?.bookId" class="primary" :to="{path:'/book/'+reading.bookId+'/read',query:{list:selected.id}}">
+      {{reading.page?'继续阅读':'开始阅读'}}
+    </RouterLink>
     <form v-if="editMode" class="actions" @submit.prevent="editList">
       <label v-if="editMode==='rename'">新书单名称 <input required v-model.trim="editName"></label>
       <span v-else>确定删除《{{selected.name}}》？书库中的卷册会保留。</span>

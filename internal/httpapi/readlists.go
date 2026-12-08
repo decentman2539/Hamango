@@ -76,8 +76,13 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 			http.Error(w, "无法读取书单", 500)
 			return
 		}
+		reading, err := store.Reading(id, currentUser(r).ID, libraries)
+		if err != nil {
+			http.Error(w, "无法读取书单进度", 500)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"ids": ids, "cards": lib.BookCards(ids, currentUser(r).CanRead)})
+		json.NewEncoder(w).Encode(map[string]any{"reading": reading, "ids": ids, "cards": lib.BookCards(ids, currentUser(r).CanRead)})
 	})
 	mux.HandleFunc("PATCH /api/readlists/{id}/members", func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)

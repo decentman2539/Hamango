@@ -220,3 +220,38 @@ func TestAppendBooksKeepsSelectionOrder(t *testing.T) {
 		t.Fatal(added, err)
 	}
 }
+
+func TestReadListResumeFollowsPersonalProgressAndVisibleOrder(t *testing.T) {
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(shelfSchema + `CREATE TABLE progress(user_id INTEGER, book_id TEXT,page INTEGER,read_at INTEGER);
+	INSERT INTO shelf VALUES ('a',1,'M','A','a',4,''),('b',2,'M','B','b',4,''),('c',1,'M','C','c',4,'');
+	INSERT INTO progress VALUES(7,'b',2,99),(7,'a',2,90);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lists, err := NewReadLists(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := ReadList{Name: "Trail", Books: []string{"missing", "b", "c", "a"}}
+	if err := lists.Save(&list); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		user int64
+		libs []int64
+		id   string
+		page int
+	}{
+		{7, []int64{1}, "a", 2}, {8, []int64{1}, "c", 0}, {7, []int64{1, 2}, "b", 2}, {7, nil, "", 0},
+	} {
+		got, err := lists.Reading(list.ID, tc.user, tc.libs)
+		if err != nil || got.BookID != tc.id || got.Page != tc.page {
+			t.Fatal(tc, got, err)
+		}
+	}
+}
