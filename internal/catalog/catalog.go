@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"maps"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -87,15 +88,15 @@ func (lib *Library) Scan(retryFailed bool) (scan.Report, error) {
 	if retryFailed {
 		lib.invalidZIP = nil
 	}
-	return lib.refresh(retryFailed)
-}
-
-func (lib *Library) refresh(retryFailed bool) (scan.Report, error) {
-	report := scan.Report{Errors: []string{}}
 	sources, err := lib.Sources()
 	if err != nil {
-		return report, err
+		return scan.Report{}, err
 	}
+	return lib.refresh(sources, retryFailed, nil)
+}
+
+func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Source) (scan.Report, error) {
+	report := scan.Report{Errors: []string{}}
 	edits, err := lib.readEdits()
 	if err != nil {
 		return report, err
@@ -103,11 +104,19 @@ func (lib *Library) refresh(retryFailed bool) (scan.Report, error) {
 	books := []Book{}
 	byID := map[string]int{}
 	invalidZIP := make(map[string]scan.File)
+	if newSource != nil {
+		books = slices.Clone(lib.books)
+		maps.Copy(byID, lib.byID)
+		maps.Copy(invalidZIP, lib.invalidZIP)
+	}
 	var primaryScanErr error
 	var readableSource bool
 	for _, source := range sources {
 		files, err := scan.Files(source.Path)
 		if err != nil {
+			if newSource != nil {
+				return report, err
+			}
 			// A failed directory walk cannot tell us which volumes were deleted.
 			var retained []Book
 			for _, book := range lib.books {
@@ -187,7 +196,7 @@ func (lib *Library) refresh(retryFailed bool) (scan.Report, error) {
 	if primaryScanErr != nil && !readableSource && len(books) == 0 {
 		return report, primaryScanErr
 	}
-	if err := lib.recordDiscoveries(books, byID); err != nil {
+	if err := lib.recordDiscoveries(books, byID, newSource); err != nil {
 		return report, err
 	}
 	lib.invalidZIP = invalidZIP
@@ -261,12 +270,17 @@ func (lib *Library) lookup(id string) (Book, bool) {
 	return lib.books[i], true
 }
 
-func (lib *Library) recordDiscoveries(books []Book, byID map[string]int) error {
+func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSource *Source) error {
 	tx, err := lib.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	if newSource != nil {
+		if _, err := tx.Exec("INSERT INTO library_roots(id,name,path) VALUES(?,?,?)", newSource.ID, newSource.Name, newSource.Path); err != nil {
+			return err
+		}
+	}
 	added := time.Now().UnixMilli()
 	for id := range lib.byID {
 		if _, exists := byID[id]; !exists {

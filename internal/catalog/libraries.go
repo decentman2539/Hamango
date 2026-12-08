@@ -66,13 +66,13 @@ func (lib *Library) AddLibrary(name, path string) (Source, error) {
 			return source, errors.New("书库名称重复或目录重叠")
 		}
 	}
-	err = lib.db.QueryRow("INSERT INTO library_roots(id,name,path) SELECT COALESCE(MAX(id),1)+1,?,? FROM library_roots RETURNING id", name, path).Scan(&source.ID)
+	// Sources are ordered by ID and scanMu serializes creation.
+	source = Source{ID: sources[len(sources)-1].ID + 1, Name: name, Path: path}
+	_, err = lib.refresh([]Source{source}, false, &source)
 	if err != nil {
-		return source, err
+		return Source{}, err
 	}
-	source.Name, source.Path = name, path
-	_, err = lib.refresh(false)
-	return source, err
+	return source, nil
 }
 
 var ErrLibraryName = errors.New("书库名称不能为空")

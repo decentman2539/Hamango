@@ -443,3 +443,44 @@ func TestOldAnalysisSurvivesOfflineUpgrade(t *testing.T) {
 		t.Fatalf("restart: %+v %v", report, err)
 	}
 }
+
+func TestAddLibraryIndexesOnlyNewSourceAndCanRetry(t *testing.T) {
+	root, second := t.TempDir(), t.TempDir()
+	fixture(t, root, "Old.cbz")
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixture(t, root, "Pending.cbz")
+	fixture(t, second, "New.cbz")
+	if _, err := db.Exec("CREATE TRIGGER fail_index BEFORE INSERT ON shelf BEGIN SELECT RAISE(ABORT,'index failed'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lib.AddLibrary("Second", second); err == nil {
+		t.Fatal("expected index failure")
+	}
+	sources, err := lib.Sources()
+	if err != nil || len(sources) != 1 || len(lib.List()) != 1 {
+		t.Fatalf("partial creation: %+v, %v", sources, err)
+	}
+	if _, err := db.Exec("DROP TRIGGER fail_index"); err != nil {
+		t.Fatal(err)
+	}
+	source, err := lib.AddLibrary("Second", second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	books := lib.List()
+	if len(books) != 2 || books[1].LibraryID != source.ID || books[1].Source != "New.cbz" {
+		t.Fatalf("unexpected initial scan: %+v", books)
+	}
+	report, err := lib.Refresh()
+	if err != nil || report.Opened != 1 || report.Books != 3 {
+		t.Fatalf("full scan: %+v, %v", report, err)
+	}
+}
