@@ -348,15 +348,29 @@ with ZipFile(p) as old, ZipFile(updated, "w") as new:
     for entry in old.infolist():
         data = old.read(entry)
         if entry.filename == "OPS/nav.xhtml":
-            data = data.replace(b"at night", b"at dawn")
+            data = data.replace(b"at night", b"at dawn").replace(b'href="p/a.xhtml"', b'href="p/a.xhtml#dawn"')
         if entry.filename == "OPS/p/a.xhtml":
-            data = data.replace(b"The end.", b"A new ending.")
+            data = data.replace(b"<p>The end.</p>", b"<p>Night</p>" * 40 + b'<p id="dawn">A new ending.</p>' + b"<p>Morning</p>" * 40)
         new.writestr(entry, data)
 updated.replace(p)
 `], {cwd:temp})
   await releaseScan()
   await page.getByRole('button', {name:'Crossing at dawn'}).waitFor({timeout:3000})
-  await page.getByText('A new ending.', {exact:true}).waitFor({timeout:3000})
+  const ending = page.getByText('A new ending.', {exact:true})
+  await ending.waitFor({timeout:3000})
+  const anchorSaved = page.waitForResponse(response => response.url().includes('/progress?location=true') &&
+    response.request().method() === 'PUT' && response.request().postDataJSON().block === 43)
+  await page.getByRole('button', {name:'Crossing at dawn'}).click()
+  assert((await anchorSaved).ok())
+  await page.reload()
+  await ending.waitFor()
+  await page.waitForFunction(() => {
+    const stage = document.querySelector('.reader-stage')
+    const target = stage?.querySelector('.chapter')?.children[43]
+    if (!target || !stage) return false
+    const top = target.getBoundingClientRect().top
+    return stage.scrollTop > 0 && Math.abs(top - stage.getBoundingClientRect().top) <= 2
+  }, null, {timeout:3000})
 
 }
 
