@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"flag"
 	"log"
 	"mangagopher/internal/access"
@@ -10,7 +11,9 @@ import (
 	"mangagopher/internal/scan"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"syscall"
 	"time"
 )
 
@@ -73,5 +76,19 @@ func main() {
 	}
 	log.Printf("%d books, opened %d archives, http://%s", report.Books, report.Opened, *addr)
 	app := httpapi.Handler(lib, tags, accounts, progress, lists, collections, jobs, covers)
-	log.Fatal(http.ListenAndServe(*addr, withStatus(app, db)))
+	server := &http.Server{Addr: *addr, Handler: withStatus(app, db)}
+	stopping, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	served := make(chan error, 1)
+	go func() { served <- server.ListenAndServe() }()
+	select {
+	case err := <-served:
+		log.Fatal(err)
+	case <-stopping.Done():
+		stop()
+		if err := server.Shutdown(context.Background()); err != nil {
+			log.Printf("HTTP shutdown: %v", err)
+		}
+		jobs.Wait()
+	}
 }
