@@ -65,12 +65,13 @@ func BenchmarkReadListSummaries(b *testing.B) {
 	}
 }
 
-func BenchmarkReadListMemberPage(b *testing.B) {
+func benchmarkMemberFixture(b *testing.B) (*ReadLists, int64) {
+	b.Helper()
 	db, err := OpenDatabase(filepath.Join(b.TempDir(), "catalog"))
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer db.Close()
+	b.Cleanup(func() { db.Close() })
 	lists, err := NewReadLists(db)
 	if err != nil {
 		b.Fatal(err)
@@ -87,9 +88,31 @@ func BenchmarkReadListMemberPage(b *testing.B) {
 	if err := lists.Save(&list); err != nil {
 		b.Fatal(err)
 	}
+	return lists, list.ID
+}
+
+func BenchmarkReadListReading(b *testing.B) {
+	lists, id := benchmarkMemberFixture(b)
+	if _, err := lists.db.Exec(`CREATE TABLE progress(user_id INTEGER,book_id TEXT,page INTEGER,read_at INTEGER, PRIMARY KEY(user_id,book_id));
+ UPDATE shelf SET pages=3 WHERE id IN ('125','126','128');
+ INSERT INTO progress VALUES(7,'126',2,2),(7,'125',2,3),(7,'128',1,1);
+ DELETE FROM shelf WHERE id='128';`); err != nil {
+		b.Fatal(err)
+	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		ids, err := lists.MemberIDs(list.ID, 24, false, []int64{1})
+		entry, err := lists.Reading(id, 7, []int64{1})
+		if err != nil || entry.BookID != "126" || entry.Page != 2 {
+			b.Fatal(entry, err)
+		}
+	}
+}
+
+func BenchmarkReadListMemberPage(b *testing.B) {
+	lists, id := benchmarkMemberFixture(b)
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		ids, err := lists.MemberIDs(id, 24, false, []int64{1})
 		if err != nil || len(ids) != 24 {
 			b.Fatal(ids, err)
 		}
