@@ -16,11 +16,12 @@ type member struct {
 	Open func() (io.ReadCloser, error)
 }
 type Volume struct {
-	bookInfo  ComicInfo
-	EPUBCover func() (io.ReadCloser, error)
-	closer    io.Closer
-	metadata  *member
-	Pages     []member
+	bookInfo    ComicInfo
+	pageWarning error
+	EPUBCover   func() (io.ReadCloser, error)
+	closer      io.Closer
+	metadata    *member
+	Pages       []member
 }
 
 func (v *Volume) Close() error {

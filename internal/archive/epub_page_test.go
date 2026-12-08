@@ -117,3 +117,43 @@ func TestPositionInSecondStyledWord(t *testing.T) {
 		t.Fatal(page, block, err)
 	}
 }
+
+func TestMissingEPUBImagePagePreservesOtherPages(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "partial.epub")
+	file, err := os.Create(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := zip.NewWriter(file)
+	err = writer.AddFS(fstest.MapFS{
+		"META-INF/container.xml": {Data: []byte("<container><rootfiles><rootfile full-path='book.opf'/></rootfiles></container>")},
+		"book.opf":               {Data: []byte("<package><manifest><item id='a' href='lost.png' media-type='image/png'/><item id='b' href='text.xhtml' media-type='application/xhtml+xml'/></manifest><spine><itemref idref='a'/><itemref idref='b'/></spine></package>")},
+		"text.xhtml":             {Data: []byte("<html><body><p>Still readable</p></body></html>")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	info, err := Analyze(name)
+	if err != nil || info.Pages != 2 || info.MetadataError == nil {
+		t.Fatal(info, err)
+	}
+	if stream, _, err := OpenPage(context.Background(), name, 1); err == nil {
+		stream.Close()
+		t.Fatal("missing page returned success")
+	}
+	stream, _, err := OpenPage(context.Background(), name, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	data, err := io.ReadAll(stream)
+	if err != nil || !strings.Contains(string(data), "Still readable") {
+		t.Fatal(string(data), err)
+	}
+}

@@ -47,7 +47,7 @@ func Analyze(path string) (Analysis, error) {
 	}
 	defer volume.Close()
 	info, warning := volume.Metadata()
-	return Analysis{len(volume.Pages), info, warning}, nil
+	return Analysis{len(volume.Pages), info, errors.Join(warning, volume.pageWarning)}, nil
 }
 
 var pdfWorkers = make(chan struct{}, 2)

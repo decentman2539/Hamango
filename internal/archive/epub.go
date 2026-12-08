@@ -412,6 +412,7 @@ func (v *Volume) loadEPUB(files []*zip.File, page int) error {
 	}
 	pages, _ := book.spinePages(document)
 	ordinal := 0
+	missingImages := 0
 	for _, entry := range book.SpineInfo.Entries {
 		if entry.Linear == "no" {
 			continue
@@ -438,10 +439,25 @@ func (v *Volume) loadEPUB(files []*zip.File, page int) error {
 			}
 		}
 		file := index[name]
+		if file == nil && ImageType(name) != "" {
+			err := fmt.Errorf("EPUB 第 %d 页缺少图片 %q", ordinal, name)
+			if page != 0 {
+				return err
+			}
+			if v.pageWarning == nil {
+				v.pageWarning = err
+			}
+			missingImages++
+			v.Pages = append(v.Pages, member{name, func() (io.ReadCloser, error) { return nil, err }})
+			continue
+		}
 		if file == nil || ImageType(name) == "" {
 			return fmt.Errorf("不支持 EPUB 页面 %q", name)
 		}
 		v.Pages = append(v.Pages, member{name, file.Open})
+	}
+	if missingImages > 0 && missingImages == len(v.Pages) {
+		return v.pageWarning
 	}
 	if len(v.Pages) == 0 {
 		if page > 0 {
