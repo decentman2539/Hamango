@@ -50,6 +50,10 @@ async function create(){
   }catch(e){error.value=e instanceof Error?e.message:'无法创建密钥'}
   finally{busy.value=false}
 }
+function dismissSecret() {
+  secret.value = undefined
+  nameInput.value?.focus()
+}
 async function revoke(id:number){
   busy.value=true
   error.value=''
@@ -86,7 +90,7 @@ onMounted(load)
       <label>新密钥（仅显示一次）<input ref="secretInput" readonly :value="secret.key" @focus="($event.target as HTMLInputElement).select()"></label>
       <div class="actions">
         <button @click="copySecret">{{copyState === 'copied' ? '已复制' : '复制密钥'}}</button>
-        <button @click="secret=undefined">已保存</button>
+        <button @click="dismissSecret">已保存</button>
         <span v-if="copyState === 'manual'" role="status">密钥已选中，请手动复制。</span>
       </div>
     </section>
