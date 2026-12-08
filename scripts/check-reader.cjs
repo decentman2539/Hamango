@@ -792,6 +792,25 @@ async function verifyPagedShelfReturn(page, base, temp) {
   await exclude.click()
   await page.getByText('79 本书', {exact:true}).waitFor({timeout:3000})
   assert.equal(await last.count(), 0)
+  const historyBooks = books.filter(book => book.title.startsWith('分页样书')).slice(0, 24)
+  for (const book of historyBooks) {
+    assert((await page.request.put(base + '/api/books/' + book.id + '/progress', {data:2})).ok())
+  }
+  let coverRequests = 0
+  await page.route('**/cover?*', route => {
+    coverRequests++
+    return route.continue()
+  })
+  await page.goto(base + '/#/history')
+  const covers = page.locator('.history img')
+  await page.locator('.history li:first-child img[src]').evaluate(image => image.decode())
+  await page.waitForLoadState('networkidle')
+  assert.equal(await covers.count(), 24)
+  console.log('阅读历史首屏封面请求数：' + coverRequests)
+  assert(coverRequests > 0 && coverRequests <= 12, '阅读历史首屏请求了整页的 ' + coverRequests + ' 张封面')
+  await covers.last().scrollIntoViewIfNeeded()
+  await page.locator('.history li:last-child img[src]').evaluate(image => image.decode())
+  await page.unroute('**/cover?*')
 }
 
 async function verify() {

@@ -5,7 +5,7 @@ const positions = historyPositions<Record<string, number>>()
 
 <script setup lang="ts">
 import {routePage} from './pagination'
-import {computed,nextTick,watch,ref} from 'vue'
+import {computed,nextTick,watch,ref,onUnmounted,type ObjectDirective} from 'vue'
 import {coverURL,seriesPath,type Book} from './library'
 
 import {restoreShelfScroll} from './shelfScroll'
@@ -20,6 +20,27 @@ const history=ref<HistoryEntry[]>([]), ongoing=ref<HistoryEntry[]>([])
 const newest=ref<Card[]>([]),series=ref<Card[]>([])
 const error=ref(''), loading=ref(true), retry=ref(0), hasNext=ref(false)
 const page=computed(()=>routePage(route.query.page, 10_000_000))
+const nearbyCovers = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue
+    const image = entry.target as HTMLImageElement
+    image.src = image.dataset.cover!
+    nearbyCovers.unobserve(image)
+  }
+}, {rootMargin:'320px 0px'})
+const vHistoryCover: ObjectDirective<HTMLImageElement, string> = {
+  mounted(image, {value}) {
+    image.dataset.cover = value
+    nearbyCovers.observe(image)
+  },
+  updated(image, {value, oldValue}) {
+    if (value === oldValue) return
+    image.dataset.cover = value
+    if (image.hasAttribute('src')) image.src = value
+  },
+  unmounted(image) { nearbyCovers.unobserve(image) }
+}
+onUnmounted(() => nearbyCovers.disconnect())
 const dashboard = ref<HTMLElement>()
 let entry = ''
 function rememberRows() {
@@ -91,7 +112,7 @@ const sections=computed(()=>[
     <p v-if="loading" role="status">正在加载阅读记录…</p>
     <p v-else-if="!error && !history.length">暂无阅读记录</p>
     <ol class="history"><li v-for="entry in history" :key="entry.book.id">
-      <RouterLink :to="'/book/'+entry.book.id+'/read'"><img :src="coverURL(entry.book)" alt=""><span><strong class="card-title" :title="entry.book.title">{{entry.book.title}}</strong><small>{{entry.page>=entry.book.pages?'已读完':'第 '+entry.page+' 页'}} · {{entry.book.pages}} 页</small></span></RouterLink>
+      <RouterLink :to="'/book/'+entry.book.id+'/read'"><img v-history-cover="coverURL(entry.book)" alt="" width="54" height="81"><span><strong class="card-title" :title="entry.book.title">{{entry.book.title}}</strong><small>{{entry.page>=entry.book.pages?'已读完':'第 '+entry.page+' 页'}} · {{entry.book.pages}} 页</small></span></RouterLink>
       <time v-if="entry.readAt">{{new Date(entry.readAt).toLocaleString()}}</time>
     </li></ol>
     <nav v-if="page>1 || hasNext" aria-label="历史分页"><RouterLink v-if="page>1" :to="{query:{page:String(page-1)}}">上一页</RouterLink><span>第 {{page}} 页</span><RouterLink v-if="hasNext" :to="{query:{page:String(page+1)}}">下一页</RouterLink></nav>
