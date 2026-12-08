@@ -63,6 +63,19 @@ with tempfile.TemporaryDirectory() as directory:
                 db.executemany("INSERT INTO book_tags VALUES(?,?)", [(book, t) for t in tags])
         db.close()
         if not args.scan_sample:
+            names = ["A", "B"] + [f"t{i:05}" for i in range(14_000)]
+            for term, after in (("", ""), ("", "t00021"), ("139", "")):
+                expected = [tag for tag in names if tag > after and term in tag]
+                elapsed = []
+                for _ in range(args.samples + 1):
+                    start = time.perf_counter_ns()
+                    with client.open(base + f"/shelf/tags?q={term}&after={after}") as response:
+                        result = json.load(response)
+                    elapsed.append((time.perf_counter_ns() - start) / 1e6)
+                    assert result == {"items": expected[:24], "hasMore": len(expected) > 24}
+                warm = sorted(elapsed[1:])
+                print(f"tags q={term!r} after={after!r} p50={statistics.median(warm):.2f}"
+                      f" p95={warm[math.ceil(len(warm)*.95)-1]:.2f} ms", flush=True)
             for number in (1, 125, 126):
                 elapsed = []
                 expected = range((number - 1) * 24, min(3000, number * 24))
