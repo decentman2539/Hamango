@@ -1665,8 +1665,27 @@ with ZipFile(volume, "a") as book:
     await refreshError.getByRole('button', {name:'重试'}).click()
     await refreshError.waitFor({state:'hidden'})
     assert.equal(await summary.inputValue({timeout:2000}), '扫描期间填写的简介')
-    await admin.getByRole('button', {name:'保存元数据'}).click()
+    const manualNumber = admin.getByLabel('手工设置卷号')
+    await manualNumber.check()
+    await admin.getByRole('textbox', {name:'卷号', exact:true}).fill('99')
+    let releaseMetadata
+    const holdMetadata = new Promise(resolve => { releaseMetadata = resolve })
+    await admin.route(detailEndpoint + '/metadata', async route => {
+      const response = await route.fetch()
+      await holdMetadata
+      await route.fulfill({response})
+    }, {times:1})
+    const saveMetadata = admin.getByRole('button', {name:'保存元数据'})
+    const sentMetadata = admin.waitForRequest(r => r.url() === detailEndpoint + '/metadata' && r.method() === 'PATCH')
+    await saveMetadata.click()
+    await sentMetadata
+    await manualNumber.uncheck()
+    releaseMetadata()
     await admin.locator('.summary').filter({hasText:'扫描期间填写的简介'}).waitFor()
+    assert(await manualNumber.isVisible(), '保存期间恢复归档卷号后应保留编辑框')
+    await saveMetadata.click()
+    await admin.getByRole('button', {name:'编辑元数据'}).waitFor()
+    assert.equal((await (await admin.request.get(detailEndpoint)).json()).book.edits.number, undefined)
     assert.equal((await (await admin.request.get(detailEndpoint)).json()).book.writer, '同期编辑的作者')
     await admin.getByRole('button', {name:'编辑元数据'}).click()
     const authorOverride = admin.getByLabel('手工设置作者')

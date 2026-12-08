@@ -26,15 +26,18 @@ function toggle(key:Field, event:Event){
   else delete draft.value[key]
 }
 async function save(){
+  if (saving.value) return
+  const submitted = {...draft.value}
   saving.value=true
   try{
     const changes: Partial<Record<Field, string | null>> = {}
     for (const {key} of fields) {
-      if (draft.value[key] !== original[key]) changes[key] = draft.value[key] ?? null
+      if (submitted[key] !== original[key]) changes[key] = submitted[key] ?? null
     }
     await updateBookMetadata(props.book.id, changes)
+    original = submitted
     emit('saved')
-    editing.value=false
+    editing.value = fields.some(({key}) => draft.value[key] !== submitted[key])
   } catch(e){message.value=e instanceof Error?e.message:'无法保存元数据'}
   finally{saving.value=false}
 }
@@ -53,7 +56,7 @@ async function save(){
       </template>
       <small v-else>归档值 · {{book.archiveMetadata[field.key] || '未提供'}}</small>
     </div>
-    <div class="actions"><button :disabled="saving">保存元数据</button><button type="button" @click="editing=false">取消</button></div>
+    <div class="actions"><button :disabled="saving">保存元数据</button><button type="button" :disabled="saving" @click="editing=false">取消</button></div>
   </form>
 </section>
 </template>
