@@ -260,3 +260,12 @@ func TestJPEGCoverWithXMPBeforeEXIF(t *testing.T) {
 		t.Fatal("adding XMP changed the displayed cover")
 	}
 }
+
+func BenchmarkCBRCover(b *testing.B) {
+	for range b.N {
+		data, err := renderCover(context.Background(), "../archive/testdata/colors.cbr", 2)
+		if err != nil || len(data) == 0 {
+			b.Fatal(err)
+		}
+	}
+}

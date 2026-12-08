@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"database/sql"
@@ -11,6 +12,7 @@ import (
 	_ "image/gif"
 	"image/jpeg"
 	_ "image/png"
+	"io"
 	"path/filepath"
 	"strings"
 
@@ -136,19 +138,33 @@ func renderCover(ctx context.Context, path string, page int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	config, format, err := image.DecodeConfig(stream)
-	stream.Close()
-	if err != nil {
-		return nil, err
+	buffered := bufio.NewReader(stream)
+	header, _ := buffered.Peek(buffered.Size())
+	config, format, err := image.DecodeConfig(bytes.NewReader(header))
+	reopen := err != nil
+	if reopen {
+		// Long headers need the complete stream to validate dimensions.
+		config, format, err = image.DecodeConfig(buffered)
+		stream.Close()
+		if err != nil {
+			return nil, err
+		}
 	}
 	if config.Width < 1 || config.Height < 1 || int64(config.Width) > 32000000/int64(config.Height) {
+		if !reopen {
+			stream.Close()
+		}
 		return nil, errors.New("封面图像尺寸过大")
 	}
-	stream, err = open()
-	if err != nil {
-		return nil, err
+	var pixels io.Reader = buffered
+	if reopen {
+		stream, err = open()
+		if err != nil {
+			return nil, err
+		}
+		pixels = stream
 	}
-	source, _, err := image.Decode(stream)
+	source, _, err := image.Decode(pixels)
 	stream.Close()
 	if err != nil {
 		return nil, err
