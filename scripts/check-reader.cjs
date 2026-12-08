@@ -1644,8 +1644,27 @@ with ZipFile(volume, "a") as book:
     await runVolumeScan()
     await picker.getByRole('link', {name:'New Arrival'}).waitFor({timeout:3000})
     await admin.keyboard.press('Escape')
-    await admin.locator('.metadata form').getByRole('button', {name:'保存', exact:true}).click()
-    await admin.getByText('我添加的', {exact:true}).waitFor()
+    const saveTags = admin.locator('.metadata form').getByRole('button', {name:'保存', exact:true})
+    let releaseTags
+    const tagGate = new Promise(resolve => { releaseTags = resolve })
+    await admin.route(tagApi, async route => {
+      const response = await route.fetch()
+      await tagGate
+      await route.fulfill({response})
+    }, {times:1})
+    const tagsSent = admin.waitForRequest(r => r.url() === tagApi && r.method() === 'PATCH')
+    await saveTags.click()
+    await tagsSent
+    const tagDraft = admin.getByLabel('每行一个标签')
+    try {
+      assert(await tagDraft.isEditable(), '标签保存期间应可继续编辑草稿')
+      await tagDraft.fill('补充的标签')
+    } finally {
+      releaseTags()
+    }
+    await saveTags.click()
+    await admin.getByText('补充的标签', {exact:true}).waitFor()
+    assert.equal(await admin.getByText('我添加的', {exact:true}).count(), 0)
     assert(await admin.getByText('另一人添加的', {exact:true}).isVisible(), '保存草稿应保留同期新增的标签')
     fs.unlinkSync(extraVolume)
     await admin.getByText('管理卷册', {exact:true}).click()

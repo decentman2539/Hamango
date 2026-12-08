@@ -25,12 +25,14 @@ async function saveTags() {
   error.value = ''
   saving.value = true
   try {
-    const tags = new Set(draft.value.split('\n').map(tag => tag.trim()).filter(Boolean))
+    const submitted = draft.value
+    const tags = new Set(submitted.split('\n').map(tag => tag.trim()).filter(Boolean))
     const add = [...tags].filter(tag => !original.has(tag))
     const remove = [...original].filter(tag => !tags.has(tag))
     await updateBookTags(current.id, add, remove)
     if (active) {
-      editing.value = false
+      original = tags
+      editing.value = draft.value !== submitted
       emit('saved')
     }
   } catch {
@@ -45,7 +47,7 @@ async function saveTags() {
 <section v-if="book.tags.length || user?.admin" class="metadata">
   <h2>标签</h2>
   <form v-if="editing" @submit.prevent="saveTags">
-    <label>每行一个标签<textarea rows="5" v-model="draft" :disabled="saving"></textarea></label>
+    <label>每行一个标签<textarea rows="5" v-model="draft"></textarea></label>
     <p v-if="error" role="alert">{{error}}</p>
     <button :disabled="saving">保存</button> <button type="button" :disabled="saving" @click="editing=false">取消</button>
   </form>
