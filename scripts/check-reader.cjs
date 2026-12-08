@@ -902,12 +902,15 @@ async function verifyOPDSCollectionPages(admin, reader, base, temp, primary, sec
     const series = '星 & 海 #' + String(i).padStart(2, '0')
     const directory = path.join(libraryRoot, series)
     fs.mkdirSync(directory)
-    fs.copyFileSync(path.join(libraryRoot, primary.source), path.join(directory, '卷一.cbz'))
+    const titles = i === 1 ? ['番外', '第10卷', '第2卷'] : ['卷一']
+    for (const title of titles) {
+      fs.copyFileSync(path.join(libraryRoot, primary.source), path.join(directory, title + '.cbz'))
+    }
     visible.unshift({libraryId:primary.libraryId, series})
   }
   await admin.goto(base + '/#/library')
   await admin.getByRole('button', {name:'扫描书库', exact:true}).click()
-  await admin.getByRole('status').filter({hasText:'扫描完成，书库中有 ' + (before.length + visible.length) + ' 本书'}).waitFor()
+  await admin.getByRole('status').filter({hasText:'扫描完成，书库中有 ' + (before.length + visible.length + 2) + ' 本书'}).waitFor()
   const members = visible.slice()
   members.splice(23, 0, {libraryId:secondLibrary.id, series:primary.series})
   const created = await admin.request.post(base + '/api/collections', {data:{name:'设备分页', series:members}})
@@ -931,7 +934,18 @@ async function verifyOPDSCollectionPages(admin, reader, base, temp, primary, sec
   const back = await load(second.links.find(link => link.rel === 'previous').href)
   assert.deepEqual(back.navigation, first.navigation)
   const volumes = await load(second.navigation[0].href)
-  assert.equal(volumes.publications.length, 1)
+  const ordered = ['第2卷', '第10卷', '番外']
+  assert.deepEqual(volumes.publications.map(book => book.metadata.title), ordered)
+  const seriesPath = '/library/' + primary.libraryId + '/series/' + encodeURIComponent(second.navigation[0].title)
+  await reader.goto(base + '/#' + seriesPath)
+  const cards = reader.locator('.volume-card .card')
+  await cards.nth(2).waitFor()
+  assert.deepEqual(await cards.locator('strong').allTextContents(), ordered)
+  await cards.first().click()
+  for (const title of ordered.slice(1)) {
+    await reader.getByRole('link', {name:/下一卷/}).click()
+    await reader.getByRole('heading', {name:title, exact:true}).waitFor()
+  }
   await admin.goto(base + '/#/collections')
   await admin.getByRole('button', {name:'创建合集'}).click()
   await admin.getByLabel('合集名称').fill('键盘选系列')
@@ -1035,7 +1049,7 @@ async function verifyAddedLibrary(page, reader, base, temp) {
   await verifyOPDSCollectionPages(page, reader, base, temp, primary, secondLibrary)
   const grant = await page.request.put(base + '/api/readers/' + user.id + '/libraries/' + secondLibrary.id, {data:true})
   assert(grant.ok())
-  await reader.reload()
+  await reader.goto(base + '/' + collectionPath)
   await readerLinks.nth(1).waitFor()
   const countBefore = (await (await page.request.get(base + '/api/books')).json()).length
   fs.renameSync(seriesFolder, path.join(temp, 'removed-series'))
