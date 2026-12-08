@@ -349,6 +349,8 @@ with ZipFile(p) as old, ZipFile(updated, "w") as new:
         data = old.read(entry)
         if entry.filename == "OPS/nav.xhtml":
             data = data.replace(b"at night", b"at dawn").replace(b'href="p/a.xhtml"', b'href="p/a.xhtml#dawn"')
+        if entry.filename == "OPS/p/b.xhtml":
+            data = data.replace(b"</body>", b'<p><a href="a.xhtml#dawn">Read the ending</a></p></body>')
         if entry.filename == "OPS/p/a.xhtml":
             data = data.replace(b"<p>The end.</p>", b"<p>Night</p>" * 40 + b'<p id="dawn">A new ending.</p>' + b"<p>Morning</p>" * 40)
         new.writestr(entry, data)
@@ -371,6 +373,13 @@ updated.replace(p)
     const top = target.getBoundingClientRect().top
     return stage.scrollTop > 0 && Math.abs(top - stage.getBoundingClientRect().top) <= 2
   }, null, {timeout:3000})
+  await page.keyboard.press('Home')
+  const jump = page.getByRole('link', {name:'Read the ending'})
+  const jumpSaved = page.waitForResponse(response => response.url().includes('/progress?location=true') &&
+    response.request().method() === 'PUT' && response.request().postDataJSON().block === 43)
+  await jump.press('Enter')
+  assert((await jumpSaved).ok())
+  assert(await ending.evaluate(el => el === document.activeElement), '跨章跳转后焦点未到目标段落')
   const firstWord = await ending.evaluate(element => {
     const range = document.createRange()
     element.scrollIntoView({block:'center'})

@@ -37,7 +37,11 @@ watch([chapterElement,()=>props.target],([chapter,target])=>{
   if(!chapter)return
   const index=target?.block ?? anchorBlocks.value.get(target?.fragment ?? '') ?? 0
   const block=chapter.children[index] ? index : 0
-  if(target)(chapter.children[block] || chapter).scrollIntoView({block:'start'})
+  if (target) {
+    const destination = (chapter.children[block] || chapter) as HTMLElement
+    if (target.fragment && anchorBlocks.value.has(target.fragment)) destination.focus({preventScroll:true})
+    destination.scrollIntoView({block:'start'})
+  }
   if(!imageOnly.value)emit('load',block)
 },{flush:'post'})
 function visibleBlock(){
