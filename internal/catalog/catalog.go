@@ -95,9 +95,13 @@ func (lib *Library) Scan(retryFailed bool) (scan.Report, error) {
 
 func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Source) (scan.Report, error) {
 	report := scan.Report{Errors: []string{}, OpenReasons: make(map[string]int)}
-	edits, err := lib.readEdits()
-	if err != nil {
-		return report, err
+	var edits map[string]MetadataEdit
+	if newSource == nil {
+		var err error
+		edits, err = lib.readEdits()
+		if err != nil {
+			return report, err
+		}
 	}
 	books := []Book{}
 	byID := map[string]int{}

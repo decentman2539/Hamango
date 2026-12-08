@@ -486,6 +486,33 @@ func TestAddLibraryIndexesOnlyNewSourceAndCanRetry(t *testing.T) {
 	}
 }
 
+func TestAddLibraryDoesNotLoadOtherLibraryEdits(t *testing.T) {
+	root, second := t.TempDir(), t.TempDir()
+	fixture(t, root, "Existing.cbz")
+	fixture(t, second, "New.cbz")
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := lib.List()[0]
+	if _, err := db.Exec("INSERT INTO metadata_edits(book_id,fields) VALUES(?,?)", original.ID, "["); err != nil {
+		t.Fatal(err)
+	}
+	source, err := lib.AddLibrary("Second", second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	books := lib.List()
+	if len(books) != 2 || books[0].ID != original.ID || books[1].LibraryID != source.ID {
+		t.Fatalf("unexpected volumes after adding library: %+v", books)
+	}
+}
+
 func TestAddLibraryUnderFilesystemRoot(t *testing.T) {
 	dir := t.TempDir()
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.db"))
