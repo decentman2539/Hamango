@@ -358,6 +358,33 @@ async function verifyListNavigation(page, base) {
   console.log('通过：书单导航失败后可原位重试，按书单顺序跨卷并返回。')
 }
 
+async function verifyDashboardRename(page, base) {
+  await page.goto(base + '/#/')
+  const recent = page.locator('[data-home-row="最近添加的书籍"]')
+  await recent.getByRole('link', {name:/Fern Valley/}).click()
+  await page.getByText('管理卷册', {exact:true}).click()
+  await page.getByRole('button', {name:'编辑元数据'}).click()
+  await page.getByLabel('手工设置书名').check()
+  const newTitle = '林谷手记'
+  await page.getByRole('textbox', {name:'书名', exact:true}).fill(newTitle)
+  let releaseSave
+  const gate = new Promise(resolve => { releaseSave = resolve })
+  await page.route('**/api/books/*/metadata', async route => {
+    await gate
+    await route.continue()
+  }, {times:1})
+  const pending = page.waitForRequest(r => r.method() === 'PATCH' && r.url().endsWith('/metadata'))
+  await page.getByRole('button', {name:'保存元数据'}).click()
+  await pending
+  try {
+    await page.goBack()
+    await page.getByRole('heading', {name:'主页', exact:true}).waitFor()
+  } finally {
+    releaseSave()
+  }
+  await recent.getByRole('link', {name:new RegExp(newTitle)}).waitFor({timeout:2500})
+}
+
 async function verifyFinishFromDashboard(page, base) {
   await page.goto(base + '/#/')
   const ongoing = page.locator('[data-home-row="继续阅读"]').getByRole('link', {name:/Moon Atlas/})
@@ -785,6 +812,7 @@ with ZipFile(volume, "a") as book:
     await verifySkippedPage(reader, base)
     await verifyFinishFromDashboard(reader, base)
     await verifyReaderConnection(reader, base, credentials.email)
+    await verifyDashboardRename(admin, base)
     await verifyPagedShelfReturn(admin, base, temp)
     await reader.goto(base + '/#/library')
     await reader.getByRole('button', {name:'导航菜单'}).click()
