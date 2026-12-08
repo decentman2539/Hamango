@@ -49,13 +49,16 @@ export async function recentTasks():Promise<ScanJob[]> {
 export async function scan(retryFailed = false){
  if(scanning.value)return
  scanning.value=true
+ let jobID: number | undefined
  try{
   const res=await fetch('/api/library/scan'+(retryFailed?'?retryFailed=true':''),{method:'POST'})
   if(!res.ok)throw Error()
-  const {id}=await res.json()
+  const job=await res.json()
+  if(!Number.isSafeInteger(job.id) || job.id<1)throw Error()
+  jobID=job.id
   message.value='正在扫描书库，可在后台任务中查看结果'
   for(;;){
-   const task=(await recentTasks()).find(item=>item.id===id)
+   const task=(await recentTasks()).find(item=>item.id===jobID)
    if(!task)throw Error()
    if(task.state!=='running'){
     if (task.report.opened > 0) coverScanRevision.value = task.id
@@ -66,5 +69,9 @@ export async function scan(retryFailed = false){
    }
    await new Promise(resolve=>setTimeout(resolve,1000))
   }
- }catch{message.value='无法跟踪扫描，请查看后台任务'}finally{scanning.value=false}
+ }catch{
+  message.value=jobID===undefined
+    ? '无法确认扫描是否启动，请查看后台任务'
+    : '无法读取扫描任务 #'+jobID+' 的进度，请查看后台任务'
+ }finally{scanning.value=false}
 }
