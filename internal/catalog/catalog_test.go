@@ -250,3 +250,40 @@ func TestScanErrorsIdentifyLibrary(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultLibraryOfflineAtRestart(t *testing.T) {
+	root, other := t.TempDir(), t.TempDir()
+	fixture(t, root, "Moon/01.cbz")
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := lib.List()[0]
+	if _, err = lib.AddLibrary("Sun", other); err != nil {
+		t.Fatal(err)
+	}
+	offline := filepath.Join(t.TempDir(), "offline")
+	if err = os.Rename(root, offline); err != nil {
+		t.Fatal(err)
+	}
+	fixture(t, other, "Sun/02.cbz")
+	lib, report, err := LoadWithReport(root, db)
+	if err != nil || report.Books != 2 || report.Opened != 1 || len(report.Errors) != 1 {
+		t.Fatalf("restart: %+v, %v", report, err)
+	}
+	if book, ok := lib.Lookup(old.ID); !ok || book.Added != old.Added {
+		t.Fatalf("cached book: %+v", book)
+	}
+	if err = os.Rename(offline, root); err != nil {
+		t.Fatal(err)
+	}
+	report, err = lib.Refresh()
+	if err != nil || report.Books != 2 || report.Opened != 0 || len(report.Errors) != 0 {
+		t.Fatalf("recovery: %+v, %v", report, err)
+	}
+}

@@ -91,17 +91,17 @@ func (lib *Library) refresh() (scan.Report, error) {
 	for _, source := range sources {
 		files, err := scan.Files(source.Path)
 		if err != nil {
-			if source.ID == 1 {
-				return report, err
-			}
 			// A failed directory walk cannot tell us which volumes were deleted.
 			var retained []Book
 			for _, book := range lib.byID {
-				if book.LibraryID == source.ID && book.Path != "" {
+				if book.LibraryID == source.ID && book.Source != "" && book.Path == filepath.Join(source.Path, book.Source) {
 					book.apply(edits[book.ID])
 					retained = append(retained, book)
 					byID[book.ID] = book
 				}
+			}
+			if source.ID == 1 && len(retained) == 0 {
+				return report, err
 			}
 			sort.Slice(retained, func(i, j int) bool { return retained[i].Source < retained[j].Source })
 			books = append(books, retained...)
