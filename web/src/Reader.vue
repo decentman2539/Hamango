@@ -80,6 +80,12 @@ type Scale = 'screen' | 'width' | 'original'
 interface Preferences { background:'black'|'gray'|'white'; direction: Direction; scale: Scale; swipe: boolean }
 const preferences = ref<Preferences>({ direction: 'ltr', scale: 'screen', swipe: false, background:'black' })
 const settings = ref(false)
+const settingsButton = ref<HTMLButtonElement>()
+
+function dismissSettings() {
+  settings.value = false
+  settingsButton.value?.focus()
+}
 const controls = ref(false)
 const saving = ref(false)
 const preferencesReady = ref(false)
@@ -200,10 +206,10 @@ onUnmounted(() => window.removeEventListener('keydown', key))
         <div class="actions">
           <EpubContents v-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id" :id="book.id" :page="n" :fragment="anchorTarget?.fragment" @jump="jumpToEntry"/>
           <button @click="fullscreen">全屏</button>
-          <button :aria-expanded="settings" @click="settings=!settings">阅读设置</button>
+          <button ref="settingsButton" :aria-expanded="settings" @click="settings=!settings">阅读设置</button>
           <button @click="toggleControls">隐藏工具栏</button>
         </div>
-        <div v-if="settings" class="reader-options">
+        <div v-if="settings" class="reader-options" @keydown.esc.stop="dismissSettings">
           <label>阅读方向
             <select :value="preferences.direction" :disabled="saving || !preferencesReady" @change="changePreference('direction',$event)">
               <option value="ltr">从左到右</option><option value="rtl">从右到左</option>
