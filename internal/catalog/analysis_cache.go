@@ -1,0 +1,52 @@
+package catalog
+
+import (
+	"database/sql"
+	"encoding/json"
+	"path/filepath"
+	"time"
+
+	"mangagopher/internal/scan"
+)
+
+const analysisSchema = `CREATE TABLE IF NOT EXISTS archive_analysis (
+ book_id TEXT PRIMARY KEY, path TEXT NOT NULL, relative TEXT NOT NULL,
+ bytes INTEGER NOT NULL, modified_ns INTEGER NOT NULL, metadata TEXT NOT NULL
+ ) WITHOUT ROWID;`
+
+func cacheAnalysis(tx *sql.Tx, b Book) error {
+	metadata, err := json.Marshal(b.ArchiveMetadata)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec("INSERT OR REPLACE INTO archive_analysis VALUES(?,?,?,?,?,?)", b.ID, b.Path, b.Source, b.Bytes, b.version.Modified.UnixNano(), metadata)
+	return err
+}
+
+func (lib *Library) restoreAnalysis() error {
+	rows, err := lib.db.Query(`SELECT s.id,s.library_id,s.series,s.pages,s.modified,coalesce(d.added,0),
+ a.path,a.relative,a.bytes,a.modified_ns,a.metadata FROM shelf s
+ LEFT JOIN discovery d ON d.book_id=s.id LEFT JOIN archive_analysis a ON a.book_id=s.id`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	lib.byID = make(map[string]Book)
+	for rows.Next() {
+		var b Book
+		var path, relative, metadata sql.NullString
+		var size, modified sql.NullInt64
+		if err := rows.Scan(&b.ID, &b.LibraryID, &b.Series, &b.Pages, &b.Modified, &b.Added, &path, &relative, &size, &modified, &metadata); err != nil {
+			return err
+		}
+		// Legacy shelf rows have no analysis and are refreshed or removed on the first scan.
+		if metadata.Valid && json.Unmarshal([]byte(metadata.String), &b.ArchiveMetadata) == nil {
+			b.Path = filepath.Clean(path.String)
+			b.Source = relative.String
+			b.Bytes = size.Int64
+			b.version = scan.File{Relative: b.Source, Size: b.Bytes, Modified: time.Unix(0, modified.Int64).UTC()}
+		}
+		lib.byID[b.ID] = b
+	}
+	return rows.Err()
+}

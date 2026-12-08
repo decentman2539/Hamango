@@ -42,13 +42,25 @@ type Library struct {
 }
 
 func Load(root string, db *sql.DB) (*Library, error) {
-	_, err := db.Exec(shelfSchema + "CREATE TABLE IF NOT EXISTS discovery(book_id TEXT PRIMARY KEY, added INTEGER NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS library_roots(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,path TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS metadata_edits(book_id TEXT PRIMARY KEY,fields TEXT NOT NULL) WITHOUT ROWID")
+	lib, _, err := LoadWithReport(root, db)
+	return lib, err
+}
+
+func LoadWithReport(root string, db *sql.DB) (*Library, scan.Report, error) {
+	root, err := filepath.Abs(root)
 	if err != nil {
-		return nil, err
+		return nil, scan.Report{}, err
+	}
+	_, err = db.Exec(shelfSchema + analysisSchema + "CREATE TABLE IF NOT EXISTS discovery(book_id TEXT PRIMARY KEY, added INTEGER NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS library_roots(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,path TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS metadata_edits(book_id TEXT PRIMARY KEY,fields TEXT NOT NULL) WITHOUT ROWID")
+	if err != nil {
+		return nil, scan.Report{}, err
 	}
 	lib := &Library{root: root, db: db}
-	_, err = lib.Refresh()
-	return lib, err
+	if err := lib.restoreAnalysis(); err != nil {
+		return nil, scan.Report{}, err
+	}
+	report, err := lib.Refresh()
+	return lib, report, err
 }
 
 func (lib *Library) Refresh() (scan.Report, error) {
@@ -85,9 +97,10 @@ func (lib *Library) refresh() (scan.Report, error) {
 			}
 			id := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
 			book, exists := lib.Lookup(id)
-			if !exists || book.version != file {
+			path := filepath.Join(source.Path, file.Relative)
+			file.Modified = file.Modified.UTC()
+			if !exists || book.version != file || book.Path != path {
 				report.Opened++
-				path := filepath.Join(source.Path, file.Relative)
 				volume, err := archive.Open(path)
 				if err != nil {
 					report.Errors = append(report.Errors, fmt.Sprintf("%s: %v", file.Relative, err))
@@ -104,9 +117,9 @@ func (lib *Library) refresh() (scan.Report, error) {
 					report.Errors = append(report.Errors, fmt.Sprintf("%s: %v", file.Relative, metadataErr))
 				}
 				book = Book{ArchiveMetadata: archiveDefaults(info, title), LibraryID: source.ID, Source: file.Relative, Bytes: file.Size, Modified: file.Modified.UTC().Format("2006-01-02T15:04:05Z"), ID: id, Series: series, Path: path, Pages: len(volume.Pages), version: file}
-				book.apply(edits[id])
 				volume.Close()
 			}
+			book.apply(edits[id])
 			books = append(books, book)
 			byID[id] = book
 		}
@@ -145,21 +158,21 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]Book) error 
 	}
 	defer tx.Rollback()
 	added := time.Now().UnixMilli()
-	if lib.byID == nil {
-		if _, err := tx.Exec("DELETE FROM shelf"); err != nil {
-			return err
-		}
-	} else {
-		for id := range lib.byID {
-			if _, exists := byID[id]; !exists {
-				if _, err := tx.Exec("DELETE FROM shelf WHERE id=?", id); err != nil {
-					return err
-				}
+	for id := range lib.byID {
+		if _, exists := byID[id]; !exists {
+			if _, err := tx.Exec("DELETE FROM shelf WHERE id=?", id); err != nil {
+				return err
+			}
+			if _, err := tx.Exec("DELETE FROM archive_analysis WHERE book_id=?", id); err != nil {
+				return err
 			}
 		}
 	}
 	for i, book := range books {
-		if old, exists := lib.byID[book.ID]; !exists || old.version != book.version {
+		if old, exists := lib.byID[book.ID]; !exists || old.version != book.version || old.Path != book.Path {
+			if err := cacheAnalysis(tx, book); err != nil {
+				return err
+			}
 			if err := indexBook(tx, book); err != nil {
 				return err
 			}

@@ -90,3 +90,42 @@ func TestSeparateLibraryVolumes(t *testing.T) {
 		t.Fatalf("books: %+v", books)
 	}
 }
+
+func TestStartupOnlyOpensChangedArchives(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "Moon/01.cbz")
+	fixture(t, root, "Moon/02.cbz")
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, first, err := LoadWithReport(root, db)
+	if err != nil || first.Opened != 2 {
+		t.Fatal(first, err)
+	}
+	original := lib.List()[0]
+	title := "Custom"
+	if _, err = lib.SetMetadata(original.ID, MetadataEdit{Title: &title}); err != nil {
+		t.Fatal(err)
+	}
+	lib, second, err := LoadWithReport(root, db)
+	if err != nil || second.Opened != 0 || second.Books != 2 {
+		t.Fatal(second, err)
+	}
+	got := lib.List()[0]
+	if got.Title != title || got.Added != original.Added || got.ArchiveMetadata.Title != "01" || got.FileVersion() != original.FileVersion() {
+		t.Fatal(got)
+	}
+	if err = os.Remove(got.Path); err != nil {
+		t.Fatal(err)
+	}
+	fixture(t, root, "Moon/03.cbz")
+	lib, third, err := LoadWithReport(root, db)
+	if err != nil || third.Opened != 1 || third.Books != 2 {
+		t.Fatal(third, err)
+	}
+	if _, ok := lib.Lookup(original.ID); ok {
+		t.Fatal("removed book restored")
+	}
+}
