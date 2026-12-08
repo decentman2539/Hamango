@@ -62,7 +62,19 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 			if r.URL.Path == "/api/series" {
 				response, err = store.SeriesPage(allowed, query.Get("q"), 24, (page-1)*24)
 			} else {
-				response, err = store.Shelf(catalog.ShelfFilter{Libraries: allowed, Search: query.Get("q"), Series: query.Get("series"), Tags: query["tag"], Limit: 24, Offset: (page - 1) * 24})
+				var exclude int64
+				if query.Has("excludeList") {
+					if !currentUser(r).Admin {
+						http.Error(w, "需要管理员权限", 403)
+						return
+					}
+					exclude, err = strconv.ParseInt(query.Get("excludeList"), 10, 64)
+					if err != nil || exclude < 1 {
+						http.Error(w, "无效书单", 400)
+						return
+					}
+				}
+				response, err = store.Shelf(catalog.ShelfFilter{ExcludeList: exclude, Libraries: allowed, Search: query.Get("q"), Series: query.Get("series"), Tags: query["tag"], Limit: 24, Offset: (page - 1) * 24})
 			}
 		}
 		if err != nil {

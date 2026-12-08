@@ -1,0 +1,101 @@
+package catalog
+
+import (
+	"encoding/json"
+	"slices"
+)
+
+type ListSummary struct {
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Revision int64  `json:"revision"`
+	Count    int    `json:"count"`
+}
+
+func listMemberScope(admin bool, libraries []int64) (string, []any) {
+	if admin {
+		return "", nil
+	}
+	where, args := libraryFilter(libraries)
+	return " JOIN shelf ON shelf.id=member.value AND " + where, args
+}
+
+func (l *ReadLists) Summaries(admin bool, libraries []int64) ([]ListSummary, error) {
+	scope, args := listMemberScope(admin, libraries)
+	count := "(SELECT count(*) FROM json_each(list.books) member" + scope + ")"
+	query := "SELECT * FROM (SELECT id,name,revision," + count + " AS total FROM readlists list)"
+	if !admin {
+		query += " WHERE total>0"
+	}
+	rows, err := l.db.Query(query+" ORDER BY name,id", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	result := []ListSummary{}
+	for rows.Next() {
+		var list ListSummary
+		if err := rows.Scan(&list.ID, &list.Name, &list.Revision, &list.Count); err != nil {
+			return nil, err
+		}
+		result = append(result, list)
+	}
+	return result, rows.Err()
+}
+func (l *ReadLists) MemberIDs(id int64, offset int, admin bool, libraries []int64) ([]string, error) {
+	scope, args := listMemberScope(admin, libraries)
+	query := "SELECT member.value FROM readlists list JOIN json_each(list.books) member" + scope + " WHERE list.id=? ORDER BY member.key LIMIT 24 OFFSET ?"
+	rows, err := l.db.Query(query, append(args, id, offset)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	ids := []string{}
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+func (l *ReadLists) ChangeMember(id, revision int64, book, action string) error {
+	var list ReadList
+	var raw []byte
+	err := l.db.QueryRow("SELECT id,name,revision,books FROM readlists WHERE id=?", id).Scan(&list.ID, &list.Name, &list.Revision, &raw)
+	if err != nil {
+		return err
+	}
+	if list.Revision != revision {
+		return ErrStaleList
+	}
+	if err := json.Unmarshal(raw, &list.Books); err != nil {
+		return err
+	}
+	index := slices.Index(list.Books, book)
+	switch action {
+	case "add":
+		if index >= 0 {
+			return ErrInvalidList
+		}
+		list.Books = append(list.Books, book)
+	case "remove":
+		if index < 0 {
+			return ErrInvalidList
+		}
+		list.Books = slices.Delete(list.Books, index, index+1)
+	case "up", "down":
+		target := index - 1
+		if action == "down" {
+			target = index + 1
+		}
+		if index < 0 || target < 0 || target >= len(list.Books) {
+			return ErrInvalidList
+		}
+		list.Books[index], list.Books[target] = list.Books[target], list.Books[index]
+	default:
+		return ErrInvalidList
+	}
+	return l.Save(&list)
+}

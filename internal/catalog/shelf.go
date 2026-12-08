@@ -18,6 +18,7 @@ func indexBook(tx *sql.Tx, b Book) error {
 }
 
 type ShelfFilter struct {
+	ExcludeList    int64
 	Libraries      []int64
 	Tags           []string
 	Search, Series string
@@ -53,6 +54,10 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 	}
 	scope, args := libraryFilter(q.Libraries)
 	where := " FROM shelf WHERE " + scope
+	if q.ExcludeList > 0 {
+		where += " AND id NOT IN (SELECT member.value FROM readlists l JOIN json_each(l.books) member WHERE l.id=?)"
+		args = append(args, q.ExcludeList)
+	}
 	if q.Series != "" {
 		where += " AND series=?"
 		args = append(args, q.Series)

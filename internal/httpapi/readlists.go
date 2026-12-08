@@ -11,6 +11,69 @@ import (
 )
 
 func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalog.Library) {
+	mux.HandleFunc("GET /api/readlists/summaries", func(w http.ResponseWriter, r *http.Request) {
+		libraries, err := visibleLibraries(lib, r, "")
+		if err != nil {
+			http.Error(w, "无法读取书库", 500)
+			return
+		}
+		lists, err := store.Summaries(currentUser(r).Admin, libraries)
+		if err != nil {
+			http.Error(w, "无法读取书单", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(lists)
+	})
+	mux.HandleFunc("GET /api/readlists/{id}/members", func(w http.ResponseWriter, r *http.Request) {
+		id, e1 := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		page, e2 := strconv.Atoi(r.URL.Query().Get("page"))
+		if e1 != nil || e2 != nil || page < 1 || page > 10000000 {
+			http.Error(w, "无效页码或书单", 400)
+			return
+		}
+		libraries, err := visibleLibraries(lib, r, "")
+		if err != nil {
+			http.Error(w, "无法读取书库", 500)
+			return
+		}
+		ids, err := store.MemberIDs(id, (page-1)*24, currentUser(r).Admin, libraries)
+		if err != nil {
+			http.Error(w, "无法读取书单", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"ids": ids, "cards": lib.BookCards(ids, currentUser(r).CanRead)})
+	})
+	mux.HandleFunc("PATCH /api/readlists/{id}/members", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		var change struct {
+			Book, Action string
+			Revision     int64
+		}
+		if err != nil || json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&change) != nil {
+			http.Error(w, "无效书单操作", 400)
+			return
+		}
+		if change.Action == "add" {
+			if _, ok := lib.Lookup(change.Book); !ok {
+				http.Error(w, "书籍已移出书库", 400)
+				return
+			}
+		}
+		switch err := store.ChangeMember(id, change.Revision, change.Book, change.Action); {
+		case errors.Is(err, catalog.ErrStaleList):
+			http.Error(w, err.Error(), 409)
+		case errors.Is(err, catalog.ErrInvalidList):
+			http.Error(w, "无效的成员变更", 400)
+		case errors.Is(err, sql.ErrNoRows):
+			http.NotFound(w, r)
+		case err != nil:
+			http.Error(w, "无法保存书单", 500)
+		default:
+			w.WriteHeader(204)
+		}
+	})
 	mux.HandleFunc("GET /api/readlists/{id}/navigation/{book}", func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil || id < 1 {

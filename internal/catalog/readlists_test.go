@@ -102,3 +102,29 @@ func TestReadListNavigationSkipsUnavailableMembers(t *testing.T) {
 		t.Fatalf("hidden member: %v", err)
 	}
 }
+
+func TestMemberChangeChecksRevision(t *testing.T) {
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lists, err := NewReadLists(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := ReadList{Name: "Tour", Books: []string{"a", "b"}}
+	if err := lists.Save(&list); err != nil {
+		t.Fatal(err)
+	}
+	if err := lists.ChangeMember(list.ID, list.Revision, "b", "up"); err != nil {
+		t.Fatal(err)
+	}
+	if err := lists.ChangeMember(list.ID, list.Revision, "a", "remove"); !errors.Is(err, ErrStaleList) {
+		t.Fatal(err)
+	}
+	got, err := lists.All()
+	if err != nil || !slices.Equal(got[0].Books, []string{"b", "a"}) {
+		t.Fatalf("%v %v", got, err)
+	}
+}

@@ -5,8 +5,9 @@ export interface ReadList {
   books: string[]
 }
 
-export async function getReadLists(availableOnly=false): Promise<ReadList[]> {
-  const response = await fetch(availableOnly ? '/api/readlists?available=true' : '/api/readlists')
+export interface ListSummary {id:number; revision:number; name:string; count:number}
+export async function getSummaries(): Promise<ListSummary[]> {
+  const response = await fetch('/api/readlists/summaries')
   if (!response.ok) throw Error('无法加载阅读列表')
   return response.json()
 }
