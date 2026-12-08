@@ -209,14 +209,15 @@ func TestEPUBSyncSkipsNonLinearPageWithoutRenumberingDeviceFragments(t *testing.
 	}
 }
 
-func TestChapterEmphasis(t *testing.T) {
+func parseChapter(t *testing.T, markup string) []chapterBlock {
+	t.Helper()
 	var buf bytes.Buffer
 	z := zip.NewWriter(&buf)
 	w, err := z.Create("chapter.xhtml")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = io.WriteString(w, "<html><body><p>读 <strong>这<em>里</em><br/><br/>下一行</strong> 。</p><p><a href='#note'>普通</a></p></body></html>"); err != nil {
+	if _, err = io.WriteString(w, markup); err != nil {
 		t.Fatal(err)
 	}
 	if err = z.Close(); err != nil {
@@ -227,8 +228,23 @@ func TestChapterEmphasis(t *testing.T) {
 		t.Fatal(err)
 	}
 	blocks, err := epubBlocks(files.File[0], false, true, nil)
-	if err != nil || len(blocks) != 2 {
+	if err != nil {
 		t.Fatal(blocks, err)
+	}
+	return blocks
+}
+
+func TestChapterDefinitions(t *testing.T) {
+	blocks := parseChapter(t, "<html><body><dl><dt>月海</dt><dd id='sea'>月面暗区</dd></dl><p>下一段</p></body></html>")
+	if len(blocks) != 3 || blocks[0].Text != "月海" || blocks[1].Text != "月面暗区" || blocks[2].Text != "下一段" || !reflect.DeepEqual(blocks[1].Anchors, []string{"sea"}) {
+		t.Fatal(blocks)
+	}
+}
+
+func TestChapterEmphasis(t *testing.T) {
+	blocks := parseChapter(t, "<html><body><p>读 <strong>这<em>里</em><br/><br/>下一行</strong> 。</p><p><a href='#note'>普通</a></p></body></html>")
+	if len(blocks) != 2 {
+		t.Fatal(blocks)
 	}
 	want := []textRun{{Text: "读 "}, {Text: "这", Bold: true}, {Text: "里", Bold: true, Italic: true}, {Break: true}, {Break: true}, {Text: "下一行", Bold: true}, {Text: " 。"}}
 	if !reflect.DeepEqual(blocks[0].Runs, want) || !reflect.DeepEqual(blocks[1].Runs, []textRun{{Text: "普通", Fragment: "note"}}) {

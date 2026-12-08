@@ -215,7 +215,7 @@ func epubBlocks(file *zip.File, svg bool, track bool, pages map[string]int) ([]c
 					return nil, err
 				}
 				continue
-			case "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "li", "blockquote", "img", "image":
+			case "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "li", "dt", "dd", "blockquote", "img", "image":
 				flush()
 			}
 			if track {
@@ -230,7 +230,7 @@ func epubBlocks(file *zip.File, svg bool, track bool, pages map[string]int) ([]c
 			}
 			switch t.Name.Local {
 
-			case "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "li", "blockquote":
+			case "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "li", "dt", "dd", "blockquote":
 				kind = t.Name.Local
 			case "img", "image":
 				block := chapterBlock{source: trail.path(), Kind: "image", Anchors: anchors, Page: linkPage, Fragment: fragment}
@@ -271,7 +271,7 @@ func epubBlocks(file *zip.File, svg bool, track bool, pages map[string]int) ([]c
 			case "body":
 				flush()
 				body = false
-			case "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "li", "blockquote":
+			case "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "li", "dt", "dd", "blockquote":
 				flush()
 				kind = "p"
 			}
