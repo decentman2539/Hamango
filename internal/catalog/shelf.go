@@ -164,6 +164,9 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 	if err := tx.QueryRow("SELECT COUNT(*)"+where, args...).Scan(&result.Total); err != nil {
 		return result, err
 	}
+	if q.Offset >= result.Total {
+		return result, nil
+	}
 	rows, err := tx.Query("SELECT id,library_id,title,series,pages,modified"+where+" ORDER BY "+order+" LIMIT ? OFFSET ?", append(args, q.Limit, q.Offset)...)
 	if err != nil {
 		return result, err

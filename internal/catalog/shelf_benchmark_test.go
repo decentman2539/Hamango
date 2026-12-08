@@ -53,17 +53,19 @@ func BenchmarkShelf50k(b *testing.B) {
 		}
 	})
 	for _, sample := range []struct {
-		name  string
-		tags  []string
-		total int
+		name   string
+		tags   []string
+		total  int
+		offset int
 	}{
-		{"common", []string{"A", "B"}, 8334}, {"rare", []string{"A", "t00002"}, 4}, {"empty", []string{"B", "missing"}, 0},
+		{"common", []string{"A", "B"}, 8334, 0}, {"rare", []string{"A", "t00002"}, 4, 0}, {"empty", []string{"B", "missing"}, 0, 0},
+		{"past-end", []string{"A", "B"}, 8334, 8352},
 	} {
 		b.Run(sample.name, func(b *testing.B) {
-			q := ShelfFilter{Libraries: []int64{1}, Tags: sample.tags, Limit: 24}
+			q := ShelfFilter{Libraries: []int64{1}, Tags: sample.tags, Limit: 24, Offset: sample.offset}
 			for i := 0; i < b.N; i++ {
 				page, err := store.Shelf(q)
-				if err != nil || page.Total != sample.total || len(page.Items) != min(24, sample.total) {
+				if err != nil || page.Total != sample.total || len(page.Items) != min(24, max(0, sample.total-sample.offset)) {
 					b.Fatalf("total %d, rows %d, error %v", page.Total, len(page.Items), err)
 				}
 			}
