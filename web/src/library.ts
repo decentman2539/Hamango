@@ -36,6 +36,10 @@ export interface ScanJob {
  report:{books:number;opened:number;errors:string[]|null}
 }
 
+export const scanStateLabels:Record<ScanJob['state'],string>={
+ running:'运行中',done:'已完成',warning:'部分文件失败',failed:'失败',interrupted:'服务重启时中断'
+}
+
 export async function recentTasks():Promise<ScanJob[]> {
  const response=await fetch('/api/tasks')
  if(!response.ok)throw Error('无法读取任务')
@@ -57,7 +61,7 @@ export async function scan(){
     if (task.report.opened > 0) coverScanRevision.value = task.id
     await load()
     if(task.state==='done')message.value='扫描完成，书库中有 '+task.report.books+' 本书'
-    else message.value='请在后台任务中查看扫描详情'
+    else message.value='书库扫描：'+scanStateLabels[task.state]+'，请在后台任务中查看详情'
     return
    }
    await new Promise(resolve=>setTimeout(resolve,1000))
