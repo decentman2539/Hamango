@@ -60,17 +60,51 @@ func (l *ReadLists) MemberIDs(id int64, offset int, admin bool, libraries []int6
 	}
 	return ids, rows.Err()
 }
-func (l *ReadLists) ChangeMember(id, revision int64, book, action string) error {
+func (l *ReadLists) editableList(id, revision int64) (ReadList, error) {
 	var list ReadList
 	var raw []byte
 	err := l.db.QueryRow("SELECT id,name,revision,books FROM readlists WHERE id=?", id).Scan(&list.ID, &list.Name, &list.Revision, &raw)
 	if err != nil {
-		return err
+		return list, err
 	}
 	if list.Revision != revision {
-		return ErrStaleList
+		return list, ErrStaleList
 	}
 	if err := json.Unmarshal(raw, &list.Books); err != nil {
+		return list, err
+	}
+	return list, nil
+}
+
+func (l *ReadLists) AppendBooks(id, revision int64, books []string) (int, error) {
+	list, err := l.editableList(id, revision)
+	if err != nil {
+		return 0, err
+	}
+	seen := make(map[string]bool, len(list.Books))
+	for _, book := range list.Books {
+		seen[book] = true
+	}
+	original := len(list.Books)
+	for _, book := range books {
+		if !seen[book] {
+			list.Books = append(list.Books, book)
+			seen[book] = true
+		}
+	}
+	added := len(list.Books) - original
+	if added == 0 {
+		return 0, nil
+	}
+	if err := l.Save(&list); err != nil {
+		return 0, err
+	}
+	return added, nil
+}
+
+func (l *ReadLists) ChangeMember(id, revision int64, book, action string) error {
+	list, err := l.editableList(id, revision)
+	if err != nil {
 		return err
 	}
 	index := slices.Index(list.Books, book)

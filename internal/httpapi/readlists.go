@@ -83,19 +83,36 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		var change struct {
 			Book, Action string
+			Books        []string
 			Revision     int64
 		}
-		if err != nil || json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&change) != nil {
+		if err != nil || json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&change) != nil {
 			http.Error(w, "无效书单操作", 400)
 			return
 		}
-		if change.Action == "add" {
-			if _, ok := lib.Lookup(change.Book); !ok {
-				http.Error(w, "书籍已移出书库", 400)
+		var added int
+		if change.Action == "append" {
+			if len(change.Books) == 0 {
+				http.Error(w, "请选择卷册", 400)
 				return
 			}
+			for _, book := range change.Books {
+				if _, ok := lib.Lookup(book); !ok {
+					http.Error(w, "书籍已移出书库", 400)
+					return
+				}
+			}
+			added, err = store.AppendBooks(id, change.Revision, change.Books)
+		} else {
+			if change.Action == "add" {
+				if _, ok := lib.Lookup(change.Book); !ok {
+					http.Error(w, "书籍已移出书库", 400)
+					return
+				}
+			}
+			err = store.ChangeMember(id, change.Revision, change.Book, change.Action)
 		}
-		switch err := store.ChangeMember(id, change.Revision, change.Book, change.Action); {
+		switch {
 		case errors.Is(err, catalog.ErrStaleList):
 			http.Error(w, err.Error(), 409)
 		case errors.Is(err, catalog.ErrInvalidList):
@@ -104,6 +121,9 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 			http.NotFound(w, r)
 		case err != nil:
 			http.Error(w, "无法保存书单", 500)
+		case change.Action == "append":
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(map[string]int{"added": added})
 		default:
 			w.WriteHeader(204)
 		}

@@ -1,0 +1,81 @@
+<script setup lang="ts">
+import {ref} from 'vue'
+import {getSummaries,saveReadList,type ListSummary} from './readlists'
+
+const props=defineProps<{books:string[]; disabled:boolean}>()
+const emit=defineEmits<{saved:[string]}>()
+const dialog=ref<HTMLDialogElement>()
+const lists=ref<ListSummary[]>([])
+const destination=ref<number>(0)
+const name=ref('')
+const busy=ref(false)
+const error=ref('')
+
+async function open(){
+  name.value=''
+  error.value=''
+  busy.value=true
+  lists.value=[]
+  dialog.value?.showModal()
+  try{
+    lists.value=await getSummaries()
+    destination.value=lists.value[0]?.id ?? 0
+  }catch{error.value='无法读取书单，请关闭后重试'}
+  finally{busy.value=false}
+}
+
+async function save(){
+  if(busy.value || !props.books.length)return
+  busy.value=true
+  error.value=''
+  try{
+    const list=lists.value.find(item=>item.id===destination.value)
+    let added=props.books.length
+    if(list){
+      const response=await fetch('/api/readlists/'+list.id+'/members',{
+        method:'PATCH',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({action:'append',books:props.books,revision:list.revision})
+      })
+      if(response.status===409){
+        lists.value=await getSummaries()
+        if(!lists.value.some(item=>item.id===destination.value))destination.value=lists.value[0]?.id ?? 0
+        error.value='书单已变更，请核对后重新添加'
+        return
+      }
+      if(!response.ok)throw Error((await response.text()).trim())
+      added=(await response.json()).added
+    }else{
+      if(destination.value!==0 || !name.value.trim())return
+      await saveReadList({id:0,revision:0,name:name.value.trim(),books:props.books})
+    }
+    dialog.value?.close()
+    emit('saved',added ? '已向书单添加 '+added+' 卷' : '所选卷册已在书单中')
+  }catch(e){error.value=e instanceof Error ? e.message : '无法保存书单'}
+  finally{busy.value=false}
+}
+</script>
+<template>
+  <button :disabled="disabled" @click="open">加入阅读列表</button>
+  <dialog ref="dialog" aria-label="加入阅读列表" @cancel="busy && $event.preventDefault()">
+    <form @submit.prevent="save">
+      <h2>加入阅读列表</h2>
+      <label>目标书单
+        <select v-model="destination" :disabled="busy">
+          <option v-for="list in lists" :key="list.id" :value="list.id">{{list.name}}</option>
+          <option :value="0">新建阅读列表</option>
+        </select>
+      </label>
+      <label v-if="destination===0">书单名称 <input v-model="name" required :disabled="busy"></label>
+      <p v-if="error" role="alert">{{error}}</p>
+      <div class="actions">
+        <button :disabled="busy || (destination===0 && !name.trim())">确认添加</button>
+        <button type="button" :disabled="busy" @click="dialog?.close()">取消</button>
+      </div>
+    </form>
+  </dialog>
+</template>
+<style scoped>
+dialog{background:#272727;color:inherit;border:1px solid #666;border-radius:6px;max-width:95vw}
+dialog::backdrop{background:#0009}
+form,label{display:grid;gap:12px} h2{margin:0}
+</style>

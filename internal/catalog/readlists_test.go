@@ -189,3 +189,34 @@ func TestSearchCollectionNamesRespectsSeriesLibrary(t *testing.T) {
 		t.Fatal(found, err)
 	}
 }
+
+func TestAppendBooksKeepsSelectionOrder(t *testing.T) {
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lists, err := NewReadLists(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	initial := ReadList{Name: "Night", Books: []string{"middle"}}
+	if err := lists.Save(&initial); err != nil {
+		t.Fatal(err)
+	}
+	added, err := lists.AppendBooks(initial.ID, initial.Revision, []string{"last", "middle", "first", "last"})
+	if err != nil || added != 2 {
+		t.Fatal(added, err)
+	}
+	if _, err := lists.AppendBooks(initial.ID, initial.Revision, []string{"stale"}); !errors.Is(err, ErrStaleList) {
+		t.Fatal(err)
+	}
+	all, err := lists.All()
+	if err != nil || !slices.Equal(all[0].Books, []string{"middle", "last", "first"}) {
+		t.Fatal(all, err)
+	}
+	added, err = lists.AppendBooks(initial.ID, all[0].Revision, []string{"first"})
+	if err != nil || added != 0 {
+		t.Fatal(added, err)
+	}
+}

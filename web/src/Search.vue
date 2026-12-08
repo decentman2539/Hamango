@@ -4,6 +4,8 @@ import {useRoute} from 'vue-router'
 import {coverURL, seriesPath} from './library'
 
 import {setReadStatus} from './readStatus'
+import AddToReadList from './AddToReadList.vue'
+import {user} from './session'
 
 interface Card {book?:{id:string;pages:number}; title:string; path:string; image?:string; subtitle?:string}
 const groups=[
@@ -92,6 +94,7 @@ watch(query,(term,_,cleanup)=>{
             <span>已选择 {{selected.length}} 卷</span>
             <button :disabled="saving" @click="markSelected(true)">标记已读</button>
             <button :disabled="saving" @click="markSelected(false)">标记未读</button>
+            <AddToReadList v-if="user?.admin" :books="selected" :disabled="saving" @saved="notice=$event;selected=[]"/>
             <button :disabled="saving" @click="selected=[]">取消选择</button>
           </div>
           <p v-if="notice" role="status">{{notice}}</p>
