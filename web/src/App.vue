@@ -5,10 +5,17 @@ import AccountForm from "./AccountForm.vue"
 import {user,refreshSession} from "./session"
 import {libraries,load,loading,message,scan,scanning} from './library'
 const router=useRouter(), menu=ref<HTMLElement>(), search=ref('')
-const ready=ref(false)
-async function init(){
- try {await refreshSession();await router.isReady();if(user.value)await load();ready.value=true}
- catch{message.value='无法连接服务，请刷新重试'}
+const startup = ref<'loading' | 'ready' | 'failed'>('loading')
+async function init() {
+  startup.value = 'loading'
+  try {
+    await refreshSession()
+    await router.isReady()
+    if (user.value) await load()
+    startup.value = 'ready'
+  } catch {
+    startup.value = 'failed'
+  }
 }
 async function logout(){
  const result=await fetch('/api/logout',{method:'POST'})
@@ -51,8 +58,11 @@ function submit(){const q=search.value.trim();if(q)router.push({path:'/search',q
   <button @click="logout">退出登录</button>
 </nav>
 <div role="status" v-if="message" class="notice">{{message}} <button @click="message=''">关闭</button></div>
-<AccountForm v-if="ready&&!user" @done="init"/>
-<main v-else-if="ready && (!loading || route.meta.keepMountedDuringLibraryRefresh)">
+<p v-if="startup === 'failed'" class="notice" role="alert">
+  无法读取登录状态 <button @click="init">重试</button>
+</p>
+<AccountForm v-else-if="startup === 'ready' && !user" @done="init"/>
+<main v-else-if="startup === 'ready' && (!loading || route.meta.keepMountedDuringLibraryRefresh)">
   <RouterView v-slot="{Component}">
     <component v-if="route.name==='change-password'" :is="Component" @cancel="closeAccountForm" @done="signedOut('密码已修改，请重新登录')"/>
     <template v-else-if="route.name==='add-reader'">
