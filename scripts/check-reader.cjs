@@ -187,7 +187,21 @@ async function verifySeriesMark(page, base) {
   await page.getByRole('link', {name:'开始阅读', exact:true}).waitFor()
 }
 
-async function verifyPdf(page, base, env) {
+async function startDelayedScan(page) {
+  await page.evaluate(() => {
+    const fetch = window.fetch.bind(window)
+    const gate = new Promise(resolve => { window.releaseBookScan = resolve })
+    window.fetch = async (...args) => {
+      if (args[0] === '/api/library/scan') await gate
+      return fetch(...args)
+    }
+  })
+  await page.getByRole('button', {name:'导航菜单'}).click()
+  await page.getByRole('button', {name:'扫描书库'}).click()
+  return () => page.evaluate(() => window.releaseBookScan())
+}
+
+async function verifyPdf(page, base, env, temp) {
   await page.goto(base + '/#/library')
   await page.locator('.volume-card .card').filter({hasText: 'Colors'}).click()
   const detail = page.url()
@@ -247,6 +261,23 @@ async function verifyPdf(page, base, env) {
   assert(cover.ok())
   assert.deepEqual(await cover.body(), Buffer.from(bytes))
   console.log('通过：PDF 离页和关闭预览均终止渲染，重试后保存的封面与预览一致。')
+  const releaseScan = await startDelayedScan(page)
+  await page.getByRole('link', {name:'阅读', exact:true}).click()
+  await page.getByAltText('第 2 页', {exact:true}).evaluate(img => img.decode())
+  execFileSync('python3', ['-c', `
+from PIL import Image
+Image.new("RGB", (80, 120), (0, 255, 0)).save(".local/library/Colors.pdf")
+`], {cwd:temp})
+  await releaseScan()
+  const pixel = await first.evaluate(async img => {
+    await img.decode()
+    const ctx = document.createElement('canvas').getContext('2d')
+    ctx.drawImage(img, 0, 0, 1, 1)
+    return Array.from(ctx.getImageData(0, 0, 1, 1).data)
+  })
+  assert(pixel[1] > 240 && pixel[0] < 15 && pixel[2] < 15, '应显示替换后的绿色 PDF 页面')
+  assert.equal(await savedPage(), 1)
+
 }
 
 async function verifyEpubImage(page, base, temp) {
@@ -258,16 +289,7 @@ async function verifyEpubImage(page, base, temp) {
     blocks.find(block => block.image).image = 'data:image/png;base64,AA=='
     await route.fulfill({response, json: blocks})
   }, {times: 1})
-  await page.evaluate(() => {
-    const fetch = window.fetch.bind(window)
-    const gate = new Promise(resolve => { window.releaseEpubScan = resolve })
-    window.fetch = async (...args) => {
-      if (args[0] === '/api/library/scan') await gate
-      return fetch(...args)
-    }
-  })
-  await page.getByRole('button', {name:'导航菜单'}).click()
-  await page.getByRole('button', {name:'扫描书库'}).click()
+  const releaseScan = await startDelayedScan(page)
   await page.getByRole('link', {name: '阅读', exact: true}).click()
   await page.getByAltText('第 1 页', {exact: true}).evaluate(img => img.decode())
   await page.keyboard.press('ArrowRight')
@@ -294,7 +316,7 @@ with ZipFile(p) as old, ZipFile(updated, "w") as new:
         new.writestr(entry, data)
 updated.replace(p)
 `], {cwd:temp})
-  await page.evaluate(() => window.releaseEpubScan())
+  await releaseScan()
   await page.getByRole('button', {name:'Crossing at dawn'}).waitFor({timeout:3000})
   await page.getByText('A new ending.', {exact:true}).waitFor({timeout:3000})
 
@@ -556,7 +578,7 @@ with ZipFile(volume, "a") as book:
     assert.equal(await recent.locator('.carousel').evaluate(el => el.scrollLeft), previousLeft)
     await admin.setViewportSize({width:1280, height:720})
     await verifyListNavigation(admin, base)
-    await verifyPdf(admin, base, env)
+    await verifyPdf(admin, base, env, temp)
     await verifyEpubImage(admin, base, temp)
     await verifySeriesMark(admin, base)
     await verifyBatchFilters(reader, base)
