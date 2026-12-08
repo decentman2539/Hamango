@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import {watch} from 'vue'
 import SeriesCoverButton from "./SeriesCoverButton.vue"
 import CoverPicker from './CoverPicker.vue'
 import VolumePicker from './VolumePicker.vue'
@@ -9,9 +8,8 @@ import {user} from "./session"
 import BookTags from './BookTags.vue'
 import BookLoadStatus from './BookLoadStatus.vue'
 import {useBookDetail} from './bookDetail'
-import {completedScan,libraries,coverURL,seriesPath} from './library'
+import {libraries,coverURL,seriesPath} from './library'
 const {detail,book,error,refresh}=useBookDetail()
-watch(completedScan, refresh)
 
 </script>
 <template>

@@ -38,7 +38,9 @@ function jumpToEntry(page:number,fragment:string){
   n.value=page
   anchorTarget.value={page,fragment}
 }
-watch(book,()=>{anchorTarget.value=undefined})
+watch(() => book.value?.pages, pages => {
+  if (pages && n.value > pages) n.value = pages
+})
 watch(n,page=>{if(anchorTarget.value?.page!==page)anchorTarget.value=undefined})
 const pageFailed = ref(false)
 watch([book, n], () => { pageFailed.value = false })
@@ -46,7 +48,7 @@ const ready=ref(false)
 const resumeFailed = ref(false)
 const slowResume = ref(false)
 const resumeAttempt = ref(0)
-watch([book,privateMode,resumeAttempt],async ([b,incognito],_,cleanup)=>{
+watch([() => book.value?.id,privateMode,resumeAttempt],async ([id,incognito],_,cleanup)=>{
  const request = new AbortController()
  slowResume.value = false
  const timer = window.setTimeout(() => { slowResume.value = true }, 400)
@@ -55,12 +57,12 @@ watch([book,privateMode,resumeAttempt],async ([b,incognito],_,cleanup)=>{
  ready.value=false
  anchorTarget.value=undefined
  try{
-  if(!b)return
+  if(!id)return
   let page=1
   if(!incognito){
-   await waitForProgress(b.id)
+   await waitForProgress(id)
    if(request.signal.aborted)return
-   const response=await fetch('/api/books/'+b.id+'/progress?location=true', {signal:request.signal})
+   const response=await fetch('/api/books/'+id+'/progress?location=true', {signal:request.signal})
    if(!response.ok)throw Error()
    const position=await response.json()
    page=position.page

@@ -445,6 +445,26 @@ with ZipFile(volume, "a") as book:
     assert.equal(await privateProgress.json(), 0)
     await admin.keyboard.press('Escape')
     await admin.locator('.reader-top a').first().click()
+    let releaseScan
+    const pendingScan = new Promise(resolve => { releaseScan = resolve })
+    await admin.route('**/api/library/scan', async route => {
+      await pendingScan
+      await route.continue()
+    }, {times:1})
+    await admin.getByRole('button', {name:'导航菜单'}).click()
+    await admin.getByRole('button', {name:'扫描书库'}).click()
+    await admin.getByRole('link', {name:'无痕阅读'}).click()
+    await admin.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
+    fs.renameSync(moonFile, outsideLibrary)
+    releaseScan()
+    await admin.getByRole('alert').filter({hasText:'书籍不存在'}).waitFor({timeout:4000})
+    assert.equal(await admin.locator('.reader-view').count(), 0)
+    fs.renameSync(outsideLibrary, moonFile)
+    await admin.getByRole('button', {name:'导航菜单'}).click()
+    await admin.getByRole('button', {name:'扫描书库'}).click()
+    await admin.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
+    await admin.keyboard.press('Escape')
+    await admin.locator('.reader-top a').first().click()
     await read.click()
     const decode = (page, n) => page.getByAltText('第 ' + n + ' 页', {exact:true}).evaluate(img => img.decode())
     async function turn(page, n) {

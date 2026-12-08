@@ -1,6 +1,6 @@
 import {computed, ref, watch} from 'vue'
 import {useRoute} from 'vue-router'
-import type {Book, VolumeMetadata} from './library'
+import {completedScan, type Book, type VolumeMetadata} from './library'
 
 const pendingEdits = new Map<string, Set<Promise<Response>>>()
 
@@ -49,7 +49,7 @@ export function useBookDetail() {
   const error = ref('')
   const revision = ref(0)
   const refresh = () => { revision.value++ }
-  watch([() => route.params.id, revision], async ([id], _, cleanup) => {
+  watch([() => route.params.id, revision, completedScan], async ([id], _, cleanup) => {
     const request = new AbortController()
     cleanup(() => request.abort())
     if (detail.value?.book.id !== id) detail.value = undefined
