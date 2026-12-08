@@ -33,7 +33,7 @@ watch([library,page,query,retry],async ([id,p,q],_,cleanup)=>{
     if(!controller.signal.aborted){
       loading.value=false
       await nextTick()
-      if(!controller.signal.aborted)restoreShelfScroll(route.fullPath)
+      if (!controller.signal.aborted && !failed.value) restoreShelfScroll(route.fullPath)
     }
   }
 },{immediate:true})
