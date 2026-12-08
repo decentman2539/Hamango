@@ -1,0 +1,81 @@
+"""Measure CBZ reads during startup scans on Linux with strace and synthetic books."""
+import argparse
+import hashlib
+import io
+import random
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import tempfile
+from zipfile import ZipFile
+
+from PIL import Image
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("binary", type=Path)
+args = parser.parse_args()
+
+
+def scan(work, library, stage):
+    trace = work / stage
+    process = subprocess.Popen(
+        ["strace", "-ff", "-yy", "-s", "0", "-e", "trace=read,pread64",
+         "-o", str(trace), str(args.binary.resolve()), "-library", str(library),
+         "-database", str(work / "catalog.sqlite"), "-listen", "127.0.0.1:0"],
+        stderr=subprocess.PIPE, text=True, start_new_session=True,
+    )
+    try:
+        for line in process.stderr:
+            if " books, opened " in line:
+                print(stage, line.strip())
+                break
+        else:
+            raise RuntimeError("startup scan failed")
+    finally:
+        if process.poll() is None:
+            os.killpg(process.pid, signal.SIGTERM)
+        process.wait()
+    size = 0
+    for log in work.glob(stage + ".*"):
+        for line in log.read_text().splitlines():
+            match = re.match(r"(?:read|pread64)\(\d+<(.+?\.cbz)>.* = (\d+)$", line)
+            if match and Path(match[1]).is_relative_to(library):
+                size += int(match[2])
+    return size
+
+
+with tempfile.TemporaryDirectory() as directory:
+    work = Path(directory)
+    library = work / "books"
+    library.mkdir()
+    pixels = random.Random(17).randbytes(1200 * 1600)
+    image = io.BytesIO()
+    Image.frombytes("L", (1200, 1600), pixels).save(image, format="JPEG", quality=80)
+    for index in range(32):
+        with ZipFile(library / f"{index}.cbz", "w") as book:
+            for page in range(4):
+                book.writestr(f"{page + 1}.jpg", image.getvalue())
+            book.comment = f"book-{index:02}".encode()
+    sizes = []
+    for stage in ["new", "unchanged", "renamed"]:
+        changed = sorted(library.glob("*.cbz"))
+        if stage == "unchanged":
+            changed = []
+        if stage == "renamed":
+            changed = changed[:8]
+            for i, file in enumerate(changed):
+                renamed = file.with_stem("moved-" + file.stem)
+                file.rename(renamed)
+                changed[i] = renamed
+        sizes.append(scan(work, library, stage))
+        digests = set()
+        checksum_bytes = 0
+        for file in changed:
+            data = file.read_bytes()
+            checksum_bytes += len(data)
+            digests.add(hashlib.sha256(data).digest())
+        assert len(digests) == len(changed)
+        print(f"CBZ read bytes {sizes[-1]}, separate SHA-256 pass {checksum_bytes}")
+    assert sizes[0] > 0 and sizes[1] == 0 and 0 < sizes[2] < sizes[0]
