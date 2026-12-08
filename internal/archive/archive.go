@@ -44,7 +44,7 @@ func (v *Volume) add(name string, open func() (io.ReadCloser, error)) {
 }
 
 // AnalysisVersion changes when a cached page count, order or archive metadata can change.
-const AnalysisVersion = 6
+const AnalysisVersion = 7
 
 func ImageType(name string) string {
 	switch strings.ToLower(path.Ext(name)) {
@@ -54,7 +54,7 @@ func ImageType(name string) string {
 		return "image/webp"
 	case ".png":
 		return "image/png"
-	case ".jpg", ".jpeg":
+	case ".jpg", ".jpeg", ".jfif":
 		return "image/jpeg"
 	default:
 		return ""
