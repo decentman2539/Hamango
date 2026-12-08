@@ -19,7 +19,7 @@ go run ./cmd/mangagopher
 
 书库索引、账号、标签和个人阅读进度保存在 `.local/catalog.sqlite`，可用 `-database` 指定数据库。详情页可编辑标签，书架“筛选”支持多个标签取交集。
 
-新版前端使用 Vue 3、TypeScript 和 Vite，本机验证使用 Node 24 和 npm 11。在 Go 服务运行时，可在 web 目录运行 `npm run dev` 单独启动前端开发服务器。书架支持手动扫描子目录中的 CBZ 和 ZIP。
+新版前端使用 Vue 3、TypeScript 和 Vite，本机验证使用 Node 24 和 npm 11。在 Go 服务运行时，可在 web 目录运行 `npm run dev` 单独启动前端开发服务器。默认转发 API 请求至 `http://127.0.0.1:18082`。测试其他 Go 实例时，可运行 `MANGAGOPHER_BACKEND=http://127.0.0.1:18730 npm run dev`。书架支持手动扫描子目录中的 CBZ 和 ZIP。
 
 管理员从导航中的“管理书库”添加本机目录，并在“读者可访问的书库”中分配权限。原有读者默认保留第一个书库的访问权，新添加的书库需要管理员勾选授权。
 
