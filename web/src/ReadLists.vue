@@ -29,6 +29,7 @@ const candidatePrompt = computed(() => {
   return candidates.value.length ? '选择书籍' : '正在加载卷册…'
 })
 const byID=computed(()=>new Map(cards.value.map(book=>[book.id,book])))
+const memberSubtitles = computed(() => cardSubtitles(cards.value, () => undefined))
 const memberOffset=computed(()=>(memberPage.value-1)*24)
 const reading=ref<{bookId:string;page:number}>()
 const members=ref<string[]>([])
@@ -236,7 +237,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
     <ol :start="memberOffset+1" class="lists"><li v-for="(id,i) in members" :key="id">
       <div class="actions"><template v-if="byID.has(id)">
         <img v-nearby-cover="coverURL(byID.get(id)!)" alt="" width="48" height="68">
-        <RouterLink :to="readerLink(id)">{{byID.get(id)?.title}}</RouterLink>
+        <RouterLink :to="readerLink(id)">{{byID.get(id)?.title}}<template v-if="memberSubtitles.get(byID.get(id)!)"> · {{memberSubtitles.get(byID.get(id)!)}}</template></RouterLink>
       </template><span v-else>书籍已移出书库</span>
       <div class="member-controls" v-if="user?.admin">
         <button :disabled="busy || membersLoading || memberOffset+i===0" @click="change(id,'up')">上移</button>

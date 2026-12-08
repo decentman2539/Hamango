@@ -261,7 +261,7 @@ func (lib *Library) BookCards(ids []string, canRead func(int64) bool) []ShelfIte
 	for _, id := range ids {
 		book, ok := lib.lookup(id)
 		if ok && canRead(book.LibraryID) {
-			cards = append(cards, ShelfItem{ID: id, LibraryID: book.LibraryID, Title: book.Title, Series: book.Series, Pages: book.Pages, Modified: book.Modified})
+			cards = append(cards, ShelfItem{ID: id, Source: book.Source, LibraryID: book.LibraryID, Title: book.Title, Series: book.Series, Pages: book.Pages, Modified: book.Modified})
 		}
 	}
 	return cards

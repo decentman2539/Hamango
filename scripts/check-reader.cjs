@@ -1711,6 +1711,10 @@ with ZipFile(volume, "a") as book:
         await picker.selectOption({label:'Duplicate.cbz · ' + book.title}, {timeout:2500})
         await admin.getByRole('button', {name:'添加卷册'}).click()
         await admin.locator('ol.lists a[href^="#/book/' + destination.id + '/read?"]').waitFor()
+        await picker.selectOption(book.id)
+        await admin.getByRole('button', {name:'添加卷册'}).click()
+        const copyMember = admin.locator('ol.lists a[href^="#/book/' + destination.id + '/read?"]')
+        await copyMember.filter({hasText:'Duplicate.cbz'}).waitFor({timeout:2500})
         const copyDetail = base + '/api/books/' + destination.id
         assert(defaultCover.equals(await coverBytes(copyDetail)), '副本应使用默认封面')
         const copy = await (await admin.request.get(copyDetail)).json()
