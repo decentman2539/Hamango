@@ -4,6 +4,10 @@ export function waitForProgress(id: string) {
   return pendingWrites.get(id) ?? Promise.resolve()
 }
 
+export function waitForLibraryProgress() {
+  return Promise.all(pendingWrites.values())
+}
+
 export function writeProgress(id: string, request: RequestInit, query = '') {
   const write = waitForProgress(id).then(async () => {
     const response = await fetch('/api/books/' + encodeURIComponent(id) + '/progress' + query, request)

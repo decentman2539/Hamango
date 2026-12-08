@@ -2,6 +2,7 @@
 import {computed,watch,ref} from 'vue'
 import {coverURL,seriesPath,type Book} from './library'
 
+import {waitForLibraryProgress} from './readStatus'
 import {useRoute} from 'vue-router'
 const route=useRoute()
 const props=defineProps<{historyOnly?:boolean}>()
@@ -21,6 +22,8 @@ watch([()=>props.historyOnly,page,retry],async ([historyOnly,currentPage],_,clea
  history.value=[];ongoing.value=[];newest.value=[];series.value=[]
  try{
   const url=historyOnly?'/api/history?page='+currentPage:'/api/dashboard'
+  await waitForLibraryProgress()
+  if(controller.signal.aborted)return
   const response=await fetch(url,{signal:controller.signal})
   if(!response.ok)throw Error()
   const data=await response.json()
