@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import {onMounted, ref} from 'vue'
 
+import {setReadStatus} from './readStatus'
+
 const props = defineProps<{id:string; pages:number}>()
 const page = ref<number>()
 const busy = ref(false)
@@ -22,10 +24,7 @@ async function mark(completed:boolean) {
   busy.value = true
   error.value = ''
   try {
-    const response = await fetch(endpoint, completed ? {
-      method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(props.pages)
-    } : {method:'DELETE'})
-    if (!response.ok) throw Error()
+    await setReadStatus(props.id, props.pages, completed)
     page.value = completed ? props.pages : 0
   } catch {
     error.value = '无法保存阅读状态'
