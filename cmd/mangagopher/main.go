@@ -57,6 +57,9 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	if err := tags.EnableShelfRevisions(); err != nil {
+		log.Fatal(err)
+	}
 	jobs, err := scan.NewJobs(db, lib.Refresh)
 	if err != nil {
 		log.Fatal(err)

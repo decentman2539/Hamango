@@ -4,7 +4,8 @@ import SeriesMetadata from "./SeriesMetadata.vue"
 import SeriesReading from "./SeriesReading.vue"
 import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {libraries,coverURL,scan,scanning,type Book} from './library'
+import {libraries,coverURL,scan,scanning} from './library'
+import {loadShelfPage,type ShelfCard} from './shelfPages'
 import {restoreShelfScroll} from './shelfScroll'
 const route=useRoute()
 const router=useRouter()
@@ -29,8 +30,8 @@ const page=computed(()=>{
  const value=Number(route.query.page)
  return Number.isSafeInteger(value)&&value>0?value:1
 })
-type Card=Pick<Book,'id'|'libraryId'|'series'|'title'|'pages'|'modified'>
-const results=ref<Card[]>([]), total=ref(0), candidates=ref<string[]>([])
+
+const results=ref<ShelfCard[]>([]), total=ref(0), candidates=ref<string[]>([])
 const loading=ref(true), error=ref(''), retry=ref(0), tagError=ref(false)
 const pages=computed(()=>Math.max(1,Math.ceil(total.value/24)))
 const scope=computed(()=>{
@@ -54,9 +55,8 @@ watch([query,retry],async ([params],_,onCleanup)=>{
  loading.value=true
  error.value=''
  try{
-  const response=await fetch('/api/shelf?'+params,{signal:controller.signal})
-  if(!response.ok)throw Error()
-  const data=await response.json()
+  if (!user.value) throw Error()
+  const data=await loadShelfPage(user.value.id, params, controller.signal)
   if(controller.signal.aborted)return
   results.value=data.items
   total.value=data.total

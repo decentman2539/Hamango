@@ -1,21 +1,41 @@
 package httpapi
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"mangagopher/internal/catalog"
 	"net/http"
 	"strconv"
+	"time"
 )
 
 func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags) {
 	registerSeriesMetadata(mux, store)
+	epoch := time.Now().UnixNano()
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		allowed, err := visibleLibraries(lib, r, query.Get("library"))
 		if err != nil {
 			http.Error(w, "无法读取书库", 500)
 			return
+		}
+		if r.URL.Path == "/api/shelf/revision" || (r.URL.Path == "/api/shelf" && !query.Has("excludeList")) {
+			user := currentUser(r).ID
+			revision, e := store.ShelfRevision(user, len(query["state"]) > 0)
+			if e != nil {
+				http.Error(w, "无法读取书架版本", 500)
+				return
+			}
+			// Include the authenticated scope even if the catalogue itself is unchanged.
+			stamp := sha256.Sum256([]byte(fmt.Sprintf("%d/%d/%v/%d", epoch, user, allowed, revision)))
+			w.Header().Set("X-Shelf-Revision", fmt.Sprintf("%x", stamp))
+			w.Header().Set("Cache-Control", "private, no-store")
+			if r.URL.Path == "/api/shelf/revision" {
+				w.WriteHeader(204)
+				return
+			}
 		}
 		var response any
 		switch r.URL.Path {
@@ -103,6 +123,7 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 	mux.HandleFunc("GET /api/history", handler)
 	mux.HandleFunc("GET /api/series", handler)
 	mux.HandleFunc("GET /api/shelf", handler)
+	mux.HandleFunc("GET /api/shelf/revision", handler)
 	mux.HandleFunc("GET /api/shelf/tags", handler)
 }
 
