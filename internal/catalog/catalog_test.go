@@ -603,8 +603,24 @@ func TestAmbiguousRenamedCopiesKeepOriginalReadingLists(t *testing.T) {
 }
 
 func TestChangedBookTemporarilyUnreadable(t *testing.T) {
+	for _, ext := range []string{"cbz", "pdf"} {
+		t.Run(ext, func(t *testing.T) { checkUnreadableBook(t, ext) })
+	}
+}
+
+func checkUnreadableBook(t *testing.T, ext string) {
 	root := t.TempDir()
-	fixture(t, root, "Moon/01.cbz")
+	if ext == "pdf" {
+		raw, err := os.ReadFile("../archive/testdata/colors.pdf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "01.pdf"), raw, 0600); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		fixture(t, root, "Moon/01.cbz")
+	}
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -613,6 +629,9 @@ func TestChangedBookTemporarilyUnreadable(t *testing.T) {
 	lib, err := Load(root, db)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if len(lib.List()) != 1 {
+		t.Fatal("initial scan failed")
 	}
 	old := lib.List()[0]
 	modified := old.version.Modified.Add(time.Second)

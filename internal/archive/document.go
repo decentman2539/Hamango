@@ -91,6 +91,12 @@ func poppler(ctx context.Context, name string, args ...string) ([]byte, error) {
 func analyzePDF(path string) (Analysis, error) {
 	data, err := poppler(context.Background(), "pdfinfo", "-enc", "UTF-8", path)
 	if err != nil {
+		// pdfinfo reports the same exit status for unreadable and invalid files.
+		file, openErr := os.Open(path)
+		if openErr != nil {
+			return Analysis{}, openErr
+		}
+		file.Close()
 		return Analysis{}, err
 	}
 	var result Analysis
