@@ -7,7 +7,7 @@ import VolumeActions from "./VolumeActions.vue"
 import SeriesReading from "./SeriesReading.vue"
 import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {completedScan,libraries,cardSeries,coverURL,scan,scanning} from './library'
+import {completedScan,libraries,cardSeries,cardSubtitles,coverURL,scan,scanning} from './library'
 import {loadShelfPage,ShelfFilterError,type ShelfCard} from './shelfPages'
 import {waitForBookEdits} from './bookEdits'
 import {restoreShelfScroll} from './shelfScroll'
@@ -37,6 +37,7 @@ const sort=computed({
 const page=computed(() => routePage(route.query.page))
 
 const results=ref<ShelfCard[]>([]), total=ref(0), candidates=ref<string[]>([])
+const subtitles=computed(() => cardSubtitles(results.value, cardSeries))
 const loading=ref(true), error=ref(''), retry=ref(0), tagError=ref(false)
 const pages=computed(()=>Math.max(1,Math.ceil(total.value/24)))
 const scope=computed(()=>{
@@ -198,7 +199,7 @@ function toggle(key: 'tag' | 'excludeTag' | 'state', value: string) {
 <p v-else-if="loading">正在加载书架…</p>
 <template v-else><p v-if="total">{{total}} 本书</p><div class="grid" :class="{'shelf-ready':layoutReady}"><div class="volume-card" v-for="b in results" :key="b.id">
 <input type="checkbox" v-model="selectedBooks" :value="b.id" :aria-label="'选择 '+b.title" :disabled="savingSelection">
-<RouterLink class="card" :to="'/book/'+b.id"><img v-nearby-cover="coverURL(b)" alt=""><strong class="card-title" :title="b.title">{{b.title}}</strong><small class="card-meta"><span v-if="cardSeries(b)" class="series-name" :title="b.series">{{b.series}}</span><span>{{cardSeries(b) ? '· ' : ''}}{{b.pages}} 页</span></small></RouterLink></div></div>
+<RouterLink class="card" :to="'/book/'+b.id"><img v-nearby-cover="coverURL(b)" alt=""><strong class="card-title" :title="b.title">{{b.title}}</strong><small class="card-meta"><span v-if="subtitles.get(b)" class="series-name" :title="subtitles.get(b)">{{subtitles.get(b)}}</span><span>{{subtitles.get(b) ? '· ' : ''}}{{b.pages}} 页</span></small></RouterLink></div></div>
 <template v-if="!total">
   <p>没有找到书籍</p>
   <button v-if="!panel && filterCount" @click="clearFilters">清除筛选</button>

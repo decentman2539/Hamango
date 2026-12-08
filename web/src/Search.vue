@@ -7,7 +7,7 @@ const positions = historyPositions<Record<string, SearchPosition>>()
 <script setup lang="ts">
 import {computed, nextTick, ref, watch} from 'vue'
 import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute} from 'vue-router'
-import {completedScan, cardSeries,coverURL, libraries, seriesPath} from './library'
+import {completedScan, cardSeries,coverURL, cardSubtitles, seriesPath} from './library'
 
 import {loadShelfPage, loadSeriesPage} from './shelfPages'
 import {user} from './session'
@@ -27,19 +27,9 @@ const rows=ref<Row[]>([])
 const awaitingFirstPage = computed(() => rows.value.some(row => row.loading && row.page === 1))
 const subtitles = computed(() => {
   const labels = new Map<string,string>()
-  const names = new Map(libraries.value.map(library => [library.id, library.name]))
   for (const row of rows.value) {
-    const firstLibrary = new Map<string,number>()
-    const ambiguous = new Set<string>()
-    for (const card of row.cards) {
-      if (card.libraryId === undefined) continue
-      const previous = firstLibrary.get(card.title)
-      if (previous !== undefined && previous !== card.libraryId) ambiguous.add(card.title)
-      firstLibrary.set(card.title, card.libraryId)
-    }
-    for (const card of row.cards) {
-      const name = card.libraryId && ambiguous.has(card.title) ? names.get(card.libraryId) : undefined
-      labels.set(card.path, [name, card.subtitle].filter(Boolean).join(' · '))
+    for (const [card, subtitle] of cardSubtitles(row.cards, card => card.subtitle)) {
+      labels.set(card.path, subtitle)
     }
   }
   return labels

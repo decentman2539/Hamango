@@ -7,6 +7,23 @@ export const libraries=ref<LibrarySource[]>([])
 export function cardSeries(book: Pick<Book, 'series' | 'title'>) {
   return book.series === book.title ? undefined : book.series
 }
+export function cardSubtitles<T extends {title:string; libraryId?:number}>(
+  cards: T[], subtitle: (card:T) => string | undefined
+) {
+  const firstLibrary = new Map<string,number>()
+  const ambiguous = new Set<string>()
+  for (const card of cards) {
+    if (card.libraryId === undefined) continue
+    const previous = firstLibrary.get(card.title)
+    if (previous !== undefined && previous !== card.libraryId) ambiguous.add(card.title)
+    firstLibrary.set(card.title, card.libraryId)
+  }
+  const names = new Map(libraries.value.map(source => [source.id, source.name]))
+  return new Map(cards.map(card => {
+    const library = card.libraryId && ambiguous.has(card.title) ? names.get(card.libraryId) : undefined
+    return [card, [library, subtitle(card)].filter(Boolean).join(' · ')]
+  }))
+}
 export const seriesPath=(book:Pick<Book,'libraryId'|'series'>)=>'/library/'+book.libraryId+'/series/'+encodeURIComponent(book.series)
 export const message=ref('')
 export const loading=ref(true)

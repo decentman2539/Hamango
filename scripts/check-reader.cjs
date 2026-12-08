@@ -1117,7 +1117,7 @@ updated.replace(volume)
       const links = await books.evaluateAll(cards => cards.map(card =>
         (card.matches('a') ? card : card.querySelector('a')).hash))
       assert.equal(new Set(links).size, expected)
-      if (route.startsWith('/#/search') && expected === 2) {
+      if (expected === 2) {
         assert.equal(await books.filter({hasText:'第二书库'}).count(), 1, '同名卷须显示所属书库')
       }
     }
