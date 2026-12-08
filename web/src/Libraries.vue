@@ -48,7 +48,7 @@ async function saveName(id:number) {
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({name:draft.value})
     })
-    if (!response.ok) throw Error((await response.text()).trim())
+    if (!response.ok) throw Error((await response.text()).trim() || '无法保存书库名称，请重试')
     const updated = await response.json()
     if (user.value !== editor) return
     libraries.value = libraries.value.map(source => source.id === id ? updated : source)
@@ -73,7 +73,7 @@ async function addLibrary() {
       headers:{'Content-Type':'application/json'},
       body:JSON.stringify({name:name.value,path:path.value})
     })
-    if(!response.ok) throw Error((await response.text()).trim())
+    if(!response.ok) throw Error((await response.text()).trim() || '无法添加书库，请重试')
     const library: LibrarySource = await response.json()
     if (user.value !== creator) return
     libraries.value = [...libraries.value.filter(source => source.id !== library.id), library]
