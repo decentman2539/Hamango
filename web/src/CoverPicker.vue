@@ -15,7 +15,10 @@ const preview = computed(() => {
   return coverURL(props.book) + '&page=' + page.value + '&attempt=' + attempt.value
 })
 const previewState = ref<'loading' | 'ready' | 'failed'>('loading')
-watch(preview, () => { previewState.value = 'loading' }, {flush: 'sync'})
+watch(preview, () => {
+  previewState.value = 'loading'
+  error.value = ''
+}, {flush: 'sync'})
 
 async function save() {
   if (saving.value || !preview.value || previewState.value !== 'ready') return
