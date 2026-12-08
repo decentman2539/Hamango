@@ -142,15 +142,20 @@ func TestKOReaderShortenedEPUB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	const exact = "/body/DocFragment[2]/body/p[2]/text().3"
 	for _, tc := range []struct {
-		page   int
-		device reader.Device
+		page, block int
+		device      reader.Device
+		position    string
+		fraction    float64
 	}{
-		{99, reader.Device{}},
-		{99, reader.Device{Position: "/body/DocFragment[99].0", Percentage: 1}},
-		{book.Pages, reader.Device{}},
+		{99, 99, reader.Device{}, want, .5},
+		{99, 99, reader.Device{Position: "/body/DocFragment[99].0", Percentage: 1}, want, .5},
+		{book.Pages, 99, reader.Device{}, want, .5},
+		{book.Pages, 99, reader.Device{Position: "/body/DocFragment[2]/body/p[99]/text().3", Percentage: 1, FileVersion: "old"}, want, .5},
+		{2, 3, reader.Device{Position: exact, Percentage: .91, FileVersion: "old"}, exact, .91},
 	} {
-		if err := progress.SaveDeviceLocation(1, book.ID, reader.Location{Page: tc.page, Block: 99}, tc.device); err != nil {
+		if err := progress.SaveDeviceLocation(1, book.ID, reader.Location{Page: tc.page, Block: tc.block}, tc.device); err != nil {
 			t.Fatal(err)
 		}
 		req := httptest.NewRequest("GET", "/koreader/syncs/progress/"+hash, nil)
@@ -158,8 +163,8 @@ func TestKOReaderShortenedEPUB(t *testing.T) {
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)
 		var doc syncDocument
-		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &doc) != nil || doc.Position != want {
-			t.Errorf("expected final chapter start %s, got %d %s", want, w.Code, w.Body.String())
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &doc) != nil || doc.Position != tc.position || doc.Percentage != tc.fraction {
+			t.Errorf("expected %s at %g, got %d %s", tc.position, tc.fraction, w.Code, w.Body.String())
 		}
 	}
 }

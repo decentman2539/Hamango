@@ -62,6 +62,7 @@ func registerKOReader(mux *http.ServeMux, accounts *access.Accounts, lib *catalo
 			if epub {
 				pos.Page, pos.Block, err = archive.DecodeEPUBPosition(book.Path, doc.Position)
 				device.Position, device.Percentage = doc.Position, doc.Percentage
+				device.FileVersion = book.FileVersion()
 			} else {
 				pos.Page, err = strconv.Atoi(doc.Position)
 			}
@@ -89,7 +90,12 @@ func registerKOReader(mux *http.ServeMux, accounts *access.Accounts, lib *catalo
 		doc.Position = strconv.Itoa(page)
 		doc.Percentage = float64(page) / float64(book.Pages)
 		if epub {
-			if device.Position != "" && current == pos {
+			exact := device.Position != "" && current == pos
+			if exact && device.FileVersion != book.FileVersion() {
+				savedPage, savedBlock, err := archive.DecodeEPUBPosition(book.Path, device.Position)
+				exact = err == nil && savedPage == page && savedBlock == current.Block
+			}
+			if exact {
 				doc.Position, doc.Percentage = device.Position, device.Percentage
 			} else {
 				var chapterFraction float64

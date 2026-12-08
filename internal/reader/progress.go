@@ -113,10 +113,11 @@ func (p *Progress) SaveLocation(user int64, book string, pos Location) error {
 }
 
 type Device struct {
-	Name       string
-	ID         string
-	Position   string  `json:",omitempty"`
-	Percentage float64 `json:",omitempty"`
+	FileVersion string `json:",omitempty"`
+	Name        string
+	ID          string
+	Position    string  `json:",omitempty"`
+	Percentage  float64 `json:",omitempty"`
 }
 
 func (p *Progress) DeviceLocation(user int64, book string) (Location, Device, time.Time, error) {
