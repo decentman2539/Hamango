@@ -66,3 +66,39 @@ func TestCollectionsKeepSameNamedSeriesInDifferentLibraries(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestReadListNavigationSkipsUnavailableMembers(t *testing.T) {
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(shelfSchema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("INSERT INTO shelf VALUES ('a',1,'Moon','A','a',1,''),('b',2,'Moon','B','b',1,''),('c',1,'Moon','C','c',1,'')"); err != nil {
+		t.Fatal(err)
+	}
+	lists, err := NewReadLists(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := ReadList{Name: "Series", Books: []string{"a", "removed", "b", "c"}}
+	if err := lists.Save(&list); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		current, next string
+		scope         []int64
+	}{
+		{"a", "c", []int64{1}}, {"a", "b", []int64{1, 2}}, {"c", "", []int64{1}},
+	} {
+		nav, err := lists.Navigation(list.ID, tc.current, tc.scope)
+		if err != nil || nav.Next != tc.next || nav.Name != list.Name {
+			t.Fatalf("%+v %v", nav, err)
+		}
+	}
+	if _, err := lists.Navigation(list.ID, "b", []int64{1}); !errors.Is(err, sql.ErrNoRows) {
+		t.Fatalf("hidden member: %v", err)
+	}
+}

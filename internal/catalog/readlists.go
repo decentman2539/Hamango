@@ -97,3 +97,25 @@ func (l *ReadLists) Save(list *ReadList) error {
 	list.Revision++
 	return nil
 }
+
+type ListNavigation struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
+	Next string `json:"next"`
+}
+
+func (l *ReadLists) Navigation(listID int64, bookID string, libraries []int64) (ListNavigation, error) {
+	scope, args := libraryFilter(libraries)
+	query := `SELECT list_id,name,next_id FROM (
+ SELECT list.id AS list_id,list.name,book.id AS book_id,
+ lead(book.id,1,'') OVER (ORDER BY member.key) AS next_id
+ FROM readlists AS list
+ JOIN json_each(list.books) AS member
+ JOIN shelf AS book ON book.id=member.value
+ WHERE list.id=? AND ` + scope + `
+ ) WHERE book_id=?`
+	params := append([]any{listID}, args...)
+	var navigation ListNavigation
+	err := l.db.QueryRow(query, append(params, bookID)...).Scan(&navigation.ID, &navigation.Name, &navigation.Next)
+	return navigation, err
+}

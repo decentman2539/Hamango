@@ -1,28 +1,28 @@
 <script setup lang="ts">
 import {computed,ref,watch,onMounted,onUnmounted} from 'vue'
-import {getReadLists,type ReadList} from './readlists'
 import {useRoute} from 'vue-router'
 import {useBookDetail} from './bookDetail'
 import {pageURL,message} from './library'
 const route=useRoute(),n=ref(1)
 const {book,status,refresh}=useBookDetail()
 const privateMode=computed(()=>route.query.incognito==='true')
-const list=ref<ReadList>()
-watch(()=>route.query.list,async (id,_,cleanup)=>{
- let active=true
- cleanup(()=>{active=false})
+interface ListNavigation { id:number; name:string; next:string }
+const list=ref<ListNavigation>()
+watch([()=>route.query.list,()=>route.params.id],async ([listID,bookID],_,cleanup)=>{
+ const controller=new AbortController()
+ cleanup(()=>controller.abort())
  list.value=undefined
- if(!id)return
+ if(!listID || !bookID)return
  try{
-  const found=(await getReadLists(true)).find(item=>item.id===Number(id))
-  if(active)list.value=found
- }catch{if(active)message.value='无法加载阅读列表'}
+  const response=await fetch('/api/readlists/'+encodeURIComponent(String(listID))+'/navigation/'+encodeURIComponent(String(bookID)),{signal:controller.signal})
+  if(response.status===404)return
+  if(!response.ok)throw Error()
+  const navigation=await response.json()
+  if(!controller.signal.aborted)list.value=navigation
+ }catch{
+  if(!controller.signal.aborted)message.value='无法加载阅读列表'
+ }
 },{immediate:true})
-const nextBook=computed(()=>{
- const order=list.value?.books??[]
- const index=order.indexOf(String(route.params.id))
- return index>=0?order[index+1]:undefined
-})
 const ready=ref(false)
 let pending=Promise.resolve()
 watch([book,privateMode],async ([b,incognito],_,cleanup)=>{
@@ -167,7 +167,7 @@ onUnmounted(() => window.removeEventListener('keydown', key))
         <label>页码 <input type="range" min="1" :max="book.pages" v-model.number="n" :dir="preferences.direction"></label>
         <output>{{n}} / {{book.pages}}</output>
         <button :disabled="n===book.pages" @click="move(1)">下一页</button>
-        <RouterLink v-if="n===book.pages && nextBook" :to="{path:'/book/'+nextBook+'/read',query:route.query}">阅读下一本</RouterLink>
+        <RouterLink v-if="n===book.pages && list?.next" :to="{path:'/book/'+list.next+'/read',query:route.query}">阅读下一本</RouterLink>
       </footer>
     </template>
     <p v-if="message" role="status" class="reader-message">{{message}} <button @click="message=''">关闭</button></p>

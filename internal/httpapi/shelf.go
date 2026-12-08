@@ -10,16 +10,10 @@ import (
 func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags) {
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
-		sources, err := lib.Sources()
+		allowed, err := visibleLibraries(lib, r, query.Get("library"))
 		if err != nil {
 			http.Error(w, "无法读取书库", 500)
 			return
-		}
-		var allowed []int64
-		for _, source := range sources {
-			if currentUser(r).CanRead(source.ID) && (query.Get("library") == "" || query.Get("library") == strconv.FormatInt(source.ID, 10)) {
-				allowed = append(allowed, source.ID)
-			}
 		}
 		var response any
 		switch r.URL.Path {
@@ -92,4 +86,19 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 	mux.HandleFunc("GET /api/series", handler)
 	mux.HandleFunc("GET /api/shelf", handler)
 	mux.HandleFunc("GET /api/shelf/tags", handler)
+}
+
+func visibleLibraries(lib *catalog.Library, r *http.Request, filter string) ([]int64, error) {
+	sources, err := lib.Sources()
+	if err != nil {
+		return nil, err
+	}
+	var allowed []int64
+	user := currentUser(r)
+	for _, source := range sources {
+		if user.CanRead(source.ID) && (filter == "" || filter == strconv.FormatInt(source.ID, 10)) {
+			allowed = append(allowed, source.ID)
+		}
+	}
+	return allowed, nil
 }

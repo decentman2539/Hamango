@@ -1,14 +1,39 @@
 package httpapi
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"mangagopher/internal/catalog"
 )
 
 func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalog.Library) {
+	mux.HandleFunc("GET /api/readlists/{id}/navigation/{book}", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id < 1 {
+			http.NotFound(w, r)
+			return
+		}
+		libraries, err := visibleLibraries(lib, r, "")
+		if err != nil {
+			http.Error(w, "无法读取书库", 500)
+			return
+		}
+		navigation, err := store.Navigation(id, r.PathValue("book"), libraries)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			http.Error(w, "无法读取书单", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(navigation)
+	})
 	mux.HandleFunc("GET /api/readlists", func(w http.ResponseWriter, r *http.Request) {
 		lists, err := store.All()
 		if err != nil {
