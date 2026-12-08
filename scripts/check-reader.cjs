@@ -456,6 +456,17 @@ with ZipFile(volume, "a") as book:
     await admin.getByRole('link', {name:'林星', exact:true}).click()
     const authored = admin.getByRole('region', {name:'卷册'}).locator('.search-card')
     await authored.getByRole('link', {name:/Moon Atlas/}).click()
+    const repeatedPages = []
+    const countListRequests = req => {
+      const url = new URL(req.url())
+      if (['/api/shelf','/api/series'].includes(url.pathname) && url.searchParams.get('q') === '林星') repeatedPages.push(url.pathname)
+    }
+    admin.on('request', countListRequests)
+    await admin.goBack()
+    await admin.locator('.shelf-ready').waitFor({state:'attached'})
+    await authored.getByRole('link', {name:/Moon Atlas/}).click()
+    admin.off('request', countListRequests)
+    assert.deepEqual(repeatedPages, [], '返回搜索时应复用已验证的书目页')
     const runVolumeScan = await startDelayedScan(admin)
     await admin.getByRole('button', {name:'选择卷册'}).click()
     const picker = admin.getByRole('region', {name:'系列卷册'})

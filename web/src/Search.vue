@@ -9,7 +9,8 @@ import {computed, nextTick, ref, watch} from 'vue'
 import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute} from 'vue-router'
 import {coverURL, libraries, seriesPath} from './library'
 
-import {waitForBookEdits} from './bookDetail'
+import {loadShelfPage, loadSeriesPage} from './shelfPages'
+import {user} from './session'
 import {restoreShelfScroll} from './shelfScroll'
 import VolumeActions from './VolumeActions.vue'
 
@@ -65,24 +66,31 @@ async function load(row:Row) {
   row.failed=false
   try{
     const params=new URLSearchParams({q:query.value,page:String(row.page)})
-    if (row.endpoint === '/api/shelf') {
-      await waitForBookEdits()
-      request.throwIfAborted()
-    }
-    const response=await fetch(row.endpoint+'?'+params,{signal:request})
-    if(!response.ok)throw Error()
-    const data=await response.json()
-    if(request.aborted)return
-    for(const item of data.items){
-      if(row.endpoint==='/api/series'){
+    if (!user.value) throw Error('未登录')
+    if (row.endpoint === '/api/series') {
+      const data = await loadSeriesPage(user.value.id, params.toString(), request)
+      if (request.aborted) return
+      for (const item of data.items) {
         row.cards.push({title:item.series,libraryId:item.libraryId,path:seriesPath(item),subtitle:item.volumes+' 卷',image:coverURL({id:item.coverId,modified:item.modified})})
-      }else if(row.endpoint==='/api/shelf'){
+      }
+      row.more = row.page * 24 < data.total
+    } else if (row.endpoint === '/api/shelf') {
+      const data = await loadShelfPage(user.value.id, params.toString(), request)
+      if (request.aborted) return
+      for (const item of data.items) {
         row.cards.push({book:{id:item.id,pages:item.pages},title:item.title,path:'/book/'+item.id,subtitle:item.series,image:coverURL(item)})
-      }else{
+      }
+      row.more = row.page * 24 < data.total
+    } else {
+      const response = await fetch(row.endpoint+'?'+params, {signal:request})
+      if (!response.ok) throw Error('无法加载搜索结果')
+      const data = await response.json()
+      if (request.aborted) return
+      for (const item of data.items) {
         row.cards.push({title:item.name,path:row.endpoint.replace('/api/search','')+'/'+item.id})
       }
+      row.more = data.more
     }
-    row.more=data.more ?? (row.page*24<data.total)
     row.page++
   }catch{if(!request.aborted)row.failed=true}
   finally{row.loading=false}
