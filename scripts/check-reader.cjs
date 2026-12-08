@@ -358,6 +358,35 @@ async function verifyListNavigation(page, base) {
   console.log('通过：书单导航失败后可原位重试，按书单顺序跨卷并返回。')
 }
 
+async function verifyPagedShelfReturn(page, base, temp) {
+  const folder = path.join(temp, '.local/library/分页验收')
+  fs.mkdirSync(folder)
+  for (let i = 1; i <= 48; i++) {
+    fs.copyFileSync(path.join(temp, '.local/library/Fern Valley.cbz'),
+      path.join(folder, '分页样书' + String(i).padStart(2, '0') + '.cbz'))
+  }
+  await page.goto(base + '/#/library')
+  await page.getByRole('button', {name:'扫描书库', exact:true}).click()
+  await page.getByRole('status').filter({hasText:'扫描完成'}).waitFor()
+  await page.setViewportSize({width:375, height:640})
+  await page.goto(base + '/#/library?q=分页样书&filters=open&state=unread&sort=title-desc')
+  await page.getByRole('link', {name:'下一页', exact:true}).click()
+  const last = page.locator('.card').filter({hasText:'分页样书01'})
+  await last.scrollIntoViewIfNeeded()
+  const position = await last.boundingBox()
+  const scroll = await page.evaluate(() => window.scrollY)
+  assert(scroll > 640)
+  await last.click()
+  await page.getByRole('heading', {name:'分页样书01', exact:true}).waitFor()
+  await page.goBack()
+  await page.locator('.shelf-ready').waitFor({state:'attached'})
+  await page.waitForFunction(y => Math.abs(window.scrollY - y) <= 1, scroll, {timeout:3000})
+  assert(Math.abs((await last.boundingBox()).y - position.y) <= 1)
+  assert(await page.getByLabel('未读', {exact:true}).isChecked())
+  assert.equal(await page.getByLabel('排序', {exact:true}).inputValue(), 'title-desc')
+  await page.getByText('第 2 / 2 页', {exact:true}).waitFor()
+}
+
 async function verify() {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'mg-reader-'))
   const executable = process.env.MG_CHECK_SERVER ? path.resolve(process.env.MG_CHECK_SERVER) : path.join(temp, 'mangagopher')
@@ -692,6 +721,7 @@ with ZipFile(volume, "a") as book:
     await verifySeriesMark(admin, base)
     await verifyBatchFilters(reader, base)
     await verifySkippedPage(reader, base)
+    await verifyPagedShelfReturn(admin, base, temp)
     await reader.goto(base + '/#/library')
     await reader.getByRole('button', {name:'导航菜单'}).click()
     const logout = reader.getByRole('button', {name:'退出登录'})
