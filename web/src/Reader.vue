@@ -174,6 +174,14 @@ async function changePreference(key: keyof Preferences, event: Event) {
   }
 }
 
+function toggleSettings() {
+  if (settings.value) dismissSettings()
+  else {
+    controls.value = true
+    settings.value = true
+  }
+}
+
 function toggleControls() {
   controls.value = !controls.value
   if (!controls.value) settings.value = false
@@ -216,9 +224,10 @@ function tap(event: MouseEvent) {
 
 function key(event: KeyboardEvent) {
   if (event.altKey || event.ctrlKey || event.metaKey) return
-  if (settings.value && event.key !== 'Escape') return
+  if (settings.value && event.key !== 'Escape' && event.key !== 's') return
   if ((event.target as HTMLElement)?.matches('input, select, textarea')) return
   switch (event.key) {
+    case 's': if (!event.repeat) toggleSettings(); break
     case 'm': if (!event.repeat) toggleControls(); break
     case 'f': if (!event.repeat) void fullscreen(); break
     case 'ArrowRight': turnSide(1); break
@@ -279,7 +288,7 @@ onUnmounted(() => {
         <div class="actions">
           <EpubContents v-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id" :src="'/api/books/'+book.id+'/contents?v='+bookVersion(book)" :page="n" :fragment="anchorTarget?.fragment" @jump="jumpToEntry"/>
           <button aria-keyshortcuts="F" title="全屏 (F)" @click="fullscreen">全屏</button>
-          <button ref="settingsButton" :aria-expanded="settings" @click="settings=!settings">阅读设置</button>
+          <button ref="settingsButton" :aria-expanded="settings" aria-keyshortcuts="S" title="阅读设置 (S)" @click="toggleSettings">阅读设置</button>
           <button aria-keyshortcuts="M" @click="toggleControls">隐藏工具栏</button>
         </div>
         <div v-if="settings" class="reader-options" @keydown.esc.stop="dismissSettings">

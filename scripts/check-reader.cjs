@@ -360,6 +360,18 @@ async function verifyListNavigation(page, base) {
   await page.waitForFunction(() => document.fullscreenElement !== null, null, {timeout:2000})
   await page.keyboard.press('f')
   await page.waitForFunction(() => document.fullscreenElement === null, null, {timeout:2000})
+  await page.keyboard.press('m')
+  await page.keyboard.press('s')
+  const directionControl = page.getByLabel('阅读方向')
+  await directionControl.waitFor({timeout:2000})
+  await page.keyboard.press('s')
+  await directionControl.waitFor({state:'hidden', timeout:2000})
+  assert(await settings.evaluate(button => button === document.activeElement))
+  await page.keyboard.press('s')
+  await directionControl.focus()
+  await page.keyboard.press('s')
+  assert(await directionControl.isVisible())
+  await page.keyboard.press('Escape')
   async function setDirection(direction) {
     await settings.click()
     const saved = page.waitForResponse(r => r.url().endsWith('/api/me/reader-preferences') &&
