@@ -750,3 +750,35 @@ func BenchmarkKOReaderDuplicateLookup(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkUnchangedLibraryScan(b *testing.B) {
+	root := b.TempDir()
+	data, err := os.ReadFile("../archive/testdata/panels.epub")
+	if err != nil {
+		b.Fatal(err)
+	}
+	for i := range 1000 {
+		// ZIP readers allow a short preamble. Give every sample a distinct device ID.
+		file := append([]byte(fmt.Sprintf("%08d", i)), data...)
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("%04d.epub", i)), file, 0600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	db, err := sql.Open("sqlite3", filepath.Join(b.TempDir(), "bench.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		report, err := lib.Refresh()
+		if err != nil || report.Books != 1000 || report.Opened != 0 || len(report.Errors) > 0 {
+			b.Fatalf("%+v %v", report, err)
+		}
+	}
+}

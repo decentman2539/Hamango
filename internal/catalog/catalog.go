@@ -238,12 +238,16 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 		books = append(lib.books, books...)
 	}
 	lib.invalidZIP = invalidZIP
-	documents := make(map[string][]string)
-	series := make(map[SeriesRef]bool)
-	for _, book := range books {
-		series[SeriesRef{book.LibraryID, book.Series}] = true
-		if book.documentID != "" {
-			documents[book.documentID] = append(documents[book.documentID], book.ID)
+	documents, series := lib.documents, lib.series
+	if documents == nil || !sameIndexEntries(lib.books, books) {
+		documents = make(map[string][]string)
+		series = make(map[SeriesRef]bool)
+		for i := range books {
+			book := &books[i]
+			series[SeriesRef{book.LibraryID, book.Series}] = true
+			if book.documentID != "" {
+				documents[book.documentID] = append(documents[book.documentID], book.ID)
+			}
 		}
 	}
 	lib.mu.Lock()
@@ -253,6 +257,21 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 	lib.mu.Unlock()
 	report.Books = len(books)
 	return report, nil
+}
+
+// Both indexes are immutable once published. Compare the fields they reference
+// so a rescan can reuse them even when other book metadata changed.
+func sameIndexEntries(previous, next []Book) bool {
+	if len(previous) != len(next) {
+		return false
+	}
+	for i := range next {
+		a, b := &previous[i], &next[i]
+		if a.ID != b.ID || a.LibraryID != b.LibraryID || a.Series != b.Series || a.documentID != b.documentID {
+			return false
+		}
+	}
+	return true
 }
 
 // Directory walks normally return the previous snapshot's order. Check the
