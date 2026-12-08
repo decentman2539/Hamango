@@ -695,6 +695,36 @@ async function verifyReaderConnection(page, base, email, temp) {
   const syncAuth = new URL('/koreader/users/auth', base)
   const deviceHeaders = {'X-Auth-User':selected}
   assert.deepEqual(await (await fetch(syncAuth, {headers:deviceHeaders})).json(), {authorized:'OK'})
+  const archiveBytes = fs.readFileSync(path.join(temp, '.local/library/Amber Coast.cbz'))
+  const digest = require('node:crypto').createHash('md5')
+  for (let offset = 0; offset < archiveBytes.length; offset = offset === 0 ? 1024 : offset * 4) {
+    digest.update(archiveBytes.subarray(offset, offset + 1024))
+  }
+  const document = digest.digest('hex')
+  const sync = base + '/koreader/syncs/progress'
+  const push = await fetch(sync, {
+    method:'PUT', headers:{...deviceHeaders,'Content-Type':'application/json'},
+    body:JSON.stringify({document, progress:'2', device:'Tablet', device_id:'test-tablet'})
+  })
+  assert.equal(push.status, 200)
+  const webReader = await page.context().browser().newPage({storageState:await page.context().storageState()})
+  try {
+    await webReader.goto(base + '/#/')
+    const resume = webReader.locator('[data-home-row="继续阅读"]').getByRole('link', {name:/Amber Coast/})
+    assert.match(await resume.innerText(), /第 2 页/)
+    await resume.click()
+    await webReader.getByAltText('第 2 页', {exact:true}).evaluate(img => img.decode())
+    const saved = webReader.waitForResponse(response => response.url().includes('/progress?location=true') &&
+      response.request().method() === 'PUT' && response.request().postDataJSON().page === 1)
+    await webReader.keyboard.press('Home')
+    await webReader.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
+    assert((await saved).ok())
+    const pulled = await (await fetch(sync + '/' + document, {headers:deviceHeaders})).json()
+    assert.equal(pulled.progress, '1')
+    assert.equal(pulled.device, 'MangaGopher')
+  } finally {
+    await webReader.close()
+  }
   await page.getByRole('button', {name:'已保存'}).click()
   await page.reload()
   await page.getByText(deviceName, {exact:true}).waitFor()
