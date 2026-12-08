@@ -26,7 +26,8 @@ watch([()=>route.query.list,()=>route.params.id],async ([listID,bookID],_,cleanu
   if(!controller.signal.aborted)message.value='无法加载阅读列表'
  }
 },{immediate:true})
-const anchorTarget=ref<{page:number;fragment:string}>()
+const epubPage=ref<InstanceType<typeof EpubPage>>()
+const anchorTarget=ref<{page:number;fragment:string;block?:number}>()
 function jumpToEntry(page:number,fragment:string){
   n.value=page
   anchorTarget.value={page,fragment}
@@ -39,25 +40,32 @@ watch([book,privateMode],async ([b,incognito],_,cleanup)=>{
  let active=true
  cleanup(()=>{active=false})
  ready.value=false
+ anchorTarget.value=undefined
  if(!b)return
  try{
   await pending
   let page=1
   if(!incognito){
-   const response=await fetch('/api/books/'+b.id+'/progress')
+   const response=await fetch('/api/books/'+b.id+'/progress?location=true')
    if(!response.ok)throw Error()
-   page=await response.json()
+   const position=await response.json()
+   page=position.page
+   if(active && position.block>0)anchorTarget.value={page,fragment:'',block:position.block}
   }
   if(active){n.value=page;ready.value=true}
  }catch{if(active)message.value='无法读取阅读进度'}
 },{immediate:true})
 function move(delta:number){if(book.value)n.value=Math.min(book.value.pages,Math.max(1,n.value+delta))}
-function record(){
+function recordScroll(){
+ const block=epubPage.value?.visibleBlock()
+ if(block!==undefined)record(block)
+}
+function record(block=0){
  const b=book.value,page=n.value
  if(!b||privateMode.value||!ready.value)return
  pending=pending.then(async ()=>{
-  const response=await fetch('/api/books/'+b.id+'/progress',{
-   method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(page)
+  const response=await fetch('/api/books/'+b.id+'/progress?location=true',{
+   method:'PUT',headers:{'Content-Type':'application/json'},keepalive:true,body:JSON.stringify({page,block})
   })
   if(!response.ok)throw Error()
  }).catch(()=>{message.value='阅读进度保存失败'})
@@ -145,9 +153,9 @@ onUnmounted(() => window.removeEventListener('keydown', key))
 </script>
 <template>
   <section v-if="book" ref="viewport" class="reader-view">
-    <div ref="stage" class="reader-stage" :class="'scale-'+preferences.scale" @click="tap">
-      <EpubPage v-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id+':'+n" :src="pageURL(book,n)" :page="n" :target="anchorTarget" @load="record" @error="message='无法读取这一页'"/>
-      <img v-else-if="ready" :key="book.id+':'+n" :src="pageURL(book,n)" :alt="'第 '+n+' 页'" @load="record" @error="message='无法读取这一页'">
+    <div ref="stage" class="reader-stage" :class="'scale-'+preferences.scale" @click="tap" @scrollend="recordScroll">
+      <EpubPage ref="epubPage" v-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id+':'+n" :src="pageURL(book,n)" :page="n" :target="anchorTarget" @load="record(anchorTarget?.block ?? 0)" @error="message='无法读取这一页'"/>
+      <img v-else-if="ready" :key="book.id+':'+n" :src="pageURL(book,n)" :alt="'第 '+n+' 页'" @load="record(anchorTarget?.block ?? 0)" @error="message='无法读取这一页'">
     </div>
     <button class="show-controls" v-if="!controls" @click="toggleControls">显示工具栏</button>
     <template v-if="controls">

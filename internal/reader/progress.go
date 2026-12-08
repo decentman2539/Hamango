@@ -22,6 +22,15 @@ func New(db *sql.DB) (*Progress, error) {
 			return nil, err
 		}
 	}
+	err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('progress') WHERE name='block')").Scan(&present)
+	if err != nil {
+		return nil, err
+	}
+	if !present {
+		if _, err = db.Exec("ALTER TABLE progress ADD COLUMN block INTEGER NOT NULL DEFAULT 0 CHECK(block>=0)"); err != nil {
+			return nil, err
+		}
+	}
 	_, err = db.Exec("CREATE INDEX IF NOT EXISTS progress_history ON progress(user_id,read_at DESC,book_id); CREATE TABLE IF NOT EXISTS reader_preferences(user_id INTEGER PRIMARY KEY,direction TEXT NOT NULL,scale TEXT NOT NULL)")
 	return &Progress{db}, err
 }
@@ -45,7 +54,26 @@ func (p *Progress) Reset(user int64, book string) error {
 }
 
 func (p *Progress) Save(user int64, book string, page int) error {
-	_, err := p.db.Exec("INSERT INTO progress(user_id,book_id,page,read_at) VALUES(?,?,?,?) ON CONFLICT(user_id,book_id) DO UPDATE SET page=excluded.page,read_at=excluded.read_at", user, book, page, time.Now().UnixMilli())
+	return p.SaveLocation(user, book, Location{Page: page})
+}
+
+type Location struct {
+	Page  int `json:"page"`
+	Block int `json:"block"`
+}
+
+func (p *Progress) Location(user int64, book string) (Location, error) {
+	var pos Location
+	err := p.db.QueryRow("SELECT page,block FROM progress WHERE user_id=? AND book_id=?", user, book).Scan(&pos.Page, &pos.Block)
+	if err == sql.ErrNoRows {
+		return Location{Page: 1}, nil
+	}
+	return pos, err
+}
+
+func (p *Progress) SaveLocation(user int64, book string, pos Location) error {
+	_, err := p.db.Exec(`INSERT INTO progress(user_id,book_id,page,block,read_at) VALUES(?,?,?,?,?)
+ ON CONFLICT(user_id,book_id) DO UPDATE SET page=excluded.page,block=excluded.block,read_at=excluded.read_at`, user, book, pos.Page, pos.Block, time.Now().UnixMilli())
 	return err
 }
 

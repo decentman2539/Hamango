@@ -167,6 +167,19 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 		}
 		switch r.Method {
 		case "GET":
+			if r.URL.Query().Get("location") == "true" {
+				pos, err := progress.Location(u.ID, b.ID)
+				if err != nil {
+					http.Error(w, "无法读取进度", 500)
+					return
+				}
+				if pos.Page > b.Pages {
+					pos = reader.Location{Page: b.Pages}
+				}
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(pos)
+				return
+			}
 			readPage := progress.Page
 			if r.URL.Query().Get("recorded") == "true" {
 				readPage = progress.RecordedPage
@@ -179,12 +192,16 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 			w.Header().Set("Content-Type", "application/json")
 			json.NewEncoder(w).Encode(min(page, b.Pages))
 		case "PUT":
-			var page int
-			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&page) != nil || page < 1 || page > b.Pages {
+			var pos reader.Location
+			var payload any = &pos.Page
+			if r.URL.Query().Get("location") == "true" {
+				payload = &pos
+			}
+			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(payload) != nil || pos.Page < 1 || pos.Page > b.Pages || pos.Block < 0 {
 				http.Error(w, "无效页码", 400)
 				return
 			}
-			if err := progress.Save(u.ID, b.ID, page); err != nil {
+			if err := progress.SaveLocation(u.ID, b.ID, pos); err != nil {
 				http.Error(w, "无法保存进度", 500)
 				return
 			}

@@ -65,3 +65,33 @@ func TestResetProgressOnlyForCurrentReader(t *testing.T) {
 		}
 	}
 }
+
+func TestLocationIsAtomicWithPage(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = p.SaveLocation(1, "book", Location{Page: 3, Block: 19}); err != nil {
+		t.Fatal(err)
+	}
+	got, err := p.Location(1, "book")
+	if err != nil || got != (Location{3, 19}) {
+		t.Fatal(got, err)
+	}
+	other, err := p.Location(2, "book")
+	if err != nil || other != (Location{1, 0}) {
+		t.Fatal(other, err)
+	}
+	if err = p.Save(1, "book", 4); err != nil {
+		t.Fatal(err)
+	}
+	got, err = p.Location(1, "book")
+	if err != nil || got != (Location{4, 0}) {
+		t.Fatal(got, err)
+	}
+}

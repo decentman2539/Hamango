@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {onMounted,onUnmounted,ref,watch} from 'vue'
-const props=defineProps<{src:string; page:number; target?:{fragment:string}}>()
+const props=defineProps<{src:string; page:number; target?:{fragment:string;block?:number}}>()
 const emit=defineEmits<{load:[];error:[]}>()
 interface Block {kind:string; text?:string; image?:string; anchors?:string[]}
 const blocks=ref<Block[]>()
@@ -8,10 +8,25 @@ const imageURL=ref('')
 const chapterElement=ref<HTMLElement>()
 watch([chapterElement,()=>props.target],([chapter,target])=>{
   if(!chapter || !target)return
-  const index=blocks.value?.findIndex(block=>block.anchors?.includes(target.fragment)) ?? -1
+  const index=target.block ?? blocks.value?.findIndex(block=>block.anchors?.includes(target.fragment)) ?? -1
   const element=chapter.children[index] || chapter
   element.scrollIntoView({block:'start'})
 },{flush:'post'})
+function visibleBlock(){
+  const chapter=chapterElement.value
+  if(!chapter || !chapter.children.length)return
+  const elements=chapter.children
+  let low=0
+  let high=elements.length-1
+  const top=(chapter.parentElement?.getBoundingClientRect().top ?? 0)+73
+  while(low<high){
+    const middle=Math.floor((low+high+1)/2)
+    if(elements[middle].getBoundingClientRect().top<=top)low=middle
+    else high=middle-1
+  }
+  return low
+}
+defineExpose({visibleBlock})
 const request=new AbortController()
 onMounted(async()=>{
   try {
