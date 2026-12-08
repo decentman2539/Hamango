@@ -43,7 +43,7 @@ watch([()=>props.historyOnly,page,retry],async ([historyOnly,currentPage],_,clea
  finally{
   if(!controller.signal.aborted){
    loading.value=false
-   if(historyOnly && !error.value){
+   if(!error.value){
     await nextTick()
     if(!controller.signal.aborted)restoreShelfScroll(route.fullPath)
    }
@@ -58,13 +58,13 @@ const sections=computed(()=>[
 ].filter(section => section.items.length > 0))
 </script>
 <template>
-<div class="wrap">
+<div class="wrap" :class="{'shelf-ready':!loading && !error}">
   <div class="row"><h1>{{props.historyOnly?'历史记录':'主页'}}</h1><RouterLink to="/library">我的书库 →</RouterLink></div>
   <p v-if="error" role="alert">{{error}} <button @click="refresh">重试</button></p>
   <template v-if="historyOnly">
     <p v-if="loading" role="status">正在加载阅读记录…</p>
     <p v-else-if="!error && !history.length">暂无阅读记录</p>
-    <ol class="history" :class="{'shelf-ready':!loading && !error}"><li v-for="entry in history" :key="entry.book.id">
+    <ol class="history"><li v-for="entry in history" :key="entry.book.id">
       <RouterLink :to="'/book/'+entry.book.id+'/read'"><img :src="coverURL(entry.book)" alt=""><span><strong>{{entry.book.title}}</strong><small>{{entry.page>=entry.book.pages?'已读完':'第 '+entry.page+' 页'}} · {{entry.book.pages}} 页</small></span></RouterLink>
       <time v-if="entry.readAt">{{new Date(entry.readAt).toLocaleString()}}</time>
     </li></ol>
