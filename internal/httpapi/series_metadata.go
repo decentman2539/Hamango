@@ -1,0 +1,54 @@
+package httpapi
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+
+	"mangagopher/internal/catalog"
+)
+
+func registerSeriesMetadata(mux *http.ServeMux, store *catalog.Tags) {
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		library, err := strconv.ParseInt(r.URL.Query().Get("library"), 10, 64)
+		ref := catalog.SeriesRef{LibraryID: library, Series: r.URL.Query().Get("series")}
+		if err != nil || library <= 0 || ref.Series == "" {
+			http.Error(w, "需要指定书库和系列", 400)
+			return
+		}
+		account := currentUser(r)
+		if !account.CanRead(library) {
+			http.NotFound(w, r)
+			return
+		}
+		var metadata catalog.SeriesMetadata
+		if r.Method == http.MethodPut {
+			if !account.Admin {
+				http.Error(w, "需要管理员权限", 403)
+				return
+			}
+			if err = json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&metadata); err != nil {
+				http.Error(w, "无效的系列资料", 400)
+				return
+			}
+			err = store.SaveSeriesMetadata(ref, metadata)
+		} else {
+			metadata, err = store.SeriesMetadata(ref)
+		}
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			http.NotFound(w, r)
+		case errors.Is(err, catalog.ErrSeriesStatus):
+			http.Error(w, err.Error(), 400)
+		case err != nil:
+			http.Error(w, "无法访问系列资料", 500)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(metadata)
+		}
+	}
+	mux.HandleFunc("GET /api/series/metadata", handler)
+	mux.HandleFunc("PUT /api/series/metadata", handler)
+}

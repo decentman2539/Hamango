@@ -20,7 +20,7 @@ func OpenTags(path string) (*Tags, error) {
  book_id TEXT NOT NULL, tag TEXT NOT NULL,
  PRIMARY KEY(book_id,tag)
  ) WITHOUT ROWID;
- CREATE INDEX IF NOT EXISTS tags_by_name ON book_tags(tag,book_id);`)
+ CREATE INDEX IF NOT EXISTS tags_by_name ON book_tags(tag,book_id);` + seriesMetadataSchema)
 	if err != nil {
 		db.Close()
 		return nil, err

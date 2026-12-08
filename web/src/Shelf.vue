@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {user} from "./session"
+import SeriesMetadata from "./SeriesMetadata.vue"
 import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {libraries,coverURL,scan,scanning,type Book} from './library'
@@ -91,6 +92,7 @@ function toggle(key:'tag'|'state',value:string){
 }
 </script>
 <template><div class="wrap"><div class="row"><h1>{{route.params.series || (route.query.q ? '搜索结果' : current?.name || '全部书库')}}</h1><div class="actions"><button @click="panel=!panel" :aria-expanded="panel">筛选{{filterCount ? " · "+filterCount : ""}}</button><button v-if="user?.admin" @click="scan" :disabled="scanning">扫描书库</button></div></div>
+<SeriesMetadata v-if="route.params.library && route.params.series" :key="route.path" :library="String(route.params.library)" :series="String(route.params.series)"/>
 <fieldset v-if="panel"><legend>阅读状态</legend><label v-for="option in stateOptions" :key="option.value"><input type="checkbox" :checked="states.includes(option.value)" @change="toggle('state',option.value)">{{option.label}}</label></fieldset>
 <fieldset v-if="panel"><legend>标签</legend><label>搜索标签 <input type="search" v-model="tagSearch"></label><label v-for="tag in shownTags" :key="tag"><input type="checkbox" :checked="selected.includes(tag)" @change="toggle('tag',tag)">{{tag}}</label><button v-if="tagError" @click="retry++">重新加载标签</button><span v-else-if="tagsLoading">正在查找标签…</span><button v-else-if="hasMoreTags" @click="afterTag=candidates[candidates.length-1]">更多标签</button><span v-else-if="!candidates.length">{{tagSearch?'没有匹配的标签':'尚无标签'}}</span></fieldset>
 <label>排序 <select aria-label="排序" v-model="sort">

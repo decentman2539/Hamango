@@ -9,6 +9,7 @@ import (
 )
 
 func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags) {
+	registerSeriesMetadata(mux, store)
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		allowed, err := visibleLibraries(lib, r, query.Get("library"))
