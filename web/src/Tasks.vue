@@ -27,7 +27,7 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer)})
 <section class="wrap">
  <div class="row">
   <h1>后台任务</h1>
-  <button v-if="user?.admin" :disabled="scanActive" @click="scan">扫描书库</button>
+  <button v-if="user?.admin" :disabled="scanActive" @click="scan()">扫描书库</button>
  </div>
  <p v-if="!user?.admin">需要管理员权限</p>
  <p v-else-if="error" role="alert">{{error}}</p>
@@ -38,7 +38,7 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer)})
    <span v-if="task.finished"> · 耗时 {{((task.finished-task.started)/1000).toFixed(2)}} 秒</span></p>
   <p v-if="task.state==='done'||task.state==='warning'">书库共 {{task.report.books}} 本，本次打开 {{task.report.opened}} 个归档</p>
   <ul v-if="task.report.errors?.length"><li v-for="(detail,i) in task.report.errors" :key="i">{{detail}}</li></ul>
-  <button v-if="['warning','failed','interrupted'].includes(task.state)" :disabled="scanActive" @click="scan">重新扫描</button>
+  <button v-if="['warning','failed','interrupted'].includes(task.state)" :disabled="scanActive" @click="scan(true)">重新扫描</button>
  </article>
 </section>
 </template>

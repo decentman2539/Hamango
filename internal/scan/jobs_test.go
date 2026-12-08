@@ -16,18 +16,18 @@ func TestConcurrentRequestsShareScan(t *testing.T) {
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	release := make(chan struct{})
-	jobs, err := NewJobs(db, func() (Report, error) {
+	jobs, err := NewJobs(db, func(retryFailed bool) (Report, error) {
 		<-release
 		return Report{Books: 2, Opened: 1, Errors: []string{"damaged.cbz"}}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := jobs.Start()
+	first, err := jobs.Start(false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := jobs.Start()
+	second, err := jobs.Start(false)
 	if err != nil || second != first {
 		t.Fatalf("duplicate: %d %v", second, err)
 	}

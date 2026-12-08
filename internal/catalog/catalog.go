@@ -75,8 +75,15 @@ func LoadWithReport(root string, db *sql.DB) (*Library, scan.Report, error) {
 }
 
 func (lib *Library) Refresh() (scan.Report, error) {
+	return lib.Scan(false)
+}
+
+func (lib *Library) Scan(retryFailed bool) (scan.Report, error) {
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
+	if retryFailed {
+		lib.invalidZIP = nil
+	}
 	return lib.refresh()
 }
 

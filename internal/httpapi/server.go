@@ -239,7 +239,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /api/library/scan", func(w http.ResponseWriter, r *http.Request) {
-		id, err := jobs.Start()
+		id, err := jobs.Start(r.URL.Query().Get("retryFailed") == "true")
 		if err != nil {
 			http.Error(w, "cannot read library", 500)
 			return

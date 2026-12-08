@@ -24,13 +24,13 @@ type Job struct {
 
 type Jobs struct {
 	db      *sql.DB
-	refresh func() (Report, error)
+	refresh func(retryFailed bool) (Report, error)
 	mu      sync.Mutex
 	active  int64
 	workers sync.WaitGroup
 }
 
-func NewJobs(db *sql.DB, refresh func() (Report, error)) (*Jobs, error) {
+func NewJobs(db *sql.DB, refresh func(retryFailed bool) (Report, error)) (*Jobs, error) {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS scan_jobs(id INTEGER PRIMARY KEY,state TEXT NOT NULL,started INTEGER NOT NULL,finished INTEGER NOT NULL DEFAULT 0,report TEXT NOT NULL DEFAULT '{}')`)
 	if err != nil {
 		return nil, err
@@ -39,7 +39,7 @@ func NewJobs(db *sql.DB, refresh func() (Report, error)) (*Jobs, error) {
 	return &Jobs{db: db, refresh: refresh}, err
 }
 
-func (j *Jobs) Start() (int64, error) {
+func (j *Jobs) Start(retryFailed bool) (int64, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.active != 0 {
@@ -55,13 +55,13 @@ func (j *Jobs) Start() (int64, error) {
 	}
 	j.active = id
 	j.workers.Add(1)
-	go j.run(id)
+	go j.run(id, retryFailed)
 	return id, nil
 }
 
-func (j *Jobs) run(id int64) {
+func (j *Jobs) run(id int64, retryFailed bool) {
 	defer j.workers.Done()
-	report, err := j.refresh()
+	report, err := j.refresh(retryFailed)
 	state, encoded := scanResult(report, err)
 	j.mu.Lock()
 	defer j.mu.Unlock()

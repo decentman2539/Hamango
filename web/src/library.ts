@@ -46,11 +46,11 @@ export async function recentTasks():Promise<ScanJob[]> {
  return response.json()
 }
 
-export async function scan(){
+export async function scan(retryFailed = false){
  if(scanning.value)return
  scanning.value=true
  try{
-  const res=await fetch('/api/library/scan',{method:'POST'})
+  const res=await fetch('/api/library/scan'+(retryFailed?'?retryFailed=true':''),{method:'POST'})
   if(!res.ok)throw Error()
   const {id}=await res.json()
   message.value='正在扫描书库，可在后台任务中查看结果'
