@@ -1248,6 +1248,16 @@ updated.replace(volume)
   const countBefore = (await (await page.request.get(base + '/api/books')).json()).length
   const secondBooks = await (await reader.request.get(base + '/api/books')).json()
   const offlineBook = secondBooks.find(book => book.libraryId === secondLibrary.id)
+  const orderedBooks = [offlineBook.id, primary.id]
+  const listResponse = await page.request.post(base + '/api/readlists', {data:{name:'跨库续读', books:orderedBooks}})
+  assert(listResponse.ok())
+  const listURL = base + '/#/readlists/' + (await listResponse.json()).id
+  async function checkListOrder() {
+    await page.goto(listURL)
+    const links = page.locator('ol.lists a')
+    await links.nth(1).waitFor()
+    assert.deepEqual(await links.evaluateAll(items => items.map(link => link.hash.split('/')[2])), orderedBooks)
+  }
   const savedPosition = base + '/api/books/' + offlineBook.id + '/progress?location=true'
   assert((await reader.request.put(savedPosition, {data:{page:2,block:0}})).ok())
   const offlineDirectory = path.join(temp, 'offline-library')
@@ -1257,6 +1267,8 @@ updated.replace(volume)
     await page.getByRole('button', {name:'扫描全部书库', exact:true}).click()
     const warning = page.locator('.scan-job').filter({hasText:'第二书库：扫描失败，保留 1 卷已有书目'})
     await warning.getByText('部分文件失败', {exact:true}).waitFor()
+    await checkListOrder()
+    await page.goto(base + '/#/tasks')
     await reader.goto(base + '/#/book/' + offlineBook.id + '/read')
     await reader.getByRole('alert').filter({hasText:'无法读取第 2 页'}).waitFor()
     assert.equal((await (await reader.request.get(savedPosition)).json()).page, 2)
@@ -1266,6 +1278,7 @@ updated.replace(volume)
   const retry = page.locator('.scan-job').filter({hasText:'第二书库：扫描失败'}).getByRole('button', {name:'重新扫描全部书库'})
   await retry.click()
   await page.getByRole('status').filter({hasText:'扫描完成，书库中有 ' + countBefore + ' 本书'}).waitFor()
+  await checkListOrder()
   await reader.getByRole('button', {name:'重新加载本页'}).click()
   await reader.getByAltText('第 2 页', {exact:true}).evaluate(image => image.decode())
   await reader.keyboard.press('ArrowRight')
