@@ -70,7 +70,7 @@ const {detail,book,error,refresh}=useBookDetail()
 .book-toolbar { position: sticky; top: 64px; z-index: 1; }
 .book-detail { padding: 24px; max-width: 1440px; margin: auto; overflow-wrap: anywhere; }
 .book-intro { display: grid; grid-template-columns: minmax(0,212px) minmax(0,1fr); grid-template-rows: auto 1fr; gap: 12px 24px; align-items: start; }
-.book-cover { grid-row: span 2; width: 100%; border-radius: 4px; }
+.book-cover { grid-row: span 2; width: 100%; max-height: min(48dvh, 340px); object-fit: contain; border-radius: 4px; }
 .author-link { text-decoration: underline; text-underline-offset: .2em; }
 .series-name { font-size: 24px; }
 .library-name { margin-inline-start: 8px; color: #ccc; font-size: 14px; }
