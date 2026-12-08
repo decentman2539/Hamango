@@ -1,8 +1,8 @@
 <script setup lang="ts">
-import {nextTick, ref, watch} from 'vue'
-import {completedScan, type Book} from './library'
+import {computed, nextTick, ref, watch} from 'vue'
+import {cardSubtitles, completedScan, type Book} from './library'
 
-import {loadShelfPage} from './shelfPages'
+import {loadShelfPage, type ShelfCard} from './shelfPages'
 import {user} from './session'
 
 const props = defineProps<{book: Book; position: number}>()
@@ -12,7 +12,8 @@ const total = ref(0)
 const loading = ref(false)
 const failed = ref(false)
 const attempt = ref(0)
-const volumes = ref<Pick<Book,'id'|'title'>[]>([])
+const volumes = ref<ShelfCard[]>([])
+const subtitles = computed(() => cardSubtitles(volumes.value, () => undefined))
 const panel = ref<HTMLElement>()
 const rangeSelect = ref<HTMLSelectElement>()
 const pageSize = 24
@@ -75,7 +76,7 @@ watch([opened, page, attempt, completedScan], async ([visible, currentPage], _, 
     <p v-else-if="loading" role="status">正在加载卷册…</p>
     <ul v-else>
       <li v-for="volume in volumes" :key="volume.id">
-        <RouterLink :to="'/book/'+volume.id" @click="panel?.hidePopover()">{{volume.title}}</RouterLink>
+        <RouterLink :to="'/book/'+volume.id" @click="panel?.hidePopover()">{{volume.title}}<template v-if="subtitles.get(volume)"> · {{subtitles.get(volume)}}</template></RouterLink>
       </li>
     </ul>
     <div v-if="total > pageSize" class="paging">

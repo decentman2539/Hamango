@@ -1763,6 +1763,11 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
           assert(await duplicate.getByText('Duplicate.cbz', {exact:true}).isVisible(), '同目录副本只需显示文件名')
           assert.equal(await duplicate.getAttribute('href'), '#/book/' + destination.id)
         }
+        await admin.goto(base + '/#/book/' + book.id)
+        await admin.getByRole('button', {name:'选择卷册'}).click()
+        const copyLink = admin.getByRole('region', {name:'系列卷册'}).getByRole('link', {name:/Duplicate\.cbz/})
+        await copyLink.click({timeout:2500})
+        assert.equal(new URL(admin.url()).hash, '#/book/' + destination.id)
         const pickerList = await admin.request.post(base + '/api/readlists', {data:{name:'副本选择验收', books:[]}})
         assert(pickerList.ok())
         const pickerListID = (await pickerList.json()).id
