@@ -200,7 +200,7 @@ func TestShelfTagSearchScopesAndContinues(t *testing.T) {
 
 func TestNumericVolumeOrder(t *testing.T) {
 	root := t.TempDir()
-	for _, title := range []string{"10", "2", "1"} {
+	for _, title := range []string{"10", "2", "1", "第11卷", "第3卷"} {
 		fixture(t, root, "Moon/"+title+".cbz")
 	}
 	store, err := OpenTags(filepath.Join(t.TempDir(), "db"))
@@ -212,18 +212,18 @@ func TestNumericVolumeOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page, err := store.Shelf(ShelfFilter{Libraries: []int64{1}, Series: "Moon", Limit: 3})
-	if err != nil || len(page.Items) != 3 {
+	page, err := store.Shelf(ShelfFilter{Libraries: []int64{1}, Series: "Moon", Limit: 5})
+	if err != nil || len(page.Items) != 5 {
 		t.Fatal(page, err)
 	}
-	for i, want := range []string{"1", "2", "10"} {
+	for i, want := range []string{"1", "2", "第3卷", "10", "第11卷"} {
 		b := page.Items[i]
 		if b.Title != want {
 			t.Fatalf("position %d: got %s, want %s", i+1, b.Title, want)
 		}
 		book, _ := lib.Lookup(b.ID)
 		detail, err := store.Detail(book)
-		if err != nil || detail.Position != i+1 || (i > 0 && detail.Previous != page.Items[i-1].ID) || (i < 2 && detail.Next != page.Items[i+1].ID) {
+		if err != nil || detail.Position != i+1 || (i > 0 && detail.Previous != page.Items[i-1].ID) || (i+1 < len(page.Items) && detail.Next != page.Items[i+1].ID) {
 			t.Fatal(detail, err)
 		}
 	}
