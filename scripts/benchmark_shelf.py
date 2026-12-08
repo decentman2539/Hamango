@@ -3,6 +3,8 @@ import argparse
 import http.cookiejar
 import json
 import math
+import os
+import shutil
 from pathlib import Path
 import socket
 import sqlite3
@@ -15,6 +17,8 @@ import urllib.request
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("binary", type=Path)
 parser.add_argument("--samples", type=int, default=50)
+parser.add_argument("--scan-sample", type=Path,
+                    help="scan 50000 links to this synthetic CBZ while querying the popular tag pair")
 args = parser.parse_args()
 if args.samples < 1:
     parser.error("--samples must be positive")
@@ -64,6 +68,17 @@ with tempfile.TemporaryDirectory() as directory:
             (("A", "t00002"), range(2, 50_000, 14_000)),
             (("B", "missing"), ()),
         ]
+        if args.scan_sample:
+            sample = root / "sample.cbz"
+            shutil.copyfile(args.scan_sample, sample)
+            for i in range(50_000):
+                folder = library / f"series-{i // 20:04}"
+                folder.mkdir(exist_ok=True)
+                os.link(sample, folder / f"{i:05}.cbz")
+            cases = [cases[1]]
+            with client.open(urllib.request.Request(base + "/library/scan", data=b"")) as response:
+                job_id = json.load(response)["id"]
+        windows = []
         for pair, matches in cases:
             total = len(matches)
             first_page = sorted(matches, key=lambda i: (i % 3000, i))[:24]
@@ -73,10 +88,12 @@ with tempfile.TemporaryDirectory() as directory:
                 url += "?tag=" + "&tag=".join(pair)
             durations = []
             for _ in range(args.samples + 1):
+                start_ms = time.time_ns() / 1e6
                 start = time.perf_counter_ns()
                 with client.open(url) as response:
                     raw = response.read()
                 durations.append((time.perf_counter_ns() - start) / 1e6)
+                windows.append((start_ms, time.time_ns() / 1e6))
                 page = json.loads(raw)
                 assert page["total"] == total
                 assert [card["id"] for card in page["items"]] == expected
@@ -84,6 +101,22 @@ with tempfile.TemporaryDirectory() as directory:
             print(pair, f"first={durations[0]:.2f} p50={statistics.median(warm):.2f}"
                   f" p95={warm[math.ceil(len(warm)*.95)-1]:.2f} ms total={total}",
                   [card["id"] for card in page["items"]], flush=True)
+        if args.scan_sample:
+            deadline = time.monotonic() + 120
+            while True:
+                with client.open(base + "/tasks", timeout=15) as response:
+                    job = next(j for j in json.load(response) if j["id"] == job_id)
+                if job["state"] != "running":
+                    break
+                if time.monotonic() > deadline:
+                    raise RuntimeError("scan did not finish within 120 seconds")
+                time.sleep(0.1)
+            assert job["state"] == "done" and job["report"]["opened"] == 50_000, job
+            overlap = [d for (a, b), d in zip(windows[1:], durations[1:])
+                       if a >= job["started"] and b <= job["finished"]]
+            print("scan", job, "warm requests entirely during scan:", len(overlap), flush=True)
+            if len(overlap) != args.samples:
+                raise RuntimeError("scan did not cover the full warm sample")
     finally:
         server.terminate()
         server.wait()
