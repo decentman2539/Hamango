@@ -461,7 +461,7 @@ async function verifyReaderConnection(page, base, email) {
 async function verifyPagedShelfReturn(page, base, temp) {
   const folder = path.join(temp, '.local/library/分页验收')
   fs.mkdirSync(folder)
-  for (let i = 1; i <= 48; i++) {
+  for (let i = 1; i <= 80; i++) {
     fs.copyFileSync(path.join(temp, '.local/library/Fern Valley.cbz'),
       path.join(folder, '分页样书' + String(i).padStart(2, '0') + '.cbz'))
   }
@@ -473,11 +473,14 @@ async function verifyPagedShelfReturn(page, base, temp) {
   const sample = books.find(book => book.title === '分页样书01')
   const tags = Array.from({length:32}, (_, i) => '分页标签' + String(i + 1).padStart(2, '0'))
   assert((await page.request.patch(base + '/api/books/' + sample.id + '/tags', {data:{add:tags}})).ok())
-  await page.goto(base + '/#/library?q=分页样书&filters=open&state=unread&sort=title-desc')
+  await page.goto(base + '/#/library?q=分页样书&filters=open&state=unread&sort=title-desc&excludeTag=已整理')
   await page.getByRole('button', {name:'更多标签'}).click()
   const expandedTag = page.getByLabel('分页标签32', {exact:true})
   await expandedTag.waitFor()
-  await page.getByRole('link', {name:'下一页', exact:true}).click()
+  for (let number = 2; number <= 4; number++) {
+    await page.getByRole('link', {name:'下一页', exact:true}).click()
+    await page.getByText('第 ' + number + ' / 4 页', {exact:true}).waitFor()
+  }
   const last = page.locator('.card').filter({hasText:'分页样书01'})
   await last.scrollIntoViewIfNeeded()
   const position = await last.boundingBox()
@@ -485,6 +488,12 @@ async function verifyPagedShelfReturn(page, base, temp) {
   assert(scroll > 640)
   await last.click()
   await page.getByRole('heading', {name:'分页样书01', exact:true}).waitFor()
+  const detailURL = page.url()
+  const pageRequests = []
+  const observe = request => {
+    if (new URL(request.url()).pathname === '/api/shelf') pageRequests.push(request.url())
+  }
+  page.on('request', observe)
   await page.goBack()
   await page.locator('.shelf-ready').waitFor({state:'attached'})
   assert(await expandedTag.isVisible(), '分页后返回书架应恢复展开的标签')
@@ -492,7 +501,15 @@ async function verifyPagedShelfReturn(page, base, temp) {
   assert(Math.abs((await last.boundingBox()).y - position.y) <= 1)
   assert(await page.getByLabel('未读', {exact:true}).isChecked())
   assert.equal(await page.getByLabel('排序', {exact:true}).inputValue(), 'title-desc')
-  await page.getByText('第 2 / 2 页', {exact:true}).waitFor()
+  page.off('request', observe)
+  assert.deepEqual(pageRequests, [])
+  await page.goForward()
+  await page.getByRole('heading', {name:'分页样书01', exact:true}).waitFor()
+  assert.equal(page.url(), detailURL)
+  assert((await page.request.patch(base + '/api/books/' + sample.id + '/tags', {data:{add:['已整理']}})).ok())
+  await page.goBack()
+  await page.getByText('79 本书', {exact:true}).waitFor()
+  assert.equal(await last.count(), 0)
 }
 
 async function verify() {
