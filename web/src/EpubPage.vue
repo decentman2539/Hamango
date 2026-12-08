@@ -6,6 +6,7 @@ interface LinkTarget {page?:number; fragment?:string}
 interface TextRun extends LinkTarget { text?:string; break?:boolean; bold?:boolean; italic?:boolean}
 interface Block extends LinkTarget {runs?:TextRun[]; kind:string; text?:string; image?:string; anchors?:string[]}
 const blocks=ref<Block[]>()
+const imageOnly = computed(() => blocks.value?.length === 1 && !!blocks.value[0].image)
 const imageURL=ref('')
 const chapterElement=ref<HTMLElement>()
 const anchorBlocks = computed(() => {
@@ -39,7 +40,7 @@ watch([chapterElement,()=>props.target],([chapter,target])=>{
 },{flush:'post'})
 function visibleBlock(){
   const chapter=chapterElement.value
-  if(!chapter || !chapter.children.length)return
+  if(!chapter || !chapter.children.length || imageOnly.value)return
   const elements=chapter.children
   let low=0
   let high=elements.length-1
@@ -61,7 +62,7 @@ onMounted(async()=>{
       const chapter=await response.json()
       if(request.signal.aborted)return
       blocks.value=chapter
-      emit('load')
+      if (!imageOnly.value) emit('load')
     } else {
       const blob=await response.blob()
       if(!request.signal.aborted)imageURL.value=URL.createObjectURL(blob)
@@ -72,12 +73,12 @@ onUnmounted(()=>{request.abort();if(imageURL.value)URL.revokeObjectURL(imageURL.
 </script>
 <template>
   <img v-if="imageURL" :src="imageURL" :alt="'第 '+page+' 页'" @load="emit('load')" @error="emit('error')">
-  <article ref="chapterElement" v-else-if="blocks" class="chapter" :class="{'image-chapter':blocks.length===1 && blocks[0]?.image}" :aria-label="'第 '+page+' 章'">
+  <article ref="chapterElement" v-else-if="blocks" class="chapter" :class="{'image-chapter':imageOnly}" :aria-label="'第 '+page+' 章'">
     <template v-for="(block,i) in blocks" :key="i">
       <button v-if="block.image && isLink(block)" class="image-link" role="link" type="button" @click.stop="followLink(block)">
-        <img :src="block.image" :alt="block.text || '图片链接'">
+        <img :src="block.image" @load="imageOnly && emit('load')" @error="imageOnly && emit('error')" :alt="block.text || '图片链接'">
       </button>
-      <img tabindex="-1" v-else-if="block.image" :src="block.image" :alt="block.text || ''">
+      <img tabindex="-1" v-else-if="block.image" :src="block.image" @load="imageOnly && emit('load')" @error="imageOnly && emit('error')" :alt="block.text || ''">
       <component v-else :is="/^h[1-6]$/.test(block.kind)?block.kind:'p'" tabindex="-1">
         <template v-if="block.runs" v-for="(run,j) in block.runs" :key="j">
           <br v-if="run.break">
