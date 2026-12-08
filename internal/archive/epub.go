@@ -67,7 +67,30 @@ func epubPath(document, href string) (string, error) {
 	return name, nil
 }
 
+func (book *epubPackage) spinePages(document string) (map[string]int, int) {
+	paths := make(map[string]string)
+	for _, item := range book.Manifest {
+		name, err := epubPath(document, item.Href)
+		if err == nil {
+			paths[item.ID] = name
+		}
+	}
+	pages := make(map[string]int)
+	count := 0
+	for _, entry := range book.SpineInfo.Entries {
+		if entry.Linear == "no" {
+			continue
+		}
+		count++
+		if name := paths[entry.Ref]; name != "" {
+			pages[name] = count
+		}
+	}
+	return pages, count
+}
+
 type textRun struct {
+	Page     int    `json:"page,omitempty"`
 	Fragment string `json:"fragment,omitempty"`
 	Break    bool   `json:"break,omitempty"`
 	Text     string `json:"text,omitempty"`
@@ -84,7 +107,7 @@ type chapterBlock struct {
 	Image   string   `json:"image,omitempty"`
 }
 
-func epubBlocks(file *zip.File, svg bool, track bool) ([]chapterBlock, error) {
+func epubBlocks(file *zip.File, svg bool, track bool, pages map[string]int) ([]chapterBlock, error) {
 	raw, err := epubXML(file)
 	if err != nil {
 		return nil, err
@@ -99,11 +122,12 @@ func epubBlocks(file *zip.File, svg bool, track bool) ([]chapterBlock, error) {
 	var runs []textRun
 	var bold, italic int
 	var fragment string
+	var linkPage int
 	finishRun := func() {
 		if content.Len() == 0 {
 			return
 		}
-		runs = append(runs, textRun{Fragment: fragment, Text: content.String(), Bold: bold > 0, Italic: italic > 0})
+		runs = append(runs, textRun{Page: linkPage, Fragment: fragment, Text: content.String(), Bold: bold > 0, Italic: italic > 0})
 		content.Reset()
 	}
 	flush := func() {
@@ -125,7 +149,7 @@ func epubBlocks(file *zip.File, svg bool, track bool) ([]chapterBlock, error) {
 		}
 		if len(runs) > 0 {
 			block := chapterBlock{source: source, Kind: kind, Anchors: anchors}
-			if len(runs) == 1 && runs[0].Fragment == "" && !runs[0].Break && !runs[0].Bold && !runs[0].Italic {
+			if len(runs) == 1 && runs[0].Page == 0 && runs[0].Fragment == "" && !runs[0].Break && !runs[0].Bold && !runs[0].Italic {
 				block.Text = runs[0].Text
 			} else {
 				block.Runs = runs
@@ -156,18 +180,20 @@ func epubBlocks(file *zip.File, svg bool, track bool) ([]chapterBlock, error) {
 			switch t.Name.Local {
 			case "a":
 				finishRun()
-				fragment = ""
+				fragment, linkPage = "", 0
 				for _, attr := range t.Attr {
 					if attr.Name.Local != "href" {
 						continue
 					}
 					u, err := url.Parse(attr.Value)
-					if err != nil || u.Fragment == "" {
+					if err != nil {
 						continue
 					}
 					dest, pathErr := epubPath(file.Name, attr.Value)
 					if strings.HasPrefix(attr.Value, "#") || (pathErr == nil && dest == file.Name) {
 						fragment = u.Fragment
+					} else if pathErr == nil && pages[dest] > 0 {
+						linkPage, fragment = pages[dest], u.Fragment
 					}
 				}
 			case "strong", "b":
@@ -228,7 +254,7 @@ func epubBlocks(file *zip.File, svg bool, track bool) ([]chapterBlock, error) {
 			switch t.Name.Local {
 			case "a":
 				finishRun()
-				fragment = ""
+				fragment, linkPage = "", 0
 			case "strong", "b":
 				finishRun()
 				bold--
@@ -364,6 +390,7 @@ func (v *Volume) loadEPUB(files []*zip.File, page int) error {
 			}
 		}
 	}
+	pages, _ := book.spinePages(document)
 	ordinal := 0
 	for _, entry := range book.SpineInfo.Entries {
 		if entry.Linear == "no" {
@@ -379,7 +406,7 @@ func (v *Volume) loadEPUB(files []*zip.File, page int) error {
 			return err
 		}
 		if item.Media == "application/xhtml+xml" || item.Media == "image/svg+xml" {
-			blocks, err := epubBlocks(index[name], item.Media == "image/svg+xml", false)
+			blocks, err := epubBlocks(index[name], item.Media == "image/svg+xml", false, pages)
 			if err != nil {
 				return err
 			}

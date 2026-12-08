@@ -83,7 +83,7 @@ func positionChapter(filename string, page, fragment int) (int, int, []chapterBl
 		if err != nil {
 			return 0, 0, nil, err
 		}
-		blocks, err := epubBlocks(index[name], item.Media == "image/svg+xml", true)
+		blocks, err := epubBlocks(index[name], item.Media == "image/svg+xml", true, nil)
 		return current, ordinal, blocks, err
 	}
 	return 0, 0, nil, errEPUBPosition

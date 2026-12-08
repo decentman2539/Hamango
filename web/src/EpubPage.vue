@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
 const props=defineProps<{src:string; page:number; target?:{fragment:string;block?:number}}>()
-const emit=defineEmits<{load:[];error:[]}>()
-interface TextRun {fragment?:string; text?:string; break?:boolean; bold?:boolean; italic?:boolean}
+const emit=defineEmits<{load:[];error:[];jump:[page:number,fragment:string]}>()
+interface TextRun {page?:number; fragment?:string; text?:string; break?:boolean; bold?:boolean; italic?:boolean}
 interface Block {runs?:TextRun[]; kind:string; text?:string; image?:string; anchors?:string[]}
 const blocks=ref<Block[]>()
 const imageURL=ref('')
@@ -16,6 +16,10 @@ const anchorBlocks = computed(() => {
   })
   return indices
 })
+function followLink(run: TextRun) {
+  if (run.page) emit('jump', run.page, run.fragment ?? '')
+  else if (run.fragment) followAnchor(run.fragment)
+}
 function followAnchor(fragment: string) {
   const index = anchorBlocks.value.get(fragment)
   if (index === undefined) return
@@ -70,8 +74,8 @@ onUnmounted(()=>{request.abort();if(imageURL.value)URL.revokeObjectURL(imageURL.
       <component v-else :is="/^h[1-6]$/.test(block.kind)?block.kind:'p'" tabindex="-1">
         <template v-if="block.runs" v-for="(run,j) in block.runs" :key="j">
           <br v-if="run.break">
-          <button v-else-if="run.fragment && anchorBlocks.has(run.fragment)" type="button" role="link"
-            :class="{bold:run.bold,italic:run.italic}" @click.stop="followAnchor(run.fragment)">{{run.text}}</button>
+          <button v-else-if="run.page || (run.fragment && anchorBlocks.has(run.fragment))" type="button" role="link"
+            :class="{bold:run.bold,italic:run.italic}" @click.stop="followLink(run)">{{run.text}}</button>
           <span v-else :class="{bold:run.bold,italic:run.italic}">{{run.text}}</span>
         </template>
         <template v-else>{{block.text}}</template>

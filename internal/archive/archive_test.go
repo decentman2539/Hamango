@@ -226,12 +226,37 @@ func TestChapterEmphasis(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	blocks, err := epubBlocks(files.File[0], false, true)
+	blocks, err := epubBlocks(files.File[0], false, true, nil)
 	if err != nil || len(blocks) != 2 {
 		t.Fatal(blocks, err)
 	}
 	want := []textRun{{Text: "读 "}, {Text: "这", Bold: true}, {Text: "里", Bold: true, Italic: true}, {Break: true}, {Break: true}, {Text: "下一行", Bold: true}, {Text: " 。"}}
 	if !reflect.DeepEqual(blocks[0].Runs, want) || !reflect.DeepEqual(blocks[1].Runs, []textRun{{Text: "普通", Fragment: "note"}}) {
 		t.Fatal(blocks)
+	}
+}
+
+func TestCrossChapterFootnotes(t *testing.T) {
+	for _, tc := range []struct {
+		page, target int
+		fragment     string
+	}{{1, 2, "note"}, {2, 1, "top"}} {
+		stream, _, err := OpenPage(context.Background(), "testdata/footnotes.epub", tc.page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var blocks []chapterBlock
+		err = json.NewDecoder(stream).Decode(&blocks)
+		stream.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(blocks) == 0 || len(blocks[len(blocks)-1].Runs) != 1 {
+			t.Fatalf("missing footnote on page %d", tc.page)
+		}
+		link := blocks[len(blocks)-1].Runs[0]
+		if link.Page != tc.target || link.Fragment != tc.fragment {
+			t.Fatal(link)
+		}
 	}
 }

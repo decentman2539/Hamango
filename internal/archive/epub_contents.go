@@ -26,14 +26,13 @@ func EPUBContents(filename string) ([]ContentsEntry, error) {
 	if err != nil {
 		return nil, err
 	}
-	paths := map[string]string{}
+
 	var nav, ncx string
 	for _, item := range book.Manifest {
 		name, err := epubPath(document, item.Href)
 		if err != nil {
 			continue
 		}
-		paths[item.ID] = name
 		if item.Media == "application/x-dtbncx+xml" && (ncx == "" || book.SpineInfo.TOC == item.ID) {
 			ncx = name
 		}
@@ -43,14 +42,9 @@ func EPUBContents(filename string) ([]ContentsEntry, error) {
 			}
 		}
 	}
-	pages := map[string]int{}
+	pages, count := book.spinePages(document)
 	var fallback []ContentsEntry
-	for _, item := range book.SpineInfo.Entries {
-		if item.Linear == "no" {
-			continue
-		}
-		page := len(fallback) + 1
-		pages[paths[item.Ref]] = page
+	for page := 1; page <= count; page++ {
 		fallback = append(fallback, ContentsEntry{Title: fmt.Sprintf("第 %d 章", page), Page: page})
 	}
 	if nav == "" && ncx != "" {
