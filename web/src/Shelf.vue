@@ -103,9 +103,22 @@ watch([query,retry,scanRevision],async ([params],_,onCleanup)=>{
 const tagRetry = ref(0)
 const afterTag=ref(''), hasMoreTags=ref(false), tagsLoading=ref(false)
 const layoutReady=computed(()=>!loading.value && !error.value && (!panel.value || (!tagsLoading.value && !tagError.value)))
+const shelfGrid = ref<HTMLElement>()
+function rememberKeyboardLink(event: MouseEvent) {
+ if (event.detail || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+ const link = event.currentTarget as HTMLAnchorElement
+ history.replaceState({...history.state, shelfFocus: link.hash}, '')
+}
 function restoreWhenReady() {
  if (layoutReady.value) {
   restoreShelfScroll(route.fullPath)
+  const hash = history.state?.shelfFocus
+  if (typeof hash === 'string') {
+   history.replaceState({...history.state, shelfFocus: null}, '')
+   if (document.activeElement === document.body) {
+    shelfGrid.value?.querySelector<HTMLAnchorElement>(`a[href="${CSS.escape(hash)}"]`)?.focus({preventScroll:true})
+   }
+  }
  }
 }
 const shownTags=computed(()=>[...new Set([...selected.value,...excluded.value,...candidates.value])])
@@ -197,9 +210,9 @@ function toggle(key: 'tag' | 'excludeTag' | 'state', value: string) {
 <VolumeActions select-all-label="全选本页" :key="query" v-model="selectedBooks" v-model:saving="savingSelection" :books="results" @changed="afterVolumeProgressChange"/>
 <p v-if="error" role="alert">{{error}} <button @click="retry++">重试</button></p>
 <p v-else-if="loading">正在加载书架…</p>
-<template v-else><p v-if="total">{{total}} 本书</p><div class="grid" :class="{'shelf-ready':layoutReady}"><div class="volume-card" v-for="b in results" :key="b.id">
+<template v-else><p v-if="total">{{total}} 本书</p><div ref="shelfGrid" class="grid" :class="{'shelf-ready':layoutReady}"><div class="volume-card" v-for="b in results" :key="b.id">
 <label class="cover-select"><input type="checkbox" v-model="selectedBooks" :value="b.id" :aria-label="'选择 '+b.title" :disabled="savingSelection"></label>
-<RouterLink class="card" :to="'/book/'+b.id"><img v-nearby-cover="coverURL(b)" alt=""><strong class="card-title" :title="b.title">{{b.title}}</strong><small class="card-meta"><span v-if="subtitles.get(b)" class="series-name" :title="subtitles.get(b)">{{subtitles.get(b)}}</span><span>{{subtitles.get(b) ? '· ' : ''}}{{b.pages}} 页</span></small></RouterLink></div></div>
+<RouterLink class="card" @click.capture="rememberKeyboardLink" :to="'/book/'+b.id"><img v-nearby-cover="coverURL(b)" alt=""><strong class="card-title" :title="b.title">{{b.title}}</strong><small class="card-meta"><span v-if="subtitles.get(b)" class="series-name" :title="subtitles.get(b)">{{subtitles.get(b)}}</span><span>{{subtitles.get(b) ? '· ' : ''}}{{b.pages}} 页</span></small></RouterLink></div></div>
 <template v-if="!total">
   <p>没有找到书籍</p>
   <button v-if="!panel && filterCount" @click="clearFilters">清除筛选</button>

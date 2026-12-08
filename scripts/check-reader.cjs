@@ -1363,7 +1363,8 @@ async function verifyPagedShelfReturn(page, base, temp) {
   const position = await last.boundingBox()
   const scroll = await page.evaluate(() => window.scrollY)
   assert(scroll > 640)
-  await last.click()
+  await last.focus()
+  await last.press('Enter')
   await page.getByRole('heading', {name:'分页样书01', exact:true}).waitFor()
   const detailURL = page.url()
   const pageRequests = []
@@ -1376,6 +1377,7 @@ async function verifyPagedShelfReturn(page, base, temp) {
   assert(await expandedTag.isVisible(), '分页后返回书架应恢复展开的标签')
   await page.waitForFunction(y => Math.abs(window.scrollY - y) <= 1, scroll, {timeout:3000})
   assert(Math.abs((await last.boundingBox()).y - position.y) <= 1)
+  assert(await last.evaluate(link => link === document.activeElement), '返回后应从刚打开的书卡继续键盘浏览')
   assert(await page.getByLabel('未读', {exact:true}).isChecked())
   assert.equal(await page.getByLabel('排序', {exact:true}).inputValue(), 'title-desc')
   page.off('request', observe)
