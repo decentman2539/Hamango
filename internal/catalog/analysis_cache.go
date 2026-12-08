@@ -23,7 +23,7 @@ type cachedMetadata struct {
 }
 
 func cacheAnalysis(tx *sql.Tx, b Book) error {
-	metadata, err := json.Marshal(cachedMetadata{Warning: b.metadataWarning, DocumentID: b.documentID, Version: archive.AnalysisVersion, Info: b.ArchiveMetadata})
+	metadata, err := json.Marshal(cachedMetadata{Warning: b.metadataWarning, DocumentID: b.documentID, Version: b.analysisVersion, Info: b.ArchiveMetadata})
 	if err != nil {
 		return err
 	}
@@ -56,7 +56,8 @@ func (lib *Library) restoreAnalysis() error {
 		}
 		// Legacy shelf rows have no analysis and are refreshed or removed on the first scan.
 		var cached cachedMetadata
-		if metadata.Valid && json.Unmarshal([]byte(metadata.String), &cached) == nil && cached.Version == archive.AnalysisVersion {
+		if metadata.Valid && json.Unmarshal([]byte(metadata.String), &cached) == nil {
+			b.analysisVersion = cached.Version
 			b.ArchiveMetadata = cached.Info
 			b.metadataWarning = cached.Warning
 			b.documentID = cached.DocumentID

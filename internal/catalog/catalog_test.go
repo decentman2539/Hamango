@@ -3,6 +3,7 @@ package catalog
 import (
 	"archive/zip"
 	"database/sql"
+	"mangagopher/internal/scan"
 	"os"
 	"path/filepath"
 	"strings"
@@ -396,5 +397,49 @@ func TestOfflineEmptyPrimaryAllowsSecondaryScan(t *testing.T) {
 	lib, report, err := LoadWithReport(root, db)
 	if err != nil || len(report.Errors) != 1 || report.Opened != 1 || len(lib.List()) != 1 {
 		t.Fatalf("secondary scan with primary offline: %+v, %v", report, err)
+	}
+}
+
+func TestOldAnalysisSurvivesOfflineUpgrade(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "Moon/01.cbz")
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := lib.List()[0]
+	if _, err := db.Exec("UPDATE archive_analysis SET metadata=json_set(metadata,'$.Version',1)"); err != nil {
+		t.Fatal(err)
+	}
+	offline := filepath.Join(t.TempDir(), "offline")
+	if err := os.Rename(root, offline); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		var report scan.Report
+		lib, report, err = LoadWithReport(root, db)
+		if err != nil || report.Books != 1 || report.Opened != 0 || len(report.Errors) != 1 {
+			t.Fatalf("offline restart %d: %+v %v", i, report, err)
+		}
+		book, ok := lib.Lookup(old.ID)
+		if !ok || book.Pages != old.Pages || book.Title != old.Title || book.Source != old.Source {
+			t.Fatalf("offline book: %+v", book)
+		}
+	}
+	if err := os.Rename(offline, root); err != nil {
+		t.Fatal(err)
+	}
+	report, err := lib.Refresh()
+	if err != nil || report.Opened != 1 || len(report.Errors) != 0 {
+		t.Fatalf("recovery: %+v %v", report, err)
+	}
+	_, report, err = LoadWithReport(root, db)
+	if err != nil || report.Opened != 0 || report.Books != 1 {
+		t.Fatalf("restart: %+v %v", report, err)
 	}
 }
