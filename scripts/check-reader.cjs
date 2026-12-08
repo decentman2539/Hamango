@@ -859,7 +859,12 @@ volume.parent.mkdir()
 with ZipFile(volume) as original, ZipFile(volume.with_suffix(".tmp"), "w") as updated:
     for entry in original.infolist():
         prefix = "PAGE" if entry.filename == "9.png" else "page"
-        updated.writestr(prefix + entry.filename, original.read(entry))
+        pixels = original.read(entry)
+        updated.writestr(prefix + entry.filename, pixels)
+        if entry.filename in ("1.png", "9.png", "10.png"):
+            Path("expected-" + entry.filename).write_bytes(pixels)
+    updated.writestr("__MACOSX/cover.png", original.read("5.png"))
+    updated.writestr("._page1.png", b"resource fork")
 volume.with_suffix(".tmp").replace(volume)
 with ZipFile(volume, "a") as book:
     book.writestr("ComicInfo.xml", "<ComicInfo><Title>Moon Atlas</Title><Number>7.5</Number><Writer>林星</Writer></ComicInfo>".encode())
@@ -912,6 +917,13 @@ with ZipFile(volume, "a") as book:
     const longTag = 'CollectedEdition'.repeat(8)
     const tagged = admin.locator('.volume-card .card').filter({hasText:'Moon Atlas'})
     const taggedId = (await tagged.getAttribute('href')).split('/').pop()
+    await tagged.getByText('· 10 页', {exact:true}).waitFor()
+    for (const pageNumber of [1, 9, 10]) {
+      const response = await admin.request.get(base + '/api/books/' + taggedId + '/pages/' + pageNumber)
+      assert(response.ok())
+      const expected = fs.readFileSync(path.join(temp, 'expected-' + pageNumber + '.png'))
+      assert((await response.body()).equals(expected), '页码与归档原图不符：' + pageNumber)
+    }
     const tagApi = base + '/api/books/' + taggedId + '/tags'
     assert((await admin.request.patch(tagApi, {data:{add:[longTag]}})).ok())
     await admin.getByRole('button', {name:'筛选', exact:true}).click()
