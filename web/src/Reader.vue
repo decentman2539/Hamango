@@ -272,7 +272,10 @@ function key(event: KeyboardEvent) {
     case 'ArrowLeft': turnSide(-1); break
     case 'Home': n.value = 1; break
     case 'End': if (book.value) n.value = book.value.pages; break
-    case 'Escape': settings.value = false; controls.value = true; break
+    case 'Escape':
+      if (settings.value) dismissSettings()
+      controls.value = true
+      break
     default: return
   }
   event.preventDefault()

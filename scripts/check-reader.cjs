@@ -666,9 +666,21 @@ async function verifyListNavigation(page, base) {
   await settings.click()
   const swipeSaved = page.waitForResponse(r => r.url().endsWith('/api/me/reader-preferences') &&
     r.request().method() === 'PUT')
-  await page.getByLabel('滑动翻页').check()
+  let finishSwipeSave
+  const pendingSwipeSave = new Promise(resolve => { finishSwipeSave = resolve })
+  await page.route('**/api/me/reader-preferences', async route => {
+    await pendingSwipeSave
+    await route.continue()
+  }, {times:1})
+  try {
+    await page.getByLabel('滑动翻页').check()
+    await page.waitForFunction(() => document.querySelector('.reader-options input').disabled &&
+      document.activeElement === document.body)
+    await page.keyboard.press('Escape')
+    await directionControl.waitFor({state:'hidden'})
+    assert(await settings.evaluate(button => button === document.activeElement), '保存期间关闭设置应返回设置按钮')
+  } finally { finishSwipeSave() }
   assert((await swipeSaved).ok())
-  await page.keyboard.press('Escape')
   const touch = await page.context().newCDPSession(page)
   await touch.send('Emulation.setTouchEmulationEnabled', {enabled:true, maxTouchPoints:2})
   const dispatch = (type, points) => touch.send('Input.dispatchTouchEvent', {type, touchPoints:points})
