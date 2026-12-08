@@ -102,8 +102,8 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 	byID := map[string]int{}
 	invalidZIP := make(map[string]scan.File)
 	if newSource != nil {
-		books = slices.Clone(lib.books)
-		maps.Copy(byID, lib.byID)
+		// Stage new volumes separately until the database transaction commits.
+		byID = maps.Clone(lib.byID)
 		maps.Copy(invalidZIP, lib.invalidZIP)
 	}
 	var primaryScanErr error
@@ -208,7 +208,11 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 				}
 			}
 			book.apply(edits[id])
-			byID[id] = len(books)
+			index := len(books)
+			if newSource != nil {
+				index += len(lib.books)
+			}
+			byID[id] = index
 			books = append(books, book)
 		}
 	}
@@ -217,6 +221,9 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 	}
 	if err := lib.recordDiscoveries(books, byID, newSource); err != nil {
 		return report, err
+	}
+	if newSource != nil {
+		books = append(lib.books, books...)
 	}
 	lib.invalidZIP = invalidZIP
 	documents := make(map[string][]string)
@@ -300,8 +307,6 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 		if _, err := tx.Exec("INSERT INTO library_roots(id,name,path) VALUES(?,?,?)", newSource.ID, newSource.Name, newSource.Path); err != nil {
 			return err
 		}
-		// Adding a root appends its volumes after the complete existing snapshot.
-		books = books[len(lib.books):]
 		previousIDs = nil
 	}
 	added := time.Now().UnixMilli()
