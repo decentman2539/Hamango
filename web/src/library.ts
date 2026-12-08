@@ -26,7 +26,11 @@ export async function load(){
  const sources=await fetch('/api/libraries')
  if(!sources.ok)throw Error()
  libraries.value=await sources.json()
- }catch{message.value='无法加载书库，请刷新重试'}finally{loading.value=false}
+ return true
+ }catch{
+  message.value='无法加载书库，请刷新重试'
+  return false
+ }finally{loading.value=false}
 }
 export interface ScanJob {
  id:number
@@ -62,9 +66,15 @@ export async function scan(retryFailed = false){
    if(!task)throw Error()
    if(task.state!=='running'){
     if (task.report.opened > 0) coverScanRevision.value = task.id
-    await load()
-    if(task.state==='done')message.value='扫描完成，书库中有 '+task.report.books+' 本书'
-    else message.value='书库扫描：'+scanStateLabels[task.state]+'，请在后台任务中查看详情'
+    const refreshed=await load()
+    if(task.state==='done'){
+     message.value=refreshed
+       ? '扫描完成，书库中有 '+task.report.books+' 本书'
+       : '扫描完成，书库列表刷新失败，请刷新页面'
+    }else{
+     message.value='书库扫描：'+scanStateLabels[task.state]+'，请在后台任务中查看详情'
+     if(!refreshed)message.value+='。书库列表刷新失败，请刷新页面'
+    }
     return
    }
    await new Promise(resolve=>setTimeout(resolve,1000))
