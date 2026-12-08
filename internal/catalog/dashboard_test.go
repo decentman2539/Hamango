@@ -83,3 +83,42 @@ func TestShelfReadingStateUsesCurrentReader(t *testing.T) {
 		}
 	}
 }
+
+func TestSeriesReadingEntry(t *testing.T) {
+	store, err := OpenTags(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err = store.db.Exec(shelfSchema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.db.Exec(`INSERT INTO shelf VALUES ('a',1,'Moon','01','',10,''),('b',1,'Moon','02','',10,''),('c',2,'Moon','00','',10,'')`); err != nil {
+		t.Fatal(err)
+	}
+	progress, err := reader.New(store.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(user int64, id string, page, read int) {
+		t.Helper()
+		result, err := store.SeriesReading(SeriesRef{1, "Moon"}, user)
+		if err != nil || result.CoverID != "a" || result.BookID != id || result.Page != page || result.Completed != read || result.Total != 2 {
+			t.Fatalf("%+v %v", result, err)
+		}
+	}
+	check(1, "a", 0, 0)
+	if err = progress.Save(1, "b", 3); err != nil {
+		t.Fatal(err)
+	}
+	check(1, "b", 3, 0)
+	check(2, "a", 0, 0)
+	if err = progress.Save(1, "b", 10); err != nil {
+		t.Fatal(err)
+	}
+	check(1, "a", 0, 1)
+	if err = progress.Save(1, "a", 10); err != nil {
+		t.Fatal(err)
+	}
+	check(1, "", 0, 2)
+}

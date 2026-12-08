@@ -24,6 +24,7 @@ func registerSeriesMetadata(mux *http.ServeMux, store *catalog.Tags) {
 			return
 		}
 		var metadata catalog.SeriesMetadata
+		var response any = &metadata
 		if r.Method == http.MethodPut {
 			if !account.Admin {
 				http.Error(w, "需要管理员权限", 403)
@@ -34,6 +35,8 @@ func registerSeriesMetadata(mux *http.ServeMux, store *catalog.Tags) {
 				return
 			}
 			err = store.SaveSeriesMetadata(ref, metadata)
+		} else if r.URL.Path == "/api/series/reading" {
+			response, err = store.SeriesReading(ref, account.ID)
 		} else {
 			metadata, err = store.SeriesMetadata(ref)
 		}
@@ -46,9 +49,10 @@ func registerSeriesMetadata(mux *http.ServeMux, store *catalog.Tags) {
 			http.Error(w, "无法访问系列资料", 500)
 		default:
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(metadata)
+			json.NewEncoder(w).Encode(response)
 		}
 	}
 	mux.HandleFunc("GET /api/series/metadata", handler)
+	mux.HandleFunc("GET /api/series/reading", handler)
 	mux.HandleFunc("PUT /api/series/metadata", handler)
 }
