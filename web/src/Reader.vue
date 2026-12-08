@@ -99,6 +99,18 @@ const saving = ref(false)
 const preferencesState = ref<'loading' | 'ready' | 'failed'>('loading')
 const stage = ref<HTMLElement>()
 const viewport = ref<HTMLElement>()
+const toolbar = ref<HTMLElement>()
+const chapterInset = ref(72)
+watch(toolbar, (element, _, cleanup) => {
+  if (!element) return
+  function measure() {
+    chapterInset.value = Math.ceil(element!.getBoundingClientRect().height) + 8
+  }
+  measure()
+  const observer = new ResizeObserver(measure)
+  observer.observe(element)
+  cleanup(() => observer.disconnect())
+}, {flush:'post'})
 
 async function readPreferences() {
   preferencesState.value = 'loading'
@@ -204,12 +216,12 @@ onUnmounted(() => window.removeEventListener('keydown', key))
         <p role="alert">无法读取第 {{n}} 页</p>
         <button @click="pageFailed=false">重新加载本页</button>
       </div>
-      <EpubPage ref="epubPage" v-else-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id+':'+n" :src="pageURL(book,n)" :page="n" :target="anchorTarget" @jump="jumpToEntry" @load="record" @error="pageFailed=true"/>
+      <EpubPage :inset="chapterInset" ref="epubPage" v-else-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id+':'+n" :src="pageURL(book,n)" :page="n" :target="anchorTarget" @jump="jumpToEntry" @load="record" @error="pageFailed=true"/>
       <img v-else-if="ready" :key="book.id+':'+n" :src="pageURL(book,n)" :alt="'第 '+n+' 页'" @load="record(anchorTarget?.block ?? 0)" @error="pageFailed=true">
     </div>
     <button class="show-controls" v-if="!controls" @click="toggleControls">显示工具栏</button>
     <template v-if="controls">
-      <nav class="reader-top" aria-label="阅读工具栏">
+      <nav ref="toolbar" class="reader-top" aria-label="阅读工具栏">
         <RouterLink v-if="list" :title="list.name" :to="{path:'/readlists/'+list.id,query:{page:route.query.listPage}}">← {{list.name}}</RouterLink>
         <RouterLink v-else :title="book.title" :to="'/book/'+book.id">← {{book.title}}</RouterLink>
         <span v-if="privateMode">无痕阅读</span>

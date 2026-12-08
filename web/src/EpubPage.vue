@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
-const props=defineProps<{src:string; page:number; target?:{fragment:string;block?:number}}>()
+const props=defineProps<{src:string; page:number; inset:number; target?:{fragment:string;block?:number}}>()
 const emit=defineEmits<{load:[block?:number];error:[];jump:[page:number,fragment:string]}>()
 interface LinkTarget {page?:number; fragment?:string}
 interface TextRun extends LinkTarget { text?:string; break?:boolean; bold?:boolean; italic?:boolean}
@@ -46,7 +46,7 @@ function visibleBlock(){
   const elements=chapter.children
   let low=0
   let high=elements.length-1
-  const top=(chapter.parentElement?.getBoundingClientRect().top ?? 0)+73
+  const top=(chapter.parentElement?.getBoundingClientRect().top ?? 0)+props.inset+1
   while(low<high){
     const middle=Math.floor((low+high+1)/2)
     if(elements[middle].getBoundingClientRect().top<=top)low=middle
@@ -96,7 +96,7 @@ onUnmounted(()=>{request.abort();if(imageURL.value)URL.revokeObjectURL(imageURL.
 .chapter{margin:auto;max-width:68ch;padding:clamp(20px,5vw,56px);text-align:start;color:inherit;line-height:1.7;font:1.18rem/1.7 Georgia,serif;overflow-wrap:anywhere}
 .chapter button{display:inline;padding:0;background:none;color:inherit;font:inherit;text-decoration:underline}
 .chapter .bold{font-weight:bold}.chapter .italic{font-style:italic}
-.chapter>*{scroll-margin-top:72px}.chapter p{color:inherit}
+.chapter>*{scroll-margin-top:v-bind('props.inset + "px"')}.chapter p{color:inherit}
 article.chapter img{width:auto;height:auto;max-width:100%}
 .image-link{max-width:100%}
 .image-chapter{padding:0;max-width:none;text-align:center}
