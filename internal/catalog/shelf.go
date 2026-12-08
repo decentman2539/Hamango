@@ -187,13 +187,16 @@ func (s *Tags) ShelfTags(libraries []int64, search, after string, limit int) (Ta
 	if limit < 1 || limit > 100 {
 		return page, errors.New("invalid tag limit")
 	}
-	scope, args := libraryFilter(libraries)
-	query := "SELECT DISTINCT tag FROM book_tags JOIN shelf ON id=book_id WHERE " + scope + " AND tag>?"
-	args = append(args, after)
+	scope, libraryArgs := libraryFilter(libraries)
+	// Search each distinct name once, even when thousands of volumes share it.
+	query := "SELECT tag FROM (SELECT DISTINCT tag FROM book_tags WHERE tag>? ORDER BY tag LIMIT -1) names WHERE "
+	args := []any{after}
 	if search != "" {
-		query += " AND instr(unicode_lower(tag),?)>0"
+		query += "instr(unicode_lower(tag),?)>0 AND "
 		args = append(args, strings.ToLower(search))
 	}
+	query += "EXISTS (SELECT 1 FROM book_tags member CROSS JOIN shelf ON id=member.book_id WHERE member.tag=names.tag AND " + scope + ")"
+	args = append(args, libraryArgs...)
 	rows, err := s.db.Query(query+" ORDER BY tag LIMIT ?", append(args, limit+1)...)
 	if err != nil {
 		return page, err
