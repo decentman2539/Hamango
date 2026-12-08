@@ -1,8 +1,8 @@
 package scan
 
 import (
-	"fmt"
 	"os"
+	"strconv"
 	"syscall"
 )
 
@@ -12,5 +12,12 @@ func FileVersion(info os.FileInfo) string {
 	if !ok {
 		return ""
 	}
-	return fmt.Sprintf("%x-%x-%x-%x-%x-%x", stat.Dev, stat.Ino, stat.Ctim.Sec, stat.Ctim.Nsec, info.ModTime().UnixNano(), info.Size())
+	// Six hexadecimal integers of up to 16 digits, plus signs and separators.
+	var buffer [112]byte
+	version := strconv.AppendUint(buffer[:0], uint64(stat.Dev), 16)
+	version = strconv.AppendUint(append(version, '-'), uint64(stat.Ino), 16)
+	for _, field := range [...]int64{int64(stat.Ctim.Sec), int64(stat.Ctim.Nsec), info.ModTime().UnixNano(), info.Size()} {
+		version = strconv.AppendInt(append(version, '-'), field, 16)
+	}
+	return string(version)
 }
