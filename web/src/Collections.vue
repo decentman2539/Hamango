@@ -20,6 +20,17 @@ watch(listReady, ready => {
   if (ready) restoreShelfScroll(route.fullPath)
 }, {flush:'post'})
 const selectedKeys=computed(()=>new Set(draft.value?.series.map(seriesPath)))
+const seriesField = ref<HTMLFieldSetElement>()
+function turnSeriesPage(next: number) {
+  seriesField.value?.focus({preventScroll:true})
+  page.value = next
+}
+watch(loading, pending => {
+  const field = seriesField.value
+  if (!pending && field && document.activeElement === field) {
+    field.querySelector<HTMLElement>('input[type="checkbox"], button')?.focus()
+  }
+}, {flush:'post'})
 watch(search,()=>{page.value=1})
 watch([editing,search,page,retry],async ([open,term,currentPage],_,cleanup)=>{
  if(!open)return
@@ -113,14 +124,14 @@ async function submit(remove=false){
  <template v-if="draft && user?.admin">
   <h1>{{draft.id?'编辑合集':'创建合集'}}</h1>
   <form @submit.prevent="submit()"><label>合集名称 <input required v-model.trim="draft.name"></label>
-   <fieldset><legend>系列（已选 {{draft.series.length}}）</legend>
+   <fieldset ref="seriesField" tabindex="-1"><legend>系列（已选 {{draft.series.length}}）</legend>
     <label>搜索系列 <input type="search" v-model="search"></label>
     <p v-if="loading">正在加载系列…</p>
     <p v-else-if="error">{{error}} <button type="button" @click="retry++">重试</button></p>
     <template v-else>
      <label class="series-choice" v-for="b in candidates" :key="seriesPath(b)"><input type="checkbox" :checked="selectedKeys.has(seriesPath(b))" @change="toggle(b)"><span>{{label(b)}}</span></label>
      <p v-if="!total">没有匹配的系列</p>
-     <div v-if="total>24" class="actions"><button type="button" :disabled="page===1" @click="page--">上一页</button><span>第 {{page}} / {{Math.ceil(total/24)}} 页</span><button type="button" :disabled="page*24>=total" @click="page++">下一页</button></div>
+     <div v-if="total>24" class="actions"><button type="button" :disabled="page===1" @click="turnSeriesPage(page - 1)">上一页</button><span>第 {{page}} / {{Math.ceil(total/24)}} 页</span><button type="button" :disabled="page*24>=total" @click="turnSeriesPage(page + 1)">下一页</button></div>
     </template>
    </fieldset>
    <details v-if="draft.series.length"><summary>已选系列</summary><p v-for="member in draft.series" :key="seriesPath(member)">{{label(member)}} <button type="button" @click="toggle(member)">移出</button></p></details>

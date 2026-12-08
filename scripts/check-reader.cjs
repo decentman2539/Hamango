@@ -932,6 +932,22 @@ async function verifyOPDSCollectionPages(admin, reader, base, temp, primary, sec
   assert.deepEqual(back.navigation, first.navigation)
   const volumes = await load(second.navigation[0].href)
   assert.equal(volumes.publications.length, 1)
+  await admin.goto(base + '/#/collections')
+  await admin.getByRole('button', {name:'创建合集'}).click()
+  await admin.getByLabel('合集名称').fill('键盘选系列')
+  await admin.getByLabel('搜索系列').fill('星 & 海')
+  await admin.getByText('第 1 / 2 页', {exact:true}).waitFor()
+  const nextPage = admin.getByRole('button', {name:'下一页', exact:true})
+  await nextPage.focus()
+  await admin.keyboard.press('Enter')
+  await admin.getByText('第 2 / 2 页', {exact:true}).waitFor()
+  const choice = admin.getByRole('checkbox').first()
+  assert(await choice.evaluate(input => input === document.activeElement), '翻页后应能直接用空格选择首个系列')
+  const chosen = await choice.evaluate(input => input.labels[0].textContent.trim())
+  await admin.keyboard.press('Space')
+  await admin.getByRole('button', {name:'保存合集'}).click()
+  await admin.getByRole('link', {name:chosen, exact:true}).waitFor()
+
 }
 
 async function verifyAddedLibrary(page, reader, base, temp) {
