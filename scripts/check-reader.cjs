@@ -1094,7 +1094,8 @@ async function verifyAddedLibrary(page, reader, base, temp) {
     await page.getByRole('button', {name:'扫描书库', exact:true}).click()
     const warning = page.locator('.scan-job').filter({hasText:'第二书库：扫描失败，保留 1 卷已有书目'})
     await warning.getByText('部分文件失败', {exact:true}).waitFor()
-    assert((await reader.request.get(base + '/api/books/' + offlineBook.id)).ok())
+    await reader.goto(base + '/#/book/' + offlineBook.id + '/read')
+    await reader.getByRole('alert').filter({hasText:'无法读取第 2 页'}).waitFor()
     assert.equal((await (await reader.request.get(savedPosition)).json()).page, 2)
   } finally {
     fs.renameSync(offlineDirectory, directory)
@@ -1102,7 +1103,7 @@ async function verifyAddedLibrary(page, reader, base, temp) {
   const retry = page.locator('.scan-job').filter({hasText:'第二书库：扫描失败'}).getByRole('button', {name:'重新扫描'})
   await retry.click()
   await page.getByRole('status').filter({hasText:'扫描完成，书库中有 ' + countBefore + ' 本书'}).waitFor()
-  await reader.goto(base + '/#/book/' + offlineBook.id + '/read')
+  await reader.getByRole('button', {name:'重新加载本页'}).click()
   await reader.getByAltText('第 2 页', {exact:true}).evaluate(image => image.decode())
   await reader.goto(base + '/' + collectionPath)
   fs.renameSync(seriesFolder, path.join(temp, 'removed-series'))
