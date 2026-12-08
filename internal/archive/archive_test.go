@@ -122,9 +122,12 @@ func TestKOReaderEPUBParagraph(t *testing.T) {
 		if err != nil || page != test.page || block != test.block {
 			t.Fatalf("%s: %d/%d %v", test.path, page, block, err)
 		}
-		s, err := EncodeEPUBPosition(file, page, block)
+		s, fraction, err := EncodeEPUBPosition(file, page, block)
 		if err != nil {
 			t.Fatal(err)
+		}
+		if want := float64(test.block) / 4; fraction != want {
+			t.Fatalf("block %d: fraction %g, want %g", test.block, fraction, want)
 		}
 		p, b, err := DecodeEPUBPosition(file, s)
 		if err != nil || p != page || b != block {
@@ -179,7 +182,7 @@ func TestEPUBSyncSkipsNonLinearPageWithoutRenumberingDeviceFragments(t *testing.
 	if _, _, err := DecodeEPUBPosition(file, "/body/DocFragment.0"); err == nil {
 		t.Fatal("nonlinear entry mapped to web page")
 	}
-	pos, err := EncodeEPUBPosition(file, 2, 3)
+	pos, _, err := EncodeEPUBPosition(file, 2, 3)
 	if err != nil || pos != "/body/DocFragment[3]/body/p[2].0" {
 		t.Fatal(pos, err)
 	}

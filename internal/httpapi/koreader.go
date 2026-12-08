@@ -91,12 +91,13 @@ func registerKOReader(mux *http.ServeMux, accounts *access.Accounts, lib *catalo
 			if device.Position != "" {
 				doc.Position, doc.Percentage = device.Position, device.Percentage
 			} else {
-				doc.Position, err = archive.EncodeEPUBPosition(book.Path, page, pos.Block)
+				var chapterFraction float64
+				doc.Position, chapterFraction, err = archive.EncodeEPUBPosition(book.Path, page, pos.Block)
 				if err != nil {
 					http.Error(w, "无法转换 EPUB 位置", 422)
 					return
 				}
-				doc.Percentage = float64(page-1) / float64(book.Pages)
+				doc.Percentage = (float64(page-1) + chapterFraction) / float64(book.Pages)
 			}
 		}
 		doc.Device, doc.DeviceID = device.Name, device.ID

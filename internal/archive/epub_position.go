@@ -133,17 +133,17 @@ func DecodeEPUBPosition(filename, position string) (int, int, error) {
 	}
 	return 0, 0, errEPUBPosition
 }
-func EncodeEPUBPosition(filename string, page, block int) (string, error) {
+func EncodeEPUBPosition(filename string, page, block int) (position string, chapterFraction float64, err error) {
 	_, ordinal, blocks, err := positionChapter(filename, page, 0)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	base := fmt.Sprintf("/body/DocFragment[%d]", ordinal)
 	if block == 0 {
-		return base + ".0", nil
+		return base + ".0", 0, nil
 	}
 	if block < 0 || block >= len(blocks) {
-		return "", errEPUBPosition
+		return "", 0, errEPUBPosition
 	}
-	return base + blocks[block].source + ".0", nil
+	return base + blocks[block].source + ".0", float64(block) / float64(len(blocks)), nil
 }
