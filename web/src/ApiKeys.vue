@@ -4,11 +4,13 @@ const syncURL = location.origin + '/koreader'
 const secretInput = ref<HTMLInputElement>()
 const copyState = ref<'idle' | 'copied' | 'manual'>('idle')
 async function copySecret() {
+  const target = secret.value
+  if (!target) return
   try {
-    if (!secret.value) return
-    await navigator.clipboard.writeText(secret.value.key)
-    copyState.value = 'copied'
+    await navigator.clipboard.writeText(target.key)
+    if (secret.value === target) copyState.value = 'copied'
   } catch {
+    if (secret.value !== target) return
     secretInput.value?.focus()
     secretInput.value?.select()
     copyState.value = 'manual'
