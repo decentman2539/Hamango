@@ -3,7 +3,8 @@ import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {coverURL,libraries,seriesPath} from './library'
 import {restoreShelfScroll} from './shelfScroll'
-interface SeriesCard { libraryId:number; series:string; coverId:string; modified:string; volumes:number }
+import {user} from './session'
+import {loadSeriesPage,type SeriesCard} from './shelfPages'
 const route=useRoute(), router=useRouter()
 const items=ref<SeriesCard[]>([]), total=ref(0), loading=ref(true), failed=ref(false), retry=ref(0)
 const library=computed(()=>String(route.params.library || ''))
@@ -22,9 +23,8 @@ watch([library,page,query,retry],async ([id,p,q],_,cleanup)=>{
   failed.value=false
   try {
     const params=new URLSearchParams({library:id,page:String(p),q})
-    const response=await fetch('/api/series?'+params,{signal:controller.signal})
-    if(!response.ok)throw Error()
-    const data=await response.json()
+    if (!user.value) return
+    const data=await loadSeriesPage(user.value.id,params.toString(),controller.signal)
     if(controller.signal.aborted)return
     items.value=data.items
     total.value=data.total

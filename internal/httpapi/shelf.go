@@ -21,7 +21,7 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 			http.Error(w, "无法读取书库", 500)
 			return
 		}
-		if r.URL.Path == "/api/shelf/revision" || (r.URL.Path == "/api/shelf" && !query.Has("excludeList")) {
+		if r.URL.Path == "/api/series" || r.URL.Path == "/api/shelf/revision" || (r.URL.Path == "/api/shelf" && !query.Has("excludeList")) {
 			user := currentUser(r).ID
 			revision, e := store.ShelfRevision(user, len(query["state"]) > 0)
 			if e != nil {
