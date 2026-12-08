@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/fstest"
 )
 
 func chapterFixture(t testing.TB, chapters int, brokenFirst bool) string {
@@ -87,5 +88,32 @@ func BenchmarkOpenEPUBChapter(b *testing.B) {
 		if err := stream.Close(); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestPositionInSecondStyledWord(t *testing.T) {
+	name := filepath.Join(t.TempDir(), "styled.epub")
+	file, err := os.Create(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	writer := zip.NewWriter(file)
+	err = writer.AddFS(fstest.MapFS{
+		"META-INF/container.xml": {Data: []byte("<container><rootfiles><rootfile full-path='book.opf'/></rootfiles></container>")},
+		"book.opf":               {Data: []byte("<package><manifest><item id='a' href='chapter.xhtml' media-type='application/xhtml+xml'/></manifest><spine><itemref idref='a'/></spine></package>")},
+		"chapter.xhtml":          {Data: []byte("<html><body><p>First</p><p><strong>North</strong> <em>shore</em></p></body></html>")},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writer.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	page, block, err := DecodeEPUBPosition(name, "/body/DocFragment/body/p[2]/em/text().3")
+	if err != nil || page != 1 || block != 1 {
+		t.Fatal(page, block, err)
 	}
 }

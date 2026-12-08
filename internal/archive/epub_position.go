@@ -127,6 +127,11 @@ func DecodeEPUBPosition(filename, position string) (int, int, error) {
 			}
 			continue
 		}
+		for _, path := range b.inlineSources {
+			if path == target {
+				return page, i, nil
+			}
+		}
 		if b.source == target || strings.HasPrefix(b.source, target+"/") || strings.HasPrefix(target, b.source+"/") {
 			return page, i, nil
 		}

@@ -99,14 +99,15 @@ type textRun struct {
 }
 
 type chapterBlock struct {
-	Page     int       `json:"page,omitempty"`
-	Fragment string    `json:"fragment,omitempty"`
-	Runs     []textRun `json:"runs,omitempty"`
-	source   string
-	Anchors  []string `json:"anchors,omitempty"`
-	Kind     string   `json:"kind"`
-	Text     string   `json:"text,omitempty"`
-	Image    string   `json:"image,omitempty"`
+	Page          int       `json:"page,omitempty"`
+	Fragment      string    `json:"fragment,omitempty"`
+	Runs          []textRun `json:"runs,omitempty"`
+	source        string
+	inlineSources []string
+	Anchors       []string `json:"anchors,omitempty"`
+	Kind          string   `json:"kind"`
+	Text          string   `json:"text,omitempty"`
+	Image         string   `json:"image,omitempty"`
 }
 
 func epubBlocks(file *zip.File, svg bool, track bool, pages map[string]int) ([]chapterBlock, error) {
@@ -118,6 +119,7 @@ func epubBlocks(file *zip.File, svg bool, track bool, pages map[string]int) ([]c
 	var blocks []chapterBlock
 	var trail elementTrail
 	var source string
+	var inlineSources []string
 	var content strings.Builder
 	var anchors []string
 	kind := "p"
@@ -150,7 +152,7 @@ func epubBlocks(file *zip.File, svg bool, track bool, pages map[string]int) ([]c
 			runs = runs[:last]
 		}
 		if len(runs) > 0 {
-			block := chapterBlock{source: source, Kind: kind, Anchors: anchors}
+			block := chapterBlock{source: source, inlineSources: inlineSources, Kind: kind, Anchors: anchors}
 			if len(runs) == 1 && runs[0].Page == 0 && runs[0].Fragment == "" && !runs[0].Break && !runs[0].Bold && !runs[0].Italic {
 				block.Text = runs[0].Text
 			} else {
@@ -161,6 +163,7 @@ func epubBlocks(file *zip.File, svg bool, track bool, pages map[string]int) ([]c
 		}
 		runs = nil
 		source = ""
+		inlineSources = nil
 	}
 	body := svg
 	for {
@@ -277,8 +280,13 @@ func epubBlocks(file *zip.File, svg bool, track bool, pages map[string]int) ([]c
 			}
 		case xml.CharData:
 			if body {
-				if track && source == "" && len(bytes.TrimSpace(t)) > 0 {
-					source = trail.path()
+				if track && len(bytes.TrimSpace(t)) > 0 {
+					path := trail.path()
+					if source == "" {
+						source = path
+					} else if path != source && (len(inlineSources) == 0 || inlineSources[len(inlineSources)-1] != path) {
+						inlineSources = append(inlineSources, path)
+					}
 				}
 				content.Write(t)
 			}
