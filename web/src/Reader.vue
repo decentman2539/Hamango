@@ -219,6 +219,8 @@ function key(event: KeyboardEvent) {
   if (settings.value && event.key !== 'Escape') return
   if ((event.target as HTMLElement)?.matches('input, select, textarea')) return
   switch (event.key) {
+    case 'm': if (!event.repeat) toggleControls(); break
+    case 'f': if (!event.repeat) void fullscreen(); break
     case 'ArrowRight': turnSide(1); break
     case 'ArrowLeft': turnSide(-1); break
     case 'Home': n.value = 1; break
@@ -268,7 +270,7 @@ onUnmounted(() => {
         :src="pageURL(book,n)" :alt="'第 '+n+' 页'" @load="record()" @error="pageFailed=true"/>
       <img v-else-if="ready" :key="book.id+':'+n" :src="pageURL(book,n)" :alt="'第 '+n+' 页'" @load="record(anchorTarget?.block ?? 0)" @error="pageFailed=true">
     </div>
-    <button class="show-controls" v-if="!controls" @click="toggleControls">显示工具栏</button>
+    <button class="show-controls" v-if="!controls" aria-keyshortcuts="M" @click="toggleControls">显示工具栏</button>
     <template v-if="controls">
       <nav ref="toolbar" class="reader-top" aria-label="阅读工具栏">
         <RouterLink v-if="list" :title="list.name" :to="{path:'/readlists/'+list.id,query:{page:route.query.listPage}}">← {{list.name}}</RouterLink>
@@ -276,9 +278,9 @@ onUnmounted(() => {
         <span v-if="privateMode">无痕阅读</span>
         <div class="actions">
           <EpubContents v-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id" :src="'/api/books/'+book.id+'/contents?v='+bookVersion(book)" :page="n" :fragment="anchorTarget?.fragment" @jump="jumpToEntry"/>
-          <button @click="fullscreen">全屏</button>
+          <button aria-keyshortcuts="F" title="全屏 (F)" @click="fullscreen">全屏</button>
           <button ref="settingsButton" :aria-expanded="settings" @click="settings=!settings">阅读设置</button>
-          <button @click="toggleControls">隐藏工具栏</button>
+          <button aria-keyshortcuts="M" @click="toggleControls">隐藏工具栏</button>
         </div>
         <div v-if="settings" class="reader-options" @keydown.esc.stop="dismissSettings">
           <p v-if="preferencesState === 'failed'" role="alert">无法读取阅读设置 <button @click="readPreferences">重新读取设置</button></p>

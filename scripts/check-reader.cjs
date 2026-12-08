@@ -352,6 +352,14 @@ async function verifyListNavigation(page, base) {
     const box = await control.boundingBox()
     assert(box.width > 0 && box.x >= 0 && box.x + box.width <= 320)
   }
+  await page.keyboard.press('m')
+  await page.getByRole('button', {name:'显示工具栏'}).waitFor({timeout:2000})
+  await page.keyboard.press('m')
+  await settings.waitFor({timeout:2000})
+  await page.keyboard.press('f')
+  await page.waitForFunction(() => document.fullscreenElement !== null, null, {timeout:2000})
+  await page.keyboard.press('f')
+  await page.waitForFunction(() => document.fullscreenElement === null, null, {timeout:2000})
   async function setDirection(direction) {
     await settings.click()
     const saved = page.waitForResponse(r => r.url().endsWith('/api/me/reader-preferences') &&
