@@ -1366,8 +1366,9 @@ async function verifyPagedShelfReturn(page, base, temp) {
   assert(coverRequests > 0 && coverRequests <= 12, '阅读历史首屏请求了整页的 ' + coverRequests + ' 张封面')
   await covers.last().scrollIntoViewIfNeeded()
   await page.locator('.history li:last-child img[src]').evaluate(image => image.decode())
+  const lastMember = books.find(book => book.title.startsWith('分页样书') && !historyBooks.includes(book))
   const response = await page.request.post(base + '/api/readlists', {
-    data:{name:'手机封面验收', books:historyBooks.map(book => book.id)}
+    data:{name:'手机封面验收', books:[...historyBooks, lastMember].map(book => book.id)}
   })
   assert(response.ok())
   const list = await response.json()
@@ -1400,6 +1401,19 @@ async function verifyPagedShelfReturn(page, base, temp) {
   await finalEntry.getByRole('link').click()
   await page.getByAltText('第 2 页', {exact:true}).evaluate(image => image.decode())
   assert(page.url().includes('/book/' + historyBooks.at(-1).id + '/read'))
+  await page.keyboard.press('Escape')
+  const returnToList = page.getByRole('link', {name:'← 手机封面验收'})
+  await returnToList.click()
+  await page.getByRole('button', {name:'下一页成员'}).click()
+  const lastMemberLink = page.locator('ol.lists').getByRole('link', {name:lastMember.title, exact:true})
+  await lastMemberLink.click()
+  await page.getByAltText('第 1 页', {exact:true}).evaluate(image => image.decode())
+  await page.keyboard.press('Escape')
+  await returnToList.click()
+  await lastMemberLink.waitFor()
+  assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('page'), '2')
+  assert.equal(await page.locator('ol.lists li').count(), 1)
+
   await page.goto(detailURL)
   await page.getByRole('button', {name:'选择卷册'}).click()
   const picker = page.getByRole('region', {name:'系列卷册'})
