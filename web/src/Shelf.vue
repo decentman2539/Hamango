@@ -113,7 +113,11 @@ watch([panel,scope,tagSearch,afterTag,retry],async ([open,scopeParams,term,after
   hasMoreTags.value=result.hasMore
  }catch{if(!controller.signal.aborted)tagError.value=true}
  finally{if(!controller.signal.aborted)tagsLoading.value=false}
-})
+},{immediate:true})
+function clearFilters() {
+ const {tag, excludeTag, state, page, tagSearch, ...query} = route.query
+ router.push({query})
+}
 function toggle(key: 'tag' | 'excludeTag' | 'state', value: string) {
  const current = filterValues(key)
  const adding = !current.includes(value)
@@ -130,6 +134,7 @@ function toggle(key: 'tag' | 'excludeTag' | 'state', value: string) {
 <SeriesMetadata v-if="route.params.library && route.params.series" :key="route.path" :library="String(route.params.library)" :series="String(route.params.series)"/>
 <fieldset v-if="panel"><legend>阅读状态</legend><label v-for="option in stateOptions" :key="option.value"><input type="checkbox" :checked="states.includes(option.value)" @change="toggle('state',option.value)">{{option.label}}</label></fieldset>
 <fieldset v-if="panel"><legend>标签</legend><label>搜索标签 <input type="search" v-model="tagSearch"></label><span class="tag-option" v-for="tag in shownTags" :key="tag"><label><input type="checkbox" :checked="selected.includes(tag)" @change="toggle('tag',tag)">{{tag}}</label><button type="button" :aria-label="'排除 '+tag" :aria-pressed="excluded.includes(tag)" @click="toggle('excludeTag',tag)">排除</button></span><button v-if="tagError" @click="retry++">重新加载标签</button><span v-else-if="tagsLoading">正在查找标签…</span><button v-else-if="hasMoreTags" @click="afterTag=candidates[candidates.length-1]">更多标签</button><span v-else-if="!candidates.length">{{tagSearch?'没有匹配的标签':'尚无标签'}}</span></fieldset>
+<button v-if="panel && filterCount" @click="clearFilters">清除筛选</button>
 <label>排序 <select aria-label="排序" v-model="sort">
  <option value="series">默认系列顺序</option>
  <option value="title">书名升序</option>
