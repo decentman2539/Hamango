@@ -2,8 +2,9 @@
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
 const props=defineProps<{src:string; page:number; target?:{fragment:string;block?:number}}>()
 const emit=defineEmits<{load:[];error:[];jump:[page:number,fragment:string]}>()
-interface TextRun {page?:number; fragment?:string; text?:string; break?:boolean; bold?:boolean; italic?:boolean}
-interface Block {runs?:TextRun[]; kind:string; text?:string; image?:string; anchors?:string[]}
+interface LinkTarget {page?:number; fragment?:string}
+interface TextRun extends LinkTarget { text?:string; break?:boolean; bold?:boolean; italic?:boolean}
+interface Block extends LinkTarget {runs?:TextRun[]; kind:string; text?:string; image?:string; anchors?:string[]}
 const blocks=ref<Block[]>()
 const imageURL=ref('')
 const chapterElement=ref<HTMLElement>()
@@ -16,7 +17,10 @@ const anchorBlocks = computed(() => {
   })
   return indices
 })
-function followLink(run: TextRun) {
+function isLink(run: LinkTarget) {
+  return !!run.page || (!!run.fragment && anchorBlocks.value.has(run.fragment))
+}
+function followLink(run: LinkTarget) {
   if (run.page) emit('jump', run.page, run.fragment ?? '')
   else if (run.fragment) followAnchor(run.fragment)
 }
@@ -68,13 +72,16 @@ onUnmounted(()=>{request.abort();if(imageURL.value)URL.revokeObjectURL(imageURL.
 </script>
 <template>
   <img v-if="imageURL" :src="imageURL" :alt="'第 '+page+' 页'" @load="emit('load')" @error="emit('error')">
-  <article ref="chapterElement" v-else-if="blocks" class="chapter" :aria-label="'第 '+page+' 章'">
+  <article ref="chapterElement" v-else-if="blocks" class="chapter" :class="{'image-chapter':blocks.length===1 && blocks[0]?.image}" :aria-label="'第 '+page+' 章'">
     <template v-for="(block,i) in blocks" :key="i">
-      <img tabindex="-1" v-if="block.image" :src="block.image" :alt="block.text || ''">
+      <button v-if="block.image && isLink(block)" class="image-link" role="link" type="button" @click.stop="followLink(block)">
+        <img :src="block.image" :alt="block.text || '图片链接'">
+      </button>
+      <img tabindex="-1" v-else-if="block.image" :src="block.image" :alt="block.text || ''">
       <component v-else :is="/^h[1-6]$/.test(block.kind)?block.kind:'p'" tabindex="-1">
         <template v-if="block.runs" v-for="(run,j) in block.runs" :key="j">
           <br v-if="run.break">
-          <button v-else-if="run.page || (run.fragment && anchorBlocks.has(run.fragment))" type="button" role="link"
+          <button v-else-if="isLink(run)" type="button" role="link"
             :class="{bold:run.bold,italic:run.italic}" @click.stop="followLink(run)">{{run.text}}</button>
           <span v-else :class="{bold:run.bold,italic:run.italic}">{{run.text}}</span>
         </template>
@@ -89,4 +96,10 @@ onUnmounted(()=>{request.abort();if(imageURL.value)URL.revokeObjectURL(imageURL.
 .chapter .bold{font-weight:bold}.chapter .italic{font-style:italic}
 .chapter>*{scroll-margin-top:72px}.chapter p{color:inherit}
 article.chapter img{width:auto;height:auto;max-width:100%}
+.image-link{max-width:100%}
+.image-chapter{padding:0;max-width:none;text-align:center}
+.scale-screen .image-chapter,.scale-screen .image-chapter .image-link{height:100%;width:100%}
+.scale-screen .image-chapter img{width:100%;height:100%;object-fit:contain}
+.scale-width .image-chapter :is(img,.image-link){width:100%}
+.scale-original .image-chapter :is(img,.image-link){max-width:none}
 </style>

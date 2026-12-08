@@ -99,12 +99,14 @@ type textRun struct {
 }
 
 type chapterBlock struct {
-	Runs    []textRun `json:"runs,omitempty"`
-	source  string
-	Anchors []string `json:"anchors,omitempty"`
-	Kind    string   `json:"kind"`
-	Text    string   `json:"text,omitempty"`
-	Image   string   `json:"image,omitempty"`
+	Page     int       `json:"page,omitempty"`
+	Fragment string    `json:"fragment,omitempty"`
+	Runs     []textRun `json:"runs,omitempty"`
+	source   string
+	Anchors  []string `json:"anchors,omitempty"`
+	Kind     string   `json:"kind"`
+	Text     string   `json:"text,omitempty"`
+	Image    string   `json:"image,omitempty"`
 }
 
 func epubBlocks(file *zip.File, svg bool, track bool, pages map[string]int) ([]chapterBlock, error) {
@@ -231,7 +233,7 @@ func epubBlocks(file *zip.File, svg bool, track bool, pages map[string]int) ([]c
 			case "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "li", "blockquote":
 				kind = t.Name.Local
 			case "img", "image":
-				block := chapterBlock{source: trail.path(), Kind: "image", Anchors: anchors}
+				block := chapterBlock{source: trail.path(), Kind: "image", Anchors: anchors, Page: linkPage, Fragment: fragment}
 				anchors = nil
 				for _, a := range t.Attr {
 					switch a.Name.Local {
@@ -410,7 +412,7 @@ func (v *Volume) loadEPUB(files []*zip.File, page int) error {
 			if err != nil {
 				return err
 			}
-			if len(blocks) == 1 && blocks[0].Kind == "image" {
+			if len(blocks) == 1 && blocks[0].Kind == "image" && (page == 0 || (blocks[0].Page == 0 && blocks[0].Fragment == "")) {
 				name = blocks[0].Image
 			} else {
 				v.Pages = append(v.Pages, member{name + ".chapter", func() (io.ReadCloser, error) { return chapterPage(blocks, index) }})

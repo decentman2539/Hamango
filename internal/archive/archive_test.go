@@ -260,3 +260,27 @@ func TestCrossChapterFootnotes(t *testing.T) {
 		}
 	}
 }
+
+func TestLinkedImagePage(t *testing.T) {
+	const file = "testdata/image-footnote.epub"
+	volume, err := Open(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer volume.Close()
+	if volume.Pages[0].Name != "OPS/z.png" {
+		t.Fatal(volume.Pages[0].Name)
+	}
+	stream, kind, err := OpenPage(context.Background(), file, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	var blocks []chapterBlock
+	if err := json.NewDecoder(stream).Decode(&blocks); err != nil {
+		t.Fatal(err)
+	}
+	if kind != "application/json" || len(blocks) != 1 || blocks[0].Page != 2 || blocks[0].Fragment != "note" || !strings.HasPrefix(blocks[0].Image, "data:image/png;") {
+		t.Fatal(kind, len(blocks))
+	}
+}
