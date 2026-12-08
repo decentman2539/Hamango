@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -94,4 +95,64 @@ func TestKOReaderSyncWithCopiesAcrossLibraries(t *testing.T) {
 		t.Fatal(err)
 	}
 	sync(1, 404)
+}
+
+func TestKOReaderShortenedEPUB(t *testing.T) {
+	root := t.TempDir()
+	filename := filepath.Join(root, "story.epub")
+	content, err := os.ReadFile("../archive/testdata/chapters.epub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filename, content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "sync.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := catalog.Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts, err := access.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.Create("reader@example.test", "test password", false); err != nil {
+		t.Fatal(err)
+	}
+	key, err := accounts.CreateKey(1, "tablet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	progress, err := reader.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := lib.List()[0]
+	hash, err := archive.KOReaderDocumentID(filename)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	registerKOReader(mux, accounts, lib, progress)
+	want, _, err := archive.EncodeEPUBPosition(filename, book.Pages, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, device := range []reader.Device{{}, {Position: "/body/DocFragment[99].0", Percentage: 1}} {
+		if err := progress.SaveDeviceLocation(1, book.ID, reader.Location{Page: 99, Block: 99}, device); err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest("GET", "/koreader/syncs/progress/"+hash, nil)
+		req.Header.Set("X-Auth-User", key.Secret)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		var doc syncDocument
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &doc) != nil || doc.Position != want {
+			t.Errorf("expected final chapter start %s, got %d %s", want, w.Code, w.Body.String())
+		}
+	}
 }

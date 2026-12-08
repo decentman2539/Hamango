@@ -205,9 +205,7 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 					http.Error(w, "无法读取进度", 500)
 					return
 				}
-				if pos.Page > b.Pages {
-					pos = reader.Location{Page: b.Pages}
-				}
+				pos = pos.WithinPages(b.Pages)
 				w.Header().Set("Content-Type", "application/json")
 				json.NewEncoder(w).Encode(pos)
 				return

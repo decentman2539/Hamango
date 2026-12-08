@@ -84,15 +84,16 @@ func registerKOReader(mux *http.ServeMux, accounts *access.Accounts, lib *catalo
 			return
 		}
 		doc.Timestamp = readAt.Unix()
-		page := min(pos.Page, book.Pages)
+		current := pos.WithinPages(book.Pages)
+		page := current.Page
 		doc.Position = strconv.Itoa(page)
 		doc.Percentage = float64(page) / float64(book.Pages)
 		if epub {
-			if device.Position != "" {
+			if device.Position != "" && current == pos {
 				doc.Position, doc.Percentage = device.Position, device.Percentage
 			} else {
 				var chapterFraction float64
-				doc.Position, chapterFraction, err = archive.EncodeEPUBPosition(book.Path, page, pos.Block)
+				doc.Position, chapterFraction, err = archive.EncodeEPUBPosition(book.Path, page, current.Block)
 				if err != nil {
 					http.Error(w, "无法转换 EPUB 位置", 422)
 					return

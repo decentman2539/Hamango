@@ -92,6 +92,13 @@ type Location struct {
 	Block int `json:"block"`
 }
 
+func (pos Location) WithinPages(total int) Location {
+	if pos.Page > total {
+		return Location{Page: total}
+	}
+	return pos
+}
+
 func (p *Progress) Location(user int64, book string) (Location, error) {
 	var pos Location
 	err := p.db.QueryRow("SELECT page,block FROM progress WHERE user_id=? AND book_id=?", user, book).Scan(&pos.Page, &pos.Block)
