@@ -103,6 +103,16 @@ function restoreWhenReady() {
  }
 }
 const shownTags=computed(()=>[...new Set([...selected.value,...excluded.value,...candidates.value])])
+const tagKey = computed(() => JSON.stringify([user.value?.id, scope.value, tagSearch.value]))
+function rememberTagCount(key: string, count: number) {
+ window.history.replaceState({...window.history.state, shelfTags: {key, count}}, '')
+}
+watch(() => route.fullPath, () => {
+ // Pagination reuses the open panel in a new browser history entry.
+ if (panel.value && candidates.value.length && !window.history.state?.shelfTags && !tagsLoading.value) {
+  rememberTagCount(tagKey.value, candidates.value.length)
+ }
+}, {flush:'post'})
 watch([tagSearch, scope, panel],()=>{afterTag.value='';candidates.value=[]})
 watch([panel,scope,tagSearch,afterTag,tagRetry],async ([open,scopeParams,term,after],_,onCleanup)=>{
  if(!open){
@@ -120,7 +130,7 @@ watch([panel,scope,tagSearch,afterTag,tagRetry],async ([open,scopeParams,term,af
   controller.signal.throwIfAborted()
   const params=new URLSearchParams(scopeParams)
   if(term)params.set('q',term)
-  const key=JSON.stringify([user.value?.id,scopeParams,term])
+  const key=tagKey.value
   const saved=window.history.state?.shelfTags
   const target=saved?.key===key ? saved.count : 0
   const items=after ? [...candidates.value] : []
@@ -138,7 +148,7 @@ watch([panel,scope,tagSearch,afterTag,tagRetry],async ([open,scopeParams,term,af
   } while(more && items.length<target)
   candidates.value=items
   hasMoreTags.value=more
-  window.history.replaceState({...window.history.state,shelfTags:{key,count:items.length}},'')
+  rememberTagCount(key, items.length)
  }catch{if(!controller.signal.aborted)tagError.value=true}
  finally{
   if(!controller.signal.aborted){
