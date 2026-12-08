@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"mangagopher/internal/access"
 )
@@ -14,7 +15,29 @@ func requestUser(accounts *access.Accounts, r *http.Request) (access.User, error
 	if key := r.Header.Get("X-API-Key"); key != "" {
 		return accounts.ResolveKey(key)
 	}
+	if email, key, ok := r.BasicAuth(); ok && opdsCredentialRequest(r) {
+		user, err := accounts.ResolveKey(key)
+		if err != nil {
+			return access.User{}, err
+		}
+		if !strings.EqualFold(user.Email, email) {
+			return access.User{}, sql.ErrNoRows
+		}
+		return user, nil
+	}
 	return accounts.Resolve(sessionToken(r))
+}
+
+func opdsCredentialRequest(r *http.Request) bool {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		return false
+	}
+	if strings.HasPrefix(r.URL.Path, "/opds/v2/") {
+		return true
+	}
+	path, ok := strings.CutPrefix(r.URL.Path, "/api/books/")
+	id, resource, found := strings.Cut(path, "/")
+	return ok && found && id != "" && (resource == "cover" || resource == "file")
 }
 
 func registerAPIKeys(mux *http.ServeMux, accounts *access.Accounts) {

@@ -90,7 +90,7 @@ onMounted(load)
   <details class="connection">
     <summary>连接阅读器</summary>
     <dl>
-      <dt>OPDS 2.0</dt><dd><a href="/opds/v2/catalog">书库目录</a></dd>
+      <dt>OPDS 2.0</dt><dd><a href="/opds/v2/catalog">书库目录</a><p>用户名填写账号邮箱，密码填写 API 密钥。</p></dd>
       <dt>KOReader</dt><dd><code>{{syncURL}}</code><p>用户名填写 API 密钥，密码可填任意值。文档匹配选择文件内容。</p></dd>
       <dt>API 请求头</dt><dd><code>X-API-Key</code></dd>
     </dl>

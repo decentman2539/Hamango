@@ -124,6 +124,9 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 	protected := func(w http.ResponseWriter, r *http.Request) {
 		u, err := requestUser(accounts, r)
 		if err != nil {
+			if opdsCredentialRequest(r) {
+				w.Header().Set("WWW-Authenticate", `Basic realm="MangaGopher OPDS", charset="UTF-8"`)
+			}
 			http.Error(w, "请登录", 401)
 			return
 		}
