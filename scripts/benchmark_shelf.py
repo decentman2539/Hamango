@@ -167,6 +167,18 @@ with tempfile.TemporaryDirectory() as directory:
                     raise RuntimeError("scan did not finish within 120 seconds")
                 time.sleep(0.1)
             assert job["state"] == "done" and job["report"]["opened"] == 50_000, job
+            # After publication, the SQL shelf and the in-memory detail lookup must
+            # agree on the same newly scanned books (the synthetic seed has no such series).
+            with client.open(base + "/shelf?" + urlencode({"series": "series-2499"})) as response:
+                scanned = json.load(response)
+            assert scanned["total"] == 20 and len(scanned["items"]) == 20
+            sources = set()
+            for card in scanned["items"]:
+                with client.open(base + "/books/" + card["id"]) as response:
+                    book = json.load(response)["book"]
+                assert book["id"] == card["id"] and book["pages"] == card["pages"]
+                sources.add(book["source"])
+            assert sources == {f"series-2499/{i:05}.cbz" for i in range(49_980, 50_000)}
             overlap = [d for (a, b), d in zip(windows[1:], durations[1:])
                        if a >= job["started"] and b <= job["finished"]]
             print("scan", job, "warm requests entirely during scan:", len(overlap), flush=True)
