@@ -953,6 +953,28 @@ with ZipFile(volume, "a") as book:
     await admin.getByLabel('密码', {exact: true}).fill('test-reader')
     await admin.getByText('创建并登录').click()
     await admin.locator('.volume-card .card').first().waitFor()
+    const search = admin.getByLabel('搜索书库')
+    let releaseSearch
+    const slowSearch = new Promise(resolve => { releaseSearch = resolve })
+    const oldQuery = '**/api/shelf?q=Moon*&page=1'
+    await admin.route(oldQuery, async route => {
+      await slowSearch
+      await route.continue()
+    })
+    const oldRequest = admin.waitForRequest(oldQuery)
+    await search.fill('Moon')
+    await search.press('Enter')
+    await oldRequest
+    try {
+      await search.fill('Fern')
+      await search.press('Enter')
+      await admin.getByRole('region', {name:'卷册', exact:true}).getByRole('link', {name:/Fern Valley/}).waitFor()
+    } finally {
+      releaseSearch()
+      await admin.unrouteAll({behavior:'wait'})
+    }
+    await admin.locator('.shelf-ready').waitFor()
+    assert.deepEqual(await admin.locator('[data-results="/api/shelf"] strong').allTextContents(), ['Fern Valley'])
     const bookmarked = admin.waitForResponse(response => new URL(response.url()).pathname === '/api/series')
     await admin.goto(base + '/#/browse-series?q=星图&page=1.5')
     assert.equal((await bookmarked).status(), 200, '带小数页码的系列书签应显示第一页')
