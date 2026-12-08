@@ -9,9 +9,10 @@ import (
 )
 
 type searchGroup struct {
-	Metadata     map[string]string `json:"metadata"`
-	Navigation   []opdsLink        `json:"navigation,omitempty"`
-	Publications []publication     `json:"publications,omitempty"`
+	Metadata     map[string]any `json:"metadata"`
+	Links        []opdsLink     `json:"links,omitempty"`
+	Navigation   []opdsLink     `json:"navigation,omitempty"`
+	Publications []publication  `json:"publications,omitempty"`
 }
 
 func registerOPDSSearch(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags, lists *catalog.ReadLists, collections *catalog.Collections) {
@@ -46,14 +47,18 @@ func registerOPDSSearch(mux *http.ServeMux, lib *catalog.Library, store *catalog
 		}
 		groups := []searchGroup{}
 		if len(series.Items) > 0 {
-			group := searchGroup{Metadata: map[string]string{"title": "系列"}}
+			group := searchGroup{Metadata: map[string]any{"title": "系列"}}
 			for _, item := range series.Items {
 				group.Navigation = append(group.Navigation, opdsSeriesLink(item))
 			}
 			groups = append(groups, group)
 		}
 		if books := shelfPublications(lib, shelf, user); len(books) > 0 {
-			groups = append(groups, searchGroup{Metadata: map[string]string{"title": "卷册"}, Publications: books})
+			groups = append(groups, searchGroup{
+				Metadata:     map[string]any{"title": "卷册", "numberOfItems": shelf.Total},
+				Links:        []opdsLink{opdsPageLink("/opds/v2/search", term, page, "self")},
+				Publications: books,
+			})
 		}
 		more := page*size < max(series.Total, shelf.Total)
 		for _, category := range []struct {
@@ -69,7 +74,7 @@ func registerOPDSSearch(mux *http.ServeMux, lib *catalog.Library, store *catalog
 				continue
 			}
 			more = more || len(matches) > size
-			group := searchGroup{Metadata: map[string]string{"title": category.title}}
+			group := searchGroup{Metadata: map[string]any{"title": category.title}}
 			for _, match := range matches[:min(size, len(matches))] {
 				group.Navigation = append(group.Navigation, opdsLink{Href: category.path + strconv.FormatInt(match.ID, 10), Type: opdsType, Title: match.Name, Rel: "subsection"})
 			}
