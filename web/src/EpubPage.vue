@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
 const props=defineProps<{src:string; page:number; target?:{fragment:string;block?:number}}>()
-const emit=defineEmits<{load:[];error:[];jump:[page:number,fragment:string]}>()
+const emit=defineEmits<{load:[block?:number];error:[];jump:[page:number,fragment:string]}>()
 interface LinkTarget {page?:number; fragment?:string}
 interface TextRun extends LinkTarget { text?:string; break?:boolean; bold?:boolean; italic?:boolean}
 interface Block extends LinkTarget {runs?:TextRun[]; kind:string; text?:string; image?:string; anchors?:string[]}
@@ -31,12 +31,14 @@ function followAnchor(fragment: string) {
   const element = chapterElement.value?.children[index] as HTMLElement | undefined
   element?.focus({preventScroll:true})
   element?.scrollIntoView({block:'start'})
+  emit('load',index)
 }
 watch([chapterElement,()=>props.target],([chapter,target])=>{
-  if(!chapter || !target)return
-  const index=target.block ?? anchorBlocks.value.get(target.fragment) ?? -1
-  const element=chapter.children[index] || chapter
-  element.scrollIntoView({block:'start'})
+  if(!chapter)return
+  const index=target?.block ?? anchorBlocks.value.get(target?.fragment ?? '') ?? 0
+  const block=chapter.children[index] ? index : 0
+  if(target)(chapter.children[block] || chapter).scrollIntoView({block:'start'})
+  if(!imageOnly.value)emit('load',block)
 },{flush:'post'})
 function visibleBlock(){
   const chapter=chapterElement.value
@@ -62,7 +64,6 @@ onMounted(async()=>{
       const chapter=await response.json()
       if(request.signal.aborted)return
       blocks.value=chapter
-      if (!imageOnly.value) emit('load')
     } else {
       const blob=await response.blob()
       if(!request.signal.aborted)imageURL.value=URL.createObjectURL(blob)
