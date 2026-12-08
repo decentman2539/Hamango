@@ -1,28 +1,36 @@
 <script setup lang="ts">
-import {ref,onUnmounted} from 'vue'
-const props=defineProps<{id:string; page:number; fragment?:string}>()
+import {ref,onUnmounted,watch} from 'vue'
+const props=defineProps<{src:string; page:number; fragment?:string}>()
 const emit=defineEmits<{jump:[number,string]}>()
 const panel=ref<HTMLElement>()
 const entries=ref<{title:string;page:number;fragment?:string}[]>()
 const failed=ref(false)
-const controller=new AbortController()
-let loading=false
+let pending: AbortController | undefined
 async function load(){
-  if(entries.value || loading || !panel.value?.matches(':popover-open'))return
+  if(entries.value || pending || !panel.value?.matches(':popover-open'))return
   failed.value=false
-  loading=true
+  const controller=new AbortController()
+  pending=controller
   try{
-    const response=await fetch('/api/books/'+props.id+'/contents',{signal:controller.signal})
+    const response=await fetch(props.src,{signal:controller.signal})
     if(!response.ok)throw Error()
-    entries.value=await response.json()
+    const items=await response.json()
+    if(!controller.signal.aborted)entries.value=items
   }catch{if(!controller.signal.aborted)failed.value=true}
-  finally{loading=false}
+  finally{if(pending===controller)pending=undefined}
 }
 function jump(page:number,fragment=""){
   panel.value?.hidePopover()
   emit('jump',page,fragment)
 }
-onUnmounted(()=>controller.abort())
+watch(() => props.src, () => {
+  pending?.abort()
+  pending=undefined
+  entries.value=undefined
+  failed.value=false
+  void load()
+})
+onUnmounted(()=>pending?.abort())
 </script>
 <template>
   <button popovertarget="epub-contents">目录</button>

@@ -18,9 +18,11 @@ export function coverURL(book: Pick<Book,"id"|"modified">) {
 export function refreshCover(book: Book) {
   coverRevisions.value[book.id] = (coverRevisions.value[book.id] ?? 0) + 1
 }
+export function bookVersion(book: Book) {
+  return encodeURIComponent(book.modified) + '-' + book.bytes
+}
 export function pageURL(book: Book, page = 1) {
-  const version = encodeURIComponent(book.modified) + '-' + book.bytes
-  return '/api/books/' + book.id + '/pages/' + page + '?v=' + version
+  return '/api/books/' + book.id + '/pages/' + page + '?v=' + bookVersion(book)
 }
 export async function load(){
  loading.value=true

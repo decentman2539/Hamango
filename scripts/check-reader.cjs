@@ -249,23 +249,55 @@ async function verifyPdf(page, base, env) {
   console.log('通过：PDF 离页和关闭预览均终止渲染，重试后保存的封面与预览一致。')
 }
 
-async function verifyEpubImage(page, base) {
+async function verifyEpubImage(page, base, temp) {
   await page.goto(base + '/#/library')
   await page.locator('.volume-card .card').filter({hasText: 'Chapter Study'}).click()
-  await page.getByRole('link', {name: '阅读', exact: true}).click()
-  await page.getByAltText('第 1 页', {exact: true}).evaluate(img => img.decode())
   await page.route('**/pages/2?*', async route => {
     const response = await route.fetch()
     const blocks = await response.json()
     blocks.find(block => block.image).image = 'data:image/png;base64,AA=='
     await route.fulfill({response, json: blocks})
   }, {times: 1})
+  await page.evaluate(() => {
+    const fetch = window.fetch.bind(window)
+    const gate = new Promise(resolve => { window.releaseEpubScan = resolve })
+    window.fetch = async (...args) => {
+      if (args[0] === '/api/library/scan') await gate
+      return fetch(...args)
+    }
+  })
+  await page.getByRole('button', {name:'导航菜单'}).click()
+  await page.getByRole('button', {name:'扫描书库'}).click()
+  await page.getByRole('link', {name: '阅读', exact: true}).click()
+  await page.getByAltText('第 1 页', {exact: true}).evaluate(img => img.decode())
   await page.keyboard.press('ArrowRight')
   await page.getByText('The end.', {exact: true}).waitFor()
   const retry = page.getByRole('button', {name: /重新加载插图/})
   await retry.click({timeout: 2500})
   await page.getByAltText('Blue panel', {exact: true}).evaluate(img => img.decode())
   assert(await page.getByText('The end.', {exact: true}).isVisible())
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', {name:'目录', exact:true}).click()
+  await page.getByRole('button', {name:'Crossing at night'}).waitFor()
+  execFileSync('python3', ['-c', `
+from pathlib import Path
+from zipfile import ZipFile
+p = Path(".local/library/Chapter Study.epub")
+updated = p.with_suffix(".tmp")
+with ZipFile(p) as old, ZipFile(updated, "w") as new:
+    for entry in old.infolist():
+        data = old.read(entry)
+        if entry.filename == "OPS/nav.xhtml":
+            data = data.replace(b"at night", b"at dawn")
+        if entry.filename == "OPS/p/a.xhtml":
+            data = data.replace(b"The end.", b"A new ending.")
+        new.writestr(entry, data)
+updated.replace(p)
+`], {cwd:temp})
+  await page.evaluate(() => window.releaseEpubScan())
+  await page.getByRole('button', {name:'Crossing at dawn'}).waitFor({timeout:3000})
+  await page.getByText('A new ending.', {exact:true}).waitFor({timeout:3000})
+
 }
 
 async function verifyListNavigation(page, base) {
@@ -525,7 +557,7 @@ with ZipFile(volume, "a") as book:
     await admin.setViewportSize({width:1280, height:720})
     await verifyListNavigation(admin, base)
     await verifyPdf(admin, base, env)
-    await verifyEpubImage(admin, base)
+    await verifyEpubImage(admin, base, temp)
     await verifySeriesMark(admin, base)
     await verifyBatchFilters(reader, base)
     await verifySkippedPage(reader, base)
