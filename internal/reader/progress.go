@@ -109,7 +109,7 @@ func (p *Progress) Location(user int64, book string) (Location, error) {
 }
 
 func (p *Progress) SaveLocation(user int64, book string, pos Location) error {
-	return p.SaveDeviceLocation(user, book, pos, Device{})
+	return p.saveLocation(user, book, pos, nil)
 }
 
 type Device struct {
@@ -133,12 +133,22 @@ func (p *Progress) DeviceLocation(user int64, book string) (Location, Device, ti
 }
 
 func (p *Progress) SaveDeviceLocation(user int64, book string, pos Location, device Device) error {
-	raw, err := json.Marshal(device)
-	if err != nil {
-		return err
+	return p.saveLocation(user, book, pos, &device)
+}
+
+func (p *Progress) saveLocation(user int64, book string, pos Location, device *Device) error {
+	raw := []byte("{}")
+	if device != nil {
+		var err error
+		raw, err = json.Marshal(device)
+		if err != nil {
+			return err
+		}
 	}
-	_, err = p.db.Exec(`INSERT INTO progress(user_id,book_id,page,block,read_at,device) VALUES(?,?,?,?,?,?)
- ON CONFLICT(user_id,book_id) DO UPDATE SET page=excluded.page,block=excluded.block,read_at=excluded.read_at,device=excluded.device`, user, book, pos.Page, pos.Block, time.Now().UnixMilli(), string(raw))
+	_, err := p.db.Exec(`INSERT INTO progress(user_id,book_id,page,block,read_at,device) VALUES(?,?,?,?,?,?)
+ ON CONFLICT(user_id,book_id) DO UPDATE SET page=excluded.page,block=excluded.block,read_at=excluded.read_at,device=CASE
+ WHEN ? AND progress.page=excluded.page AND progress.block=excluded.block AND json_extract(progress.device,'$.Position') IS NOT NULL
+ THEN progress.device ELSE excluded.device END`, user, book, pos.Page, pos.Block, time.Now().UnixMilli(), string(raw), device == nil)
 	return err
 }
 

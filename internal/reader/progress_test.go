@@ -157,3 +157,36 @@ func TestDeviceLocationUsesStoredReadingTime(t *testing.T) {
 		t.Fatal(pos, readAt, err)
 	}
 }
+
+func TestWebResumePreservesExactDevicePositionUntilBlockChanges(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	location := Location{Page: 2, Block: 3}
+	device := Device{Name: "Tablet", Position: "/body/DocFragment[2]/body/p[3]/text().17", Percentage: .65, FileVersion: "v1"}
+	if err := p.SaveDeviceLocation(1, "epub", location, device); err != nil {
+		t.Fatal(err)
+	}
+	for _, step := range []struct {
+		location Location
+		want     Device
+	}{
+		{location, device},
+		{Location{Page: 2, Block: 4}, Device{}},
+		{location, Device{}},
+	} {
+		if err := p.SaveLocation(1, "epub", step.location); err != nil {
+			t.Fatal(err)
+		}
+		pos, got, _, err := p.DeviceLocation(1, "epub")
+		if err != nil || pos != step.location || got != step.want {
+			t.Fatalf("location %+v, device %+v, error %v", pos, got, err)
+		}
+	}
+}
