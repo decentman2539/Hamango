@@ -22,6 +22,7 @@ const byID=computed(()=>new Map(cards.value.map(book=>[book.id,book])))
 const memberOffset=computed(()=>(memberPage.value-1)*24)
 const reading=ref<{bookId:string;page:number}>()
 const members=ref<string[]>([])
+const membersLoading=ref(false)
 const memberPages=computed(()=>Math.max(1,Math.ceil((selected.value?.count??0)/24)))
 const memberPage = computed({
   get() {
@@ -37,13 +38,16 @@ function readerLink(bookID:string) {
 }
 watch(()=>route.params.id,()=>{search.value='';candidatePage.value=1})
 watch(search,()=>{candidatePage.value=1})
-watch([selected,memberPage,retry],async ([list,page],_,cleanup)=>{
+watch([selected,memberPage,retry],async ([list,page],[previousList,previousPage],cleanup)=>{
  const controller=new AbortController()
  cleanup(()=>controller.abort())
- cards.value=[]
+ if (!list || list.id !== previousList?.id || page !== previousPage) {
+  cards.value=[]
+  members.value=[]
+ }
+ membersLoading.value=Boolean(list)
  reading.value=undefined
  memberError.value=''
- members.value=[]
  if(!list)return
  try{
   await waitForLibraryProgress()
@@ -52,7 +56,13 @@ watch([selected,memberPage,retry],async ([list,page],_,cleanup)=>{
   if(!response.ok)throw Error()
   const result=await response.json()
   if(!controller.signal.aborted){cards.value=result.cards;members.value=result.ids;reading.value=result.reading}
- }catch{if(!controller.signal.aborted)memberError.value='无法读取书单成员'}
+ }catch{
+  if(!controller.signal.aborted){
+   cards.value=[]
+   members.value=[]
+   memberError.value='无法读取书单成员'
+  }
+ }finally{if(!controller.signal.aborted)membersLoading.value=false}
 },{immediate:true})
 watch([selected,search,candidatePage,retry],async ([list,q,page],_,cleanup)=>{
  const controller=new AbortController()
@@ -72,7 +82,7 @@ watch([selected,search,candidatePage,retry],async ([list,q,page],_,cleanup)=>{
 },{immediate:true})
 
 async function refresh() {
-  loadState.value = 'loading'
+  if (loadState.value !== 'ready') loadState.value = 'loading'
   try {
     lists.value = await getSummaries()
     loadState.value = 'ready'
@@ -175,9 +185,9 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
         <RouterLink :to="readerLink(id)">{{byID.get(id)?.title}}</RouterLink>
       </template><span v-else>书籍已移出书库</span>
       <div class="member-controls" v-if="user?.admin">
-        <button :disabled="busy || memberOffset+i===0" @click="change(id,'up')">上移</button>
-        <button :disabled="busy || memberOffset+i===selected.count-1" @click="change(id,'down')">下移</button>
-        <button :disabled="busy" @click="change(id,'remove')">移出</button>
+        <button :disabled="busy || membersLoading || memberOffset+i===0" @click="change(id,'up')">上移</button>
+        <button :disabled="busy || membersLoading || memberOffset+i===selected.count-1" @click="change(id,'down')">下移</button>
+        <button :disabled="busy || membersLoading" @click="change(id,'remove')">移出</button>
       </div></div>
     </li></ol>
     <nav v-if="memberPages>1"><button :disabled="memberPage===1" @click="memberPage--">上一页成员</button><span>{{memberPage}} / {{memberPages}}</span><button :disabled="memberPage===memberPages" @click="memberPage++">下一页成员</button></nav>
