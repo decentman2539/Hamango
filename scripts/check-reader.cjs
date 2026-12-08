@@ -474,7 +474,15 @@ async function verifyScanWarning(page, base, temp) {
   await warning.getByRole('button', {name:'重新扫描'}).click()
   await page.locator('.scan-job').first().getByText('已完成', {exact:true}).waitFor()
   const books = await (await page.request.get(base + '/api/books')).json()
-  assert(books.some(book => book.source === name))
+  const repaired = books.find(book => book.source === name)
+  assert.equal(repaired?.pages, 4)
+  fs.copyFileSync(path.join(temp, '.local/library/Amber Coast.cbz'), file)
+  await page.getByRole('button', {name:'扫描书库', exact:true}).click()
+  await page.locator('.scan-job').first().getByText('（文件变化 1）', {exact:true}).waitFor()
+  const updated = await (await page.request.get(base + '/api/books')).json()
+  const replacement = updated.find(book => book.source === name)
+  assert.equal(replacement?.id, repaired.id)
+  assert.equal(replacement.pages, 6)
 }
 
 async function verifyPagedShelfReturn(page, base, temp) {
@@ -484,9 +492,10 @@ async function verifyPagedShelfReturn(page, base, temp) {
     fs.copyFileSync(path.join(temp, '.local/library/Fern Valley.cbz'),
       path.join(folder, '分页样书' + String(i).padStart(2, '0') + '.cbz'))
   }
+  const previousBooks = await (await page.request.get(base + '/api/books')).json()
   await page.goto(base + '/#/library')
   await page.getByRole('button', {name:'扫描书库', exact:true}).click()
-  await page.getByRole('status').filter({hasText:'扫描完成'}).waitFor()
+  await page.getByRole('status').filter({hasText:'扫描完成，书库中有 ' + (previousBooks.length + 80) + ' 本书'}).waitFor()
   await page.setViewportSize({width:375, height:640})
   const books = await (await page.request.get(base + '/api/books')).json()
   const sample = books.find(book => book.title === '分页样书01')
