@@ -29,7 +29,7 @@ const {detail,book,error,refresh}=useBookDetail()
         <div class="book-heading">
           <RouterLink class="series-name" :to="seriesPath(book)">{{book.series}}</RouterLink>
           <RouterLink class="library-name" :to="'/library/'+book.libraryId">
-            在 {{libraries.find(lib=>lib.id===book?.libraryId)?.name}} 中
+            {{ libraries.find(lib => lib.id === book?.libraryId)?.name || '所属书库' }}
           </RouterLink>
           <h1>{{book.title}}</h1>
           <p>第 {{book.number || detail?.position}} 卷 · {{book.pages}} 页</p>
