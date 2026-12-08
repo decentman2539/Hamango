@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {user} from "./session"
 import SeriesMetadata from "./SeriesMetadata.vue"
+import VolumeActions from "./VolumeActions.vue"
 import SeriesReading from "./SeriesReading.vue"
 import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
@@ -53,6 +54,12 @@ const query=computed(()=>{
  for(const tag of selected.value)params.append('tag',tag)
  for(const tag of excluded.value)params.append('excludeTag',tag)
  return params.toString()
+})
+const selectedBooks = ref<string[]>([])
+const savingSelection = ref(false)
+watch(query, () => {
+  selectedBooks.value = []
+  savingSelection.value = false
 })
 watch([query,retry],async ([params],_,onCleanup)=>{
  const controller=new AbortController()
@@ -121,14 +128,19 @@ function toggle(key: 'tag' | 'excludeTag' | 'state', value: string) {
  <option value="newest">最近入库优先</option>
  <option value="oldest">最早入库优先</option>
 </select></label>
+<VolumeActions :key="query" v-model="selectedBooks" v-model:saving="savingSelection" :books="results" @changed="retry++"/>
 <p v-if="error" role="alert">{{error}} <button @click="retry++">重试</button></p>
 <p v-else-if="loading">正在加载书架…</p>
-<template v-else><p>{{total}} 本书</p><div class="grid shelf-ready"><RouterLink class="card" v-for="b in results" :key="b.id" :to="'/book/'+b.id"><img :src="coverURL(b)" alt="" loading="lazy"><strong>{{b.title}}</strong><small>{{b.series}} · {{b.pages}} 页</small></RouterLink></div>
+<template v-else><p>{{total}} 本书</p><div class="grid shelf-ready"><div class="volume-card" v-for="b in results" :key="b.id">
+<input type="checkbox" v-model="selectedBooks" :value="b.id" :aria-label="'选择 '+b.title" :disabled="savingSelection">
+<RouterLink class="card" :to="'/book/'+b.id"><img :src="coverURL(b)" alt="" loading="lazy"><strong>{{b.title}}</strong><small>{{b.series}} · {{b.pages}} 页</small></RouterLink></div></div>
 <p v-if="!results.length">没有找到书籍</p>
 <nav v-if="pages>1" aria-label="书架分页"><RouterLink v-if="page>1" :to="{query:{...route.query,page:String(page-1)}}">上一页</RouterLink><span>第 {{page}} / {{pages}} 页</span><RouterLink v-if="page<pages" :to="{query:{...route.query,page:String(page+1)}}">下一页</RouterLink></nav>
 </template></div></template>
 
 <style scoped>
+.volume-card { position:relative; min-width:0 }
+.volume-card input { position:absolute; z-index:1; left:4px; top:4px; width:22px; height:22px; margin:0; accent-color:#efad37 }
 .tag-option { display: inline-flex; align-items: center; gap: 6px; margin: 4px; padding: 3px 4px 3px 8px; border: 1px solid #555; border-radius: 6px; }
 .tag-option label { margin: 0; overflow-wrap: anywhere; }
 .tag-option button { font-size: .85rem; }

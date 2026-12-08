@@ -3,9 +3,7 @@ import {computed, ref, watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {coverURL, seriesPath} from './library'
 
-import {setReadStatus} from './readStatus'
-import AddToReadList from './AddToReadList.vue'
-import {user} from './session'
+import VolumeActions from './VolumeActions.vue'
 
 interface Card {book?:{id:string;pages:number}; title:string; path:string; image?:string; subtitle?:string}
 const groups=[
@@ -22,28 +20,6 @@ let signal:AbortSignal
 
 const selected=ref<string[]>([])
 const saving=ref(false)
-const notice=ref('')
-
-async function markSelected(completed:boolean) {
-  if(saving.value || !selected.value.length)return
-  const request=signal
-  const ids=new Set(selected.value)
-  const books=rows.value.find(row=>row.endpoint==='/api/shelf')?.cards
-    .flatMap(card=>card.book && ids.has(card.book.id) ? [card.book] : []) ?? []
-  saving.value=true
-  notice.value=''
-  const failed:string[]=[]
-  for(const book of books){
-    try{await setReadStatus(book.id,book.pages,completed)}
-    catch{failed.push(book.id)}
-  }
-  if(request.aborted)return
-  selected.value=failed
-  saving.value=false
-  notice.value=failed.length
-    ? `已保存 ${books.length-failed.length} 卷，剩余 ${failed.length} 卷可重试`
-    : `已将 ${books.length} 卷标记为${completed?'已读':'未读'}`
-}
 async function load(row:Row) {
   if(row.loading)return
   const request=signal
@@ -75,7 +51,6 @@ watch(query,(term,_,cleanup)=>{
   signal=controller.signal
   selected.value=[]
   saving.value=false
-  notice.value=''
   rows.value=groups.map(group=>({...group,cards:[],page:1,more:false,loading:false,failed:false}))
   if(term)rows.value.forEach(load)
 },{immediate:true})
@@ -89,16 +64,8 @@ watch(query,(term,_,cleanup)=>{
     <template v-for="row in rows" :key="row.endpoint">
       <section v-if="row.cards.length || row.failed || row.loading" :aria-label="row.name" class="home-section">
         <h2>{{row.name}}</h2>
-        <template v-if="row.endpoint==='/api/shelf'">
-          <div v-if="selected.length" class="actions">
-            <span>已选择 {{selected.length}} 卷</span>
-            <button :disabled="saving" @click="markSelected(true)">标记已读</button>
-            <button :disabled="saving" @click="markSelected(false)">标记未读</button>
-            <AddToReadList v-if="user?.admin" :books="selected" :disabled="saving" @saved="notice=$event;selected=[]"/>
-            <button :disabled="saving" @click="selected=[]">取消选择</button>
-          </div>
-          <p v-if="notice" role="status">{{notice}}</p>
-        </template>
+        <VolumeActions v-if="row.endpoint==='/api/shelf'" :key="query" v-model="selected" v-model:saving="saving"
+          :books="row.cards.flatMap(card=>card.book ? [card.book] : [])"/>
         <div v-if="row.cards.length" class="carousel">
           <div v-for="card in row.cards" :key="card.path" class="card search-card">
             <input v-if="card.book" type="checkbox" v-model="selected" :value="card.book.id"
