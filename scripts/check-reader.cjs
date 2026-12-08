@@ -362,10 +362,31 @@ async function verifyDashboardRename(page, base) {
   await page.goto(base + '/#/')
   const recent = page.locator('[data-home-row="最近添加的书籍"]')
   await recent.getByRole('link', {name:/Fern Valley/}).click()
+  await saveTitleWhileLeaving(page, '林谷手记', async () => {
+    await page.goBack()
+    await page.getByRole('heading', {name:'主页', exact:true}).waitFor()
+  })
+  await recent.getByRole('link', {name:/林谷手记/}).waitFor({timeout:2500})
+
+  const books = await (await page.request.get(base + '/api/books')).json()
+  const ids = ['Moon Atlas', '林谷手记'].map(title => books.find(book => book.title === title).id)
+  const list = await page.request.post(base + '/api/readlists', {data:{name:'改名验收', books:ids}})
+  assert(list.ok())
+  const path = '/readlists/' + (await list.json()).id
+  await recent.getByRole('link', {name:/林谷手记/}).click()
+  await saveTitleWhileLeaving(page, '林谷新版', async () => {
+    await page.evaluate(path => { location.hash = path }, path)
+    await page.getByRole('heading', {name:'改名验收'}).waitFor()
+  })
+  const members = page.locator('ol.lists a')
+  await members.filter({hasText:'林谷新版'}).waitFor({timeout:2500})
+  assert.deepEqual(await members.allTextContents(), ['Moon Atlas', '林谷新版'])
+}
+
+async function saveTitleWhileLeaving(page, newTitle, leave) {
   await page.getByText('管理卷册', {exact:true}).click()
   await page.getByRole('button', {name:'编辑元数据'}).click()
   await page.getByLabel('手工设置书名').check()
-  const newTitle = '林谷手记'
   await page.getByRole('textbox', {name:'书名', exact:true}).fill(newTitle)
   let releaseSave
   const gate = new Promise(resolve => { releaseSave = resolve })
@@ -377,12 +398,10 @@ async function verifyDashboardRename(page, base) {
   await page.getByRole('button', {name:'保存元数据'}).click()
   await pending
   try {
-    await page.goBack()
-    await page.getByRole('heading', {name:'主页', exact:true}).waitFor()
+    await leave()
   } finally {
     releaseSave()
   }
-  await recent.getByRole('link', {name:new RegExp(newTitle)}).waitFor({timeout:2500})
 }
 
 async function verifyFinishFromDashboard(page, base) {

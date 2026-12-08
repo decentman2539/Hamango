@@ -5,6 +5,7 @@ import {message,coverURL,type Book} from './library'
 import {user} from './session'
 import {restoreShelfScroll} from './shelfScroll'
 import {waitForLibraryProgress} from './readStatus'
+import {waitForBookEdits} from './bookDetail'
 import {getSummaries,saveReadList,type ListSummary} from './readlists'
 
 const route = useRoute()
@@ -63,7 +64,7 @@ watch([selected,memberPage,retry],async ([list,page],[previousList,previousPage]
  memberError.value=''
  if(!list)return
  try{
-  await waitForLibraryProgress()
+  await Promise.all([waitForLibraryProgress(), waitForBookEdits()])
   controller.signal.throwIfAborted()
   const response=await fetch('/api/readlists/'+list.id+'/members?page='+page,{signal:controller.signal})
   if(!response.ok)throw Error()
@@ -83,6 +84,8 @@ watch([selected,search,candidatePage,retry],async ([list,q,page],_,cleanup)=>{
  candidates.value=[];addition.value='';candidateError.value=''
  if(!list || !user.value?.admin)return
  try{
+  await waitForBookEdits()
+  controller.signal.throwIfAborted()
   const params=new URLSearchParams({q,page:String(page),excludeList:String(list.id)})
   const response=await fetch('/api/shelf?'+params,{signal:controller.signal})
   if(!response.ok)throw Error()
