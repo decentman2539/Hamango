@@ -52,7 +52,12 @@ watch(() => route.fullPath, () => {
   menu.value?.hidePopover()
   if (route.path === '/search') search.value = String(route.query.q || '')
 }, {immediate:true})
-function submit(){const q=search.value.trim();if(q)router.push({path:'/search',query:{q}})}
+function submit() {
+  const q = search.value.trim()
+  if (q || route.path === '/search') {
+    router.push({path: '/search', query: {q: q || undefined}})
+  }
+}
 </script>
 <template>
 <header><button v-if="user" aria-label="导航菜单" popovertarget="site-menu">☰</button><RouterLink to="/" class="brand">MangaGopher</RouterLink>

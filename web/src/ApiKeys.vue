@@ -24,6 +24,11 @@ const keys=ref<Key[]>([])
 const label=ref(''), error=ref('')
 const secret=ref<{id:number; key:string}>()
 const ready=ref(false), busy=ref(false), confirming=ref<number>()
+const revokeFailed = ref(false)
+function toggleRevoke(id: number) {
+  confirming.value = confirming.value === id ? undefined : id
+  revokeFailed.value = false
+}
 const endpoint='/api/me/api-keys'
 
 async function load(){
@@ -60,6 +65,7 @@ async function revoke(id:number){
   busy.value=true
   error.value=''
   try{
+    revokeFailed.value = false
     const response=await fetch(endpoint+'/'+id,{method:'DELETE'})
     if(!response.ok && response.status!==404)throw Error()
     const removedIndex = keys.value.findIndex(key => key.id === id)
@@ -74,7 +80,7 @@ async function revoke(id:number){
       const target = nextButton ?? nameInput.value
       target?.focus()
     }
-  }catch{error.value='撤销失败，请重试'}
+  }catch{revokeFailed.value=true}
   finally{busy.value=false}
 }
 onMounted(load)
@@ -99,10 +105,10 @@ onMounted(load)
     <p v-if="!keys.length">暂无密钥</p>
     <ul v-else ref="keyList" class="key-list">
       <li v-for="key in keys" :key="key.id">
-        <span>{{key.label}}</span>
+        <span>{{key.label}}<small v-if="confirming === key.id && revokeFailed" role="alert">撤销失败，请重试</small></span>
         <div class="key-actions">
           <button v-if="confirming === key.id" :aria-disabled="busy" @click="revoke(key.id)">确认撤销</button>
-          <button :disabled="busy" @click="confirming = confirming === key.id ? undefined : key.id">
+          <button :disabled="busy" @click="toggleRevoke(key.id)">
             {{ confirming === key.id ? '取消' : '撤销' }}
           </button>
         </div>
@@ -130,6 +136,7 @@ onMounted(load)
 .key-list {list-style: none; margin: 16px 0; padding: 0}
 .key-list li {display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid #404040; padding: 10px 0}
 .key-list li span, .connection dd {overflow-wrap: anywhere}
+.key-list small {display: block}
 .key-list button {white-space: nowrap}
 .connection {margin-top: 24px}
 .connection summary {cursor: pointer; padding: 8px 0}
