@@ -850,6 +850,21 @@ with ZipFile(volume, "a") as book:
     await verifyReaderConnection(reader, base, credentials.email)
     await verifyDashboardRename(admin, base)
     await verifyPagedShelfReturn(admin, base, temp)
+    const books = await (await admin.request.get(base + '/api/books')).json()
+    const sample = books.find(b => b.title === '分页样书01')
+    const pageURL = base + '/api/books/' + sample.id + '/pages/1'
+    const first = await admin.request.get(pageURL)
+    const validator = first.headers().etag
+    assert(first.ok() && validator)
+    const headers = {'If-None-Match':validator}
+    assert.equal((await admin.request.get(pageURL, {headers})).status(), 304)
+    assert.equal((await fetch(pageURL, {headers})).status, 401)
+    const file = path.join(temp, '.local/library/分页验收/分页样书01.cbz')
+    fs.copyFileSync(path.join(temp, '.local/library/Amber Coast.cbz'), file)
+    const changed = await admin.request.get(pageURL, {headers})
+    assert.equal(changed.status(), 200)
+    assert.notEqual(changed.headers().etag, validator)
+    assert(!(await first.body()).equals(await changed.body()))
     await reader.goto(base + '/#/library')
     await reader.getByRole('button', {name:'导航菜单'}).click()
     const logout = reader.getByRole('button', {name:'退出登录'})

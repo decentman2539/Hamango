@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"mangagopher/internal/access"
 	"mangagopher/internal/archive"
@@ -12,6 +13,7 @@ import (
 	"mangagopher/internal/scan"
 	"mime"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -296,6 +298,18 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			http.NotFound(w, r)
 			return
 		}
+		var validator string
+		if ext := strings.ToLower(filepath.Ext(book.Path)); ext == ".cbz" || ext == ".zip" {
+			if info, err := os.Stat(book.Path); err == nil && info.Mode().IsRegular() {
+				validator = fmt.Sprintf(`W/"%s-%d-%x-%x"`, book.ID, n, info.ModTime().UnixNano(), info.Size())
+				if r.Header.Get("If-None-Match") == validator {
+					w.Header().Set("ETag", validator)
+					w.Header().Set("Cache-Control", "private, no-cache")
+					w.WriteHeader(http.StatusNotModified)
+					return
+				}
+			}
+		}
 		stream, kind, err := archive.OpenPage(r.Context(), book.Path, n)
 		if errors.Is(err, archive.ErrPageMissing) {
 			http.NotFound(w, r)
@@ -306,6 +320,10 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			return
 		}
 		defer stream.Close()
+		if validator != "" {
+			w.Header().Set("ETag", validator)
+			w.Header().Set("Cache-Control", "private, no-cache")
+		}
 		w.Header().Set("Content-Type", kind)
 		io.Copy(w, stream)
 	})
