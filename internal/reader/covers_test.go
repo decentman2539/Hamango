@@ -131,3 +131,47 @@ func TestJPEGCoverOrientation(t *testing.T) {
 		}
 	}
 }
+
+func TestCoverPreservesFineScreenTone(t *testing.T) {
+	img := image.NewGray(image.Rect(0, 0, 640, 960))
+	for y := 0; y < 960; y++ {
+		for x := 0; x < 640; x++ {
+			img.SetGray(x, y, color.Gray{Y: uint8((x + y) % 2 * 255)})
+		}
+	}
+	var book bytes.Buffer
+	z := zip.NewWriter(&book)
+	w, err := z.Create("1.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := png.Encode(w, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "tone.cbz")
+	if err := os.WriteFile(path, book.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	data, err := renderCover(path, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cover, err := jpeg.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cover.Bounds() != image.Rect(0, 0, 320, 480) {
+		t.Fatal(cover.Bounds())
+	}
+	for y := 4; y < 480; y += 8 {
+		for x := 4; x < 320; x += 8 {
+			r, _, _, _ := cover.At(x, y).RGBA()
+			if r>>8 < 125 || r>>8 > 130 {
+				t.Fatalf("screen tone at (%d,%d) = %d, want mid-gray", x, y, r>>8)
+			}
+		}
+	}
+}

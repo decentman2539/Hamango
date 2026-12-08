@@ -43,7 +43,7 @@ func (c *Covers) Select(id string, page, total int) error {
 }
 
 func (c *Covers) Image(id, path, version string, total int) ([]byte, error) {
-	version = "oriented-1:" + version
+	version = "cover-3:" + version
 	if strings.EqualFold(filepath.Ext(path), ".epub") {
 		version = "epub-cover-2:" + version
 	}
@@ -135,11 +135,9 @@ func renderCover(path string, page int) ([]byte, error) {
 	scale := min(1.0, 320.0/float64(bounds.Dx()), 480.0/float64(bounds.Dy()))
 	width := max(1, int(float64(bounds.Dx())*scale))
 	height := max(1, int(float64(bounds.Dy())*scale))
-	target := image.NewRGBA(image.Rect(0, 0, width, height))
-	for y := 0; y < height; y++ {
-		for x := 0; x < width; x++ {
-			target.Set(x, y, source.At(bounds.Min.X+x*bounds.Dx()/width, bounds.Min.Y+y*bounds.Dy()/height))
-		}
+	target := source
+	if width != bounds.Dx() || height != bounds.Dy() {
+		target = imaging.Resize(source, width, height, imaging.Box)
 	}
 	var output bytes.Buffer
 	err = jpeg.Encode(&output, target, &jpeg.Options{Quality: 85})
