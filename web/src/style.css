@@ -53,3 +53,11 @@ header > form input {max-width:100%}
 #app:has(.reader-view) > :is(header, #site-menu, .notice) {
   display: none;
 }
+
+.card-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  align-self: start;
+}

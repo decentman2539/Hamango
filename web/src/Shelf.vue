@@ -191,7 +191,7 @@ function toggle(key: 'tag' | 'excludeTag' | 'state', value: string) {
 <p v-else-if="loading">正在加载书架…</p>
 <template v-else><p>{{total}} 本书</p><div class="grid" :class="{'shelf-ready':layoutReady}"><div class="volume-card" v-for="b in results" :key="b.id">
 <input type="checkbox" v-model="selectedBooks" :value="b.id" :aria-label="'选择 '+b.title" :disabled="savingSelection">
-<RouterLink class="card" :to="'/book/'+b.id"><img :src="coverURL(b)" alt="" loading="lazy"><strong>{{b.title}}</strong><small class="card-meta"><span class="series-name" :title="b.series">{{b.series}}</span><span>· {{b.pages}} 页</span></small></RouterLink></div></div>
+<RouterLink class="card" :to="'/book/'+b.id"><img :src="coverURL(b)" alt="" loading="lazy"><strong class="card-title" :title="b.title">{{b.title}}</strong><small class="card-meta"><span class="series-name" :title="b.series">{{b.series}}</span><span>· {{b.pages}} 页</span></small></RouterLink></div></div>
 <p v-if="!results.length">没有找到书籍</p>
 <nav v-if="pages>1" aria-label="书架分页"><RouterLink v-if="page>1" :to="{query:{...route.query,page:String(page-1)}}">上一页</RouterLink><span>第 {{page}} / {{pages}} 页</span><RouterLink v-if="page<pages" :to="{query:{...route.query,page:String(page+1)}}">下一页</RouterLink></nav>
 </template></div></template>

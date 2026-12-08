@@ -50,7 +50,7 @@ watch([library,page,query,retry],async ([id,p,q],_,cleanup)=>{
   <template v-else>
     <p>{{total ? total+' 个系列' : '没有找到系列'}}</p>
     <div class="grid shelf-ready"><RouterLink class="card" v-for="s in items" :key="seriesPath(s)" :to="seriesPath(s)">
-      <img :src="coverURL({id:s.coverId,modified:s.modified})" alt="" loading="lazy"><strong>{{s.series}}</strong>
+      <img :src="coverURL({id:s.coverId,modified:s.modified})" alt="" loading="lazy"><strong class="card-title" :title="s.series">{{s.series}}</strong>
       <small>{{s.volumes}} 卷 <template v-if="!library">· {{libraries.find(l=>l.id===s.libraryId)?.name}}</template></small>
     </RouterLink></div>
     <nav v-if="total>24" aria-label="系列分页">

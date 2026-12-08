@@ -495,6 +495,19 @@ async function verifyScanWarning(page, base, temp) {
   const replacement = updated.find(book => book.source === name)
   assert.equal(replacement?.id, repaired.id)
   assert.equal(replacement.pages, 6)
+  await page.goto(base + '/#/library')
+  const cardTitle = page.locator('.volume-card strong').filter({hasText:replacement.title})
+  await cardTitle.waitFor()
+  const lines = await cardTitle.evaluate(el => {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    const bounds = el.getBoundingClientRect()
+    const visible = [...range.getClientRects()].filter(r => r.top >= bounds.top - 1 && r.top < bounds.bottom)
+    return new Set(visible.map(rect => rect.top)).size
+  })
+  assert.equal(lines, 2, '手机书卡长标题占用 ' + lines + ' 行')
+  await cardTitle.click()
+  await page.getByRole('heading', {name:replacement.title, exact:true}).waitFor()
 }
 
 async function verifyPagedShelfReturn(page, base, temp) {
