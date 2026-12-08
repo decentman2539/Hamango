@@ -3,6 +3,7 @@ import {computed,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {libraries,seriesPath,message} from './library'
 import {user} from './session'
+import {restoreShelfScroll} from './shelfScroll'
 
 interface Series { libraryId:number; series:string }
 interface Collection { id:number; revision:number; name:string; series:Series[] }
@@ -14,6 +15,10 @@ const candidates=ref<Series[]>([])
 const search=ref(''), page=ref(1), total=ref(0), retry=ref(0)
 const loading=ref(false), error=ref('')
 const editing=computed(()=>Boolean(draft.value))
+const listReady=computed(()=>loadState.value==='ready' && !editing.value)
+watch(listReady, ready => {
+  if (ready) restoreShelfScroll(route.fullPath)
+}, {flush:'post'})
 const selectedKeys=computed(()=>new Set(draft.value?.series.map(seriesPath)))
 watch(search,()=>{page.value=1})
 watch([editing,search,page,retry],async ([open,term,currentPage],_,cleanup)=>{
@@ -92,7 +97,7 @@ async function submit(remove=false){
  finally{busy.value=false}
 }
 </script>
-<template><div class="wrap">
+<template><div class="wrap" :class="{'shelf-ready':listReady}">
  <template v-if="draft && user?.admin">
   <h1>{{draft.id?'编辑合集':'创建合集'}}</h1>
   <form @submit.prevent="submit()"><label>合集名称 <input required v-model.trim="draft.name"></label>
