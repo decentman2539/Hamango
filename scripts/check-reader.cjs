@@ -1594,6 +1594,30 @@ with ZipFile(volume, "a") as book:
     await admin.getByLabel('密码', {exact: true}).fill('test-reader')
     await admin.getByText('创建并登录').click()
     await admin.locator('.volume-card .card').first().waitFor()
+    if (process.argv.includes('--volume-move')) {
+      const list = await (await admin.request.get(base + '/api/books')).json()
+      const book = list.find(item => item.title === 'Moon Atlas')
+      assert(book)
+      const detail = base + '/api/books/' + book.id
+      const progress = detail + '/progress?location=true'
+      assert((await admin.request.patch(detail + '/tags', {data:{add:['favorite']}})).ok())
+      assert((await admin.request.put(progress, {data:{page:2,block:0}})).ok())
+      const library = path.join(temp, '.local/library')
+      const moved = 'Series B/Renamed.cbz'
+      fs.mkdirSync(path.join(library, 'Series B'))
+      fs.renameSync(path.join(library, book.source), path.join(library, moved))
+      await admin.getByRole('button', {name:'扫描全部书库', exact:true}).click()
+      await admin.getByRole('status').filter({hasText:'扫描完成'}).waitFor()
+      const current = await (await admin.request.get(base + '/api/books')).json()
+      assert.equal(current.find(item => item.source === moved)?.id, book.id, '移动后的卷册应保留原 ID')
+      const response = await admin.request.get(detail)
+      assert.equal(response.status(), 200)
+      assert((await response.json()).book.tags.includes('favorite'))
+      assert.equal((await (await admin.request.get(progress)).json()).page, 2)
+      await admin.goto(base + '/#/book/' + book.id + '/read')
+      await admin.getByAltText('第 2 页', {exact:true}).evaluate(img => img.decode())
+      return
+    }
     const search = admin.getByLabel('搜索书库')
     let releaseSearch
     const slowSearch = new Promise(resolve => { releaseSearch = resolve })
