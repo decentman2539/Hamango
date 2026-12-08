@@ -57,6 +57,10 @@ func opdsPageLink(path, term string, number int, rel string) opdsLink {
 	return opdsLink{Href: path + "?" + params.Encode(), Type: opdsType, Rel: rel}
 }
 
+func opdsSeriesLink(series catalog.SeriesCard) opdsLink {
+	return opdsLink{Href: "/opds/v2/libraries/" + strconv.FormatInt(series.LibraryID, 10) + "/series/" + url.PathEscape(series.Series), Type: opdsType, Title: series.Series}
+}
+
 func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags) {
 	mux.HandleFunc("GET "+opdsRoot, func(w http.ResponseWriter, r *http.Request) {
 		sources, err := lib.Sources()
@@ -73,52 +77,87 @@ func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags)
 		w.Header().Set("Content-Type", opdsType)
 		json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]string{"title": "MangaGopher"}, "links": []opdsLink{{Href: opdsRoot, Rel: "self", Type: opdsType}, opdsSearchLink}, "navigation": navigation})
 	})
-	publications := func(w http.ResponseWriter, r *http.Request) {
-		term := r.URL.Query().Get("query")
-		title := "卷册"
-		if r.URL.Path == "/opds/v2/search" {
-			title = "搜索结果"
-		}
-		libraries, err := visibleLibraries(lib, r, r.PathValue("id"))
-		if err != nil {
-			http.Error(w, "无法读取书库", 500)
-			return
-		}
-		if r.PathValue("id") != "" && len(libraries) != 1 {
-			http.NotFound(w, r)
-			return
-		}
-		page := 1
-		if r.URL.Query().Has("page") {
-			page, err = strconv.Atoi(r.URL.Query().Get("page"))
-		}
-		if err != nil || page < 1 || page > 100000000 {
-			http.Error(w, "无效页码", 400)
-			return
-		}
-		user := currentUser(r)
-		const size = 24
-		shelf, err := store.Shelf(catalog.ShelfFilter{Search: term, Libraries: libraries, UserID: user.ID, Limit: size, Offset: (page - 1) * size})
-		if err != nil {
-			http.Error(w, "无法查询书目", 500)
-			return
-		}
-		books := make([]publication, 0, len(shelf.Items))
-		for _, item := range shelf.Items {
-			if book, ok := lib.Lookup(item.ID); ok && book.LibraryID == item.LibraryID && user.CanRead(book.LibraryID) {
-				books = append(books, opdsBook(book, user.Download))
+	feedHandler := func(browse bool) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			term := r.URL.Query().Get("query")
+			title := "卷册"
+			if r.URL.Path == "/opds/v2/search" {
+				title = "搜索结果"
 			}
+			libraries, err := visibleLibraries(lib, r, r.PathValue("id"))
+			if err != nil {
+				http.Error(w, "无法读取书库", 500)
+				return
+			}
+			if r.PathValue("id") != "" && len(libraries) != 1 {
+				http.NotFound(w, r)
+				return
+			}
+			page := 1
+			if r.URL.Query().Has("page") {
+				page, err = strconv.Atoi(r.URL.Query().Get("page"))
+			}
+			if err != nil || page < 1 || page > 100000000 {
+				http.Error(w, "无效页码", 400)
+				return
+			}
+			user := currentUser(r)
+			const size = 24
+			var total int
+			feed := map[string]any{}
+
+			if browse {
+				series, err := store.SeriesPage(libraries, term, size, (page-1)*size)
+				if err != nil {
+					http.Error(w, "无法查询系列", 500)
+					return
+				}
+				nav := make([]opdsLink, 0, len(series.Items))
+				for _, item := range series.Items {
+					nav = append(nav, opdsSeriesLink(item))
+				}
+				title = "系列"
+				total = series.Total
+				feed["navigation"] = nav
+			} else {
+				series := r.PathValue("series")
+				if series != "" {
+					title = series
+				}
+				shelf, err := store.Shelf(catalog.ShelfFilter{Series: series, Search: term, Libraries: libraries, UserID: user.ID, Limit: size, Offset: (page - 1) * size})
+				if err != nil {
+					http.Error(w, "无法查询书目", 500)
+					return
+				}
+				total = shelf.Total
+				books := make([]publication, 0, len(shelf.Items))
+				for _, item := range shelf.Items {
+					if book, ok := lib.Lookup(item.ID); ok && book.LibraryID == item.LibraryID && user.CanRead(book.LibraryID) {
+						books = append(books, opdsBook(book, user.Download))
+					}
+				}
+				feed["publications"] = books
+			}
+			path := r.URL.EscapedPath()
+			links := []opdsLink{opdsPageLink(path, term, page, "self"), {Href: opdsRoot, Type: opdsType, Rel: "start"}, opdsSearchLink}
+			if !browse && r.PathValue("series") == "" && r.PathValue("id") != "" {
+				links = append(links, opdsLink{Href: path + "/browse", Type: opdsType, Title: "按系列浏览", Rel: "subsection"})
+			}
+			if page > 1 {
+				links = append(links, opdsPageLink(path, term, page-1, "previous"))
+			}
+			if page*size < total {
+				links = append(links, opdsPageLink(path, term, page+1, "next"))
+			}
+			feed["links"] = links
+			feed["metadata"] = map[string]any{"title": title, "numberOfItems": total, "itemsPerPage": size, "currentPage": page}
+			w.Header().Set("Content-Type", opdsType)
+			json.NewEncoder(w).Encode(feed)
 		}
-		links := []opdsLink{opdsPageLink(r.URL.Path, term, page, "self"), {Href: opdsRoot, Type: opdsType, Rel: "start"}, opdsSearchLink}
-		if page > 1 {
-			links = append(links, opdsPageLink(r.URL.Path, term, page-1, "previous"))
-		}
-		if page*size < shelf.Total {
-			links = append(links, opdsPageLink(r.URL.Path, term, page+1, "next"))
-		}
-		w.Header().Set("Content-Type", opdsType)
-		json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"title": title, "numberOfItems": shelf.Total, "itemsPerPage": size, "currentPage": page}, "links": links, "publications": books})
 	}
+	publications := feedHandler(false)
+	mux.HandleFunc("GET /opds/v2/libraries/{id}/browse", feedHandler(true))
+	mux.HandleFunc("GET /opds/v2/libraries/{id}/series/{series}", publications)
 	mux.HandleFunc("GET /opds/v2/libraries/{id}", publications)
 	mux.HandleFunc("GET /opds/v2/search", publications)
 }

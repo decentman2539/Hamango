@@ -32,3 +32,11 @@ func TestOPDSSearchPageLinks(t *testing.T) {
 		t.Fatal(link, err)
 	}
 }
+
+func TestOPDSSeriesLinkPreservesIdentity(t *testing.T) {
+	link := opdsSeriesLink(catalog.SeriesCard{SeriesRef: catalog.SeriesRef{LibraryID: 2, Series: "春 & 秋 #1"}})
+	u, err := url.Parse(link.Href)
+	if err != nil || u.Path != "/opds/v2/libraries/2/series/春 & 秋 #1" || u.Fragment != "" || link.Title != "春 & 秋 #1" {
+		t.Fatal(link, err)
+	}
+}
