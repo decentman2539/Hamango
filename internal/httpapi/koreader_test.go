@@ -142,8 +142,15 @@ func TestKOReaderShortenedEPUB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, device := range []reader.Device{{}, {Position: "/body/DocFragment[99].0", Percentage: 1}} {
-		if err := progress.SaveDeviceLocation(1, book.ID, reader.Location{Page: 99, Block: 99}, device); err != nil {
+	for _, tc := range []struct {
+		page   int
+		device reader.Device
+	}{
+		{99, reader.Device{}},
+		{99, reader.Device{Position: "/body/DocFragment[99].0", Percentage: 1}},
+		{book.Pages, reader.Device{}},
+	} {
+		if err := progress.SaveDeviceLocation(1, book.ID, reader.Location{Page: tc.page, Block: 99}, tc.device); err != nil {
 			t.Fatal(err)
 		}
 		req := httptest.NewRequest("GET", "/koreader/syncs/progress/"+hash, nil)

@@ -144,10 +144,11 @@ func EncodeEPUBPosition(filename string, page, block int) (position string, chap
 		return "", 0, err
 	}
 	base := fmt.Sprintf("/body/DocFragment[%d]", ordinal)
-	if block == 0 {
+	// Match the web reader when a saved block has disappeared after an edit.
+	if block == 0 || block >= len(blocks) {
 		return base + ".0", 0, nil
 	}
-	if block < 0 || block >= len(blocks) {
+	if block < 0 {
 		return "", 0, errEPUBPosition
 	}
 	return base + blocks[block].source + ".0", float64(block) / float64(len(blocks)), nil
