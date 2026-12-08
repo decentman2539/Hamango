@@ -104,3 +104,30 @@ func TestEPUBUsesDeclaredLegacyCover(t *testing.T) {
 		t.Fatalf("expected blue publisher cover, got red=%d blue=%d", r, b)
 	}
 }
+
+func TestJPEGCoverOrientation(t *testing.T) {
+	for index, corners := range []string{"0123", "1032", "3210", "2301", "0213", "2031", "3120", "1302"} {
+		data, err := renderCover("testdata/jpeg-orientation.cbz", index+1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		img, err := jpeg.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		width, height := 80, 40
+		if index >= 4 {
+			width, height = height, width
+		}
+		if img.Bounds() != image.Rect(0, 0, width, height) {
+			t.Fatalf("orientation %d: %v", index+1, img.Bounds())
+		}
+		for i, want := range corners {
+			r, _, _, _ := img.At((2*(i%2)+1)*width/4, (2*(i/2)+1)*height/4).RGBA()
+			delta := int(r>>8) - (30 + 60*int(want-'0'))
+			if delta < -4 || delta > 4 {
+				t.Fatalf("orientation %d corner %d: %d", index+1, i, r>>8)
+			}
+		}
+	}
+}
