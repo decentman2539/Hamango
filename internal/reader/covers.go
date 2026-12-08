@@ -42,7 +42,7 @@ func (c *Covers) Select(id string, page, total int) error {
 }
 
 func (c *Covers) Image(ctx context.Context, id, path, version string, total int) ([]byte, error) {
-	version = "cover-3:" + version
+	version = "cover-4:" + version
 	if strings.EqualFold(filepath.Ext(path), ".epub") {
 		version = "epub-cover-2:" + version
 	}
@@ -148,13 +148,22 @@ func renderCover(ctx context.Context, path string, page int) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer stream.Close()
-	source, err := imaging.Decode(stream, imaging.AutoOrientation(format == "jpeg"))
+	source, _, err := image.Decode(stream)
+	stream.Close()
 	if err != nil {
 		return nil, err
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if format == "jpeg" {
+		metadata, err := open()
+		if err != nil {
+			return nil, err
+		}
+		orientation := jpegOrientation(metadata)
+		metadata.Close()
+		source = orientCover(source, orientation)
 	}
 	bounds := source.Bounds()
 	scale := min(1.0, 320.0/float64(bounds.Dx()), 480.0/float64(bounds.Dy()))

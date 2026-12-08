@@ -246,3 +246,17 @@ func TestCanceledPreviewLeavesBusyQueue(t *testing.T) {
 		t.Fatal("canceled preview still waiting")
 	}
 }
+
+func TestJPEGCoverWithXMPBeforeEXIF(t *testing.T) {
+	data, err := renderCover(context.Background(), "testdata/jpeg-xmp-orientation.cbz", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := renderCover(context.Background(), "testdata/jpeg-orientation.cbz", 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(data, want) {
+		t.Fatal("adding XMP changed the displayed cover")
+	}
+}
