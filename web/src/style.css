@@ -36,3 +36,9 @@
 
 header > form {min-width:0}
 header > form input {max-width:100%}
+
+.card {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
