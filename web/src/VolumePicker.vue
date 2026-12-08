@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import {nextTick, ref, watch} from 'vue'
-import type {Book} from './library'
+import {completedScan, type Book} from './library'
+
+import {loadShelfPage} from './shelfPages'
+import {user} from './session'
 
 const props = defineProps<{book: Book; position: number}>()
 const opened = ref(false)
@@ -24,7 +27,7 @@ function toggle(event: Event) {
   if (opened.value) page.value = Math.ceil(props.position / pageSize)
 }
 
-watch([opened, page, attempt], async ([visible, currentPage], _, cleanup) => {
+watch([opened, page, attempt, completedScan], async ([visible, currentPage], _, cleanup) => {
   if (!visible) return
   const request = new AbortController()
   cleanup(() => request.abort())
@@ -36,9 +39,8 @@ watch([opened, page, attempt], async ([visible, currentPage], _, cleanup) => {
       series: props.book.series,
       page: String(currentPage)
     })
-    const response = await fetch('/api/shelf?' + params, {signal: request.signal})
-    if (!response.ok) throw Error()
-    const result = await response.json()
+    if (!user.value) throw Error('无法加载卷册')
+    const result = await loadShelfPage(user.value.id, params.toString(), request.signal)
     if (request.signal.aborted) return
     volumes.value = result.items
     total.value = result.total
