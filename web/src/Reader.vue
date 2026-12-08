@@ -4,10 +4,11 @@ import {useRoute} from 'vue-router'
 import {useBookDetail} from './bookDetail'
 import {pageURL,message} from './library'
 const route=useRoute(),n=ref(1)
-const {book,status,refresh}=useBookDetail()
+const {book,detail,status,refresh}=useBookDetail()
 const privateMode=computed(()=>route.query.incognito==='true')
-interface ListNavigation { id:number; name:string; next:string }
+interface ListNavigation { id:number; name:string; previous:string; next:string }
 const list=ref<ListNavigation>()
+const siblings = computed(() => route.query.list !== undefined ? list.value : detail.value)
 watch([()=>route.query.list,()=>route.params.id],async ([listID,bookID],_,cleanup)=>{
  const controller=new AbortController()
  cleanup(()=>controller.abort())
@@ -167,7 +168,8 @@ onUnmounted(() => window.removeEventListener('keydown', key))
         <label>页码 <input type="range" min="1" :max="book.pages" v-model.number="n" :dir="preferences.direction"></label>
         <output>{{n}} / {{book.pages}}</output>
         <button :disabled="n===book.pages" @click="move(1)">下一页</button>
-        <RouterLink v-if="n===book.pages && list?.next" :to="{path:'/book/'+list.next+'/read',query:route.query}">阅读下一本</RouterLink>
+        <RouterLink v-if="siblings?.previous" :to="{path:'/book/'+siblings.previous+'/read',query:route.query}">阅读上一本</RouterLink>
+        <RouterLink v-if="siblings?.next" :to="{path:'/book/'+siblings.next+'/read',query:route.query}">阅读下一本</RouterLink>
       </footer>
     </template>
     <p v-if="message" role="status" class="reader-message">{{message}} <button @click="message=''">关闭</button></p>

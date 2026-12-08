@@ -117,15 +117,17 @@ func (l *ReadLists) Save(list *ReadList) error {
 }
 
 type ListNavigation struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-	Next string `json:"next"`
+	ID       int64  `json:"id"`
+	Name     string `json:"name"`
+	Previous string `json:"previous"`
+	Next     string `json:"next"`
 }
 
 func (l *ReadLists) Navigation(listID int64, bookID string, libraries []int64) (ListNavigation, error) {
 	scope, args := libraryFilter(libraries)
-	query := `SELECT list_id,name,next_id FROM (
+	query := `SELECT list_id,name,previous_id,next_id FROM (
  SELECT list.id AS list_id,list.name,book.id AS book_id,
+ lag(book.id,1,'') OVER (ORDER BY member.key) AS previous_id,
  lead(book.id,1,'') OVER (ORDER BY member.key) AS next_id
  FROM readlists AS list
  JOIN json_each(list.books) AS member
@@ -134,7 +136,7 @@ func (l *ReadLists) Navigation(listID int64, bookID string, libraries []int64) (
  ) WHERE book_id=?`
 	params := append([]any{listID}, args...)
 	var navigation ListNavigation
-	err := l.db.QueryRow(query, append(params, bookID)...).Scan(&navigation.ID, &navigation.Name, &navigation.Next)
+	err := l.db.QueryRow(query, append(params, bookID)...).Scan(&navigation.ID, &navigation.Name, &navigation.Previous, &navigation.Next)
 	return navigation, err
 }
 

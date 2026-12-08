@@ -88,13 +88,14 @@ func TestReadListNavigationSkipsUnavailableMembers(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		current, next string
-		scope         []int64
+		current, previous, next string
+		scope                   []int64
 	}{
-		{"a", "c", []int64{1}}, {"a", "b", []int64{1, 2}}, {"c", "", []int64{1}},
+		{"a", "", "c", []int64{1}}, {"a", "", "b", []int64{1, 2}},
+		{"c", "a", "", []int64{1}}, {"c", "b", "", []int64{1, 2}},
 	} {
 		nav, err := lists.Navigation(list.ID, tc.current, tc.scope)
-		if err != nil || nav.Next != tc.next || nav.Name != list.Name {
+		if err != nil || nav.Previous != tc.previous || nav.Next != tc.next || nav.Name != list.Name {
 			t.Fatalf("%+v %v", nav, err)
 		}
 	}
