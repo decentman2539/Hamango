@@ -169,7 +169,7 @@ function toggle(key: 'tag' | 'excludeTag' | 'state', value: string) {
 <fieldset v-if="panel"><legend>阅读状态</legend><label v-for="option in stateOptions" :key="option.value"><input type="checkbox" :checked="states.includes(option.value)" @change="toggle('state',option.value)">{{option.label}}</label></fieldset>
 <fieldset v-if="panel"><legend>标签</legend><label>搜索标签 <input type="search" v-model="tagSearch"></label><span class="tag-option" v-for="tag in shownTags" :key="tag"><label><input type="checkbox" :checked="selected.includes(tag)" @change="toggle('tag',tag)">{{tag}}</label><button type="button" :aria-label="'排除 '+tag" :aria-pressed="excluded.includes(tag)" @click="toggle('excludeTag',tag)">排除</button></span><button v-if="tagError" @click="tagRetry++">重新加载标签</button><span v-else-if="tagsLoading">正在查找标签…</span><button v-else-if="hasMoreTags" @click="afterTag=candidates[candidates.length-1]">更多标签</button><span v-else-if="!candidates.length">{{tagSearch?'没有匹配的标签':'尚无标签'}}</span></fieldset>
 <button v-if="panel && filterCount" @click="clearFilters">清除筛选</button>
-<label>排序 <select aria-label="排序" v-model="sort">
+<label class="shelf-sort">排序 <select aria-label="排序" v-model="sort">
  <option value="series">默认系列顺序</option>
  <option value="title">书名升序</option>
  <option value="title-desc">书名降序</option>
@@ -181,7 +181,7 @@ function toggle(key: 'tag' | 'excludeTag' | 'state', value: string) {
 <p v-else-if="loading">正在加载书架…</p>
 <template v-else><p>{{total}} 本书</p><div class="grid" :class="{'shelf-ready':layoutReady}"><div class="volume-card" v-for="b in results" :key="b.id">
 <input type="checkbox" v-model="selectedBooks" :value="b.id" :aria-label="'选择 '+b.title" :disabled="savingSelection">
-<RouterLink class="card" :to="'/book/'+b.id"><img :src="coverURL(b)" alt="" loading="lazy"><strong>{{b.title}}</strong><small>{{b.series}} · {{b.pages}} 页</small></RouterLink></div></div>
+<RouterLink class="card" :to="'/book/'+b.id"><img :src="coverURL(b)" alt="" loading="lazy"><strong>{{b.title}}</strong><small class="card-meta"><span class="series-name" :title="b.series">{{b.series}}</span><span>· {{b.pages}} 页</span></small></RouterLink></div></div>
 <p v-if="!results.length">没有找到书籍</p>
 <nav v-if="pages>1" aria-label="书架分页"><RouterLink v-if="page>1" :to="{query:{...route.query,page:String(page-1)}}">上一页</RouterLink><span>第 {{page}} / {{pages}} 页</span><RouterLink v-if="page<pages" :to="{query:{...route.query,page:String(page+1)}}">下一页</RouterLink></nav>
 </template></div></template>
@@ -189,6 +189,10 @@ function toggle(key: 'tag' | 'excludeTag' | 'state', value: string) {
 <style scoped>
 .row { flex-wrap: wrap; }
 .row h1 { overflow-wrap: anywhere; max-width: 100%; }
+.shelf-sort { display:inline-flex; align-items:center; gap:8px; margin-top:12px; }
+.card-meta { display:flex; align-items:baseline; gap:4px; min-width:0; }
+.series-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.card-meta > :last-child { flex:none; }
 .volume-card { position:relative; min-width:0 }
 .volume-card input { position:absolute; z-index:1; left:4px; top:4px; width:22px; height:22px; margin:0; accent-color:#efad37 }
 .tag-option { display: inline-flex; align-items: center; gap: 6px; margin: 4px; padding: 3px 4px 3px 8px; border: 1px solid #555; border-radius: 6px; }
