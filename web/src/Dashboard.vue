@@ -80,7 +80,7 @@ const sections=computed(()=>[
         <img :src="coverURL(item.book)" alt="" loading="lazy">
         <progress v-if="'progress' in item" :value="Number(item.progress)" :max="item.book.pages" :aria-label="item.title+' 阅读进度'"></progress>
       </div>
-      <strong>{{item.title}}</strong><small v-if="item.note">{{item.note}}</small>
+      <strong :title="item.title">{{item.title}}</strong><small v-if="item.note">{{item.note}}</small>
     </RouterLink></div>
   </section></template>
 </div>
@@ -90,6 +90,12 @@ const sections=computed(()=>[
 .history a {min-width: 0; overflow-wrap: anywhere}
 .history img {aspect-ratio: 2 / 3; object-fit: contain; flex-shrink: 0}
 @media (max-width: 600px) {
+  .carousel .card strong {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    overflow: hidden;
+  }
   .history li {display: grid; gap: 4px; justify-content: stretch}
   .history time {margin-inline-start: 70px}
 }
