@@ -32,7 +32,7 @@ const router=createRouter({history:createWebHashHistory(),routes:[
   }
   if (JSON.stringify(listQuery(to.query)) === JSON.stringify(listQuery(from.query))) return false
  }
- const restoresList = to.path === '/history' || to.matched.some(record =>
+ const restoresList = to.path === '/history' || to.path === '/search' || to.matched.some(record =>
   record.components?.default === Shelf || record.components?.default === SeriesBrowser)
  if(saved && restoresList && !document.querySelector('.shelf-ready')){
   deferShelfScroll(to.fullPath,saved)

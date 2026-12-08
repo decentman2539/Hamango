@@ -1,8 +1,14 @@
+<script lang="ts">
+interface SearchPosition {pages:number; left:number}
+const positions = new Map<string, Record<string, SearchPosition>>()
+</script>
+
 <script setup lang="ts">
-import {computed, ref, watch} from 'vue'
-import {useRoute} from 'vue-router'
+import {computed, nextTick, ref, watch} from 'vue'
+import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute} from 'vue-router'
 import {coverURL, seriesPath} from './library'
 
+import {restoreShelfScroll} from './shelfScroll'
 import VolumeActions from './VolumeActions.vue'
 
 interface Card {book?:{id:string;pages:number}; title:string; path:string; image?:string; subtitle?:string}
@@ -17,6 +23,23 @@ const rows=ref<Row[]>([])
 const route=useRoute()
 const query=computed(()=>String(route.query.q || '').trim())
 let signal:AbortSignal
+let entry:string
+const results=ref<HTMLElement>()
+const ready=ref(false)
+function carousel(endpoint:string){
+  return results.value?.querySelector<HTMLElement>(`[data-results="${endpoint}"]`)
+}
+function remember(){
+  const snapshot:Record<string,SearchPosition>={}
+  for(const row of rows.value){
+    snapshot[row.endpoint]={pages:row.page-1,left:carousel(row.endpoint)?.scrollLeft ?? 0}
+  }
+  positions.delete(entry)
+  positions.set(entry,snapshot)
+  if(positions.size>20) positions.delete(positions.keys().next().value!)
+}
+onBeforeRouteLeave(remember)
+onBeforeRouteUpdate(remember)
 
 const selected=ref<string[]>([])
 const saving=ref(false)
@@ -45,19 +68,35 @@ async function load(row:Row) {
   }catch{if(!request.aborted)row.failed=true}
   finally{row.loading=false}
 }
-watch(query,(term,_,cleanup)=>{
+watch(()=>route.fullPath,async (_,__,cleanup)=>{
   const controller=new AbortController()
   cleanup(()=>controller.abort())
   signal=controller.signal
+  entry=JSON.stringify([window.history.state?.position,route.fullPath])
+  const snapshot=positions.get(entry)
+  ready.value=false
   selected.value=[]
   saving.value=false
   rows.value=groups.map(group=>({...group,cards:[],page:1,more:false,loading:false,failed:false}))
-  if(term)rows.value.forEach(load)
+  if(query.value) await Promise.all(rows.value.map(async row=>{
+    const saved=snapshot?.[row.endpoint]
+    do {
+      await load(row)
+    } while(!controller.signal.aborted && !row.failed && row.more && row.page <= (saved?.pages ?? 1))
+    if(controller.signal.aborted || !saved) return
+    await nextTick()
+    const element=carousel(row.endpoint)
+    if(!controller.signal.aborted && element) element.scrollLeft=saved.left
+  }))
+  if(controller.signal.aborted) return
+  ready.value=true
+  await nextTick()
+  if(!controller.signal.aborted) restoreShelfScroll(route.fullPath)
 },{immediate:true})
 </script>
 
 <template>
-  <article class="wrap">
+  <article ref="results" class="wrap" :class="{'shelf-ready':ready}">
     <h1>搜索结果<span v-if="query"> · {{query}}</span></h1>
     <p v-if="!query">请输入搜索词</p>
     <p v-else-if="rows.every(row=>!row.loading && !row.failed && !row.cards.length)">没有找到匹配结果</p>
@@ -66,7 +105,7 @@ watch(query,(term,_,cleanup)=>{
         <h2>{{row.name}}</h2>
         <VolumeActions select-all-label="全选已加载卷册" v-if="row.endpoint==='/api/shelf'" :key="query" v-model="selected" v-model:saving="saving"
           :books="row.cards.flatMap(card=>card.book ? [card.book] : [])"/>
-        <div v-if="row.cards.length" class="carousel">
+        <div v-if="row.cards.length" class="carousel" :data-results="row.endpoint">
           <div v-for="card in row.cards" :key="card.path" class="card search-card">
             <input v-if="card.book" type="checkbox" v-model="selected" :value="card.book.id"
               :disabled="saving" :aria-label="'选择 '+card.title">
