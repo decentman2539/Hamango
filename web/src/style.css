@@ -49,3 +49,7 @@ header > form input {max-width:100%}
   object-fit: contain;
   background: #202020;
 }
+
+#app:has(.reader-view) > :is(header, #site-menu, .notice) {
+  display: none;
+}

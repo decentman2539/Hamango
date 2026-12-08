@@ -430,6 +430,10 @@ with ZipFile(volume, "a") as book:
       assert((await saved).ok())
     }
     await decode(admin, 1)
+    await admin.getByRole('button', {name:'显示工具栏'}).focus()
+    await admin.keyboard.press('Shift+Tab')
+    assert.equal(await admin.evaluate(() => !!document.activeElement.closest('header, #site-menu, .notice')), false,
+      '阅读时键盘焦点进入被遮住的书库导航')
     await turn(admin, 2)
     await turn(admin, 3)
     await admin.keyboard.press('Escape')
