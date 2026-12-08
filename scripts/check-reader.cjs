@@ -814,12 +814,20 @@ async function verifyScanWarning(page, base, temp) {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '详情页超出手机屏宽')
   await page.getByRole('link', {name:'阅读', exact:true}).click()
   await page.getByAltText('第 1 页', {exact:true}).evaluate(image => image.decode())
+  await page.keyboard.press('Escape')
+  const returnToBook = page.getByRole('navigation', {name:'阅读工具栏'}).getByRole('link', {name:'← ' + replacement.title, exact:true})
+  const fits = await returnToBook.evaluate(link => {
+    const bounds = link.getBoundingClientRect()
+    return bounds.left >= 0 && bounds.right <= innerWidth && link.clientWidth > 0 && link.scrollWidth > link.clientWidth
+  })
+  assert(fits, '手机阅读工具栏应在屏内截断长书名并保留返回链接')
   const lastPageSaved = page.waitForResponse(response => response.request().method() === 'PUT' &&
     response.url().includes('/progress') && response.request().postDataJSON()?.page === 6)
-  await page.keyboard.press('End')
+  await page.getByRole('slider', {name:'页码'}).press('End')
   await page.getByAltText('第 6 页', {exact:true}).evaluate(image => image.decode())
   assert((await lastPageSaved).ok())
-  await page.goBack()
+  await page.locator('.reader-bottom output').filter({hasText:'6 / 6'}).waitFor()
+  await returnToBook.click()
   await page.getByRole('heading', {name:replacement.title, exact:true}).waitFor()
   fs.copyFileSync(path.join(temp, '.local/library/Fern Valley.cbz'), file)
   await page.goto(base + '/#/tasks')
