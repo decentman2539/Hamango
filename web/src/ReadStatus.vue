@@ -10,6 +10,7 @@ const error = ref('')
 const endpoint = '/api/books/' + props.id + '/progress'
 
 async function load() {
+  busy.value = true
   error.value = ''
   try {
     await waitForProgress(props.id)
@@ -18,6 +19,8 @@ async function load() {
     page.value = await response.json()
   } catch {
     error.value = '无法读取阅读状态'
+  } finally {
+    busy.value = false
   }
 }
 
