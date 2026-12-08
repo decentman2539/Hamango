@@ -1600,7 +1600,8 @@ with ZipFile(volume, "a") as book:
     await admin.getByLabel('密码', {exact: true}).fill('test-reader')
     await admin.getByText('创建并登录').click()
     await admin.locator('.volume-card .card').first().waitFor()
-    if (process.argv.includes('--volume-move')) {
+    const checkCopy = process.argv.includes('--volume-copy')
+    if (checkCopy || process.argv.includes('--volume-move')) {
       const list = await (await admin.request.get(base + '/api/books')).json()
       const book = list.find(item => item.title === 'Moon Atlas')
       assert(book)
@@ -1611,11 +1612,30 @@ with ZipFile(volume, "a") as book:
       const library = path.join(temp, '.local/library')
       const moved = 'Series B/Renamed.cbz'
       fs.mkdirSync(path.join(library, 'Series B'))
-      fs.renameSync(path.join(library, book.source), path.join(library, moved))
+      const transfer = checkCopy ? fs.copyFileSync : fs.renameSync
+      transfer(path.join(library, book.source), path.join(library, moved))
       await admin.getByRole('button', {name:'扫描全部书库', exact:true}).click()
       await admin.getByRole('status').filter({hasText:'扫描完成'}).waitFor()
       const current = await (await admin.request.get(base + '/api/books')).json()
-      assert.equal(current.find(item => item.source === moved)?.id, book.id, '移动后的卷册应保留原 ID')
+      const destination = current.find(item => item.source === moved)
+      assert(destination, '新路径应已入库')
+      if (checkCopy) {
+        assert.notEqual(destination.id, book.id)
+        const copyDetail = base + '/api/books/' + destination.id
+        const copy = await (await admin.request.get(copyDetail)).json()
+        assert(!copy.book.tags.includes('favorite'))
+        const recorded = await admin.request.get(copyDetail + '/progress?recorded=true')
+        assert.equal(await recorded.json(), 0)
+        await admin.goto(base + '/#/book/' + destination.id + '/read')
+        await admin.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
+        const saved = admin.waitForResponse(response => response.url() === copyDetail + '/progress?location=true' &&
+          response.request().method() === 'PUT' && response.request().postDataJSON().page === 10)
+        await admin.keyboard.press('End')
+        await admin.getByAltText('第 10 页', {exact:true}).evaluate(img => img.decode())
+        assert((await saved).ok())
+      } else {
+        assert.equal(destination.id, book.id, '移动后的卷册应保留原 ID')
+      }
       const response = await admin.request.get(detail)
       assert.equal(response.status(), 200)
       assert((await response.json()).book.tags.includes('favorite'))
