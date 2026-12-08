@@ -42,3 +42,10 @@ header > form input {max-width:100%}
   grid-template-columns: minmax(0, 1fr);
   overflow-wrap: anywhere;
 }
+
+.card img {
+  display: block;
+  aspect-ratio: 2 / 3;
+  object-fit: contain;
+  background: #202020;
+}
