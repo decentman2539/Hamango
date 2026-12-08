@@ -62,7 +62,8 @@ func (lib *Library) AddLibrary(name, path string) (Source, error) {
 		if resolved, err := filepath.EvalSymlinks(root); err == nil {
 			root = resolved
 		}
-		if existing.Name == name || containsLibraryPath(root, path) || containsLibraryPath(path, root) {
+		existingInfo, _ := os.Stat(root)
+		if existing.Name == name || os.SameFile(info, existingInfo) || containsLibraryPath(root, path) || containsLibraryPath(path, root) {
 			return source, errors.New("书库名称重复或目录重叠")
 		}
 	}
