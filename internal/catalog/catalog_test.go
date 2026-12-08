@@ -167,3 +167,52 @@ func TestRenameLibraries(t *testing.T) {
 		t.Fatalf("sources %+v, err %v", sources, err)
 	}
 }
+
+func TestOfflineLibraryKeepsCatalogue(t *testing.T) {
+	root, other := t.TempDir(), t.TempDir()
+	fixture(t, other, "Moon/01.cbz")
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = lib.AddLibrary("Moon", other); err != nil {
+		t.Fatal(err)
+	}
+	old := lib.List()[0]
+	custom := "My Moon"
+	if _, err = lib.SetMetadata(old.ID, MetadataEdit{Title: &custom}); err != nil {
+		t.Fatal(err)
+	}
+	offline := filepath.Join(t.TempDir(), "offline")
+	if err = os.Rename(other, offline); err != nil {
+		t.Fatal(err)
+	}
+	fixture(t, root, "Sun/02.cbz")
+	lib, report, err := LoadWithReport(root, db)
+	if err != nil || len(report.Errors) != 1 || report.Books != 2 || report.Opened != 1 {
+		t.Fatalf("offline: %+v %v", report, err)
+	}
+	got, ok := lib.Lookup(old.ID)
+	if !ok || got.Title != custom || got.Added != old.Added {
+		t.Fatalf("cached book: %+v", got)
+	}
+	if err = os.Rename(offline, other); err != nil {
+		t.Fatal(err)
+	}
+	report, err = lib.Refresh()
+	if err != nil || len(report.Errors) != 0 || report.Opened != 0 || report.Books != 2 {
+		t.Fatalf("online: %+v %v", report, err)
+	}
+	if err = os.Remove(old.Path); err != nil {
+		t.Fatal(err)
+	}
+	report, err = lib.Refresh()
+	if err != nil || report.Books != 1 {
+		t.Fatalf("deleted: %+v %v", report, err)
+	}
+}

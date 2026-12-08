@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -92,7 +93,18 @@ func (lib *Library) refresh() (scan.Report, error) {
 			if source.ID == 1 {
 				return report, err
 			}
-			report.Errors = append(report.Errors, fmt.Sprintf("%s: %v", source.Name, err))
+			// A failed directory walk cannot tell us which volumes were deleted.
+			var retained []Book
+			for _, book := range lib.byID {
+				if book.LibraryID == source.ID && book.Path != "" {
+					book.apply(edits[book.ID])
+					retained = append(retained, book)
+					byID[book.ID] = book
+				}
+			}
+			sort.Slice(retained, func(i, j int) bool { return retained[i].Source < retained[j].Source })
+			books = append(books, retained...)
+			report.Errors = append(report.Errors, fmt.Sprintf("%s：扫描失败，保留 %d 卷已有书目。%v", source.Name, len(retained), err))
 			continue
 		}
 		for _, file := range files {

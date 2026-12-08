@@ -2,8 +2,10 @@
 package scan
 
 import (
+	"fmt"
 	"io/fs"
 	"mangagopher/internal/archive"
+	"os"
 	"path/filepath"
 	"time"
 )
@@ -15,8 +17,19 @@ type File struct {
 }
 
 func Files(root string) ([]File, error) {
+	root, err := filepath.EvalSymlinks(root)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Stat(root)
+	if err != nil {
+		return nil, err
+	}
+	if !info.IsDir() {
+		return nil, fmt.Errorf("书库路径不是目录: %s", root)
+	}
 	var files []File
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
