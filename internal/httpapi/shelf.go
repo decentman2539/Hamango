@@ -60,11 +60,8 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 			}
 			response = dashboard
 		case "/api/history":
-			page := 1
-			if query.Has("page") {
-				page, err = strconv.Atoi(query.Get("page"))
-			}
-			if err != nil || page < 1 || page > 10000000 {
+			page, valid := optionalPage(query, maxHistoryPage)
+			if !valid {
 				http.Error(w, "无效页码", 400)
 				return
 			}
@@ -152,10 +149,23 @@ func visibleLibraries(lib *catalog.Library, r *http.Request, filter string) ([]i
 	return allowed, nil
 }
 
+const (
+	maxCatalogPage = 100_000_000
+	maxHistoryPage = 10_000_000
+)
+
 func catalogPage(query url.Values) (int, bool) {
+	return optionalPage(query, maxCatalogPage)
+}
+
+func optionalPage(query url.Values, maximum int) (int, bool) {
 	if !query.Has("page") {
 		return 1, true
 	}
-	page, err := strconv.Atoi(query.Get("page"))
-	return page, err == nil && page >= 1 && page <= 100000000
+	return parsePage(query.Get("page"), maximum)
+}
+
+func parsePage(raw string, maximum int) (int, bool) {
+	page, err := strconv.Atoi(raw)
+	return page, err == nil && page >= 1 && page <= maximum
 }

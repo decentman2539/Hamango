@@ -10,6 +10,8 @@ import (
 	"mangagopher/internal/catalog"
 )
 
+const maxMemberPage = 10_000_000
+
 func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalog.Library) {
 	edit := func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -69,8 +71,8 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 	})
 	mux.HandleFunc("GET /api/readlists/{id}/members", func(w http.ResponseWriter, r *http.Request) {
 		id, e1 := strconv.ParseInt(r.PathValue("id"), 10, 64)
-		page, e2 := strconv.Atoi(r.URL.Query().Get("page"))
-		if e1 != nil || e2 != nil || page < 1 || page > 10000000 {
+		page, valid := parsePage(r.URL.Query().Get("page"), maxMemberPage)
+		if e1 != nil || !valid {
 			http.Error(w, "无效页码或书单", 400)
 			return
 		}

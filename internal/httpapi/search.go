@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"mangagopher/internal/catalog"
 	"net/http"
-	"strconv"
 	"strings"
 )
 
@@ -19,9 +18,9 @@ func registerGroupSearch(mux *http.ServeMux, lib *catalog.Library, lists *catalo
 			http.NotFound(w, r)
 			return
 		}
-		page, err := strconv.Atoi(r.URL.Query().Get("page"))
+		page, valid := parsePage(r.URL.Query().Get("page"), maxCatalogPage)
 		term := strings.TrimSpace(r.URL.Query().Get("q"))
-		if err != nil || page < 1 || page > 100000000 || term == "" {
+		if !valid || term == "" {
 			http.Error(w, "无效搜索条件", 400)
 			return
 		}
