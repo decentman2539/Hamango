@@ -1,5 +1,5 @@
 import {waitForLibraryProgress} from './readStatus'
-import {waitForBookEdits} from './bookDetail'
+import {waitForBookEdits} from './bookEdits'
 import type {Book} from './library'
 
 export type ShelfCard = Pick<Book,'id'|'libraryId'|'series'|'title'|'pages'|'modified'>

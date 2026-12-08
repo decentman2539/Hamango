@@ -8,8 +8,7 @@ import {computed,nextTick,watch,ref} from 'vue'
 import {coverURL,seriesPath,type Book} from './library'
 
 import {restoreShelfScroll} from './shelfScroll'
-import {waitForLibraryProgress} from './readStatus'
-import {waitForBookEdits} from './bookDetail'
+import {waitForLibraryWrites} from './bookEdits'
 import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter} from 'vue-router'
 const route=useRoute()
 const router=useRouter()
@@ -43,7 +42,7 @@ watch([()=>props.historyOnly,page,retry],async ([historyOnly,currentPage],_,clea
  history.value=[];ongoing.value=[];newest.value=[];series.value=[]
  try{
   const url=historyOnly?'/api/history?page='+currentPage:'/api/dashboard'
-  await Promise.all([waitForLibraryProgress(), waitForBookEdits()])
+  await waitForLibraryWrites()
   if(controller.signal.aborted)return
   const response=await fetch(url,{signal:controller.signal})
   if(!response.ok)throw Error()

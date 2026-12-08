@@ -2,7 +2,7 @@
 import {onUnmounted, ref} from 'vue'
 import {message, type Book} from './library'
 import {user} from './session'
-import {updateBookTags} from './bookDetail'
+import {updateBookTags} from './bookEdits'
 
 const props = defineProps<{book: Book}>()
 const emit = defineEmits<{saved: []}>()

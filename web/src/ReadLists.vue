@@ -4,8 +4,7 @@ import {useRoute, useRouter} from 'vue-router'
 import {message,coverURL,type Book} from './library'
 import {user} from './session'
 import {restoreShelfScroll} from './shelfScroll'
-import {waitForLibraryProgress} from './readStatus'
-import {waitForBookEdits} from './bookDetail'
+import {waitForBookEdits, waitForLibraryWrites} from './bookEdits'
 import {getSummaries,saveReadList,type ListSummary} from './readlists'
 
 const route = useRoute()
@@ -64,7 +63,7 @@ watch([selected,memberPage,retry],async ([list,page],[previousList,previousPage]
  memberError.value=''
  if(!list)return
  try{
-  await Promise.all([waitForLibraryProgress(), waitForBookEdits()])
+  await waitForLibraryWrites()
   controller.signal.throwIfAborted()
   const response=await fetch('/api/readlists/'+list.id+'/members?page='+page,{signal:controller.signal})
   if(!response.ok)throw Error()

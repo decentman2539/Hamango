@@ -1,40 +1,8 @@
 import {computed, ref, watch} from 'vue'
 import {useRoute} from 'vue-router'
-import {completedScan, type Book, type VolumeMetadata} from './library'
+import {completedScan, type Book} from './library'
 
-const pendingEdits = new Map<string, Set<Promise<Response>>>()
-
-async function saveEdit(id: string, field: string, method: string, body: unknown) {
-  const writes = pendingEdits.get(id) ?? new Set<Promise<Response>>()
-  const write = fetch('/api/books/' + encodeURIComponent(id) + '/' + field, {
-    method,
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(body)
-  })
-  writes.add(write)
-  pendingEdits.set(id, writes)
-  try {
-    const response = await write
-    if (!response.ok) throw Error((await response.text()).trim() || '卷册保存失败')
-  } finally {
-    writes.delete(write)
-    if (!writes.size) pendingEdits.delete(id)
-  }
-}
-
-export function updateBookTags(id: string, add: string[], remove: string[]) {
-  return saveEdit(id, 'tags', 'PATCH', {add, remove})
-}
-
-export function updateBookMetadata(id: string, edits: Partial<Record<keyof VolumeMetadata, string | null>>) {
-  return saveEdit(id, 'metadata', 'PATCH', edits)
-}
-
-export function waitForBookEdits(id?: string) {
-  if (id !== undefined) return Promise.allSettled(pendingEdits.get(id) ?? [])
-  const writes = Array.from(pendingEdits.values()).flatMap(group => [...group])
-  return Promise.allSettled(writes)
-}
+import {waitForBookEdits} from './bookEdits'
 
 interface Detail {
   book: Book

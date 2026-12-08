@@ -7,7 +7,7 @@ import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {libraries,coverURL,scan,scanning} from './library'
 import {loadShelfPage,ShelfFilterError,type ShelfCard} from './shelfPages'
-import {waitForBookEdits} from './bookDetail'
+import {waitForBookEdits} from './bookEdits'
 import {restoreShelfScroll} from './shelfScroll'
 const route=useRoute()
 const router=useRouter()

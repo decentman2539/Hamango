@@ -2,7 +2,7 @@
 import {ref} from 'vue'
 import {message,type Book,type VolumeMetadata} from './library'
 import {user} from './session'
-import {updateBookMetadata} from './bookDetail'
+import {updateBookMetadata} from './bookEdits'
 
 const emit=defineEmits<{saved:[]}>()
 const props=defineProps<{book:Book}>()
