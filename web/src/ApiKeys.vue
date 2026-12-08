@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import {onMounted,ref} from 'vue'
+import {nextTick,onMounted,ref} from 'vue'
 const catalogURL = location.origin + '/opds/v2/catalog'
 const syncURL = location.origin + '/koreader'
+const nameInput = ref<HTMLInputElement>()
+const keyList = ref<HTMLUListElement>()
 const secretInput = ref<HTMLInputElement>()
 const copyState = ref<'idle' | 'copied' | 'manual'>('idle')
 async function copySecret() {
@@ -54,9 +56,18 @@ async function revoke(id:number){
   try{
     const response=await fetch(endpoint+'/'+id,{method:'DELETE'})
     if(!response.ok && response.status!==404)throw Error()
+    const removedIndex = keys.value.findIndex(key => key.id === id)
     keys.value=keys.value.filter(key=>key.id!==id)
     confirming.value=undefined
     if(secret.value?.id===id) secret.value=undefined
+    busy.value = false
+    await nextTick()
+    if (document.activeElement === document.body) {
+      const buttons = keyList.value?.querySelectorAll<HTMLButtonElement>('li button')
+      const nextButton = buttons?.[Math.min(removedIndex, buttons.length - 1)]
+      const target = nextButton ?? nameInput.value
+      target?.focus()
+    }
   }catch{error.value='撤销失败，请重试'}
   finally{busy.value=false}
 }
@@ -68,7 +79,7 @@ onMounted(load)
   <p v-if="error" role="alert">{{error}} <button v-if="!ready" @click="load">重试</button></p>
   <template v-if="ready">
     <form class="key-form" @submit.prevent="create">
-      <label>密钥名称 <input v-model.trim="label" required placeholder="例如：平板阅读器"></label>
+      <label>密钥名称 <input ref="nameInput" v-model.trim="label" required placeholder="例如：平板阅读器"></label>
       <button class="primary" :disabled="busy || !label">创建密钥</button>
     </form>
     <section v-if="secret" class="new-key">
@@ -80,7 +91,7 @@ onMounted(load)
       </div>
     </section>
     <p v-if="!keys.length">暂无密钥</p>
-    <ul v-else class="key-list">
+    <ul v-else ref="keyList" class="key-list">
       <li v-for="key in keys" :key="key.id">
         <span>{{key.label}}</span>
         <div class="key-actions">
