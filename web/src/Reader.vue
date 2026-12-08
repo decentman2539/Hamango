@@ -234,6 +234,7 @@ function tap(event: MouseEvent) {
 }
 
 function key(event: KeyboardEvent) {
+  if (viewport.value?.querySelector(":popover-open")) return
   if (event.altKey || event.ctrlKey || event.metaKey) return
   if (settings.value && event.key !== 'Escape' && event.key !== 's') return
   if ((event.target as HTMLElement)?.matches('input, select, textarea')) return

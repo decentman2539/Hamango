@@ -301,6 +301,13 @@ async function verifyEpubImage(page, base, temp) {
   await page.keyboard.press('Escape')
   await page.getByRole('button', {name:'目录', exact:true}).click()
   await page.getByRole('button', {name:'Crossing at night'}).waitFor()
+  const contents = page.getByRole('region', {name:'章节目录'})
+  await contents.getByRole('button').last().focus()
+  await page.keyboard.press('Tab')
+  assert(await contents.isVisible())
+  assert(await contents.evaluate(panel => !panel.contains(document.activeElement)))
+  await page.keyboard.press('ArrowLeft')
+  assert(await page.getByText('The end.', {exact:true}).isVisible(), '目录展开期间误翻到上一章')
   execFileSync('python3', ['-c', `
 from pathlib import Path
 from zipfile import ZipFile
