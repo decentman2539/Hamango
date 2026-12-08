@@ -8,8 +8,8 @@ import (
 	"strconv"
 )
 
-func visibleCollections(store *catalog.Collections, lib *catalog.Library, canRead func(int64) bool) ([]catalog.Collection, error) {
-	rows, err := store.All()
+func visibleCollections(store *catalog.Collections, lib *catalog.Library, canRead func(int64) bool, id int64) ([]catalog.Collection, error) {
+	rows, err := store.Matching(id)
 	if err != nil || canRead == nil {
 		return rows, err
 	}
@@ -37,7 +37,16 @@ func registerCollections(mux *http.ServeMux, store *catalog.Collections, lib *ca
 		if user.Admin {
 			canRead = nil
 		}
-		rows, err := visibleCollections(store, lib, canRead)
+		var id int64
+		if r.URL.Query().Has("id") {
+			parsed, err := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
+			if err != nil || parsed < 1 {
+				http.Error(w, "无效合集编号", 400)
+				return
+			}
+			id = parsed
+		}
+		rows, err := visibleCollections(store, lib, canRead, id)
 		if err != nil {
 			http.Error(w, "无法读取合集", 500)
 			return

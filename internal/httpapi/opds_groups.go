@@ -45,7 +45,7 @@ func registerOPDSGroups(mux *http.ServeMux, lib *catalog.Library, lists *catalog
 				nav = append(nav, opdsLink{Title: name, Href: "/opds/v2/" + kind + "/" + strconv.FormatInt(id, 10), Type: opdsType, Rel: "subsection"})
 			}
 			if kind == "collections" {
-				rows, err := visibleCollections(collections, lib, user.CanRead)
+				rows, err := visibleCollections(collections, lib, user.CanRead, groupID)
 				if err != nil {
 					http.Error(w, "无法读取合集", 500)
 					return
@@ -53,9 +53,6 @@ func registerOPDSGroups(mux *http.ServeMux, lib *catalog.Library, lists *catalog
 				for _, row := range rows {
 					if groupID == 0 {
 						addGroup(row.ID, row.Name)
-						continue
-					}
-					if row.ID != groupID {
 						continue
 					}
 					found = true

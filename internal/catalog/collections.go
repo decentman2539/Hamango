@@ -40,8 +40,8 @@ func (s *Collections) Save(c *Collection) error {
 	c.ID, c.Revision, c.Name = row.ID, row.Revision, row.Name
 	return nil
 }
-func (s *Collections) All() ([]Collection, error) {
-	rows, err := s.rows.All()
+func (s *Collections) Matching(id int64) ([]Collection, error) {
+	rows, err := s.rows.matching(id)
 	if err != nil {
 		return nil, err
 	}

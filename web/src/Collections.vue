@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,onMounted,ref,watch} from 'vue'
+import {computed,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {libraries,seriesPath,message} from './library'
 import {user} from './session'
@@ -43,13 +43,26 @@ function toggle(series:Series){
 }
 const label=(s:Series)=>s.series+' · '+(libraries.value.find(l=>l.id===s.libraryId)?.name??'已移出的书库')
 
+let pending:AbortController | undefined
 async function refresh(){
- const response=await fetch('/api/collections')
+ pending?.abort()
+ const controller=new AbortController()
+ pending=controller
+ const id=route.params.id
+ const query=id ? '?'+new URLSearchParams({id:String(id)}) : ''
+ const response=await fetch('/api/collections'+query,{signal:controller.signal})
  if(!response.ok)throw Error('无法读取系列合集')
- rows.value=await response.json()
+ const result=await response.json()
+ if(controller.signal.aborted)return
+ rows.value=result
  loaded.value=true
 }
-onMounted(()=>refresh().catch(e=>message.value=e.message))
+watch(()=>route.params.id, (_,__,cleanup)=>{
+ loaded.value=false
+ draft.value=undefined
+ refresh().catch(e=>{if(e.name!=='AbortError')message.value='无法读取系列合集'})
+ cleanup(()=>pending?.abort())
+},{immediate:true})
 function edit(c:Collection={id:0,revision:0,name:'',series:[]}){
  search.value=''
  page.value=1
@@ -68,9 +81,9 @@ async function submit(remove=false){
    throw Error((await response.text()).trim())
   }
   const path=remove?'/collections':'/collections/'+(await response.json()).id
-  await refresh()
   draft.value=undefined
-  await router.push(path)
+  if(route.path===path)await refresh()
+  else await router.push(path)
  }catch(e){message.value=e instanceof Error?e.message:'无法保存合集'}
  finally{busy.value=false}
 }

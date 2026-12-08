@@ -60,7 +60,17 @@ func newListStore(db *sql.DB, table string) (*ReadLists, error) {
 }
 
 func (l *ReadLists) All() ([]ReadList, error) {
-	rows, err := l.db.Query("SELECT id, revision, name, books FROM " + l.table + " ORDER BY name,id")
+	return l.matching(0)
+}
+
+func (l *ReadLists) matching(id int64) ([]ReadList, error) {
+	query := "SELECT id, revision, name, books FROM " + l.table
+	var args []any
+	if id != 0 {
+		query += " WHERE id=?"
+		args = append(args, id)
+	}
+	rows, err := l.db.Query(query+" ORDER BY name,id", args...)
 	if err != nil {
 		return nil, err
 	}

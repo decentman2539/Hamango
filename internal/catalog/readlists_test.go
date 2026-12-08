@@ -51,9 +51,21 @@ func TestCollectionsKeepSameNamedSeriesInDifferentLibraries(t *testing.T) {
 	if err := store.Save(&c); err != nil {
 		t.Fatal(err)
 	}
-	got, err := store.All()
+	got, err := store.Matching(0)
 	if err != nil || len(got) != 1 || !slices.Equal(got[0].Series, c.Series) {
 		t.Fatalf("%+v %v", got, err)
+	}
+	other := Collection{Name: "Other", Series: []SeriesRef{a}}
+	if err := store.Save(&other); err != nil {
+		t.Fatal(err)
+	}
+	got, err = store.Matching(c.ID)
+	if err != nil || len(got) != 1 || got[0].ID != c.ID {
+		t.Fatalf("targeted lookup: %+v %v", got, err)
+	}
+	got, err = store.Matching(other.ID+1)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("missing collection: %+v %v", got, err)
 	}
 	c.Series = []SeriesRef{a, a}
 	if err := store.Save(&c); !errors.Is(err, ErrInvalidList) {
