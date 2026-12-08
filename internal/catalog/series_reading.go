@@ -18,7 +18,7 @@ func (s *Tags) SeriesReading(ref SeriesRef, user int64) (SeriesReading, error) {
  JOIN visible USING(library_id,series)
  ), cover AS (SELECT id,modified FROM visible JOIN shelf ON id=`+seriesCoverID+`),
  next AS (SELECT id,page FROM volumes WHERE page IS NULL OR page<pages
- ORDER BY (page IS NOT NULL) DESC,read_at DESC,title,id LIMIT 1)
+ ORDER BY (page IS NOT NULL) DESC,read_at DESC,`+volumeOrder+` LIMIT 1)
  SELECT cover.id,cover.modified,(SELECT count(*) FROM volumes WHERE page>=pages),
  (SELECT count(*) FROM volumes),coalesce(next.id,''),coalesce(next.page,0)
  FROM cover LEFT JOIN next ON true`, ref.LibraryID, ref.Series, user).Scan(&entry.CoverID, &entry.Modified, &entry.Completed, &entry.Total, &entry.BookID, &entry.Page)

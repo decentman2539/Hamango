@@ -6,11 +6,18 @@ import (
 	"strings"
 )
 
+// Compare integer titles by significant digit count and digits, including values
+// too large for a SQLite integer. The original title and ID break ties.
+const volumeOrder = `CASE WHEN title <> '' AND title NOT GLOB '*[^0-9]*' THEN 0 ELSE 1 END,
+ CASE WHEN title NOT GLOB '*[^0-9]*' THEN length(ltrim(title,'0')) END,
+ CASE WHEN title NOT GLOB '*[^0-9]*' THEN ltrim(title,'0') END,title,id`
+
 const shelfSchema = `CREATE TABLE IF NOT EXISTS shelf (
  id TEXT PRIMARY KEY, library_id INTEGER NOT NULL, series TEXT NOT NULL,
  title TEXT NOT NULL, search TEXT NOT NULL, pages INTEGER NOT NULL, modified TEXT NOT NULL
  ) WITHOUT ROWID;
- CREATE INDEX IF NOT EXISTS shelf_by_library ON shelf(library_id,series,title,id);`
+ CREATE INDEX IF NOT EXISTS shelf_by_library ON shelf(library_id,series,title,id);
+ CREATE INDEX IF NOT EXISTS shelf_by_volume ON shelf(library_id,series,` + volumeOrder + `);`
 
 func searchText(b Book) string {
 	return strings.ToLower(strings.TrimSpace(b.Title + " " + b.Series + " " + b.Writer))
@@ -64,7 +71,7 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 	if q.Limit < 1 || q.Limit > 100 || q.Offset < 0 {
 		return result, errors.New("invalid pagination")
 	}
-	order := "library_id,series,title,id"
+	order := "library_id,series," + volumeOrder
 	switch q.Sort {
 	case "", "series":
 	case "title":

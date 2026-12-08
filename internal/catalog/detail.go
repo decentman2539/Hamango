@@ -18,7 +18,7 @@ func (s *Tags) Detail(book Book) (BookDetail, error) {
  SELECT id,lag(id,1,'') OVER series_order AS previous,
  lead(id,1,'') OVER series_order AS next,row_number() OVER series_order AS position
  FROM shelf WHERE library_id=? AND series=?
- WINDOW series_order AS (ORDER BY title,id)
+ WINDOW series_order AS (ORDER BY `+volumeOrder+`)
  ) WHERE id=?`, book.LibraryID, book.Series, book.ID).Scan(&detail.Previous, &detail.Next, &detail.Position)
 	if err != nil {
 		return detail, err

@@ -6,7 +6,7 @@ import "database/sql"
 const seriesCoverID = `coalesce(
  (SELECT s.id FROM series_covers c JOIN shelf s ON s.id=c.book_id AND s.library_id=c.library_id AND s.series=c.series
  WHERE c.library_id=visible.library_id AND c.series=visible.series),
- (SELECT id FROM shelf WHERE library_id=visible.library_id AND series=visible.series ORDER BY title,id LIMIT 1))`
+ (SELECT id FROM shelf WHERE library_id=visible.library_id AND series=visible.series ORDER BY ` + volumeOrder + ` LIMIT 1))`
 
 func (s *Tags) SetSeriesCover(ref SeriesRef, book string) error {
 	if book == "" {
