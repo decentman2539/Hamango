@@ -101,6 +101,20 @@ with tempfile.TemporaryDirectory() as directory:
             print(pair, f"first={durations[0]:.2f} p50={statistics.median(warm):.2f}"
                   f" p95={warm[math.ceil(len(warm)*.95)-1]:.2f} ms total={total}",
                   [card["id"] for card in page["items"]], flush=True)
+        if not args.scan_sample:
+            # Check page boundaries against the generated catalog, including an excluded tag.
+            matched = sorted((i for i in range(0, 50_000, 6) if i % 14_000 != 0),
+                             key=lambda i: (i % 3000, i))
+            last_page = math.ceil(len(matched) / 24)
+            for number in (1, 2, last_page, last_page + 1):
+                url = base + f"/shelf?tag=A&tag=B&excludeTag=t00000&page={number}"
+                with client.open(url) as response:
+                    page = json.load(response)
+                offset = (number - 1) * 24
+                expected = [f"{i:05}" for i in matched[offset:offset + 24]]
+                assert page["total"] == len(matched), (number, page["total"])
+                assert [item["id"] for item in page["items"]] == expected, number
+                print(f"filtered page={number} rows={len(expected)} total={len(matched)}")
         if args.scan_sample:
             deadline = time.monotonic() + 120
             while True:

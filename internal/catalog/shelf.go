@@ -146,7 +146,7 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 		args = append(args, tags[seed])
 		for i, tag := range tags {
 			if i != seed {
-				where += " AND EXISTS (SELECT 1 FROM book_tags other WHERE other.book_id=shelf.id AND other.tag=?)"
+				where += " AND EXISTS (SELECT 1 FROM book_tags other WHERE other.book_id=seed.book_id AND other.tag=?)"
 				args = append(args, tag)
 			}
 		}
