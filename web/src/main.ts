@@ -20,7 +20,14 @@ const router=createRouter({history:createWebHashHistory(),routes:[
  {path:'/browse-series/:library?',component:SeriesBrowser},
  {path:'/collections/:id?',component:Collections},{path:'/readlists/:id?',component:ReadLists},{path:'/',component:Dashboard},{path:'/history',component:Dashboard,props:{historyOnly:true}},{path:'/manage/libraries',component:Libraries},{path:'/tasks',component:Tasks},{path:'/library/:library?',component:Shelf},{path:'/library/:library/series/:series',component:Shelf},{path:'/series/:series',component:Shelf},
  {path:'/book/:id',component:Detail},{path:'/book/:id/read',component:Reader}
-],scrollBehavior(to,_from,saved){
+],scrollBehavior(to,from,saved){
+ if (!saved && to.path === from.path && to.matched.some(record => record.components?.default === Shelf)) {
+  const listQuery = (query: typeof to.query) => {
+   const {filters, tagSearch, ...list} = query
+   return list
+  }
+  if (JSON.stringify(listQuery(to.query)) === JSON.stringify(listQuery(from.query))) return false
+ }
  if(saved && to.matched.some(record=>(record.components?.default===Shelf || record.components?.default===SeriesBrowser)) && !document.querySelector('.shelf-ready')){
   deferShelfScroll(to.fullPath,saved)
   return false

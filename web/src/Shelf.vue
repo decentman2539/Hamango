@@ -9,7 +9,14 @@ import {restoreShelfScroll} from './shelfScroll'
 const route=useRoute()
 const router=useRouter()
 const current=computed(()=>libraries.value.find(lib=>lib.id===Number(route.params.library)))
-const panel=ref(false)
+const panel = computed({
+ get: () => route.query.filters === 'open',
+ set: open => router.replace({query: {...route.query, filters: open ? 'open' : undefined}})
+})
+const tagSearch = computed({
+ get: () => typeof route.query.tagSearch === 'string' ? route.query.tagSearch : '',
+ set: term => router.replace({query: {...route.query, tagSearch: term || undefined}})
+})
 const selected=computed(()=>[route.query.tag].flat().filter((tag):tag is string=>typeof tag==='string'))
 const stateOptions = [{value:'unread',label:'未读'},{value:'reading',label:'阅读中'},{value:'read',label:'已读'}]
 const states=computed(()=>[route.query.state].flat().filter((state):state is string=>typeof state==='string'))
@@ -63,7 +70,7 @@ watch([query,retry],async ([params],_,onCleanup)=>{
   }
  }
 },{immediate:true})
-const tagSearch=ref(''), afterTag=ref(''), hasMoreTags=ref(false), tagsLoading=ref(false)
+const afterTag=ref(''), hasMoreTags=ref(false), tagsLoading=ref(false)
 const shownTags=computed(()=>[...new Set([...selected.value,...candidates.value])])
 watch([tagSearch, scope, panel],()=>{afterTag.value='';candidates.value=[]})
 watch([panel,scope,tagSearch,afterTag,retry],async ([open,scopeParams,term,after],_,onCleanup)=>{
