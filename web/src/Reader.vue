@@ -2,6 +2,7 @@
 import {computed,ref,watch,onMounted,onUnmounted} from 'vue'
 import {useRoute} from 'vue-router'
 import EpubPage from './EpubPage.vue'
+import EpubContents from './EpubContents.vue'
 import {useBookDetail} from './bookDetail'
 import {pageURL,message} from './library'
 const route=useRoute(),n=ref(1)
@@ -148,6 +149,7 @@ onUnmounted(() => window.removeEventListener('keydown', key))
         <RouterLink v-else :to="'/book/'+book.id">← {{book.title}}</RouterLink>
         <span v-if="privateMode">无痕阅读</span>
         <div class="actions">
+          <EpubContents v-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id" :id="book.id" :page="n" @jump="n=$event"/>
           <button @click="fullscreen">全屏</button>
           <button :aria-expanded="settings" @click="settings=!settings">阅读设置</button>
           <button @click="toggleControls">隐藏工具栏</button>

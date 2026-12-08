@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts, progress *reader.Progress, lists *catalog.ReadLists, collections *catalog.Collections, jobs *scan.Jobs, covers *reader.Covers) http.Handler {
@@ -217,6 +218,20 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(history)
+	})
+	mux.HandleFunc("GET /api/books/{id}/contents", func(w http.ResponseWriter, r *http.Request) {
+		book, ok := lib.Lookup(r.PathValue("id"))
+		if !ok || !currentUser(r).CanRead(book.LibraryID) || !strings.EqualFold(filepath.Ext(book.Path), ".epub") {
+			http.NotFound(w, r)
+			return
+		}
+		contents, err := archive.EPUBContents(book.Path)
+		if err != nil {
+			http.Error(w, "无法读取章节目录", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(contents)
 	})
 	mux.HandleFunc("GET /api/books/{id}/pages/{page}", func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))

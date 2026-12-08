@@ -21,14 +21,17 @@ type epubItem struct {
 	Media      string `xml:"media-type,attr"`
 }
 type epubPackage struct {
-	Title    string     `xml:"metadata>title"`
-	Authors  []string   `xml:"metadata>creator"`
-	Summary  string     `xml:"metadata>description"`
-	Manifest []epubItem `xml:"manifest>item"`
-	Spine    []struct {
-		Ref    string `xml:"idref,attr"`
-		Linear string `xml:"linear,attr"`
-	} `xml:"spine>itemref"`
+	Title     string     `xml:"metadata>title"`
+	Authors   []string   `xml:"metadata>creator"`
+	Summary   string     `xml:"metadata>description"`
+	Manifest  []epubItem `xml:"manifest>item"`
+	SpineInfo struct {
+		TOC     string `xml:"toc,attr"`
+		Entries []struct {
+			Ref    string `xml:"idref,attr"`
+			Linear string `xml:"linear,attr"`
+		} `xml:"itemref"`
+	} `xml:"spine"`
 }
 
 func epubXML(file *zip.File) ([]byte, error) {
@@ -172,14 +175,15 @@ func chapterPage(blocks []chapterBlock, index map[string]*zip.File) (io.ReadClos
 	return io.NopCloser(bytes.NewReader(raw)), err
 }
 
-func (v *Volume) loadEPUB(files []*zip.File) error {
+func readEPUBPackage(files []*zip.File) (map[string]*zip.File, string, epubPackage, error) {
+	var book epubPackage
 	index := make(map[string]*zip.File, len(files))
 	for _, file := range files {
 		index[file.Name] = file
 	}
 	raw, err := epubXML(index["META-INF/container.xml"])
 	if err != nil {
-		return err
+		return nil, "", book, err
 	}
 	var container struct {
 		Roots []struct {
@@ -187,18 +191,25 @@ func (v *Volume) loadEPUB(files []*zip.File) error {
 		} `xml:"rootfiles>rootfile"`
 	}
 	if err = xml.Unmarshal(raw, &container); err != nil {
-		return err
+		return nil, "", book, err
 	}
 	if len(container.Roots) == 0 {
-		return errors.New("EPUB 缺少书目入口")
+		return nil, "", book, errors.New("EPUB 缺少书目入口")
 	}
 	document := container.Roots[0].Path
 	raw, err = epubXML(index[document])
 	if err != nil {
-		return err
+		return nil, "", book, err
 	}
-	var book epubPackage
 	if err = xml.Unmarshal(raw, &book); err != nil {
+		return nil, "", book, err
+	}
+	return index, document, book, nil
+}
+
+func (v *Volume) loadEPUB(files []*zip.File) error {
+	index, document, book, err := readEPUBPackage(files)
+	if err != nil {
 		return err
 	}
 	manifest := make(map[string]epubItem, len(book.Manifest))
@@ -214,7 +225,7 @@ func (v *Volume) loadEPUB(files []*zip.File) error {
 			}
 		}
 	}
-	for _, entry := range book.Spine {
+	for _, entry := range book.SpineInfo.Entries {
 		if entry.Linear == "no" {
 			continue
 		}

@@ -84,3 +84,18 @@ func TestEPUBTextChapter(t *testing.T) {
 		t.Fatal(kind, err)
 	}
 }
+
+func TestEPUBContentsFollowNavigationLabels(t *testing.T) {
+	entries, err := EPUBContents("testdata/chapters.epub")
+	if err != nil || len(entries) != 2 || entries[0].Title != "Opening" || entries[0].Page != 1 || entries[1].Title != "Crossing at night" || entries[1].Page != 2 {
+		t.Fatal(entries, err)
+	}
+}
+
+func TestEPUBNestedNCX(t *testing.T) {
+	data := []byte(`<ncx><navMap><navPoint><navLabel><text>Start</text></navLabel><content src="p/a.xhtml"/><navPoint><navLabel><text>Later</text></navLabel><content src="p/b.xhtml#scene"/></navPoint></navPoint></navMap></ncx>`)
+	entries, err := ncxLinks(data, "OPS/toc.ncx", map[string]int{"OPS/p/a.xhtml": 2, "OPS/p/b.xhtml": 5})
+	if err != nil || len(entries) != 2 || entries[0].Page != 2 || entries[1] != (ContentsEntry{"Later", 5}) {
+		t.Fatal(entries, err)
+	}
+}
