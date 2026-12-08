@@ -371,7 +371,7 @@ with ZipFile(p) as old, ZipFile(updated, "w") as new:
         if entry.filename == "OPS/nav.xhtml":
             data = data.replace(b"at night", b"at dawn").replace(b'href="p/a.xhtml"', b'href="p/a.xhtml#dawn"')
         if entry.filename == "OPS/p/b.xhtml":
-            data = data.replace(b"</body>", b'<p><a href="a.xhtml#dawn">' + b"Footnote" * 30 + b"</a></p></body>")
+            data = data.replace(b"</body>", b'<p><a href="a.xhtml#dawn">' + b"Footnote" * 10 + b"<strong>" + b"Footnote" * 10 + b"</strong>" + b"Footnote" * 10 + b"</a></p></body>")
         if entry.filename == "OPS/p/a.xhtml":
             data = data.replace(b"<p>The end.</p>", b"<p>Night</p>" * 40 + b'<p id="dawn">A new ending.</p>' + b"<p>Morning</p>" * 40)
         new.writestr(entry, data)
@@ -397,7 +397,8 @@ updated.replace(p)
   await page.keyboard.press('Home')
   const previousViewport = page.viewportSize()
   await page.setViewportSize({width:320, height:568})
-  const jump = page.getByRole('link', {name:'Footnote'.repeat(30)})
+  const jump = page.getByRole('link').filter({hasText:'Footnote'})
+  assert.equal(await jump.count(), 1, '同一脚注应只有一个键盘焦点')
   assert(await jump.evaluate(el => {
     const stage = el.closest('.reader-stage')
     return stage.scrollWidth <= stage.clientWidth && el.getBoundingClientRect().right <= innerWidth

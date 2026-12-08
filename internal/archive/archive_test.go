@@ -291,7 +291,7 @@ func TestChapterEmphasis(t *testing.T) {
 		t.Fatal(blocks)
 	}
 	want := []textRun{{Text: "读 "}, {Text: "这", Bold: true}, {Text: "里", Bold: true, Italic: true}, {Break: true}, {Break: true}, {Text: "下一行", Bold: true}, {Text: " 。"}}
-	if !reflect.DeepEqual(blocks[0].Runs, want) || !reflect.DeepEqual(blocks[1].Runs, []textRun{{Text: "普通", Fragment: "note"}}) {
+	if !reflect.DeepEqual(blocks[0].Runs, want) || !reflect.DeepEqual(blocks[1].Runs, []textRun{{Text: "普通", Fragment: "note", Link: 1}}) {
 		t.Fatal(blocks)
 	}
 }

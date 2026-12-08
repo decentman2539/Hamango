@@ -3,7 +3,7 @@ import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
 const props=defineProps<{src:string; page:number; inset:number; bottomInset:number; target?:{fragment:string;block?:number}}>()
 const emit=defineEmits<{load:[block?:number];error:[];jump:[page:number,fragment:string]}>()
 interface LinkTarget {page?:number; fragment?:string}
-interface TextRun extends LinkTarget { text?:string; break?:boolean; bold?:boolean; italic?:boolean}
+interface TextRun extends LinkTarget { link?:number; text?:string; break?:boolean; bold?:boolean; italic?:boolean}
 interface Block extends LinkTarget {runs?:TextRun[]; kind:string; text?:string; image?:string; anchors?:string[]}
 const blocks=ref<Block[]>()
 const imageOnly = computed(() => blocks.value?.length === 1 && !!blocks.value[0].image)
@@ -20,6 +20,15 @@ const anchorBlocks = computed(() => {
 })
 function isLink(run: LinkTarget) {
   return !!run.page || (!!run.fragment && anchorBlocks.value.has(run.fragment))
+}
+function groupRuns(runs: TextRun[]) {
+  const groups: TextRun[][] = []
+  for (const run of runs) {
+    const last = groups[groups.length - 1]
+    if (run.link && last?.[0].link === run.link) last.push(run)
+    else groups.push([run])
+  }
+  return groups
 }
 function followLink(run: LinkTarget) {
   if (run.page) emit('jump', run.page, run.fragment ?? '')
@@ -104,11 +113,16 @@ onUnmounted(()=>{request.abort();if(imageURL.value)URL.revokeObjectURL(imageURL.
       </button>
       <img tabindex="-1" v-else-if="block.image" :src="block.image" @load="imageOnly && emit('load')" @error="imageFailed(i)" :alt="block.text || ''">
       <component v-else :is="/^h[1-6]$/.test(block.kind)?block.kind:'p'" tabindex="-1">
-        <template v-if="block.runs" v-for="(run,j) in block.runs" :key="j">
-          <br v-if="run.break">
-          <button v-else-if="isLink(run)" type="button" role="link"
-            :class="{bold:run.bold,italic:run.italic}" @click.stop="followLink(run)">{{run.text}}</button>
-          <span v-else :class="{bold:run.bold,italic:run.italic}">{{run.text}}</span>
+        <template v-if="block.runs">
+          <component v-for="(group,j) in groupRuns(block.runs)" :key="j"
+            :is="isLink(group[0]) ? 'button' : 'span'"
+            :role="isLink(group[0]) ? 'link' : undefined" :type="isLink(group[0]) ? 'button' : undefined"
+            v-on="isLink(group[0]) ? {click:(e:MouseEvent) => { e.stopPropagation(); followLink(group[0]) }} : {}">
+            <template v-for="(run,k) in group" :key="k">
+              <br v-if="run.break">
+              <span v-else :class="{bold:run.bold,italic:run.italic}">{{run.text}}</span>
+            </template>
+          </component>
         </template>
         <template v-else>{{block.text}}</template>
       </component>

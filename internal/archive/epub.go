@@ -89,6 +89,7 @@ func (book *epubPackage) spinePages(document string) (map[string]int, int) {
 }
 
 type textRun struct {
+	Link     int    `json:"link,omitempty"`
 	Page     int    `json:"page,omitempty"`
 	Fragment string `json:"fragment,omitempty"`
 	Break    bool   `json:"break,omitempty"`
@@ -134,12 +135,12 @@ func epubBlocks(file *zip.File, svg bool, track bool, pages map[string]int) ([]c
 	var runs []textRun
 	var bold, italic int
 	var fragment string
-	var linkPage int
+	var linkPage, link, nextLink int
 	finishRun := func() {
 		if content.Len() == 0 {
 			return
 		}
-		runs = append(runs, textRun{Page: linkPage, Fragment: fragment, Text: content.String(), Bold: bold > 0, Italic: italic > 0})
+		runs = append(runs, textRun{Link: link, Page: linkPage, Fragment: fragment, Text: content.String(), Bold: bold > 0, Italic: italic > 0})
 		content.Reset()
 	}
 	flush := func() {
@@ -193,6 +194,8 @@ func epubBlocks(file *zip.File, svg bool, track bool, pages map[string]int) ([]c
 			switch t.Name.Local {
 			case "a":
 				finishRun()
+				nextLink++
+				link = nextLink
 				fragment, linkPage = "", 0
 				for _, attr := range t.Attr {
 					if attr.Name.Local != "href" {
@@ -217,7 +220,7 @@ func epubBlocks(file *zip.File, svg bool, track bool, pages map[string]int) ([]c
 				italic++
 			case "br":
 				finishRun()
-				runs = append(runs, textRun{Break: true})
+				runs = append(runs, textRun{Link: link, Page: linkPage, Fragment: fragment, Break: true})
 				if track && source == "" {
 					source = trail.path()
 				}
@@ -267,7 +270,7 @@ func epubBlocks(file *zip.File, svg bool, track bool, pages map[string]int) ([]c
 			switch t.Name.Local {
 			case "a":
 				finishRun()
-				fragment, linkPage = "", 0
+				fragment, linkPage, link = "", 0, 0
 			case "strong", "b":
 				finishRun()
 				bold--
