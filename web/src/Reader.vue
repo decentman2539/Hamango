@@ -152,10 +152,21 @@ async function readPreferences() {
   }
 }
 
+const scaleOptions = [
+  {value:'screen', label:'适应屏幕'}, {value:'width', label:'适应宽度'}, {value:'original', label:'原始尺寸'}
+] as const
+
 async function changePreference(key: keyof Preferences, event: Event) {
   const input = event.target as HTMLInputElement | HTMLSelectElement
   const value = input instanceof HTMLInputElement ? input.checked : input.value
-  const updated = {...preferences.value, [key]: value}
+  await savePreferences({[key]: value})
+  if (input instanceof HTMLInputElement) input.checked = preferences.value.swipe
+  else input.value = String(preferences.value[key])
+}
+
+async function savePreferences(change: Partial<Preferences>) {
+  if (saving.value || preferencesState.value !== 'ready') return
+  const updated = {...preferences.value, ...change}
   saving.value = true
   try {
     const response = await fetch('/api/me/reader-preferences', {
@@ -167,8 +178,6 @@ async function changePreference(key: keyof Preferences, event: Event) {
     preferences.value = updated
   } catch {
     message.value = '无法保存阅读设置'
-    if (input instanceof HTMLInputElement) input.checked = preferences.value.swipe
-    else input.value = String(preferences.value[key])
   } finally {
     saving.value = false
   }
@@ -227,6 +236,17 @@ function key(event: KeyboardEvent) {
   if (settings.value && event.key !== 'Escape' && event.key !== 's') return
   if ((event.target as HTMLElement)?.matches('input, select, textarea')) return
   switch (event.key) {
+    case 'r':
+    case 'l': {
+      const direction = event.key === 'r' ? 'rtl' : 'ltr'
+      if (!event.repeat && direction !== preferences.value.direction) void savePreferences({direction})
+      break
+    }
+    case 'c': {
+      const index = scaleOptions.findIndex(option => option.value === preferences.value.scale)
+      if (!event.repeat) void savePreferences({scale: scaleOptions[(index + 1) % scaleOptions.length].value})
+      break
+    }
     case 's': if (!event.repeat) toggleSettings(); break
     case 'm': if (!event.repeat) toggleControls(); break
     case 'f': if (!event.repeat) void fullscreen(); break
@@ -300,7 +320,7 @@ onUnmounted(() => {
           </label>
           <label>缩放
             <select :value="preferences.scale" :disabled="saving || preferencesState !== 'ready'" @change="changePreference('scale',$event)">
-              <option value="screen">适应屏幕</option><option value="width">适应宽度</option><option value="original">原始尺寸</option>
+              <option v-for="option in scaleOptions" :key="option.value" :value="option.value">{{option.label}}</option>
             </select>
           </label>
           <label>背景颜色

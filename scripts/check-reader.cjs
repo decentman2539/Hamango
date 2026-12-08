@@ -380,7 +380,17 @@ async function verifyListNavigation(page, base) {
     assert((await saved).ok())
     await page.keyboard.press('Escape')
   }
-  await setDirection('rtl')
+  for (const [key, field, value] of [
+    ['c','scale','width'], ['c','scale','original'], ['c','scale','screen'],
+    ['r','direction','rtl'], ['l','direction','ltr'], ['r','direction','rtl']
+  ]) {
+    const saved = page.waitForResponse(r => r.url().endsWith('/api/me/reader-preferences') &&
+      r.request().method() === 'PUT', {timeout:2000})
+    await page.keyboard.press(key)
+    assert((await saved).ok())
+    const persisted = await (await page.request.get(base + '/api/me/reader-preferences')).json()
+    assert.equal(persisted[field], value)
+  }
   const advance = page.waitForResponse(r => r.url().includes('/progress') &&
     r.request().method() === 'PUT' && r.request().postDataJSON()?.page === 2)
   await page.keyboard.press('ArrowLeft')
