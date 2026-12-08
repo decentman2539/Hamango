@@ -233,7 +233,10 @@ function finishSwipe(event: TouchEvent) {
   turnSide(dx < 0 ? 1 : -1)
 }
 function tap(event: MouseEvent) {
-  const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const surface = event.currentTarget as HTMLElement
+  const selection = window.getSelection()
+  if (selection && !selection.isCollapsed && surface.contains(selection.anchorNode)) return
+  const bounds = surface.getBoundingClientRect()
   const x = (event.clientX - bounds.left) / bounds.width
   if (x < 0.3) turnSide(-1)
   else if (x > 0.7) turnSide(1)

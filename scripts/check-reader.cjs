@@ -371,6 +371,24 @@ updated.replace(p)
     const top = target.getBoundingClientRect().top
     return stage.scrollTop > 0 && Math.abs(top - stage.getBoundingClientRect().top) <= 2
   }, null, {timeout:3000})
+  const firstWord = await ending.evaluate(element => {
+    const range = document.createRange()
+    element.scrollIntoView({block:'center'})
+    const node = document.createTreeWalker(element, NodeFilter.SHOW_TEXT, {
+      acceptNode: node => node.textContent.includes('new') ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP
+    }).nextNode()
+    range.selectNodeContents(node)
+    const rect = range.getBoundingClientRect()
+    return {x:rect.left + 1, end:rect.right - 1, y:rect.top + rect.height / 2}
+  })
+  await page.bringToFront()
+  await page.mouse.move(firstWord.x, firstWord.y)
+  await page.mouse.down()
+  await page.mouse.move(firstWord.end, firstWord.y, {steps:8})
+  await page.mouse.up()
+  assert(await page.evaluate(() => window.getSelection()?.toString().includes('new')), '拖选正文后选区消失')
+  assert.equal(await page.locator('.reader-top').count(), 0, '拖选正文时打开了工具栏')
+
 
 }
 
