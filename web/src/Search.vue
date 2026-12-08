@@ -19,7 +19,7 @@ const groups=[
   {name:'系列合集',endpoint:'/api/search/collections'},
   {name:'阅读列表',endpoint:'/api/search/readlists'}
 ]
-interface Row {name:string; endpoint:string; cards:Card[]; page:number; more:boolean; loading:boolean; failed:boolean}
+interface Row {restore?:SearchPosition; name:string; endpoint:string; cards:Card[]; page:number; more:boolean; loading:boolean; failed:boolean}
 const rows=ref<Row[]>([])
 const awaitingFirstPage = computed(() => rows.value.some(row => row.loading && row.page === 1))
 const repeatedSeries = computed(() => {
@@ -48,7 +48,7 @@ function carousel(endpoint:string){
 function remember(){
   const snapshot:Record<string,SearchPosition>={}
   for(const row of rows.value){
-    snapshot[row.endpoint]={pages:row.page-1,left:carousel(row.endpoint)?.scrollLeft ?? 0}
+    snapshot[row.endpoint]=row.restore ?? {pages:row.page-1,left:carousel(row.endpoint)?.scrollLeft ?? 0}
   }
   positions.delete(entry)
   positions.set(entry,snapshot)
@@ -88,6 +88,21 @@ async function load(row:Row) {
   }catch{if(!request.aborted)row.failed=true}
   finally{row.loading=false}
 }
+async function loadResults(row: Row) {
+  if (row.loading) return
+  const request = signal
+  const saved = row.restore
+  do {
+    await load(row)
+    if (request.aborted || row.failed) return
+  } while (saved && row.more && row.page <= saved.pages)
+  if (!saved) return
+  await nextTick()
+  if (request.aborted) return
+  const element = carousel(row.endpoint)
+  if (element) element.scrollLeft = saved.left
+  row.restore = undefined
+}
 watch(()=>route.fullPath,async (_,__,cleanup)=>{
   const controller=new AbortController()
   cleanup(()=>controller.abort())
@@ -98,15 +113,9 @@ watch(()=>route.fullPath,async (_,__,cleanup)=>{
   selected.value=[]
   saving.value=false
   rows.value=groups.map(group=>({...group,cards:[],page:1,more:false,loading:false,failed:false}))
-  if(query.value) await Promise.all(rows.value.map(async row=>{
-    const saved=snapshot?.[row.endpoint]
-    do {
-      await load(row)
-    } while(!controller.signal.aborted && !row.failed && row.more && row.page <= (saved?.pages ?? 1))
-    if(controller.signal.aborted || !saved) return
-    await nextTick()
-    const element=carousel(row.endpoint)
-    if(!controller.signal.aborted && element) element.scrollLeft=saved.left
+  if(query.value) await Promise.all(rows.value.map(row => {
+    row.restore = snapshot?.[row.endpoint]
+    return loadResults(row)
   }))
   if(controller.signal.aborted) return
   ready.value=true
@@ -137,8 +146,8 @@ watch(()=>route.fullPath,async (_,__,cleanup)=>{
           </div>
         </div>
         <p v-if="row.loading" role="status">正在加载更多{{row.name}}…</p>
-        <p v-else-if="row.failed" role="alert">搜索失败 <button @click="load(row)">重试</button></p>
-        <button v-else-if="row.more" @click="load(row)">加载更多{{row.name}}</button>
+        <p v-else-if="row.failed" role="alert">搜索失败 <button @click="loadResults(row)">重试</button></p>
+        <button v-else-if="row.more" @click="loadResults(row)">加载更多{{row.name}}</button>
       </section>
     </template>
   </article>
