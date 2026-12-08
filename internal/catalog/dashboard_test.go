@@ -1,0 +1,48 @@
+package catalog
+
+import (
+	"mangagopher/internal/reader"
+	"path/filepath"
+	"testing"
+)
+
+func TestDashboardFiltersBeforeLimiting(t *testing.T) {
+	store, err := OpenTags(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	root := t.TempDir()
+	for _, name := range []string{"A/one.cbz", "A/two.cbz", "B/one.cbz"} {
+		fixture(t, root, name)
+	}
+	lib, err := Load(root, store.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	progress, err := reader.New(store.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	books := lib.List()
+	if err := progress.Save(7, books[0].ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	if err := progress.Save(8, books[1].ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		scope      []int64
+		incomplete bool
+		count      int
+	}{{[]int64{1}, false, 1}, {[]int64{2}, false, 0}, {[]int64{1}, true, 0}} {
+		got, err := store.ReadingCards(7, tc.scope, tc.incomplete, 12, 0)
+		if err != nil || len(got) != tc.count {
+			t.Fatalf("history %+v %v", got, err)
+		}
+	}
+	series, err := store.RecentCards([]int64{1}, true)
+	if err != nil || len(series) != 2 {
+		t.Fatalf("series %+v %v", series, err)
+	}
+}

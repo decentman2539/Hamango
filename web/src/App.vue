@@ -6,7 +6,7 @@ import {user,refreshSession} from "./session"
 import {books,catalogLoaded,libraries,load,loading,message,scan,scanning} from './library'
 const router=useRouter(), menu=ref(false), search=ref('')
 const ready=ref(false), adding=ref(false)
-const needsCatalog=(path:string)=>!/^\/(library|series|book|tasks|manage)(\/|$)/.test(path)
+const needsCatalog=(path:string)=>/^\/(collections|readlists)(\/|$)/.test(path)
 const removeGuard=router.beforeResolve(async to=>{
  if(ready.value && user.value && !catalogLoaded.value && needsCatalog(to.path))await load(true)
 })

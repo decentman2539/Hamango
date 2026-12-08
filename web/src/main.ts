@@ -6,6 +6,7 @@ import ReadLists from './ReadLists.vue'
 import Dashboard from './Dashboard.vue'
 import Tasks from './Tasks.vue'
 import Libraries from './Libraries.vue'
+import {clearShelfScroll,deferShelfScroll} from './shelfScroll'
 import Shelf from './Shelf.vue'
 import Detail from './Detail.vue'
 import Reader from './Reader.vue'
@@ -13,5 +14,12 @@ import './style.css'
 const router=createRouter({history:createWebHashHistory(),routes:[
  {path:'/collections/:id?',component:Collections},{path:'/readlists/:id?',component:ReadLists},{path:'/',component:Dashboard},{path:'/history',component:Dashboard,props:{historyOnly:true}},{path:'/manage/libraries',component:Libraries},{path:'/tasks',component:Tasks},{path:'/library/:library?',component:Shelf},{path:'/library/:library/series/:series',component:Shelf},{path:'/series/:series',component:Shelf},
  {path:'/book/:id',component:Detail},{path:'/book/:id/read',component:Reader}
-],scrollBehavior(_to,_from,saved){return saved || {top:0}}})
+],scrollBehavior(to,_from,saved){
+ if(saved && to.matched.some(record=>record.components?.default===Shelf) && !document.querySelector('.shelf-ready')){
+  deferShelfScroll(to.fullPath,saved)
+  return false
+ }
+ return saved || {top:0}
+}})
+router.beforeEach(()=>{clearShelfScroll()})
 createApp(App).use(router).mount('#app')

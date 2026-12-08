@@ -1,40 +1,40 @@
 <script setup lang="ts">
-import {computed,onMounted,ref} from 'vue'
-import {books,coverURL,seriesPath,type Book} from './library'
+import {computed,watch,ref} from 'vue'
+import {coverURL,seriesPath,type Book} from './library'
 
+import {useRoute} from 'vue-router'
+const route=useRoute()
 const props=defineProps<{historyOnly?:boolean}>()
-interface HistoryEntry {bookId:string;page:number;readAt:number}
-const entries=ref<HistoryEntry[]>([])
-const error=ref('')
-const loading=ref(true)
-async function refresh(){
-  error.value=''
-  loading.value=true
-  try {
-    const response=await fetch('/api/me/history')
-    if(!response.ok) throw Error()
-    entries.value=await response.json()
-  } catch {error.value='无法读取阅读记录'} finally {loading.value=false}
-}
-onMounted(refresh)
-const history=computed(()=>{
-  const lookup=new Map(books.value.map(b=>[b.id,b]))
-  return entries.value.flatMap(entry=>{
-    const book=lookup.get(entry.bookId)
-    return book?[{...entry,book}]:[]
-  })
-})
-const newest=computed(()=>[...books.value].sort((a,b)=>b.added-a.added||a.title.localeCompare(b.title)))
-const series=computed(()=>{
-  const groups=new Map<string,Book>()
-  for(const book of newest.value)groups.set(seriesPath(book),book)
-  return [...groups.values()].sort((a,b)=>b.added-a.added||a.series.localeCompare(b.series))
-})
+type Card=Pick<Book,'id'|'title'|'series'|'pages'|'libraryId'|'modified'>
+interface HistoryEntry {book:Card;page:number;readAt:number}
+const history=ref<HistoryEntry[]>([]), ongoing=ref<HistoryEntry[]>([])
+const newest=ref<Card[]>([]),series=ref<Card[]>([])
+const error=ref(''), loading=ref(true), retry=ref(0), hasNext=ref(false)
+const page=computed(()=>Math.max(1,Number(route.query.page)||1))
+function refresh(){retry.value++}
+watch([()=>props.historyOnly,page,retry],async ([historyOnly,currentPage],_,cleanup)=>{
+ const controller=new AbortController()
+ cleanup(()=>controller.abort())
+ error.value=''
+ loading.value=true
+ hasNext.value=false
+ history.value=[];ongoing.value=[];newest.value=[];series.value=[]
+ try{
+  const url=historyOnly?'/api/history?page='+currentPage:'/api/dashboard'
+  const response=await fetch(url,{signal:controller.signal})
+  if(!response.ok)throw Error()
+  const data=await response.json()
+  if(controller.signal.aborted)return
+  if(historyOnly){history.value=data.items;hasNext.value=data.hasNext}
+  else {history.value=data.recent;ongoing.value=data.continue;newest.value=data.books;series.value=data.series}
+ }catch{if(!controller.signal.aborted)error.value=historyOnly?'无法读取阅读记录':'无法加载主页'}
+ finally{if(!controller.signal.aborted)loading.value=false}
+},{immediate:true})
 const sections=computed(()=>[
-  {name:'继续阅读',items:history.value.filter(e=>e.page<e.book.pages).slice(0,12).map(e=>({book:e.book,title:e.book.title,link:'/book/'+e.book.id+'/read',note:'第 '+e.page+' 页 / '+e.book.pages+' 页'}))},
-  {name:'最近添加的书籍',items:newest.value.slice(0,12).map(b=>({book:b,title:b.title,link:'/book/'+b.id,note:b.series}))},
-  {name:'最近添加的系列',items:series.value.slice(0,12).map(b=>({book:b,title:b.series,link:seriesPath(b),note:''}))},
-  {name:'最近阅读的书籍',items:history.value.slice(0,12).map(e=>({book:e.book,title:e.book.title,link:'/book/'+e.book.id,note:e.page===e.book.pages?'已读完':'第 '+e.page+' 页'}))}
+  {name:'继续阅读',items:ongoing.value.map(e=>({book:e.book,title:e.book.title,link:'/book/'+e.book.id+'/read',note:'第 '+e.page+' 页 / '+e.book.pages+' 页'}))},
+  {name:'最近添加的书籍',items:newest.value.map(b=>({book:b,title:b.title,link:'/book/'+b.id,note:b.series}))},
+  {name:'最近添加的系列',items:series.value.map(b=>({book:b,title:b.series,link:seriesPath(b),note:''}))},
+  {name:'最近阅读的书籍',items:history.value.map(e=>({book:e.book,title:e.book.title,link:'/book/'+e.book.id,note:e.page>=e.book.pages?'已读完':'第 '+e.page+' 页'}))}
 ])
 </script>
 <template>
@@ -43,10 +43,11 @@ const sections=computed(()=>[
   <p v-if="error" role="alert">{{error}} <button @click="refresh">重试</button></p>
   <template v-if="historyOnly">
     <p v-if="!loading && !error && !history.length">暂无阅读记录</p>
-    <ol class="history"><li v-for="entry in history" :key="entry.bookId">
-      <RouterLink :to="'/book/'+entry.bookId+'/read'"><img :src="coverURL(entry.book)" alt=""><span><strong>{{entry.book.title}}</strong><small>{{entry.page===entry.book.pages?'已读完':'第 '+entry.page+' 页'}} · {{entry.book.pages}} 页</small></span></RouterLink>
+    <ol class="history"><li v-for="entry in history" :key="entry.book.id">
+      <RouterLink :to="'/book/'+entry.book.id+'/read'"><img :src="coverURL(entry.book)" alt=""><span><strong>{{entry.book.title}}</strong><small>{{entry.page>=entry.book.pages?'已读完':'第 '+entry.page+' 页'}} · {{entry.book.pages}} 页</small></span></RouterLink>
       <time v-if="entry.readAt">{{new Date(entry.readAt).toLocaleString()}}</time>
     </li></ol>
+    <nav v-if="page>1 || hasNext" aria-label="历史分页"><RouterLink v-if="page>1" :to="{query:{page:String(page-1)}}">上一页</RouterLink><span>第 {{page}} 页</span><RouterLink v-if="hasNext" :to="{query:{page:String(page+1)}}">下一页</RouterLink></nav>
   </template>
   <template v-else><section v-for="section in sections" :key="section.name" class="home-section">
     <h2>{{section.name}}</h2>

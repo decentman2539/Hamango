@@ -22,9 +22,41 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 			}
 		}
 		var response any
-		if r.URL.Path == "/api/shelf/tags" {
+		switch r.URL.Path {
+		case "/api/dashboard":
+			var dashboard struct {
+				Books    []catalog.ShelfItem   `json:"books"`
+				Series   []catalog.ShelfItem   `json:"series"`
+				Recent   []catalog.ReadingCard `json:"recent"`
+				Continue []catalog.ReadingCard `json:"continue"`
+			}
+			user := currentUser(r).ID
+			dashboard.Books, err = store.RecentCards(allowed, false)
+			if err == nil {
+				dashboard.Series, err = store.RecentCards(allowed, true)
+			}
+			if err == nil {
+				dashboard.Recent, err = store.ReadingCards(user, allowed, false, 12, 0)
+			}
+			if err == nil {
+				dashboard.Continue, err = store.ReadingCards(user, allowed, true, 12, 0)
+			}
+			response = dashboard
+		case "/api/history":
+			page := 1
+			if query.Has("page") {
+				page, err = strconv.Atoi(query.Get("page"))
+			}
+			if err != nil || page < 1 || page > 10000000 {
+				http.Error(w, "无效页码", 400)
+				return
+			}
+			var cards []catalog.ReadingCard
+			cards, err = store.ReadingCards(currentUser(r).ID, allowed, false, 25, (page-1)*24)
+			response = map[string]any{"items": cards[:min(len(cards), 24)], "hasNext": len(cards) > 24}
+		case "/api/shelf/tags":
 			response, err = store.ShelfTags(allowed)
-		} else {
+		default:
 			page := 1
 			if query.Has("page") {
 				page, err = strconv.Atoi(query.Get("page"))
@@ -42,6 +74,8 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(response)
 	}
+	mux.HandleFunc("GET /api/dashboard", handler)
+	mux.HandleFunc("GET /api/history", handler)
 	mux.HandleFunc("GET /api/shelf", handler)
 	mux.HandleFunc("GET /api/shelf/tags", handler)
 }

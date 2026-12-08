@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import {user} from "./session"
-import {computed,ref,watch} from 'vue'
+import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {libraries,coverURL,scan,scanning,type Book} from './library'
+import {restoreShelfScroll} from './shelfScroll'
 const route=useRoute()
 const router=useRouter()
 const current=computed(()=>libraries.value.find(lib=>lib.id===Number(route.params.library)))
@@ -43,7 +44,13 @@ watch([query,retry],async ([params],_,onCleanup)=>{
   total.value=data.total
   if(page.value>pages.value)await router.replace({query:{...route.query,page:String(pages.value)}})
  }catch{if(!controller.signal.aborted)error.value='无法加载书架'}
- finally{if(!controller.signal.aborted)loading.value=false}
+ finally{
+  if(!controller.signal.aborted){
+   loading.value=false
+   await nextTick()
+   if(!controller.signal.aborted)restoreShelfScroll(route.fullPath)
+  }
+ }
 },{immediate:true})
 watch([panel,scope,retry],async ([open,params],_,onCleanup)=>{
  candidates.value=[]
@@ -67,7 +74,7 @@ function toggle(tag:string){
 <fieldset v-if="panel"><legend>标签</legend><label v-for="tag in candidates" :key="tag"><input type="checkbox" :checked="selected.includes(tag)" @change="toggle(tag)">{{tag}}</label><button v-if="tagError" @click="retry++">重新加载标签</button><span v-else-if="!candidates.length">尚无标签</span></fieldset>
 <p v-if="error" role="alert">{{error}} <button @click="retry++">重试</button></p>
 <p v-else-if="loading">正在加载书架…</p>
-<template v-else><p>{{total}} 本书</p><div class="grid"><RouterLink class="card" v-for="b in results" :key="b.id" :to="'/book/'+b.id"><img :src="coverURL(b)" alt="" loading="lazy"><strong>{{b.title}}</strong><small>{{b.series}} · {{b.pages}} 页</small></RouterLink></div>
+<template v-else><p>{{total}} 本书</p><div class="grid shelf-ready"><RouterLink class="card" v-for="b in results" :key="b.id" :to="'/book/'+b.id"><img :src="coverURL(b)" alt="" loading="lazy"><strong>{{b.title}}</strong><small>{{b.series}} · {{b.pages}} 页</small></RouterLink></div>
 <p v-if="!results.length">没有找到书籍</p>
 <nav v-if="pages>1" aria-label="书架分页"><RouterLink v-if="page>1" :to="{query:{...route.query,page:String(page-1)}}">上一页</RouterLink><span>第 {{page}} / {{pages}} 页</span><RouterLink v-if="page<pages" :to="{query:{...route.query,page:String(page+1)}}">下一页</RouterLink></nav>
 </template></div></template>
