@@ -16,8 +16,13 @@ func init() {
 
 type Tags struct{ db *sql.DB }
 
+// OpenDatabase opens SQLite with the Unicode functions used by catalog queries.
+func OpenDatabase(path string) (*sql.DB, error) {
+	return sql.Open("catalog-sqlite3", path)
+}
+
 func OpenTags(path string) (*Tags, error) {
-	db, err := sql.Open("catalog-sqlite3", path)
+	db, err := OpenDatabase(path)
 	if err != nil {
 		return nil, err
 	}

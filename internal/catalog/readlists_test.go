@@ -167,7 +167,7 @@ func TestReadListRenameAndDelete(t *testing.T) {
 }
 
 func TestSearchCollectionNamesRespectsSeriesLibrary(t *testing.T) {
-	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog"))
+	db, err := OpenDatabase(filepath.Join(t.TempDir(), "catalog"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,11 +180,11 @@ func TestSearchCollectionNamesRespectsSeriesLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, id := range []int64{1, 2} {
-		if err := collections.Save(&Collection{Name: "Night", Series: []SeriesRef{{id, "Moon"}}}); err != nil {
+		if err := collections.Save(&Collection{Name: "Étoile", Series: []SeriesRef{{id, "Moon"}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	found, err := collections.rows.SearchNames("NIGHT", []int64{1}, false, 0)
+	found, err := collections.rows.SearchNames("éTOILE", []int64{1}, false, 0)
 	if err != nil || len(found) != 1 || found[0].ID != 1 {
 		t.Fatal(found, err)
 	}

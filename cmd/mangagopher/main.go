@@ -1,7 +1,6 @@
 package main
 
 import (
-	"database/sql"
 	"flag"
 	"log"
 	"mangagopher/internal/access"
@@ -28,7 +27,7 @@ func main() {
 		log.Fatal(err)
 	}
 	defer tags.Close()
-	db, err := sql.Open("sqlite3", *state)
+	db, err := catalog.OpenDatabase(*state)
 	if err != nil {
 		log.Fatal(err)
 	}
