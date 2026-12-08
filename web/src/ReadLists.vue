@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {vNearbyCover} from './nearbyCover'
 import {routePage} from './pagination'
 import {computed, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
@@ -206,7 +207,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
     <p v-if="candidateError || memberError">{{candidateError || memberError}} <button @click="retry++">重试</button></p>
     <ol :start="memberOffset+1" class="lists"><li v-for="(id,i) in members" :key="id">
       <div class="actions"><template v-if="byID.has(id)">
-        <img :src="coverURL(byID.get(id)!)" alt="" width="48" height="68">
+        <img v-nearby-cover="coverURL(byID.get(id)!)" alt="" width="48" height="68">
         <RouterLink :to="readerLink(id)">{{byID.get(id)?.title}}</RouterLink>
       </template><span v-else>书籍已移出书库</span>
       <div class="member-controls" v-if="user?.admin">

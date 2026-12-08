@@ -810,6 +810,29 @@ async function verifyPagedShelfReturn(page, base, temp) {
   assert(coverRequests > 0 && coverRequests <= 12, '阅读历史首屏请求了整页的 ' + coverRequests + ' 张封面')
   await covers.last().scrollIntoViewIfNeeded()
   await page.locator('.history li:last-child img[src]').evaluate(image => image.decode())
+  const response = await page.request.post(base + '/api/readlists', {
+    data:{name:'手机封面验收', books:historyBooks.map(book => book.id)}
+  })
+  assert(response.ok())
+  const list = await response.json()
+  const network = await page.context().newCDPSession(page)
+  await network.send('Network.clearBrowserCache')
+  await network.detach()
+  await page.goto('about:blank')
+  coverRequests = 0
+  await page.goto(base + '/#/readlists/' + list.id)
+  await page.locator('ol.lists li:first-child img[src]').evaluate(image => image.decode())
+  await page.waitForLoadState('networkidle')
+  assert.equal(await page.locator('ol.lists img').count(), 24)
+  console.log('书单首屏封面请求数：' + coverRequests)
+  assert(coverRequests > 0 && coverRequests <= 12)
+  const finalEntry = page.locator('ol.lists li').last()
+  assert.equal(await finalEntry.locator('img').getAttribute('src'), null)
+  await finalEntry.scrollIntoViewIfNeeded()
+  await finalEntry.locator('img[src]').evaluate(image => image.decode())
+  await finalEntry.getByRole('link').click()
+  await page.getByAltText('第 2 页', {exact:true}).evaluate(image => image.decode())
+  assert(page.url().includes('/book/' + historyBooks.at(-1).id + '/read'))
   await page.unroute('**/cover?*')
 }
 
