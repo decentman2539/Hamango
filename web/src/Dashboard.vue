@@ -87,7 +87,12 @@ const sections=computed(()=>[
 </template>
 
 <style scoped>
-.history img {aspect-ratio: 2 / 3; object-fit: contain}
+.history a {min-width: 0; overflow-wrap: anywhere}
+.history img {aspect-ratio: 2 / 3; object-fit: contain; flex-shrink: 0}
+@media (max-width: 600px) {
+  .history li {display: grid; gap: 4px; justify-content: stretch}
+  .history time {margin-inline-start: 70px}
+}
 .card-cover {position: relative}
 .card-cover img {display: block}
 .card-cover progress {
