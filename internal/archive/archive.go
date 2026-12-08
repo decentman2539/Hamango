@@ -30,9 +30,16 @@ func (v *Volume) Close() error {
 	}
 	return nil
 }
+// MacMetadata reports whether a slash-separated path names AppleDouble data
+// or belongs to an unpacked macOS metadata directory.
+func MacMetadata(name string) bool {
+	return strings.HasPrefix(path.Base(name), "._") || name == "__MACOSX" ||
+		strings.Contains("/"+name, "/__MACOSX/")
+}
+
 func (v *Volume) add(name string, open func() (io.ReadCloser, error)) {
 	name = strings.ReplaceAll(name, `\`, "/")
-	if strings.HasPrefix(path.Base(name), "._") || strings.Contains("/"+name, "/__MACOSX/") {
+	if MacMetadata(name) {
 		return
 	}
 	if ImageType(name) != "" {

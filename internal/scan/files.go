@@ -34,6 +34,12 @@ func Files(root string) ([]File, int, error) {
 		if err != nil {
 			return err
 		}
+		if path != root && archive.MacMetadata(entry.Name()) {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if entry.IsDir() {
 			directories++
 			return nil
