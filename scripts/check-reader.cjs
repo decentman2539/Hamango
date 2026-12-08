@@ -1841,6 +1841,18 @@ assert os.stat(sys.argv[1]).st_size != old.st_size
     await reader.goto(base + '/#/manage/libraries')
     const libraryRow = reader.locator('.lists li').first()
     const libraryURL = base + '/api/libraries/1'
+    let releaseTask, taskFetched
+    const holdTask = new Promise(resolve => { releaseTask = resolve })
+    const fetchedTask = new Promise(resolve => { taskFetched = resolve })
+    await reader.route('**/api/tasks', async route => {
+      const response = await route.fetch()
+      taskFetched()
+      await holdTask
+      await route.fulfill({response})
+    }, {times:1})
+    await reader.getByRole('button', {name:'导航菜单'}).click()
+    await reader.getByRole('button', {name:'扫描书库', exact:true}).click()
+    await fetchedTask
     let releaseRename, savedRename
     const delayedRename = new Promise(resolve => { releaseRename = resolve })
     const serverSaved = new Promise(resolve => { savedRename = resolve })
@@ -1872,6 +1884,11 @@ assert os.stat(sys.argv[1]).st_size != old.st_size
     }
     await reader.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
     assert(await reader.getByRole('link', {name:'当前库名', exact:true}).isVisible(), '上一账号的改名响应覆盖了当前书库')
+    const taskDelivered = reader.waitForResponse(r => r.url() === base + '/api/tasks')
+    releaseTask()
+    await taskDelivered
+    await reader.waitForLoadState('networkidle')
+    assert.equal(await reader.getByRole('status').filter({hasText:/扫描/}).count(), 0, '旧会话的扫描提示出现在读者页面')
     await verifyAddedLibrary(admin, reader, base, temp)
 
   } finally {

@@ -1,4 +1,5 @@
-import {ref} from 'vue'
+import {ref, watch} from 'vue'
+import {user} from './session'
 export interface VolumeMetadata { title:string; number:string; writer:string; summary:string }
 export interface Book extends VolumeMetadata { archiveMetadata:VolumeMetadata; edits:Partial<VolumeMetadata>;id:string; libraryId:number; added:number; title:string; series:string; pages:number; source:string; modified:string; bytes:number; tags:string[]}
 export interface LibrarySource { id:number; name:string }
@@ -28,17 +29,20 @@ export function pageURL(book: Book, page = 1) {
   return '/api/books/' + book.id + '/pages/' + page + '?v=' + bookVersion(book)
 }
 export async function load(){
+ const owner = user.value
  loading.value=true
  try{
  const sources=await fetch('/api/libraries')
  if(!sources.ok)throw Error()
- libraries.value=await sources.json()
+ const result = await sources.json()
+ if (owner !== user.value) return false
+ libraries.value=result
  libraryLoadFailed.value = false
  return true
  }catch{
-  libraryLoadFailed.value = true
+  if (owner === user.value) libraryLoadFailed.value = true
   return false
- }finally{loading.value=false}
+ }finally{if (owner === user.value) loading.value=false}
 }
 export interface ScanJob {
  id:number
@@ -69,7 +73,10 @@ export async function recentTasks(retryTransient = false): Promise<ScanJob[]> {
  return response.json()
 }
 
+watch(user, () => { scanning.value = false }, {flush:"sync"})
+
 export async function scan(retryFailed = false){
+ const owner = user.value
  if(scanning.value)return
  scanning.value=true
  let jobID: number | undefined
@@ -78,15 +85,18 @@ export async function scan(retryFailed = false){
   if(!res.ok)throw Error()
   const job=await res.json()
   if(!Number.isSafeInteger(job.id) || job.id<1)throw Error()
+  if (owner !== user.value) return
   jobID=job.id
   message.value='正在扫描书库，可在后台任务中查看结果'
-  for(;;){
+  while (owner === user.value) {
    const task=(await recentTasks(true)).find(item=>item.id===jobID)
+   if (owner !== user.value) return
    if(!task)throw Error()
    if(task.state!=='running'){
     const newArchives = task.report.openReasons?.unindexed ?? 0
     if (task.report.opened > newArchives) coverScanRevision.value = task.id
     await load()
+    if (owner !== user.value) return
     completedScan.value = task.id
     if(task.state==='done'){
      message.value='扫描完成，书库中有 '+task.report.books+' 本书'
@@ -98,8 +108,9 @@ export async function scan(retryFailed = false){
    await new Promise(resolve=>setTimeout(resolve,1000))
   }
  }catch{
+  if (owner !== user.value) return
   message.value=jobID===undefined
     ? '无法确认扫描是否启动，请查看后台任务'
     : '无法读取扫描任务 #'+jobID+' 的进度，请查看后台任务'
- }finally{scanning.value=false}
+ }finally{if (owner === user.value) scanning.value=false}
 }
