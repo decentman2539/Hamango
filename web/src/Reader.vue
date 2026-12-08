@@ -279,7 +279,17 @@ async function fullscreen() {
   } catch { message.value = '当前浏览器无法切换全屏' }
 }
 
-watch(n, () => { stage.value?.scrollTo(0, 0) })
+const previousPageButton = ref<HTMLButtonElement>()
+const nextPageButton = ref<HTMLButtonElement>()
+const pageSlider = ref<HTMLInputElement>()
+watch(n, page => {
+  stage.value?.scrollTo(0, 0)
+  const focused = document.activeElement
+  if ((page === 1 && focused === previousPageButton.value) ||
+      (page === book.value?.pages && focused === nextPageButton.value)) {
+    pageSlider.value?.focus({preventScroll:true})
+  }
+})
 function saveWhenHidden() {
   if (document.visibilityState === 'hidden') flushScroll()
 }
@@ -345,10 +355,10 @@ onUnmounted(() => {
         </div>
       </nav>
       <footer ref="footer" v-if="ready" class="reader-bottom">
-        <button :disabled="n===1" @click="move(-1)">上一页</button>
-        <label>页码 <input type="range" min="1" :max="book.pages" v-model.number="n" :dir="preferences.direction"></label>
+        <button ref="previousPageButton" :disabled="n===1" @click="move(-1)">上一页</button>
+        <label>页码 <input ref="pageSlider" type="range" min="1" :max="book.pages" v-model.number="n" :dir="preferences.direction"></label>
         <output>{{n}} / {{book.pages}}</output>
-        <button :disabled="n===book.pages" @click="move(1)">下一页</button>
+        <button ref="nextPageButton" :disabled="n===book.pages" @click="move(1)">下一页</button>
         <RouterLink v-if="siblings?.previous" :to="{path:'/book/'+siblings.previous+'/read',query:route.query}">阅读上一本</RouterLink>
         <RouterLink v-if="siblings?.next" :to="{path:'/book/'+siblings.next+'/read',query:route.query}">阅读下一本</RouterLink>
       </footer>
