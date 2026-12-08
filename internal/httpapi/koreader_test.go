@@ -97,7 +97,7 @@ func TestKOReaderSyncWithCopiesAcrossLibraries(t *testing.T) {
 	sync(1, 404)
 }
 
-func TestKOReaderShortenedEPUB(t *testing.T) {
+func TestKOReaderEPUBProgress(t *testing.T) {
 	root := t.TempDir()
 	filename := filepath.Join(root, "story.epub")
 	content, err := os.ReadFile("../archive/testdata/chapters.epub")
@@ -136,13 +136,47 @@ func TestKOReaderShortenedEPUB(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux := http.NewServeMux()
-	registerKOReader(mux, accounts, lib, progress)
+	mux := withAccounts(http.NotFoundHandler(), accounts, progress, lib)
 	want, _, err := archive.EncodeEPUBPosition(filename, book.Pages, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
 	const exact = "/body/DocFragment[2]/body/p[2]/text().3"
+	t.Run("web resumes at the same paragraph", func(t *testing.T) {
+		session, err := accounts.Login("reader@example.test", "test password")
+		if err != nil {
+			t.Fatal(err)
+		}
+		request := func(method, path, body string, device bool, status int) *httptest.ResponseRecorder {
+			t.Helper()
+			req := httptest.NewRequest(method, path, strings.NewReader(body))
+			if device {
+				req.Header.Set("X-Auth-User", key.Secret)
+			} else {
+				req.AddCookie(&http.Cookie{Name: "mg_session", Value: session})
+			}
+			w := httptest.NewRecorder()
+			mux.ServeHTTP(w, req)
+			if w.Code != status {
+				t.Fatalf("%s %s: %d %s", method, path, w.Code, w.Body.String())
+			}
+			return w
+		}
+		const syncPath = "/koreader/syncs/progress"
+		webPath := "/api/books/" + book.ID + "/progress?location=true"
+		request("PUT", syncPath, fmt.Sprintf(`{"document":%q,"progress":%q,"percentage":0.91,"device":"Tablet","device_id":"tablet-1"}`, hash, exact), true, 200)
+		location := request("GET", webPath, "", false, 200)
+		var pos reader.Location
+		if err := json.Unmarshal(location.Body.Bytes(), &pos); err != nil || pos != (reader.Location{Page: 2, Block: 3}) {
+			t.Fatalf("web location %s", location.Body.String())
+		}
+		request("PUT", webPath, location.Body.String(), false, 204)
+		result := request("GET", syncPath+"/"+hash, "", true, 200)
+		var doc syncDocument
+		if err := json.Unmarshal(result.Body.Bytes(), &doc); err != nil || doc.Position != exact || doc.Percentage != .91 || doc.Device != "Tablet" || doc.DeviceID != "tablet-1" {
+			t.Fatalf("device read back %s", result.Body.String())
+		}
+	})
 	for _, tc := range []struct {
 		page, block int
 		device      reader.Device
