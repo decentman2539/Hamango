@@ -684,6 +684,21 @@ async function verifyPagedShelfReturn(page, base, temp) {
   await page.goBack()
   await page.getByText('79 本书', {exact:true}).waitFor()
   assert.equal(await last.count(), 0)
+  const longTag = 'UnbrokenTag'.repeat(9)
+  assert((await page.request.patch(base + '/api/books/' + sample.id + '/tags', {data:{add:[longTag]}})).ok())
+  await page.getByLabel('搜索标签').fill(longTag)
+  const exclude = page.getByRole('button', {name:'排除 ' + longTag, exact:true})
+  await exclude.waitFor()
+  assert(await exclude.evaluate(button => button.getBoundingClientRect().right <= innerWidth),
+    '长标签把排除按钮推到手机视口之外')
+  await page.getByRole('button', {name:'清除筛选'}).click()
+  await page.getByLabel('搜索标签').fill(longTag)
+  await page.getByLabel(longTag, {exact:true}).check()
+  await page.getByText('1 本书', {exact:true}).waitFor({timeout:3000})
+  assert(await last.isVisible())
+  await exclude.click()
+  await page.getByText('79 本书', {exact:true}).waitFor({timeout:3000})
+  assert.equal(await last.count(), 0)
 }
 
 async function verify() {
