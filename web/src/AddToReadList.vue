@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ref} from 'vue'
+import {computed,onBeforeUnmount,ref} from 'vue'
 import {getSummaries,saveReadList,type ListSummary} from './readlists'
 
 const props=defineProps<{books:string[]; disabled:boolean}>()
@@ -8,26 +8,44 @@ const dialog=ref<HTMLDialogElement>()
 const lists=ref<ListSummary[]>([])
 const destination=ref<number | null>(null)
 const name=ref('')
-const busy=ref(false)
+const saving=ref(false)
+const loading=ref(false)
+const busy=computed(() => saving.value || loading.value)
+let request: AbortController | undefined
+function cancelLoad(){
+  request?.abort()
+}
+onBeforeUnmount(cancelLoad)
 const error=ref('')
 
 async function open(){
   name.value=''
   error.value=''
-  busy.value=true
+  cancelLoad()
+  const controller = new AbortController()
+  request = controller
+  loading.value=true
   lists.value=[]
   destination.value=null
   dialog.value?.showModal()
   try{
-    lists.value=await getSummaries()
+    const result=await getSummaries(undefined,controller.signal)
+    if(controller.signal.aborted)return
+    lists.value=result
     destination.value=lists.value[0]?.id ?? 0
-  }catch{error.value='无法读取书单，请关闭后重试'}
-  finally{busy.value=false}
+  }catch{
+    if(!controller.signal.aborted)error.value='无法读取书单，请关闭后重试'
+  }finally{
+    if(request===controller){
+      loading.value=false
+      request=undefined
+    }
+  }
 }
 
 async function save(){
   if(busy.value || destination.value===null || !props.books.length)return
-  busy.value=true
+  saving.value=true
   error.value=''
   try{
     const list=lists.value.find(item=>item.id===destination.value)
@@ -56,12 +74,12 @@ async function save(){
     dialog.value?.close()
     emit('saved',added ? '已向书单添加 '+added+' 卷' : '所选卷册已在书单中')
   }catch(e){error.value=e instanceof Error ? e.message : '无法保存书单'}
-  finally{busy.value=false}
+  finally{saving.value=false}
 }
 </script>
 <template>
   <button :disabled="disabled" @click="open">加入阅读列表</button>
-  <dialog ref="dialog" aria-label="加入阅读列表" @cancel="busy && $event.preventDefault()">
+  <dialog ref="dialog" aria-label="加入阅读列表" @cancel="saving ? $event.preventDefault() : cancelLoad()">
     <form @submit.prevent="save">
       <h2>加入阅读列表</h2>
       <label>目标书单
@@ -75,7 +93,7 @@ async function save(){
       <p v-if="error" role="alert">{{error}}</p>
       <div class="actions">
         <button :disabled="busy || destination===null || (destination===0 && !name.trim())">确认添加</button>
-        <button type="button" :disabled="busy" @click="dialog?.close()">取消</button>
+        <button type="button" :disabled="saving" @click="cancelLoad();dialog?.close()">取消</button>
       </div>
     </form>
   </dialog>
