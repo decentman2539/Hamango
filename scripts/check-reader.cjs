@@ -957,10 +957,15 @@ async function verify() {
   const executable = process.env.MG_CHECK_SERVER ? path.resolve(process.env.MG_CHECK_SERVER) : path.join(temp, 'mangagopher')
   let server, browser
   async function stop() {
-    if (!server || server.exitCode !== null || server.signalCode) return
-    const exited = once(server, 'exit')
-    server.kill('SIGTERM')
-    await exited
+    if (!server) return
+    const process = server
+    server = undefined
+    if (process.exitCode === null && process.signalCode === null) {
+      const exited = once(process, 'exit')
+      process.kill('SIGTERM')
+      await exited
+    }
+    assert.equal(process.exitCode, 0, 'Go 服务异常退出 ' + (process.signalCode ?? process.exitCode))
   }
   try {
     execFileSync('python3', [path.join(__dirname, 'samples.py')], {cwd: temp})
@@ -1465,8 +1470,11 @@ assert os.stat(sys.argv[1]).st_size != old.st_size
     assert.equal(await reader.getByLabel('搜索书库').inputValue(), '')
   } finally {
     await browser?.close()
-    await stop()
-    fs.rmSync(temp, {recursive: true, force: true})
+    try {
+      await stop()
+    } finally {
+      fs.rmSync(temp, {recursive: true, force: true})
+    }
   }
 }
 
