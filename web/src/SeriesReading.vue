@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {onMounted,ref} from 'vue'
+import {onBeforeUnmount,onMounted,ref} from 'vue'
 import SeriesCoverButton from './SeriesCoverButton.vue'
 import {user} from './session'
 import {coverURL} from './library'
@@ -10,13 +10,20 @@ const emit=defineEmits<{changed:[]}>()
 const saving=ref(false), saveError=ref(false)
 const reading=ref<Reading>()
 const failed=ref(false)
+let request: AbortController | undefined
 async function load() {
+  request?.abort()
+  const controller = new AbortController()
+  request = controller
   failed.value=false
   try {
-    const response=await fetch('/api/series/reading?'+new URLSearchParams(props))
+    const response=await fetch('/api/series/reading?'+new URLSearchParams(props), {signal:controller.signal})
     if(!response.ok) throw Error()
-    reading.value=await response.json()
-  } catch {failed.value=true}
+    const result = await response.json()
+    if (!controller.signal.aborted) reading.value=result
+  } catch {
+    if (!controller.signal.aborted) failed.value=true
+  }
 }
 async function mark(completed:boolean) {
   saving.value=true
@@ -31,6 +38,8 @@ async function mark(completed:boolean) {
   }catch{saveError.value=true}
   finally{saving.value=false}
 }
+defineExpose({refresh: load})
+onBeforeUnmount(() => request?.abort())
 onMounted(load)
 </script>
 <template>

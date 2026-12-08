@@ -57,6 +57,15 @@ const query=computed(()=>{
 })
 const selectedBooks = ref<string[]>([])
 const savingSelection = ref(false)
+const seriesReading = ref<InstanceType<typeof SeriesReading>>()
+function afterVolumeProgressChange() {
+  retry.value++
+  seriesReading.value?.refresh()
+}
+function afterSeriesProgressChange() {
+  selectedBooks.value = []
+  retry.value++
+}
 watch(query, () => {
   selectedBooks.value = []
   savingSelection.value = false
@@ -117,7 +126,7 @@ function toggle(key: 'tag' | 'excludeTag' | 'state', value: string) {
 }
 </script>
 <template><div class="wrap"><div class="row"><h1>{{route.params.series || (route.query.q ? '搜索结果' : current?.name || '全部书库')}}</h1><div class="actions"><RouterLink v-if="!route.params.series" :to="{path:route.params.library?'/browse-series/'+route.params.library:'/browse-series',query:{q:route.query.q}}">按系列浏览</RouterLink><button @click="panel=!panel" :aria-expanded="panel">筛选{{filterCount ? " · "+filterCount : ""}}</button><button v-if="user?.admin" @click="scan" :disabled="scanning">扫描书库</button></div></div>
-<SeriesReading @changed="retry++" v-if="route.params.library && route.params.series" :key="route.path" :library="String(route.params.library)" :series="String(route.params.series)"/>
+<SeriesReading ref="seriesReading" @changed="afterSeriesProgressChange" v-if="route.params.library && route.params.series" :key="route.path" :library="String(route.params.library)" :series="String(route.params.series)"/>
 <SeriesMetadata v-if="route.params.library && route.params.series" :key="route.path" :library="String(route.params.library)" :series="String(route.params.series)"/>
 <fieldset v-if="panel"><legend>阅读状态</legend><label v-for="option in stateOptions" :key="option.value"><input type="checkbox" :checked="states.includes(option.value)" @change="toggle('state',option.value)">{{option.label}}</label></fieldset>
 <fieldset v-if="panel"><legend>标签</legend><label>搜索标签 <input type="search" v-model="tagSearch"></label><span class="tag-option" v-for="tag in shownTags" :key="tag"><label><input type="checkbox" :checked="selected.includes(tag)" @change="toggle('tag',tag)">{{tag}}</label><button type="button" :aria-label="'排除 '+tag" :aria-pressed="excluded.includes(tag)" @click="toggle('excludeTag',tag)">排除</button></span><button v-if="tagError" @click="retry++">重新加载标签</button><span v-else-if="tagsLoading">正在查找标签…</span><button v-else-if="hasMoreTags" @click="afterTag=candidates[candidates.length-1]">更多标签</button><span v-else-if="!candidates.length">{{tagSearch?'没有匹配的标签':'尚无标签'}}</span></fieldset>
@@ -128,7 +137,7 @@ function toggle(key: 'tag' | 'excludeTag' | 'state', value: string) {
  <option value="newest">最近入库优先</option>
  <option value="oldest">最早入库优先</option>
 </select></label>
-<VolumeActions :key="query" v-model="selectedBooks" v-model:saving="savingSelection" :books="results" @changed="retry++"/>
+<VolumeActions :key="query" v-model="selectedBooks" v-model:saving="savingSelection" :books="results" @changed="afterVolumeProgressChange"/>
 <p v-if="error" role="alert">{{error}} <button @click="retry++">重试</button></p>
 <p v-else-if="loading">正在加载书架…</p>
 <template v-else><p>{{total}} 本书</p><div class="grid shelf-ready"><div class="volume-card" v-for="b in results" :key="b.id">
