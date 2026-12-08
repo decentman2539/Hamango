@@ -133,12 +133,8 @@ func (lib *Library) refresh() (scan.Report, error) {
 			report.Errors = append(report.Errors, fmt.Sprintf("[%s] %s: %v", source.Name, relative, err))
 		}
 		for _, file := range files {
-			key := file.Relative
-			if source.ID != 1 {
-				key = fmt.Sprintf("%d\x00%s", source.ID, key)
-			}
-			id := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
-			book, exists := lib.Lookup(id)
+			book, exists := lib.previousVolume(source.ID, file.Relative, len(books))
+			id := book.ID
 			path := filepath.Join(source.Path, file.Relative)
 			file.Modified = file.Modified.UTC()
 			if previous, ok := lib.invalidZIP[path]; ok && previous == file {
@@ -200,6 +196,26 @@ func (lib *Library) refresh() (scan.Report, error) {
 	lib.mu.Unlock()
 	report.Books = len(books)
 	return report, nil
+}
+
+// Directory walks normally return the previous snapshot's order. Check the
+// library and relative path before reusing an ID; additions can shift positions.
+func (lib *Library) previousVolume(libraryID int64, relative string, position int) (Book, bool) {
+	if position < len(lib.books) {
+		book := &lib.books[position]
+		if book.LibraryID == libraryID && book.Source == relative {
+			return *book, true
+		}
+	}
+	key := relative
+	if libraryID != 1 {
+		key = fmt.Sprintf("%d\x00%s", libraryID, relative)
+	}
+	id := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
+	if book, ok := lib.lookup(id); ok {
+		return book, true
+	}
+	return Book{ID: id}, false
 }
 
 func (b Book) FileVersion() string {
