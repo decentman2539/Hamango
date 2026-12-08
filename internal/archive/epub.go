@@ -63,9 +63,10 @@ func epubPath(document, href string) (string, error) {
 }
 
 type chapterBlock struct {
-	Kind  string `json:"kind"`
-	Text  string `json:"text,omitempty"`
-	Image string `json:"image,omitempty"`
+	Anchors []string `json:"anchors,omitempty"`
+	Kind    string   `json:"kind"`
+	Text    string   `json:"text,omitempty"`
+	Image   string   `json:"image,omitempty"`
 }
 
 func epubBlocks(file *zip.File, svg bool) ([]chapterBlock, error) {
@@ -76,10 +77,12 @@ func epubBlocks(file *zip.File, svg bool) ([]chapterBlock, error) {
 	dec := xml.NewDecoder(bytes.NewReader(raw))
 	var blocks []chapterBlock
 	var content strings.Builder
+	var anchors []string
 	kind := "p"
 	flush := func() {
 		if text := strings.TrimSpace(content.String()); text != "" {
-			blocks = append(blocks, chapterBlock{Kind: kind, Text: text})
+			blocks = append(blocks, chapterBlock{Kind: kind, Text: text, Anchors: anchors})
+			anchors = nil
 		}
 		content.Reset()
 	}
@@ -105,12 +108,22 @@ func epubBlocks(file *zip.File, svg bool) ([]chapterBlock, error) {
 				if err := dec.Skip(); err != nil {
 					return nil, err
 				}
-			case "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "li", "br", "blockquote":
+				continue
+			case "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "li", "br", "blockquote", "img", "image":
 				flush()
+			}
+			for _, attr := range t.Attr {
+				if attr.Name.Local == "id" || (t.Name.Local == "a" && attr.Name.Local == "name") {
+					anchors = append(anchors, attr.Value)
+				}
+			}
+			switch t.Name.Local {
+
+			case "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "li", "br", "blockquote":
 				kind = t.Name.Local
 			case "img", "image":
-				flush()
-				block := chapterBlock{Kind: "image"}
+				block := chapterBlock{Kind: "image", Anchors: anchors}
+				anchors = nil
 				for _, a := range t.Attr {
 					switch a.Name.Local {
 					case "src", "href":

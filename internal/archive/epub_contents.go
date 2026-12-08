@@ -6,12 +6,14 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 )
 
 type ContentsEntry struct {
-	Title string `json:"title"`
-	Page  int    `json:"page"`
+	Title    string `json:"title"`
+	Page     int    `json:"page"`
+	Fragment string `json:"fragment,omitempty"`
 }
 
 func EPUBContents(filename string) ([]ContentsEntry, error) {
@@ -49,7 +51,7 @@ func EPUBContents(filename string) ([]ContentsEntry, error) {
 		}
 		page := len(fallback) + 1
 		pages[paths[item.Ref]] = page
-		fallback = append(fallback, ContentsEntry{fmt.Sprintf("第 %d 章", page), page})
+		fallback = append(fallback, ContentsEntry{Title: fmt.Sprintf("第 %d 章", page), Page: page})
 	}
 	if nav == "" && ncx != "" {
 		raw, err := epubXML(index[ncx])
@@ -75,11 +77,20 @@ func EPUBContents(filename string) ([]ContentsEntry, error) {
 	return entries, err
 }
 
+func contentsTarget(document, href string, pages map[string]int) ContentsEntry {
+	name, err := epubPath(document, href)
+	if err != nil {
+		return ContentsEntry{}
+	}
+	target, _ := url.Parse(href)
+	return ContentsEntry{Page: pages[name], Fragment: target.Fragment}
+}
+
 func navigationLinks(raw []byte, document string, pages map[string]int) ([]ContentsEntry, error) {
 	dec := xml.NewDecoder(bytes.NewReader(raw))
 	var entries []ContentsEntry
 	var title strings.Builder
-	var page int
+	var target ContentsEntry
 	inContents := false
 	for {
 		token, err := dec.Token()
@@ -106,24 +117,22 @@ func navigationLinks(raw []byte, document string, pages map[string]int) ([]Conte
 				title.Reset()
 				for _, attr := range node.Attr {
 					if attr.Name.Local == "href" {
-						name, err := epubPath(document, attr.Value)
-						if err == nil {
-							page = pages[name]
-						}
+						target = contentsTarget(document, attr.Value, pages)
 					}
 				}
 			}
 		case xml.CharData:
-			if page > 0 {
+			if target.Page > 0 {
 				title.Write(node)
 			}
 		case xml.EndElement:
-			if node.Name.Local == "a" && page > 0 {
+			if node.Name.Local == "a" && target.Page > 0 {
 				label := strings.Join(strings.Fields(title.String()), " ")
 				if label != "" {
-					entries = append(entries, ContentsEntry{label, page})
+					target.Title = label
+					entries = append(entries, target)
 				}
-				page = 0
+				target = ContentsEntry{}
 			}
 			if node.Name.Local == "nav" {
 				inContents = false
@@ -151,10 +160,11 @@ func ncxLinks(raw []byte, document string, pages map[string]int) ([]ContentsEntr
 	var visit func([]ncxPoint)
 	visit = func(points []ncxPoint) {
 		for _, point := range points {
-			name, err := epubPath(document, point.Content.Src)
+			target := contentsTarget(document, point.Content.Src, pages)
 			title := strings.TrimSpace(point.Label)
-			if page := pages[name]; err == nil && page > 0 && title != "" {
-				entries = append(entries, ContentsEntry{title, page})
+			if target.Page > 0 && title != "" {
+				target.Title = title
+				entries = append(entries, target)
 			}
 			visit(point.Children)
 		}

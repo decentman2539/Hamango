@@ -26,6 +26,13 @@ watch([()=>route.query.list,()=>route.params.id],async ([listID,bookID],_,cleanu
   if(!controller.signal.aborted)message.value='无法加载阅读列表'
  }
 },{immediate:true})
+const anchorTarget=ref<{page:number;fragment:string}>()
+function jumpToEntry(page:number,fragment:string){
+  n.value=page
+  anchorTarget.value={page,fragment}
+}
+watch(book,()=>{anchorTarget.value=undefined})
+watch(n,page=>{if(anchorTarget.value?.page!==page)anchorTarget.value=undefined})
 const ready=ref(false)
 let pending=Promise.resolve()
 watch([book,privateMode],async ([b,incognito],_,cleanup)=>{
@@ -139,7 +146,7 @@ onUnmounted(() => window.removeEventListener('keydown', key))
 <template>
   <section v-if="book" ref="viewport" class="reader-view">
     <div ref="stage" class="reader-stage" :class="'scale-'+preferences.scale" @click="tap">
-      <EpubPage v-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id+':'+n" :src="pageURL(book,n)" :page="n" @load="record" @error="message='无法读取这一页'"/>
+      <EpubPage v-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id+':'+n" :src="pageURL(book,n)" :page="n" :target="anchorTarget" @load="record" @error="message='无法读取这一页'"/>
       <img v-else-if="ready" :key="book.id+':'+n" :src="pageURL(book,n)" :alt="'第 '+n+' 页'" @load="record" @error="message='无法读取这一页'">
     </div>
     <button class="show-controls" v-if="!controls" @click="toggleControls">显示工具栏</button>
@@ -149,7 +156,7 @@ onUnmounted(() => window.removeEventListener('keydown', key))
         <RouterLink v-else :to="'/book/'+book.id">← {{book.title}}</RouterLink>
         <span v-if="privateMode">无痕阅读</span>
         <div class="actions">
-          <EpubContents v-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id" :id="book.id" :page="n" @jump="n=$event"/>
+          <EpubContents v-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id" :id="book.id" :page="n" :fragment="anchorTarget?.fragment" @jump="jumpToEntry"/>
           <button @click="fullscreen">全屏</button>
           <button :aria-expanded="settings" @click="settings=!settings">阅读设置</button>
           <button @click="toggleControls">隐藏工具栏</button>

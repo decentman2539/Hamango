@@ -95,7 +95,7 @@ func TestEPUBContentsFollowNavigationLabels(t *testing.T) {
 func TestEPUBNestedNCX(t *testing.T) {
 	data := []byte(`<ncx><navMap><navPoint><navLabel><text>Start</text></navLabel><content src="p/a.xhtml"/><navPoint><navLabel><text>Later</text></navLabel><content src="p/b.xhtml#scene"/></navPoint></navPoint></navMap></ncx>`)
 	entries, err := ncxLinks(data, "OPS/toc.ncx", map[string]int{"OPS/p/a.xhtml": 2, "OPS/p/b.xhtml": 5})
-	if err != nil || len(entries) != 2 || entries[0].Page != 2 || entries[1] != (ContentsEntry{"Later", 5}) {
+	if err != nil || len(entries) != 2 || entries[0].Page != 2 || entries[1] != (ContentsEntry{"Later", 5, "scene"}) {
 		t.Fatal(entries, err)
 	}
 }

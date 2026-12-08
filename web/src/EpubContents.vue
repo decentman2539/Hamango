@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import {ref,onUnmounted} from 'vue'
-const props=defineProps<{id:string; page:number}>()
-const emit=defineEmits<{jump:[number]}>()
+const props=defineProps<{id:string; page:number; fragment?:string}>()
+const emit=defineEmits<{jump:[number,string]}>()
 const panel=ref<HTMLElement>()
-const entries=ref<{title:string;page:number}[]>()
+const entries=ref<{title:string;page:number;fragment?:string}[]>()
 const failed=ref(false)
 const controller=new AbortController()
 let loading=false
@@ -18,9 +18,9 @@ async function load(){
   }catch{if(!controller.signal.aborted)failed.value=true}
   finally{loading=false}
 }
-function jump(page:number){
+function jump(page:number,fragment=""){
   panel.value?.hidePopover()
-  emit('jump',page)
+  emit('jump',page,fragment)
 }
 onUnmounted(()=>controller.abort())
 </script>
@@ -30,7 +30,7 @@ onUnmounted(()=>controller.abort())
     <p v-if="failed">无法读取章节目录 <button @click="load">重试</button></p>
     <p v-else-if="!entries">正在读取目录…</p>
     <ol v-else><li v-for="(entry,index) in entries" :key="index">
-      <button :aria-current="page===entry.page?'page':undefined" @click="jump(entry.page)">{{entry.title}}</button>
+      <button :aria-current="page===entry.page && (fragment || '')===(entry.fragment || '')?'page':undefined" @click="jump(entry.page,entry.fragment)">{{entry.title}}</button>
     </li></ol>
   </section>
 </template>
