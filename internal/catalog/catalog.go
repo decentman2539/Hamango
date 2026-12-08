@@ -295,13 +295,17 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 		return err
 	}
 	defer tx.Rollback()
+	previousIDs := lib.byID
 	if newSource != nil {
 		if _, err := tx.Exec("INSERT INTO library_roots(id,name,path) VALUES(?,?,?)", newSource.ID, newSource.Name, newSource.Path); err != nil {
 			return err
 		}
+		// Adding a root appends its volumes after the complete existing snapshot.
+		books = books[len(lib.books):]
+		previousIDs = nil
 	}
 	added := time.Now().UnixMilli()
-	for id := range lib.byID {
+	for id := range previousIDs {
 		if _, exists := byID[id]; !exists {
 			if _, err := tx.Exec("DELETE FROM shelf WHERE id=?", id); err != nil {
 				return err
