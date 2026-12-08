@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"maps"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -182,12 +183,28 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 				report.OpenReasons[reason]++
 				report.Opened++
 				analysis, err := archive.Analyze(path)
+				var documentID string
+				if err == nil {
+					var hashErr error
+					documentID, hashErr = archive.KOReaderDocumentID(path)
+					if hashErr != nil {
+						reportFileError(file.Relative, hashErr)
+					}
+				}
+				infoAfter, statErr := os.Stat(path)
+				unstable := statErr != nil || infoAfter.Size() != file.Size || !infoAfter.ModTime().Equal(file.Modified) || scan.FileVersion(infoAfter) != file.Stamp
+				if unstable {
+					err = errors.New("分析期间文件发生变化，请重新扫描")
+					if statErr != nil {
+						err = statErr
+					}
+				}
 				if err != nil {
 					if errors.Is(err, zip.ErrFormat) {
 						invalidZIP[path] = file
 					}
 					reportFileError(file.Relative, err)
-					if exists && (errors.Is(err, fs.ErrPermission) || errors.Is(err, exec.ErrNotFound)) {
+					if exists && (unstable || errors.Is(err, fs.ErrPermission) || errors.Is(err, exec.ErrNotFound)) {
 						// Retain the last readable version so the next scan retries analysis.
 						book.apply(edits[id])
 						byID[id] = len(books)
@@ -203,7 +220,7 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 				}
 				info, metadataErr := analysis.Metadata, analysis.MetadataError
 
-				book = Book{ArchiveMetadata: archiveDefaults(info, title), LibraryID: source.ID, Source: file.Relative, Bytes: file.Size, Modified: file.Modified.Format(time.RFC3339Nano), ID: id, Series: series, Path: path, Pages: analysis.Pages, analysisVersion: archive.AnalysisVersion(path), version: file}
+				book = Book{ArchiveMetadata: archiveDefaults(info, title), LibraryID: source.ID, Source: file.Relative, Bytes: file.Size, Modified: file.Modified.Format(time.RFC3339Nano), ID: id, Series: series, Path: path, Pages: analysis.Pages, documentID: documentID, analysisVersion: archive.AnalysisVersion(path), version: file}
 				if metadataErr != nil {
 					book.metadataWarning = metadataErr.Error()
 				}
@@ -211,7 +228,7 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 			if book.metadataWarning != "" {
 				reportFileError(file.Relative, errors.New(book.metadataWarning))
 			}
-			if book.documentID == "" {
+			if reason == "" && book.documentID == "" {
 				hash, err := archive.KOReaderDocumentID(path)
 				if err != nil {
 					reportFileError(file.Relative, err)
