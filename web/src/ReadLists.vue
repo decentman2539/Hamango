@@ -118,26 +118,35 @@ async function refresh() {
     if (!controller.signal.aborted) loadState.value = 'error'
   }
 }
+let viewRevision = 0
 watch(() => route.params.id, (_, __, cleanup) => {
+  busy.value = false
   lists.value = []
   loadState.value = 'loading'
   refresh()
-  cleanup(() => pending?.abort())
+  cleanup(() => {
+    viewRevision++
+    pending?.abort()
+  })
 }, {immediate: true})
 
 async function create() {
+ if (busy.value) return
+ const revision = viewRevision
  busy.value=true
  try {
   const list=await saveReadList({id:0,revision:0,name:newName.value,books:[]})
+  if (revision !== viewRevision) return
   newName.value=''
   await router.push('/readlists/'+list.id)
- }catch(e){message.value=e instanceof Error?e.message:'创建书单失败'}
- finally{busy.value=false}
+ }catch(e){if (revision === viewRevision) message.value=e instanceof Error?e.message:'创建书单失败'}
+ finally{if (revision === viewRevision) busy.value=false}
 }
 const editMode=ref<'rename'|'delete'>()
 const editName=ref('')
 watch(selected,()=>{editMode.value=undefined})
 async function editList(){
+ const revision = viewRevision
  const list=selected.value
  if(!list || !editMode.value || busy.value)return
  const remove=editMode.value==='delete'
@@ -148,14 +157,15 @@ async function editList(){
    body:remove?undefined:JSON.stringify({name:editName.value})
   })
   if(!response.ok)throw Error((await response.text()).trim())
-  if(remove)await router.replace('/readlists')
- }catch(e){message.value=e instanceof Error?e.message:'无法修改书单'}
+  if(remove && revision === viewRevision)await router.replace('/readlists')
+ }catch(e){if (revision === viewRevision) message.value=e instanceof Error?e.message:'无法修改书单'}
  finally{
-  if (selected.value?.id === list.id) await refresh()
-  busy.value=false
+  if (revision === viewRevision) await refresh()
+  if (revision === viewRevision) busy.value=false
  }
 }
 async function change(book:string, action:'add'|'up'|'down'|'remove'){
+ const revision = viewRevision
  const list=selected.value
  if(!list || busy.value)return
  busy.value=true
@@ -165,10 +175,10 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
    body:JSON.stringify({revision:list.revision,book,action})
   })
   if(!response.ok)throw Error((await response.text()).trim())
- }catch(e){message.value=e instanceof Error?e.message:'保存书单失败'}
+ }catch(e){if (revision === viewRevision) message.value=e instanceof Error?e.message:'保存书单失败'}
  finally{
-  if (selected.value?.id === list.id) await refresh()
-  busy.value=false
+  if (revision === viewRevision) await refresh()
+  if (revision === viewRevision) busy.value=false
  }
 }
 </script>

@@ -402,6 +402,29 @@ updated.replace(p)
 }
 
 async function verifyListNavigation(page, base) {
+  await page.goto(base + '/#/readlists')
+  await page.getByLabel('列表名称').fill('稍后查看')
+  let resume, markStored
+  const hold = new Promise(resolve => { resume = resolve })
+  const stored = new Promise(resolve => { markStored = resolve })
+  await page.route('**/api/readlists', async route => {
+    const response = await route.fetch()
+    markStored(response.ok())
+    await hold
+    await route.fulfill({response})
+  }, {times:1})
+  await page.getByRole('button', {name:'创建列表'}).click()
+  assert(await stored)
+  const finished = page.waitForResponse(r => r.request().method()==='POST' && r.url().endsWith('/api/readlists'))
+  try {
+    await page.evaluate(() => { location.hash = '/library' })
+    await page.locator('.volume-card').first().waitFor()
+  } finally { resume() }
+  await finished
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+  assert.equal(new URL(page.url()).hash, '#/library', '书单保存完成后应保留当前页面')
+  await page.goto(base + '/#/readlists')
+  await page.getByRole('link', {name:'稍后查看 · 0 本书'}).waitFor()
   const listName = '周末阅读'.repeat(12)
   const response = await page.request.post(base + '/api/readlists', {
     data: {name: listName, books: []}
