@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ref, watch} from 'vue'
+import {nextTick, ref, watch} from 'vue'
 import type {Book} from './library'
 
 const props = defineProps<{book: Book; position: number}>()
@@ -47,7 +47,13 @@ watch([opened, page, attempt], async ([visible, currentPage], _, cleanup) => {
   } catch {
     if (!request.signal.aborted) failed.value = true
   } finally {
-    if (!request.signal.aborted) loading.value = false
+    if (!request.signal.aborted) {
+      loading.value = false
+      await nextTick()
+      if (!request.signal.aborted && panel.value?.matches(':popover-open')) {
+        panel.value.querySelector('[aria-current="page"]')?.scrollIntoView({block:'nearest'})
+      }
+    }
   }
 })
 </script>
