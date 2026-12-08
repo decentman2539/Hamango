@@ -31,10 +31,12 @@ func (a *Accounts) Unclaimed() (bool, error) {
 	err := a.db.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM users)").Scan(&empty)
 	return empty, err
 }
+func validPassword(password string) bool { return len(password) >= 8 && len(password) <= 72 }
+
 func (a *Accounts) Create(email, password string, claim bool) error {
 	email = strings.ToLower(strings.TrimSpace(email))
 	addr, err := mail.ParseAddress(email)
-	if err != nil || addr.Address != email || len(password) < 8 || len(password) > 72 {
+	if err != nil || addr.Address != email || !validPassword(password) {
 		return errors.New("邮箱或密码格式无效")
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
@@ -64,8 +66,18 @@ func (a *Accounts) Login(email, password string) (string, error) {
 	}
 	token := base64.RawURLEncoding.EncodeToString(raw)
 	digest := sha256.Sum256([]byte(token))
-	_, err = a.db.Exec("INSERT INTO sessions(hash,user_id,expires) VALUES(?,?,?)", digest[:], id, time.Now().Add(30*24*time.Hour).Unix())
-	return token, err
+	result, err := a.db.Exec("INSERT INTO sessions(hash,user_id,expires) SELECT ?,id,? FROM users WHERE id=? AND password=?", digest[:], time.Now().Add(30*24*time.Hour).Unix(), id, hash)
+	if err != nil {
+		return "", err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return "", err
+	}
+	if count == 0 {
+		return "", errors.New("密码已更改")
+	}
+	return token, nil
 }
 func (a *Accounts) Resolve(token string) (User, error) {
 	digest := sha256.Sum256([]byte(token))
@@ -80,4 +92,43 @@ func (a *Accounts) Logout(token string) error {
 	digest := sha256.Sum256([]byte(token))
 	_, err := a.db.Exec("DELETE FROM sessions WHERE hash=?", digest[:])
 	return err
+}
+
+var ErrPasswordChange = errors.New("当前密码不正确，或新密码长度不符合要求")
+
+func (a *Accounts) ChangePassword(id int64, current, replacement string) error {
+	if !validPassword(replacement) {
+		return ErrPasswordChange
+	}
+	var previous []byte
+	if err := a.db.QueryRow("SELECT password FROM users WHERE id=?", id).Scan(&previous); err != nil {
+		return err
+	}
+	if bcrypt.CompareHashAndPassword(previous, []byte(current)) != nil {
+		return ErrPasswordChange
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(replacement), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec("UPDATE users SET password=? WHERE id=? AND password=?", hash, id, previous)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return ErrPasswordChange
+	}
+	if _, err := tx.Exec("DELETE FROM sessions WHERE user_id=?", id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

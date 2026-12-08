@@ -44,3 +44,46 @@ func TestClaimAndLogin(t *testing.T) {
 		t.Fatal("logged-out session accepted")
 	}
 }
+
+func TestChangePasswordRevokesSessions(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	accounts, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const email = "reader@example.test"
+	if err := accounts.Create(email, "old password", false); err != nil {
+		t.Fatal(err)
+	}
+	token, err := accounts.Login(email, "old password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, err := accounts.Resolve(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.ChangePassword(u.ID, "wrong password", "new password"); err == nil {
+		t.Fatal("accepted incorrect current password")
+	}
+	if _, err := accounts.Resolve(token); err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.ChangePassword(u.ID, "old password", "new password"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.Resolve(token); err == nil {
+		t.Fatal("old session accepted")
+	}
+	if _, err := accounts.Login(email, "old password"); err == nil {
+		t.Fatal("old password accepted")
+	}
+	if _, err := accounts.Login(email, "new password"); err != nil {
+		t.Fatal(err)
+	}
+}

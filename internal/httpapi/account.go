@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -79,6 +80,29 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 			w.WriteHeader(204)
 		})
 	}
+	mux.HandleFunc("PUT /api/me/password", func(w http.ResponseWriter, r *http.Request) {
+		user, err := accounts.Resolve(sessionToken(r))
+		if err != nil {
+			http.Error(w, "请登录", 401)
+			return
+		}
+		var passwords struct{ Current, Replacement string }
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&passwords) != nil {
+			http.Error(w, "无效请求", 400)
+			return
+		}
+		err = accounts.ChangePassword(user.ID, passwords.Current, passwords.Replacement)
+		if errors.Is(err, access.ErrPasswordChange) {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		if err != nil {
+			http.Error(w, "无法修改密码", 500)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: "mg_session", Path: "/", MaxAge: -1, HttpOnly: true})
+		w.WriteHeader(204)
+	})
 	mux.HandleFunc("POST /api/logout", func(w http.ResponseWriter, r *http.Request) {
 		if err := accounts.Logout(sessionToken(r)); err != nil {
 			http.Error(w, "退出失败", 500)
