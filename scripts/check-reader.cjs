@@ -1659,6 +1659,19 @@ with ZipFile(volume, "a") as book:
       assert((await reader.request.put(progress, {data:{page:5,block:0}})).ok())
       const library = path.join(temp, '.local/library')
       const other = list.find(item => item.title === 'Fern Valley')
+      const order = [other.id, book.id]
+      const createdList = await admin.request.post(base + '/api/readlists', {data:{name:'移动前的书单', books:order}})
+      assert(createdList.ok())
+      const membersURL = base + '/api/readlists/' + (await createdList.json()).id + '/members?page=1'
+      async function coverBytes(bookURL) {
+        const response = await admin.request.get(bookURL + '/cover')
+        assert(response.ok())
+        return response.body()
+      }
+      const defaultCover = await coverBytes(detail)
+      assert((await admin.request.put(detail + '/cover', {data:3})).ok())
+      const selectedCover = await coverBytes(detail)
+      assert(!defaultCover.equals(selectedCover))
       const moved = checkSwap ? other.source : 'Series B/Renamed.cbz'
       if (checkSwap) {
         const staged = path.join(library, 'swap.tmp')
@@ -1682,6 +1695,7 @@ with ZipFile(volume, "a") as book:
       if (checkCopy) {
         assert.notEqual(destination.id, book.id)
         const copyDetail = base + '/api/books/' + destination.id
+        assert(defaultCover.equals(await coverBytes(copyDetail)), '副本应使用默认封面')
         const copy = await (await admin.request.get(copyDetail)).json()
         assert(!copy.book.tags.includes('favorite'))
         const recorded = await admin.request.get(copyDetail + '/progress?recorded=true')
@@ -1698,6 +1712,10 @@ with ZipFile(volume, "a") as book:
       }
       await stop()
       await start()
+      assert(selectedCover.equals(await coverBytes(detail)), '重启后原卷应保留指定封面')
+      const members = await reader.request.get(membersURL)
+      assert(members.ok())
+      assert.deepEqual((await members.json()).cards.map(card => card.id), order)
       const response = await admin.request.get(detail)
       assert.equal(response.status(), 200)
       assert((await response.json()).book.tags.includes('favorite'))
