@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,ref,watch,onMounted,onUnmounted} from 'vue'
-import {useRoute} from 'vue-router'
+import {onBeforeRouteLeave,onBeforeRouteUpdate,useRoute} from 'vue-router'
 import EpubPage from './EpubPage.vue'
 import EpubContents from './EpubContents.vue'
 import BookLoadStatus from './BookLoadStatus.vue'
@@ -63,6 +63,12 @@ watch([book,privateMode,resumeAttempt],async ([b,incognito],_,cleanup)=>{
  }catch{if(active)resumeFailed.value=true}
 },{immediate:true})
 function move(delta:number){if(book.value)n.value=Math.min(book.value.pages,Math.max(1,n.value+delta))}
+let recordedScrollTop: number | undefined
+function flushScroll() {
+  if (stage.value && recordedScrollTop !== stage.value.scrollTop) recordScroll()
+}
+onBeforeRouteLeave(flushScroll)
+onBeforeRouteUpdate(flushScroll)
 function recordScroll(){
  const block=epubPage.value?.visibleBlock()
  if(block!==undefined)record(block)
@@ -70,6 +76,7 @@ function recordScroll(){
 function record(block=0){
  const b=book.value,page=n.value
  if(!b||privateMode.value||!ready.value)return
+ recordedScrollTop = stage.value?.scrollTop
  void writeProgress(b.id, {
    method:'PUT', headers:{'Content-Type':'application/json'}, keepalive:true, body:JSON.stringify({page,block})
  }, '?location=true').catch(() => {
