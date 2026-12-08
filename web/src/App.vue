@@ -2,6 +2,7 @@
 import {onMounted,ref,watch} from 'vue'
 import {useRouter,useRoute} from 'vue-router'
 import AccountForm from "./AccountForm.vue"
+import {waitForLibraryWrites} from './bookEdits'
 import {user,refreshSession} from "./session"
 import {completedScan,libraries,libraryLoadFailed,load,loading,message,scan,scanning} from './library'
 const router=useRouter(), menu=ref<HTMLElement>(), search=ref('')
@@ -22,6 +23,7 @@ async function logout() {
   if (loggingOut.value) return
   loggingOut.value = true
   try {
+    await waitForLibraryWrites()
     const result = await fetch('/api/logout', {method:'POST'})
     if (!result.ok) throw Error()
     await signedOut()

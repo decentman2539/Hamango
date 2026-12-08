@@ -1174,13 +1174,35 @@ with ZipFile(volume, "a") as book:
     assert.equal(changed.status(), 200)
     assert.notEqual(changed.headers().etag, validator)
     assert(!(await first.body()).equals(await changed.body()))
-    await reader.goto(base + '/#/library')
+    const positionURL = base + '/api/books/' + sample.id + '/progress?location=true'
+    await reader.goto(base + '/#/book/' + sample.id + '/read')
+    await reader.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
+    let finishSaving
+    const delayed = new Promise(resolve => { finishSaving = resolve })
+    await reader.route(positionURL, async route => {
+      if (route.request().method() === 'PUT' && route.request().postDataJSON().page === 2) await delayed
+      await route.continue()
+    })
+    const saving = reader.waitForRequest(r => r.url() === positionURL && r.method() === 'PUT' && r.postDataJSON().page === 2)
+    await reader.keyboard.press('ArrowRight')
+    await saving
+    await reader.keyboard.press('Escape')
+    await reader.getByRole('link', {name:'← 分页样书01'}).click()
     await reader.getByRole('button', {name:'导航菜单'}).click()
     await reader.getByLabel('搜索书库').fill('上一位读者的搜索')
     const logout = reader.getByRole('button', {name:'退出登录'})
     await reader.route('**/api/logout', route => route.abort('internetdisconnected'), {times:1})
-    await logout.click()
+    const order = []
+    reader.on('request', r => { if (r.url() === base + '/api/logout') order.push('logout') })
+    reader.on('response', r => { if (r.url() === positionURL && r.request().method() === 'PUT') order.push('saved') })
+    try {
+      await logout.click()
+    } finally {
+      finishSaving()
+    }
     await reader.getByRole('status').filter({hasText:'退出失败'}).waitFor({timeout:2000})
+    assert.deepEqual(order, ['saved', 'logout'])
+    assert.equal((await (await reader.request.get(positionURL)).json()).page, 2)
     await logout.click()
     await reader.getByRole('heading', {name:'登录 MangaGopher'}).waitFor()
     assert.equal((await reader.request.get(base + '/api/books')).status(), 401)
