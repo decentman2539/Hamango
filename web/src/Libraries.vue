@@ -92,6 +92,7 @@ async function addLibrary() {
 </template>
 
 <style scoped>
+.lists a { overflow-wrap:anywhere }
 .lists li,.rename { display:flex;align-items:center;gap:.6rem;flex-wrap:wrap }
 .rename input { min-width:0;max-width:100% }
 </style>

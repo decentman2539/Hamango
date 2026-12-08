@@ -42,3 +42,8 @@ async function toggle(reader:Reader,id:number | 'download',event:Event){
 <ChangePassword v-if="editing===reader.id" :reader="reader" @cancel="editing=undefined" @done="editing=undefined;message='读者密码已重置'"/>
 <button v-else @click="editing=reader.id">重置读者密码</button>
 </fieldset></section></template>
+
+<style scoped>
+fieldset { min-inline-size:0 }
+legend, fieldset label { max-width:100%; overflow-wrap:anywhere }
+</style>
