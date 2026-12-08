@@ -6,6 +6,7 @@ import (
 	"mangagopher/internal/scan"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -544,4 +545,59 @@ func TestOfflineScanRetainsInvalidArchiveVersion(t *testing.T) {
 	if err != nil || report.Opened != 1 || report.OpenReasons["retry"] != 1 || len(report.Errors) != 1 || !strings.Contains(report.Errors[0], "Damaged.cbz") {
 		t.Fatalf("retry online: %+v %v", report, err)
 	}
+}
+
+func TestAmbiguousRenamedCopiesKeepOriginalReadingLists(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "A.cbz")
+	data, err := os.ReadFile(filepath.Join(root, "A.cbz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "B.cbz"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := OpenDatabase(filepath.Join(t.TempDir(), "books.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := lib.List()
+	lists, err := NewReadLists(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	list := ReadList{Name: "Favorites", Books: []string{original[1].ID, original[0].ID}}
+	if err := lists.Save(&list); err != nil {
+		t.Fatal(err)
+	}
+	move := func(from, to string) {
+		t.Helper()
+		if err := os.Rename(filepath.Join(root, from), filepath.Join(root, to)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkMembers := func(want []string) {
+		t.Helper()
+		ids, err := lists.MemberIDs(list.ID, 0, false, []int64{1})
+		if err != nil || !slices.Equal(ids, want) {
+			t.Fatalf("members %v, want %v: %v", ids, want, err)
+		}
+	}
+	move("A.cbz", "C.cbz")
+	move("B.cbz", "D.cbz")
+	if _, err := lib.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	checkMembers(nil)
+	move("D.cbz", "B.cbz")
+	move("C.cbz", "A.cbz")
+	if _, err := Load(root, db); err != nil {
+		t.Fatal(err)
+	}
+	checkMembers(list.Books)
 }
