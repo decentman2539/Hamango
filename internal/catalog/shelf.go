@@ -28,6 +28,7 @@ type ShelfFilter struct {
 	ExcludeList    int64
 	Libraries      []int64
 	Tags           []string
+	ExcludedTags   []string
 	Search, Series string
 	Limit, Offset  int
 }
@@ -141,6 +142,10 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 	} else if len(tags) == 1 {
 		where += " AND id IN (SELECT book_id FROM book_tags WHERE tag=?)"
 		args = append(args, tags[0])
+	}
+	for _, tag := range cleanTags(q.ExcludedTags) {
+		where += " AND NOT EXISTS (SELECT 1 FROM book_tags excluded WHERE excluded.book_id=shelf.id AND excluded.tag=?)"
+		args = append(args, tag)
 	}
 	where = from + where
 	if err := tx.QueryRow("SELECT COUNT(*)"+where, args...).Scan(&result.Total); err != nil {

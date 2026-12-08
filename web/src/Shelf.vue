@@ -18,10 +18,14 @@ const tagSearch = computed({
  get: () => typeof route.query.tagSearch === 'string' ? route.query.tagSearch : '',
  set: term => router.replace({query: {...route.query, tagSearch: term || undefined}})
 })
-const selected=computed(()=>[route.query.tag].flat().filter((tag):tag is string=>typeof tag==='string'))
+function filterValues(key: 'tag' | 'excludeTag' | 'state') {
+ return [route.query[key]].flat().filter((value): value is string => typeof value === 'string')
+}
+const selected = computed(() => filterValues('tag'))
+const excluded = computed(() => filterValues('excludeTag'))
 const stateOptions = [{value:'unread',label:'未读'},{value:'reading',label:'阅读中'},{value:'read',label:'已读'}]
-const states=computed(()=>[route.query.state].flat().filter((state):state is string=>typeof state==='string'))
-const filterCount=computed(()=>selected.value.length+states.value.length)
+const states = computed(() => filterValues('state'))
+const filterCount=computed(()=>selected.value.length+excluded.value.length+states.value.length)
 const sort=computed({
  get:()=>String(route.query.sort || 'series'),
  set:(value:string)=>router.push({query:{...route.query,sort:value==='series'?undefined:value,page:undefined}})
@@ -47,6 +51,7 @@ const query=computed(()=>{
  if(route.query.q)params.set('q',String(route.query.q))
  for(const state of states.value)params.append('state',state)
  for(const tag of selected.value)params.append('tag',tag)
+ for(const tag of excluded.value)params.append('excludeTag',tag)
  return params.toString()
 })
 watch([query,retry],async ([params],_,onCleanup)=>{
@@ -71,7 +76,7 @@ watch([query,retry],async ([params],_,onCleanup)=>{
  }
 },{immediate:true})
 const afterTag=ref(''), hasMoreTags=ref(false), tagsLoading=ref(false)
-const shownTags=computed(()=>[...new Set([...selected.value,...candidates.value])])
+const shownTags=computed(()=>[...new Set([...selected.value,...excluded.value,...candidates.value])])
 watch([tagSearch, scope, panel],()=>{afterTag.value='';candidates.value=[]})
 watch([panel,scope,tagSearch,afterTag,retry],async ([open,scopeParams,term,after],_,onCleanup)=>{
  if(!open)return
@@ -93,17 +98,22 @@ watch([panel,scope,tagSearch,afterTag,retry],async ([open,scopeParams,term,after
  }catch{if(!controller.signal.aborted)tagError.value=true}
  finally{if(!controller.signal.aborted)tagsLoading.value=false}
 })
-function toggle(key:'tag'|'state',value:string){
- const current=key==='tag'?selected.value:states.value
- const values=current.includes(value)?current.filter(item=>item!==value):[...current,value]
- router.push({query:{...route.query,page:undefined,[key]:values}})
+function toggle(key: 'tag' | 'excludeTag' | 'state', value: string) {
+ const current = filterValues(key)
+ const adding = !current.includes(value)
+ const query = {...route.query, page: undefined, [key]: adding ? [...current, value] : current.filter(item => item !== value)}
+ if (adding && key !== 'state') {
+  const opposite = key === 'tag' ? 'excludeTag' : 'tag'
+  query[opposite] = filterValues(opposite).filter(item => item !== value)
+ }
+ router.push({query})
 }
 </script>
 <template><div class="wrap"><div class="row"><h1>{{route.params.series || (route.query.q ? '搜索结果' : current?.name || '全部书库')}}</h1><div class="actions"><RouterLink v-if="!route.params.series" :to="{path:route.params.library?'/browse-series/'+route.params.library:'/browse-series',query:{q:route.query.q}}">按系列浏览</RouterLink><button @click="panel=!panel" :aria-expanded="panel">筛选{{filterCount ? " · "+filterCount : ""}}</button><button v-if="user?.admin" @click="scan" :disabled="scanning">扫描书库</button></div></div>
 <SeriesReading @changed="retry++" v-if="route.params.library && route.params.series" :key="route.path" :library="String(route.params.library)" :series="String(route.params.series)"/>
 <SeriesMetadata v-if="route.params.library && route.params.series" :key="route.path" :library="String(route.params.library)" :series="String(route.params.series)"/>
 <fieldset v-if="panel"><legend>阅读状态</legend><label v-for="option in stateOptions" :key="option.value"><input type="checkbox" :checked="states.includes(option.value)" @change="toggle('state',option.value)">{{option.label}}</label></fieldset>
-<fieldset v-if="panel"><legend>标签</legend><label>搜索标签 <input type="search" v-model="tagSearch"></label><label v-for="tag in shownTags" :key="tag"><input type="checkbox" :checked="selected.includes(tag)" @change="toggle('tag',tag)">{{tag}}</label><button v-if="tagError" @click="retry++">重新加载标签</button><span v-else-if="tagsLoading">正在查找标签…</span><button v-else-if="hasMoreTags" @click="afterTag=candidates[candidates.length-1]">更多标签</button><span v-else-if="!candidates.length">{{tagSearch?'没有匹配的标签':'尚无标签'}}</span></fieldset>
+<fieldset v-if="panel"><legend>标签</legend><label>搜索标签 <input type="search" v-model="tagSearch"></label><span class="tag-option" v-for="tag in shownTags" :key="tag"><label><input type="checkbox" :checked="selected.includes(tag)" @change="toggle('tag',tag)">{{tag}}</label><button type="button" :aria-label="'排除 '+tag" :aria-pressed="excluded.includes(tag)" @click="toggle('excludeTag',tag)">排除</button></span><button v-if="tagError" @click="retry++">重新加载标签</button><span v-else-if="tagsLoading">正在查找标签…</span><button v-else-if="hasMoreTags" @click="afterTag=candidates[candidates.length-1]">更多标签</button><span v-else-if="!candidates.length">{{tagSearch?'没有匹配的标签':'尚无标签'}}</span></fieldset>
 <label>排序 <select aria-label="排序" v-model="sort">
  <option value="series">默认系列顺序</option>
  <option value="title">书名升序</option>
@@ -117,3 +127,10 @@ function toggle(key:'tag'|'state',value:string){
 <p v-if="!results.length">没有找到书籍</p>
 <nav v-if="pages>1" aria-label="书架分页"><RouterLink v-if="page>1" :to="{query:{...route.query,page:String(page-1)}}">上一页</RouterLink><span>第 {{page}} / {{pages}} 页</span><RouterLink v-if="page<pages" :to="{query:{...route.query,page:String(page+1)}}">下一页</RouterLink></nav>
 </template></div></template>
+
+<style scoped>
+.tag-option { display: inline-flex; align-items: center; gap: 6px; margin: 4px; padding: 3px 4px 3px 8px; border: 1px solid #555; border-radius: 6px; }
+.tag-option label { margin: 0; overflow-wrap: anywhere; }
+.tag-option button { font-size: .85rem; }
+.tag-option button[aria-pressed="true"] { background: #ffd38b; color: #251d12; }
+</style>

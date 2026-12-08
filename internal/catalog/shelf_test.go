@@ -29,6 +29,9 @@ func TestShelfPagesScopeTagsAndRefresh(t *testing.T) {
 	}
 	for _, b := range lib.List() {
 		tags := []string{"A", "B"}
+		if b.Title == "02" {
+			tags = append(tags, "C")
+		}
 		if b.Title == "03" {
 			tags = []string{"A"}
 		}
@@ -41,6 +44,18 @@ func TestShelfPagesScopeTagsAndRefresh(t *testing.T) {
 	if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0].Title != "02" {
 		t.Fatalf("page %+v %v", page, err)
 	}
+	q.Offset = 0
+	q.ExcludedTags = []string{"C"}
+	page, err = store.Shelf(q)
+	if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].Title != "01" {
+		t.Fatalf("exclude C: %+v %v", page, err)
+	}
+	q.ExcludedTags = []string{"A"}
+	page, err = store.Shelf(q)
+	if err != nil || page.Total != 0 || len(page.Items) != 0 {
+		t.Fatalf("contradictory tags: %+v %v", page, err)
+	}
+	q.ExcludedTags = nil
 	q.Libraries = nil
 	page, err = store.Shelf(q)
 	if err != nil || page.Total != 0 {

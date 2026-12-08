@@ -77,7 +77,7 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 			if query.Has("page") {
 				page, err = strconv.Atoi(query.Get("page"))
 			}
-			if err != nil || page < 1 || page > 100000000 || len(query["tag"]) > 64 || len(query["state"]) > 3 {
+			if err != nil || page < 1 || page > 100000000 || len(query["tag"])+len(query["excludeTag"]) > 64 || len(query["state"]) > 3 {
 				http.Error(w, "无效筛选或页码", 400)
 				return
 			}
@@ -96,7 +96,7 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 						return
 					}
 				}
-				response, err = store.Shelf(catalog.ShelfFilter{Sort: query.Get("sort"), UserID: currentUser(r).ID, States: query["state"], ExcludeList: exclude, Libraries: allowed, Search: query.Get("q"), Series: query.Get("series"), Tags: query["tag"], Limit: 24, Offset: (page - 1) * 24})
+				response, err = store.Shelf(catalog.ShelfFilter{Sort: query.Get("sort"), UserID: currentUser(r).ID, States: query["state"], ExcludeList: exclude, Libraries: allowed, Search: query.Get("q"), Series: query.Get("series"), Tags: query["tag"], ExcludedTags: query["excludeTag"], Limit: 24, Offset: (page - 1) * 24})
 			}
 		}
 		if errors.Is(err, catalog.ErrReadState) || errors.Is(err, catalog.ErrShelfSort) {
