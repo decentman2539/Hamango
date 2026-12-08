@@ -208,8 +208,20 @@ async function fullscreen() {
 }
 
 watch(n, () => { stage.value?.scrollTo(0, 0) })
-onMounted(() => { readPreferences(); window.addEventListener('keydown', key) })
-onUnmounted(() => window.removeEventListener('keydown', key))
+function saveWhenHidden() {
+  if (document.visibilityState === 'hidden') flushScroll()
+}
+onMounted(() => {
+  readPreferences()
+  window.addEventListener('keydown', key)
+  window.addEventListener('pagehide', flushScroll)
+  document.addEventListener('visibilitychange', saveWhenHidden)
+})
+onUnmounted(() => {
+  window.removeEventListener('keydown', key)
+  window.removeEventListener('pagehide', flushScroll)
+  document.removeEventListener('visibilitychange', saveWhenHidden)
+})
 </script>
 <template>
   <section v-if="book" ref="viewport" class="reader-view">
