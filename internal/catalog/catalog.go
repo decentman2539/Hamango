@@ -137,7 +137,7 @@ func (lib *Library) refresh() (scan.Report, error) {
 				if metadataErr != nil {
 					reportFileError(file.Relative, metadataErr)
 				}
-				book = Book{ArchiveMetadata: archiveDefaults(info, title), LibraryID: source.ID, Source: file.Relative, Bytes: file.Size, Modified: file.Modified.UTC().Format("2006-01-02T15:04:05Z"), ID: id, Series: series, Path: path, Pages: analysis.Pages, version: file}
+				book = Book{ArchiveMetadata: archiveDefaults(info, title), LibraryID: source.ID, Source: file.Relative, Bytes: file.Size, Modified: file.Modified.Format(time.RFC3339Nano), ID: id, Series: series, Path: path, Pages: analysis.Pages, version: file}
 			}
 			if book.documentID == "" {
 				hash, err := archive.KOReaderDocumentID(path)

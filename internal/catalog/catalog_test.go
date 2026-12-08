@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func fixture(t *testing.T, dir, name string) {
@@ -285,5 +286,40 @@ func TestDefaultLibraryOfflineAtRestart(t *testing.T) {
 	report, err = lib.Refresh()
 	if err != nil || report.Books != 2 || report.Opened != 0 || len(report.Errors) != 0 {
 		t.Fatalf("recovery: %+v, %v", report, err)
+	}
+}
+
+func TestRefreshPreservesSubsecondModification(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "01.cbz")
+	path := filepath.Join(root, "01.cbz")
+	stamp := time.Unix(1700000000, 100000000)
+	if err := os.Chtimes(path, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := lib.List()[0]
+	later := stamp.Add(200 * time.Millisecond)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+	report, err := lib.Refresh()
+	if err != nil || report.Opened != 1 {
+		t.Fatal(report, err)
+	}
+	var modified string
+	if err := db.QueryRow("SELECT modified FROM shelf WHERE id=?", before.ID).Scan(&modified); err != nil {
+		t.Fatal(err)
+	}
+	if modified == before.Modified || modified != later.UTC().Format(time.RFC3339Nano) {
+		t.Fatalf("before %s, after %s", before.Modified, modified)
 	}
 }
