@@ -8,25 +8,17 @@ import (
 	"strconv"
 )
 
-func knownSeries(lib *catalog.Library) map[catalog.SeriesRef]bool {
-	known := map[catalog.SeriesRef]bool{}
-	for _, b := range lib.List() {
-		known[catalog.SeriesRef{LibraryID: b.LibraryID, Series: b.Series}] = true
-	}
-	return known
-}
-
 func visibleCollections(store *catalog.Collections, lib *catalog.Library, canRead func(int64) bool) ([]catalog.Collection, error) {
 	rows, err := store.All()
 	if err != nil || canRead == nil {
 		return rows, err
 	}
-	known := knownSeries(lib)
+	known := lib.SeriesLookup()
 	visible := rows[:0]
 	for _, c := range rows {
 		members := c.Series[:0]
 		for _, s := range c.Series {
-			if canRead(s.LibraryID) && known[s] {
+			if canRead(s.LibraryID) && known(s) {
 				members = append(members, s)
 			}
 		}
@@ -69,9 +61,9 @@ func registerCollections(mux *http.ServeMux, store *catalog.Collections, lib *ca
 			http.Error(w, "无效合集", 400)
 			return
 		}
-		known := knownSeries(lib)
+		known := lib.SeriesLookup()
 		for _, s := range c.Series {
-			if !known[s] {
+			if !known(s) {
 				http.Error(w, "系列已移出书库", 400)
 				return
 			}

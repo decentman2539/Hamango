@@ -46,6 +46,7 @@ type Library struct {
 	mu             sync.RWMutex
 	books          []Book
 	documents      map[string][]string
+	series         map[SeriesRef]bool
 	byID           map[string]int
 }
 
@@ -190,12 +191,15 @@ func (lib *Library) refresh(retryFailed bool) (scan.Report, error) {
 	}
 	lib.invalidZIP = invalidZIP
 	documents := make(map[string][]string)
+	series := make(map[SeriesRef]bool)
 	for _, book := range books {
+		series[SeriesRef{book.LibraryID, book.Series}] = true
 		if book.documentID != "" {
 			documents[book.documentID] = append(documents[book.documentID], book.ID)
 		}
 	}
 	lib.mu.Lock()
+	lib.series = series
 	lib.documents = documents
 	lib.books, lib.byID = books, byID
 	lib.mu.Unlock()
@@ -225,6 +229,14 @@ func (lib *Library) previousVolume(libraryID int64, relative string, position in
 
 func (b Book) FileVersion() string {
 	return fmt.Sprintf("%d-%d-%d", archive.AnalysisVersion, b.Bytes, b.version.Modified.UnixNano())
+}
+
+// SeriesLookup checks membership against one completed scan.
+func (lib *Library) SeriesLookup() func(SeriesRef) bool {
+	lib.mu.RLock()
+	series := lib.series
+	lib.mu.RUnlock()
+	return func(ref SeriesRef) bool { return series[ref] }
 }
 
 func (lib *Library) List() []Book {
