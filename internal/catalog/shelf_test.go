@@ -121,3 +121,34 @@ func TestBookCardsPreserveVisibleOrder(t *testing.T) {
 		t.Fatalf("%+v", cards)
 	}
 }
+
+func TestShelfSortBeforePagination(t *testing.T) {
+	store, err := OpenTags(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	root := t.TempDir()
+	fixture(t, root, "A/Z.cbz")
+	fixture(t, root, "B/A.cbz")
+	lib, err := Load(root, store.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	books := lib.List()
+	if _, err := store.db.Exec("UPDATE discovery SET added=100 WHERE book_id=?", books[0].ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		sort   string
+		offset int
+		want   string
+	}{
+		{"title", 0, "A"}, {"title-desc", 0, "Z"}, {"title-desc", 1, "A"}, {"newest", 0, "A"},
+	} {
+		page, err := store.Shelf(ShelfFilter{Libraries: []int64{1}, Sort: tc.sort, Offset: tc.offset, Limit: 1})
+		if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0].Title != tc.want {
+			t.Fatalf("%+v: %+v %v", tc, page, err)
+		}
+	}
+}

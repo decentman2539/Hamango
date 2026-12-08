@@ -19,7 +19,10 @@ func indexBook(tx *sql.Tx, b Book) error {
 
 var ErrReadState = errors.New("无效阅读状态")
 
+var ErrShelfSort = errors.New("无效书架排序")
+
 type ShelfFilter struct {
+	Sort           string
 	UserID         int64
 	States         []string
 	ExcludeList    int64
@@ -55,6 +58,20 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 	result := ShelfPage{Items: []ShelfItem{}}
 	if q.Limit < 1 || q.Limit > 100 || q.Offset < 0 {
 		return result, errors.New("invalid pagination")
+	}
+	order := "library_id,series,title,id"
+	switch q.Sort {
+	case "", "series":
+	case "title":
+		order = "title,id"
+	case "title-desc":
+		order = "title DESC,id"
+	case "newest":
+		order = "(SELECT added FROM discovery WHERE book_id=shelf.id) DESC,title,id"
+	case "oldest":
+		order = "(SELECT added FROM discovery WHERE book_id=shelf.id),title,id"
+	default:
+		return result, ErrShelfSort
 	}
 	scope, args := libraryFilter(q.Libraries)
 	where := " FROM shelf WHERE " + scope
@@ -99,7 +116,7 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 	if err := tx.QueryRow("SELECT COUNT(*)"+where, args...).Scan(&result.Total); err != nil {
 		return result, err
 	}
-	rows, err := tx.Query("SELECT id,library_id,title,series,pages,modified"+where+" ORDER BY library_id,series,title,id LIMIT ? OFFSET ?", append(args, q.Limit, q.Offset)...)
+	rows, err := tx.Query("SELECT id,library_id,title,series,pages,modified"+where+" ORDER BY "+order+" LIMIT ? OFFSET ?", append(args, q.Limit, q.Offset)...)
 	if err != nil {
 		return result, err
 	}

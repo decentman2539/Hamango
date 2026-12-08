@@ -12,6 +12,10 @@ const selected=computed(()=>[route.query.tag].flat().filter((tag):tag is string=
 const stateOptions = [{value:'unread',label:'未读'},{value:'reading',label:'阅读中'},{value:'read',label:'已读'}]
 const states=computed(()=>[route.query.state].flat().filter((state):state is string=>typeof state==='string'))
 const filterCount=computed(()=>selected.value.length+states.value.length)
+const sort=computed({
+ get:()=>String(route.query.sort || 'series'),
+ set:(value:string)=>router.push({query:{...route.query,sort:value==='series'?undefined:value,page:undefined}})
+})
 const page=computed(()=>{
  const value=Number(route.query.page)
  return Number.isSafeInteger(value)&&value>0?value:1
@@ -28,6 +32,7 @@ const scope=computed(()=>{
 const query=computed(()=>{
  const params=new URLSearchParams(scope.value)
  params.set('page',String(page.value))
+ if(sort.value!=='series')params.set('sort',sort.value)
  if(route.params.series)params.set('series',String(route.params.series))
  if(route.query.q)params.set('q',String(route.query.q))
  for(const state of states.value)params.append('state',state)
@@ -78,6 +83,13 @@ function toggle(key:'tag'|'state',value:string){
 <template><div class="wrap"><div class="row"><h1>{{route.params.series || (route.query.q ? '搜索结果' : current?.name || '全部书库')}}</h1><div class="actions"><button @click="panel=!panel" :aria-expanded="panel">筛选{{filterCount ? " · "+filterCount : ""}}</button><button v-if="user?.admin" @click="scan" :disabled="scanning">扫描书库</button></div></div>
 <fieldset v-if="panel"><legend>阅读状态</legend><label v-for="option in stateOptions" :key="option.value"><input type="checkbox" :checked="states.includes(option.value)" @change="toggle('state',option.value)">{{option.label}}</label></fieldset>
 <fieldset v-if="panel"><legend>标签</legend><label v-for="tag in candidates" :key="tag"><input type="checkbox" :checked="selected.includes(tag)" @change="toggle('tag',tag)">{{tag}}</label><button v-if="tagError" @click="retry++">重新加载标签</button><span v-else-if="!candidates.length">尚无标签</span></fieldset>
+<label>排序 <select aria-label="排序" v-model="sort">
+ <option value="series">默认系列顺序</option>
+ <option value="title">书名升序</option>
+ <option value="title-desc">书名降序</option>
+ <option value="newest">最近入库优先</option>
+ <option value="oldest">最早入库优先</option>
+</select></label>
 <p v-if="error" role="alert">{{error}} <button @click="retry++">重试</button></p>
 <p v-else-if="loading">正在加载书架…</p>
 <template v-else><p>{{total}} 本书</p><div class="grid shelf-ready"><RouterLink class="card" v-for="b in results" :key="b.id" :to="'/book/'+b.id"><img :src="coverURL(b)" alt="" loading="lazy"><strong>{{b.title}}</strong><small>{{b.series}} · {{b.pages}} 页</small></RouterLink></div>
