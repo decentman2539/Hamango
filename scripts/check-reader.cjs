@@ -102,6 +102,21 @@ async function verifySkippedPage(page, base) {
   await retryResume.click()
   await page.getByAltText('第 3 页', {exact:true}).evaluate(img => img.decode())
   console.log('通过：跳过加载中的第 2 页，刷新后从第 3 页续读。')
+
+  await page.route(pattern, route => route.fulfill({status:503}), {times:1})
+  await page.keyboard.press('ArrowLeft')
+  await page.getByRole('alert').filter({hasText:'无法读取第 2 页'}).waitFor()
+  const position = await page.request.get(resumeURL)
+  assert(position.ok())
+  assert.equal((await position.json()).page, 3)
+  const restored = page.waitForResponse(r => r.url() === resumeURL &&
+    r.request().method() === 'PUT' && r.request().postDataJSON().page === 2)
+  await page.getByRole('button', {name:'重新加载本页'}).click()
+  await page.getByAltText('第 2 页', {exact:true}).evaluate(img => img.decode())
+  assert((await restored).ok())
+  await page.reload()
+  await page.getByAltText('第 2 页', {exact:true}).evaluate(img => img.decode())
+  console.log('通过：漫画页请求失败时保留第 3 页进度，重试后从第 2 页续读。')
 }
 
 async function verifyBatchFilters(page, base) {
