@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed,ref,watch,onMounted,onUnmounted} from 'vue'
+import {computed,nextTick,ref,watch,onMounted,onUnmounted} from 'vue'
 import {onBeforeRouteLeave,onBeforeRouteUpdate,useRoute} from 'vue-router'
 import RenderedImage from './RenderedImage.vue'
 import EpubPage from './EpubPage.vue'
@@ -193,9 +193,16 @@ function toggleSettings() {
   }
 }
 
-function toggleControls() {
+const controlsButton = ref<HTMLButtonElement>()
+async function toggleControls() {
+  const restoreFocus = controlsButton.value === document.activeElement ||
+    toolbar.value?.contains(document.activeElement) || footer.value?.contains(document.activeElement)
   controls.value = !controls.value
   if (!controls.value) settings.value = false
+  if (restoreFocus) {
+    await nextTick()
+    controlsButton.value?.focus({preventScroll:true})
+  }
 }
 function turnSide(side: number) {
   if (preferencesState.value === 'failed') {
@@ -302,7 +309,7 @@ onUnmounted(() => {
         :src="pageURL(book,n)" :alt="'第 '+n+' 页'" @load="record()" @error="pageFailed=true"/>
       <img v-else-if="ready" :key="book.id+':'+n" :src="pageURL(book,n)" :alt="'第 '+n+' 页'" @load="record(anchorTarget?.block ?? 0)" @error="pageFailed=true">
     </div>
-    <button class="show-controls" v-if="!controls" aria-keyshortcuts="M" @click="toggleControls">显示工具栏</button>
+    <button ref="controlsButton" class="show-controls" v-if="!controls" aria-keyshortcuts="M" @click="toggleControls">显示工具栏</button>
     <template v-if="controls">
       <nav ref="toolbar" class="reader-top" aria-label="阅读工具栏">
         <RouterLink v-if="list" :title="list.name" :to="{path:'/readlists/'+list.id,query:{page:route.query.listPage}}">← {{list.name}}</RouterLink>
@@ -312,7 +319,7 @@ onUnmounted(() => {
           <EpubContents v-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id" :src="'/api/books/'+book.id+'/contents?v='+bookVersion(book)" :page="n" :fragment="anchorTarget?.fragment" @jump="jumpToEntry"/>
           <button aria-keyshortcuts="F" title="全屏 (F)" @click="fullscreen">全屏</button>
           <button ref="settingsButton" :aria-expanded="settings" aria-keyshortcuts="S" title="阅读设置 (S)" @click="toggleSettings">阅读设置</button>
-          <button aria-keyshortcuts="M" @click="toggleControls">隐藏工具栏</button>
+          <button ref="controlsButton" aria-keyshortcuts="M" @click="toggleControls">隐藏工具栏</button>
         </div>
         <div v-if="settings" class="reader-options" @keydown.esc.stop="dismissSettings">
           <p v-if="preferencesState === 'failed'" role="alert">无法读取阅读设置 <button @click="readPreferences">重新读取设置</button></p>

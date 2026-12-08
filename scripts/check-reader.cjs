@@ -1222,6 +1222,12 @@ with ZipFile(volume, "a") as book:
     }
     await decode(admin, 1)
     await admin.getByRole('button', {name:'显示工具栏'}).focus()
+    await admin.keyboard.press('Enter')
+    const hideTools = admin.getByRole('button', {name:'隐藏工具栏'})
+    assert(await hideTools.evaluate(button => document.activeElement === button), '展开工具栏后应能就地收起')
+    await admin.keyboard.press('Enter')
+    const showTools = admin.getByRole('button', {name:'显示工具栏'})
+    assert(await showTools.evaluate(button => document.activeElement === button), '收起后应能就地展开')
     await admin.keyboard.press('Shift+Tab')
     assert.equal(await admin.evaluate(() => !!document.activeElement.closest('header, #site-menu, .notice')), false,
       '阅读时键盘焦点进入被遮住的书库导航')
