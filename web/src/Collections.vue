@@ -101,7 +101,7 @@ async function submit(remove=false){
     <p v-if="loading">正在加载系列…</p>
     <p v-else-if="error">{{error}} <button type="button" @click="retry++">重试</button></p>
     <template v-else>
-     <label v-for="b in candidates" :key="seriesPath(b)"><input type="checkbox" :checked="selectedKeys.has(seriesPath(b))" @change="toggle(b)">{{label(b)}}</label>
+     <label class="series-choice" v-for="b in candidates" :key="seriesPath(b)"><input type="checkbox" :checked="selectedKeys.has(seriesPath(b))" @change="toggle(b)"><span>{{label(b)}}</span></label>
      <p v-if="!total">没有匹配的系列</p>
      <div v-if="total>24" class="actions"><button type="button" :disabled="page===1" @click="page--">上一页</button><span>第 {{page}} / {{Math.ceil(total/24)}} 页</span><button type="button" :disabled="page*24>=total" @click="page++">下一页</button></div>
     </template>
@@ -118,3 +118,21 @@ async function submit(remove=false){
  <template v-else><RouterLink to="/collections">← 系列合集</RouterLink><template v-if="current"><div class="row"><h1>{{current.name}}</h1><button v-if="user?.admin" @click="edit(current)">编辑合集</button></div>
  <p v-if="!current.series.length">暂无系列</p><p v-for="s in current.series" :key="seriesPath(s)"><RouterLink :to="seriesPath(s)">{{label(s)}}</RouterLink></p></template><p v-else>找不到合集</p></template>
 </div></template>
+
+<style scoped>
+.wrap { overflow-wrap: anywhere; }
+.row { flex-wrap: wrap; }
+fieldset { min-inline-size: 0; }
+.series-choice {
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  padding: 8px 0;
+  cursor: pointer;
+}
+.series-choice input { flex: none; }
+@media (max-width: 600px) {
+  form > label, fieldset > label:first-of-type { display: grid; gap: 6px; margin: 0; }
+  input:not([type="checkbox"]) { width: 100%; min-width: 0; }
+}
+</style>
