@@ -1,4 +1,5 @@
 <script setup lang="ts">
+const syncURL=location.origin+"/koreader"
 import {onMounted,ref} from 'vue'
 interface Key { id:number; label:string }
 const keys=ref<Key[]>([])
@@ -47,6 +48,7 @@ onMounted(load)
 <section class="wrap">
   <h1>API 密钥</h1>
   <p><a href="/opds/v2/catalog">OPDS 2.0 书库目录</a></p>
+  <p>KOReader 进度同步：服务器地址 <code>{{syncURL}}</code>，用户名填 API 密钥，密码可填任意值。选择按文件内容匹配。</p>
   <p v-if="error" role="alert">{{error}} <button v-if="!ready" @click="load">重试</button></p>
   <template v-if="ready">
     <form @submit.prevent="create">

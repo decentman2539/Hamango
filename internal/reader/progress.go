@@ -2,6 +2,7 @@ package reader
 
 import (
 	"database/sql"
+	"encoding/json"
 	"time"
 )
 
@@ -28,6 +29,15 @@ func New(db *sql.DB) (*Progress, error) {
 	}
 	if !present {
 		if _, err = db.Exec("ALTER TABLE progress ADD COLUMN block INTEGER NOT NULL DEFAULT 0 CHECK(block>=0)"); err != nil {
+			return nil, err
+		}
+	}
+	err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('progress') WHERE name='device')").Scan(&present)
+	if err != nil {
+		return nil, err
+	}
+	if !present {
+		if _, err = db.Exec("ALTER TABLE progress ADD COLUMN device TEXT NOT NULL DEFAULT '{}'"); err != nil {
 			return nil, err
 		}
 	}
@@ -72,8 +82,32 @@ func (p *Progress) Location(user int64, book string) (Location, error) {
 }
 
 func (p *Progress) SaveLocation(user int64, book string, pos Location) error {
-	_, err := p.db.Exec(`INSERT INTO progress(user_id,book_id,page,block,read_at) VALUES(?,?,?,?,?)
- ON CONFLICT(user_id,book_id) DO UPDATE SET page=excluded.page,block=excluded.block,read_at=excluded.read_at`, user, book, pos.Page, pos.Block, time.Now().UnixMilli())
+	return p.SaveDeviceLocation(user, book, pos, Device{})
+}
+
+type Device struct {
+	Name string
+	ID   string
+}
+
+func (p *Progress) DevicePage(user int64, book string) (int, Device, error) {
+	var page int
+	var raw string
+	var device Device
+	err := p.db.QueryRow("SELECT page,device FROM progress WHERE user_id=? AND book_id=?", user, book).Scan(&page, &raw)
+	if err == nil {
+		err = json.Unmarshal([]byte(raw), &device)
+	}
+	return page, device, err
+}
+
+func (p *Progress) SaveDeviceLocation(user int64, book string, pos Location, device Device) error {
+	raw, err := json.Marshal(device)
+	if err != nil {
+		return err
+	}
+	_, err = p.db.Exec(`INSERT INTO progress(user_id,book_id,page,block,read_at,device) VALUES(?,?,?,?,?,?)
+ ON CONFLICT(user_id,book_id) DO UPDATE SET page=excluded.page,block=excluded.block,read_at=excluded.read_at,device=excluded.device`, user, book, pos.Page, pos.Block, time.Now().UnixMilli(), string(raw))
 	return err
 }
 
@@ -109,7 +143,7 @@ func (p *Progress) MarkSeries(user, library int64, series string, completed bool
 	}
 	_, err := p.db.Exec(`INSERT INTO progress(user_id,book_id,page,block,read_at)
   SELECT ?,id,pages,0,? FROM shelf WHERE library_id=? AND series=?
-  ON CONFLICT(user_id,book_id) DO UPDATE SET page=excluded.page,block=0,read_at=excluded.read_at
+  ON CONFLICT(user_id,book_id) DO UPDATE SET page=excluded.page,block=0,device='{}',read_at=excluded.read_at
   WHERE progress.page<>excluded.page OR progress.block<>0`, user, time.Now().UnixMilli(), library, series)
 	return err
 }

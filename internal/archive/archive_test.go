@@ -99,3 +99,10 @@ func TestEPUBNestedNCX(t *testing.T) {
 		t.Fatal(entries, err)
 	}
 }
+
+func TestKOReaderDocumentID(t *testing.T) {
+	got, err := KOReaderDocumentID("testdata/chapters.epub")
+	if err != nil || got != "ef01237629bced6d06246efbbb755b07" {
+		t.Fatal(got, err)
+	}
+}

@@ -29,16 +29,18 @@ type Book struct {
 	Series          string            `json:"series"`
 	Pages           int               `json:"pages"`
 	Path            string            `json:"-"`
+	documentID      string
 	version         scan.File
 }
 
 type Library struct {
-	db     *sql.DB
-	root   string
-	scanMu sync.Mutex
-	mu     sync.RWMutex
-	books  []Book
-	byID   map[string]Book
+	db        *sql.DB
+	root      string
+	scanMu    sync.Mutex
+	mu        sync.RWMutex
+	books     []Book
+	documents map[string][]string
+	byID      map[string]Book
 }
 
 func Load(root string, db *sql.DB) (*Library, error) {
@@ -118,6 +120,14 @@ func (lib *Library) refresh() (scan.Report, error) {
 				}
 				book = Book{ArchiveMetadata: archiveDefaults(info, title), LibraryID: source.ID, Source: file.Relative, Bytes: file.Size, Modified: file.Modified.UTC().Format("2006-01-02T15:04:05Z"), ID: id, Series: series, Path: path, Pages: analysis.Pages, version: file}
 			}
+			if book.documentID == "" {
+				hash, err := archive.KOReaderDocumentID(path)
+				if err != nil {
+					report.Errors = append(report.Errors, fmt.Sprintf("%s: %v", file.Relative, err))
+				} else {
+					book.documentID = hash
+				}
+			}
 			book.apply(edits[id])
 			books = append(books, book)
 			byID[id] = book
@@ -126,7 +136,14 @@ func (lib *Library) refresh() (scan.Report, error) {
 	if err := lib.recordDiscoveries(books, byID); err != nil {
 		return report, err
 	}
+	documents := make(map[string][]string)
+	for _, book := range books {
+		if book.documentID != "" {
+			documents[book.documentID] = append(documents[book.documentID], book.ID)
+		}
+	}
 	lib.mu.Lock()
+	lib.documents = documents
 	lib.books, lib.byID = books, byID
 	lib.mu.Unlock()
 	report.Books = len(books)
@@ -168,7 +185,7 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]Book) error 
 		}
 	}
 	for i, book := range books {
-		if old, exists := lib.byID[book.ID]; !exists || old.version != book.version || old.Path != book.Path {
+		if old, exists := lib.byID[book.ID]; !exists || old.version != book.version || old.Path != book.Path || old.documentID != book.documentID {
 			if err := cacheAnalysis(tx, book); err != nil {
 				return err
 			}
@@ -190,4 +207,17 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]Book) error 
 		byID[book.ID] = book
 	}
 	return tx.Commit()
+}
+
+func (lib *Library) DocumentBooks(hash string, canRead func(int64) bool) []Book {
+	lib.mu.RLock()
+	defer lib.mu.RUnlock()
+	var matches []Book
+	for _, id := range lib.documents[hash] {
+		book := lib.byID[id]
+		if canRead(book.LibraryID) {
+			matches = append(matches, book)
+		}
+	}
+	return matches
 }
