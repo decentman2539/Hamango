@@ -16,7 +16,7 @@ type ComicInfo struct {
 func (v *Volume) Metadata() (ComicInfo, error) {
 	const limit = 1024 * 1024
 	if v.metadata == nil {
-		return ComicInfo{}, nil
+		return v.bookInfo, nil
 	}
 	stream, err := v.metadata.Open()
 	if err != nil {

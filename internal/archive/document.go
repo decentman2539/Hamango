@@ -18,7 +18,7 @@ func IsPDF(path string) bool { return strings.EqualFold(filepath.Ext(path), ".pd
 
 func Supported(path string) bool {
 	switch strings.ToLower(filepath.Ext(path)) {
-	case ".pdf", ".cbz", ".zip", ".cbr", ".rar":
+	case ".pdf", ".cbz", ".zip", ".cbr", ".rar", ".epub":
 		return true
 	default:
 		return false

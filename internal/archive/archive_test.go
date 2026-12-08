@@ -55,3 +55,18 @@ func TestRARVolume(t *testing.T) {
 		t.Fatal(info, err)
 	}
 }
+
+func TestEPUBSpineAndMetadata(t *testing.T) {
+	volume, err := Open("testdata/panels.epub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer volume.Close()
+	if len(volume.Pages) != 2 || volume.Pages[0].Name != "OPS/z.png" || volume.Pages[1].Name != "OPS/a.png" {
+		t.Fatal(volume.Pages)
+	}
+	info, err := volume.Metadata()
+	if err != nil || info.Title != "Panel Study" || info.Writer != "Fixture" {
+		t.Fatal(info, err)
+	}
+}
