@@ -67,7 +67,7 @@ async function saveTags() {
           <p v-if="book.summary" class="summary">{{book.summary}}</p>
         </div>
       </div>
-      <p v-if="book.writer">作者 · {{book.writer}}</p>
+      <p v-if="book.writer">作者 · <RouterLink class="author-link" :to="{path:'/search', query:{q:book.writer}}">{{book.writer}}</RouterLink></p>
       <section v-if="book.tags.length || user?.admin" class="metadata">
         <h2>标签</h2>
         <form v-if="editing" @submit.prevent="saveTags">
@@ -103,6 +103,7 @@ async function saveTags() {
 .book-detail { padding: 24px; max-width: 1440px; margin: auto; overflow-wrap: anywhere; }
 .book-intro { display: grid; grid-template-columns: minmax(0,212px) minmax(0,1fr); grid-template-rows: auto 1fr; gap: 12px 24px; align-items: start; }
 .book-cover { grid-row: span 2; width: 100%; border-radius: 4px; }
+.author-link { text-decoration: underline; text-underline-offset: .2em; }
 .series-name { font-size: 24px; }
 .library-name { margin-inline-start: 8px; color: #ccc; font-size: 14px; }
 .book-heading h1 { font-size: 20px; font-weight: 500; }
