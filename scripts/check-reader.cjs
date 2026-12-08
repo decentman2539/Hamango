@@ -92,6 +92,29 @@ async function verifyPdf(page, base, env) {
   console.log('通过：PDF 离页和关闭预览均终止渲染，重试后保存的封面与预览一致。')
 }
 
+async function verifyListNavigation(page, base) {
+  const books = await (await page.request.get(base + '/api/books')).json()
+  const ids = ['Moon Atlas', 'Fern Valley'].map(title => books.find(book => book.title === title).id)
+  const response = await page.request.post(base + '/api/readlists', {
+    data: {name: '周末阅读', books: ids}
+  })
+  assert(response.ok())
+  const list = await response.json()
+  await page.goto(base + '/#/readlists/' + list.id)
+  await page.route('**/navigation/*', route => route.fulfill({status: 503}), {times: 1})
+  await page.getByRole('link', {name: '继续阅读', exact: true}).click()
+  await page.getByAltText('第 3 页', {exact: true}).evaluate(img => img.decode())
+  await page.getByRole('button', {name: '重新加载书单导航'}).click({timeout: 2500})
+  await page.keyboard.press('Escape')
+  await page.getByRole('link', {name: '阅读下一本'}).click()
+  await page.getByAltText('第 1 页', {exact: true}).evaluate(img => img.decode())
+  assert(page.url().includes('/book/' + ids[1] + '/read'))
+  await page.keyboard.press('Escape')
+  await page.getByRole('link', {name: '← 周末阅读'}).click()
+  assert(page.url().endsWith('/readlists/' + list.id))
+  console.log('通过：书单导航失败后可原位重试，按书单顺序跨卷并返回。')
+}
+
 async function verify() {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'mg-reader-'))
   const executable = path.join(temp, 'mangagopher')
@@ -161,6 +184,7 @@ async function verify() {
     await admin.reload()
     await decode(admin, 3)
     console.log('通过：重启后从第 3 页续读，另一账号独立读至第 2 页。')
+    await verifyListNavigation(admin, base)
     await verifyPdf(admin, base, env)
   } finally {
     await browser?.close()

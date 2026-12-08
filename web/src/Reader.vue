@@ -13,11 +13,14 @@ const {book,detail,error,refresh}=useBookDetail()
 const privateMode=computed(()=>route.query.incognito==='true')
 interface ListNavigation { id:number; name:string; previous:string; next:string }
 const list=ref<ListNavigation>()
+const navigationFailed=ref(false)
+const navigationAttempt=ref(0)
 const siblings = computed(() => route.query.list !== undefined ? list.value : detail.value)
-watch([()=>route.query.list,()=>route.params.id],async ([listID,bookID],_,cleanup)=>{
+watch([()=>route.query.list,()=>route.params.id,navigationAttempt],async ([listID,bookID],_,cleanup)=>{
  const controller=new AbortController()
  cleanup(()=>controller.abort())
  list.value=undefined
+ navigationFailed.value=false
  if(!listID || !bookID)return
  try{
   const response=await fetch('/api/readlists/'+encodeURIComponent(String(listID))+'/navigation/'+encodeURIComponent(String(bookID)),{signal:controller.signal})
@@ -26,7 +29,7 @@ watch([()=>route.query.list,()=>route.params.id],async ([listID,bookID],_,cleanu
   const navigation=await response.json()
   if(!controller.signal.aborted)list.value=navigation
  }catch{
-  if(!controller.signal.aborted)message.value='无法加载阅读列表'
+  if(!controller.signal.aborted)navigationFailed.value=true
  }
 },{immediate:true})
 const epubPage=ref<InstanceType<typeof EpubPage>>()
@@ -282,6 +285,10 @@ onUnmounted(() => {
       </footer>
     </template>
     <p v-if="message" role="status" class="reader-message">{{message}} <button @click="message=''">关闭</button></p>
+    <p v-else-if="navigationFailed" role="alert" class="reader-message">无法加载书单导航
+      <button @click="navigationAttempt++">重新加载书单导航</button>
+      <button @click="navigationFailed=false">关闭</button>
+    </p>
   </section>
   <BookLoadStatus v-else :error="error" @retry="refresh"/>
 </template>
