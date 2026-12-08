@@ -1,0 +1,102 @@
+package scan
+
+import (
+	"database/sql"
+	"encoding/json"
+	"log"
+	"sync"
+	"time"
+)
+
+type Report struct {
+	Books  int      `json:"books"`
+	Opened int      `json:"opened"`
+	Errors []string `json:"errors"`
+}
+
+type Job struct {
+	ID       int64  `json:"id"`
+	State    string `json:"state"`
+	Started  int64  `json:"started"`
+	Finished int64  `json:"finished"`
+	Report   Report `json:"report"`
+}
+
+type Jobs struct {
+	db      *sql.DB
+	refresh func() (Report, error)
+	mu      sync.Mutex
+	active  int64
+	workers sync.WaitGroup
+}
+
+func NewJobs(db *sql.DB, refresh func() (Report, error)) (*Jobs, error) {
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS scan_jobs(id INTEGER PRIMARY KEY,state TEXT NOT NULL,started INTEGER NOT NULL,finished INTEGER NOT NULL DEFAULT 0,report TEXT NOT NULL DEFAULT '{}')`)
+	if err != nil {
+		return nil, err
+	}
+	_, err = db.Exec("UPDATE scan_jobs SET state='interrupted',finished=? WHERE state='running'", time.Now().UnixMilli())
+	return &Jobs{db: db, refresh: refresh}, err
+}
+
+func (j *Jobs) Start() (int64, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.active != 0 {
+		return j.active, nil
+	}
+	result, err := j.db.Exec("INSERT INTO scan_jobs(state,started) VALUES('running',?)", time.Now().UnixMilli())
+	if err != nil {
+		return 0, err
+	}
+	id, err := result.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	j.active = id
+	j.workers.Add(1)
+	go j.run(id)
+	return id, nil
+}
+
+func (j *Jobs) run(id int64) {
+	defer j.workers.Done()
+	report, err := j.refresh()
+	state := "done"
+	if err != nil {
+		state = "failed"
+		report.Errors = append(report.Errors, err.Error())
+	} else if len(report.Errors) > 0 {
+		state = "warning"
+	}
+	encoded, _ := json.Marshal(report)
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if _, err = j.db.Exec("UPDATE scan_jobs SET state=?,finished=?,report=? WHERE id=?", state, time.Now().UnixMilli(), string(encoded), id); err != nil {
+		log.Printf("cannot save scan job %d: %v", id, err)
+	}
+	j.active = 0
+}
+
+func (j *Jobs) Wait() { j.workers.Wait() }
+
+func (j *Jobs) Recent() ([]Job, error) {
+	rows, err := j.db.Query("SELECT id,state,started,finished,report FROM scan_jobs ORDER BY id DESC LIMIT 50")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	jobs := []Job{}
+	for rows.Next() {
+		var job Job
+		var report string
+		if err := rows.Scan(&job.ID, &job.State, &job.Started, &job.Finished, &report); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(report), &job.Report); err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, job)
+	}
+	return jobs, rows.Err()
+}

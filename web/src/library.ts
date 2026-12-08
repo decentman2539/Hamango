@@ -17,13 +17,38 @@ export async function load(){
  books.value=await res.json()
  }catch{message.value='无法加载书库，请刷新重试'}finally{loading.value=false}
 }
+export interface ScanJob {
+ id:number
+ state:'running'|'done'|'warning'|'failed'|'interrupted'
+ started:number
+ finished:number
+ report:{books:number;opened:number;errors:string[]|null}
+}
+
+export async function recentTasks():Promise<ScanJob[]> {
+ const response=await fetch('/api/tasks')
+ if(!response.ok)throw Error('无法读取任务')
+ return response.json()
+}
+
 export async function scan(){
+ if(scanning.value)return
  scanning.value=true
  try{
- const res=await fetch('/api/library/scan',{method:'POST'})
- if(!res.ok)throw Error()
- const report=await res.json()
- message.value=[`已扫描，书库中有 ${report.books} 本书。本次分析 ${report.opened} 个文件。`,...report.errors].join(' ')
- await load()
- }catch{message.value='扫描失败，请重试'}finally{scanning.value=false}
+  const res=await fetch('/api/library/scan',{method:'POST'})
+  if(!res.ok)throw Error()
+  const {id}=await res.json()
+  message.value='正在扫描书库，可在后台任务中查看结果'
+  for(;;){
+   const task=(await recentTasks()).find(item=>item.id===id)
+   if(!task)throw Error()
+   if(task.state!=='running'){
+    await load()
+    if(task.state==='done')message.value='扫描完成，书库中有 '+task.report.books+' 本书'
+    else message.value='请在后台任务中查看扫描详情'
+    return
+   }
+   await new Promise(resolve=>setTimeout(resolve,1000))
+  }
+ }catch{message.value='无法跟踪扫描，请查看后台任务'}finally{scanning.value=false}
 }

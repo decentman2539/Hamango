@@ -7,13 +7,14 @@ import (
 	"mangagopher/internal/archive"
 	"mangagopher/internal/catalog"
 	"mangagopher/internal/reader"
+	"mangagopher/internal/scan"
 	"mime"
 	"net/http"
 	"path/filepath"
 	"strconv"
 )
 
-func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts, progress *reader.Progress, lists *catalog.ReadLists) http.Handler {
+func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts, progress *reader.Progress, lists *catalog.ReadLists, jobs *scan.Jobs) http.Handler {
 	mux := http.NewServeMux()
 	registerReadLists(mux, lists, lib)
 	mux.HandleFunc("GET /api/readers", func(w http.ResponseWriter, r *http.Request) {
@@ -117,13 +118,27 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /api/library/scan", func(w http.ResponseWriter, r *http.Request) {
-		report, err := lib.Refresh()
+		id, err := jobs.Start()
 		if err != nil {
 			http.Error(w, "cannot read library", 500)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(report)
+		w.WriteHeader(http.StatusAccepted)
+		json.NewEncoder(w).Encode(map[string]int64{"id": id})
+	})
+	mux.HandleFunc("GET /api/tasks", func(w http.ResponseWriter, r *http.Request) {
+		if !currentUser(r).Admin {
+			http.Error(w, "需要管理员权限", 403)
+			return
+		}
+		history, err := jobs.Recent()
+		if err != nil {
+			http.Error(w, "无法读取任务记录", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(history)
 	})
 	mux.HandleFunc("GET /api/books/{id}/pages/{page}", func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))

@@ -30,12 +30,6 @@ type Book struct {
 	version scan.File
 }
 
-type Report struct {
-	Books  int      `json:"books"`
-	Opened int      `json:"opened"`
-	Errors []string `json:"errors"`
-}
-
 type Library struct {
 	db     *sql.DB
 	root   string
@@ -55,14 +49,14 @@ func Load(root string, db *sql.DB) (*Library, error) {
 	return lib, err
 }
 
-func (lib *Library) Refresh() (Report, error) {
+func (lib *Library) Refresh() (scan.Report, error) {
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
 	return lib.refresh()
 }
 
-func (lib *Library) refresh() (Report, error) {
-	report := Report{Errors: []string{}}
+func (lib *Library) refresh() (scan.Report, error) {
+	report := scan.Report{Errors: []string{}}
 	sources, err := lib.Sources()
 	if err != nil {
 		return report, err

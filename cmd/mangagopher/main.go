@@ -8,6 +8,7 @@ import (
 	"mangagopher/internal/catalog"
 	"mangagopher/internal/httpapi"
 	"mangagopher/internal/reader"
+	"mangagopher/internal/scan"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -48,6 +49,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	jobs, err := scan.NewJobs(db, lib.Refresh)
+	if err != nil {
+		log.Fatal(err)
+	}
 	log.Printf("%d books, http://%s", len(lib.List()), *addr)
-	log.Fatal(http.ListenAndServe(*addr, httpapi.Handler(lib, tags, accounts, progress, lists)))
+	log.Fatal(http.ListenAndServe(*addr, httpapi.Handler(lib, tags, accounts, progress, lists, jobs)))
 }
