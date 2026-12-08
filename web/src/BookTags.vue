@@ -2,6 +2,7 @@
 import {onUnmounted, ref} from 'vue'
 import {message, type Book} from './library'
 import {user} from './session'
+import {updateBookTags} from './bookDetail'
 
 const props = defineProps<{book: Book}>()
 const emit = defineEmits<{saved: []}>()
@@ -26,10 +27,7 @@ async function saveTags() {
     const original = new Set(current.tags)
     const add = [...tags].filter(tag => !original.has(tag))
     const remove = [...original].filter(tag => !tags.has(tag))
-    const response = await fetch('/api/books/' + current.id + '/tags', {
-      method: 'PATCH', headers: {'Content-Type':'application/json'}, body: JSON.stringify({add, remove})
-    })
-    if (!response.ok) throw Error()
+    await updateBookTags(current.id, add, remove)
     if (active) emit('saved')
   } catch {
     if (active) error.value = '标签保存失败，请重试'
