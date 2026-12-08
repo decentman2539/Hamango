@@ -8,6 +8,7 @@ import {computed, nextTick, ref, watch} from 'vue'
 import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute} from 'vue-router'
 import {coverURL, libraries, seriesPath} from './library'
 
+import {waitForBookEdits} from './bookDetail'
 import {restoreShelfScroll} from './shelfScroll'
 import VolumeActions from './VolumeActions.vue'
 
@@ -64,6 +65,10 @@ async function load(row:Row) {
   row.failed=false
   try{
     const params=new URLSearchParams({q:query.value,page:String(row.page)})
+    if (row.endpoint === '/api/shelf') {
+      await waitForBookEdits()
+      request.throwIfAborted()
+    }
     const response=await fetch(row.endpoint+'?'+params,{signal:request})
     if(!response.ok)throw Error()
     const data=await response.json()
