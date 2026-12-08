@@ -342,6 +342,27 @@ with ZipFile(volume, "a") as book:
     await admin.getByLabel('密码', {exact: true}).fill('test-reader')
     await admin.getByText('创建并登录').click()
     await admin.locator('.volume-card .card').first().waitFor()
+    const desktopViewport = admin.viewportSize()
+    await admin.setViewportSize({width:375, height:640})
+    await admin.goto(base + '/#/manage/libraries')
+    const originalName = await admin.locator('.lists li a').first().innerText()
+    const longName = 'CollectedVolumes'.repeat(8)
+    for (const name of [longName, originalName]) {
+      await admin.getByRole('button', {name:'重命名', exact:true}).click()
+      await admin.getByLabel('新书库名称').fill(name)
+      await admin.getByRole('button', {name:'保存', exact:true}).click()
+      const libraryLink = admin.locator('.lists').getByRole('link', {name, exact:true})
+      await libraryLink.waitFor()
+      assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '手机书库管理页超宽')
+      if (name === longName) {
+        await libraryLink.click()
+        await admin.locator('.volume-card .card').first().waitFor()
+        assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '手机书架超宽')
+        await admin.goto(base + '/#/manage/libraries')
+      }
+    }
+    await admin.setViewportSize(desktopViewport)
+    await admin.goto(base + '/#/library')
     await admin.route('**/api/session', route => route.fulfill({status:503}), {times:1})
     await admin.reload()
     const retrySession = admin.getByRole('button', {name:'重试', exact:true})
