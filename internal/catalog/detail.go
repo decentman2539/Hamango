@@ -15,10 +15,12 @@ func (s *Tags) Detail(book Book) (BookDetail, error) {
 	}
 	defer tx.Rollback()
 	err = tx.QueryRow(`SELECT previous, next, position FROM (
- SELECT id,lag(id,1,'') OVER series_order AS previous,
- lead(id,1,'') OVER series_order AS next,row_number() OVER series_order AS position
+ SELECT id,coalesce(nullif(first_value(id) OVER neighbors,id),'') AS previous,
+ coalesce(nullif(last_value(id) OVER neighbors,id),'') AS next,
+ row_number() OVER series_order AS position
  FROM shelf WHERE library_id=? AND series=?
- WINDOW series_order AS (ORDER BY `+volumeOrder+`)
+ WINDOW series_order AS (ORDER BY `+volumeOrder+`),
+ neighbors AS (series_order ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING)
  ) WHERE id=?`, book.LibraryID, book.Series, book.ID).Scan(&detail.Previous, &detail.Next, &detail.Position)
 	if err != nil {
 		return detail, err
