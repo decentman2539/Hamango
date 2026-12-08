@@ -601,3 +601,44 @@ func TestAmbiguousRenamedCopiesKeepOriginalReadingLists(t *testing.T) {
 	}
 	checkMembers(list.Books)
 }
+
+func TestChangedBookTemporarilyUnreadable(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "Moon/01.cbz")
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := lib.List()[0]
+	modified := old.version.Modified.Add(time.Second)
+	if err := os.Chtimes(old.Path, modified, modified); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(old.Path, 0); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := os.Open(old.Path); err == nil {
+		f.Close()
+		t.Skip("process can read a mode-000 file")
+	}
+	fixture(t, root, "Moon/02.cbz")
+	report, err := lib.Refresh()
+	if err != nil || report.Books != 2 || len(report.Errors) != 1 {
+		t.Fatalf("unreadable: %+v, %v", report, err)
+	}
+	if got, ok := lib.Lookup(old.ID); !ok || got.FileVersion() != old.FileVersion() {
+		t.Fatal("lost previous analysis")
+	}
+	if err := os.Chmod(old.Path, 0600); err != nil {
+		t.Fatal(err)
+	}
+	report, err = lib.Refresh()
+	if err != nil || report.OpenReasons["changed"] != 1 || len(report.Errors) != 0 {
+		t.Fatalf("restored: %+v, %v", report, err)
+	}
+}

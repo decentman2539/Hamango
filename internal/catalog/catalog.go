@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"maps"
 	"path/filepath"
 	"slices"
@@ -181,6 +182,12 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 						invalidZIP[path] = file
 					}
 					reportFileError(file.Relative, err)
+					if exists && errors.Is(err, fs.ErrPermission) {
+						// Retain the last readable version so the next scan retries analysis.
+						book.apply(edits[id])
+						byID[id] = len(books)
+						books = append(books, book)
+					}
 					continue
 				}
 				name := filepath.Base(path)
