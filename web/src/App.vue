@@ -1,19 +1,24 @@
 <script setup lang="ts">
-import {onMounted,ref} from 'vue'
+import {onMounted,onUnmounted,ref} from 'vue'
 import {useRouter} from 'vue-router'
 import AccountForm from "./AccountForm.vue"
 import {user,refreshSession} from "./session"
-import {books,libraries,load,loading,message,scan,scanning} from './library'
+import {books,catalogLoaded,libraries,load,loading,message,scan,scanning} from './library'
 const router=useRouter(), menu=ref(false), search=ref('')
 const ready=ref(false), adding=ref(false)
+const needsCatalog=(path:string)=>!/^\/(library|series)(\/|$)/.test(path)
+const removeGuard=router.beforeResolve(async to=>{
+ if(ready.value && user.value && !catalogLoaded.value && needsCatalog(to.path))await load(true)
+})
+onUnmounted(removeGuard)
 async function init(){
- try {await refreshSession();if(user.value)await load();ready.value=true}
+ try {await refreshSession();await router.isReady();if(user.value)await load(needsCatalog(router.currentRoute.value.path));ready.value=true}
  catch{message.value='无法连接服务，请刷新重试'}
 }
 async function logout(){
  const result=await fetch('/api/logout',{method:'POST'})
  if(!result.ok){message.value='退出失败';return}
- books.value=[];user.value=undefined;menu.value=false;adding.value=false;message.value=''
+ catalogLoaded.value=false;books.value=[];user.value=undefined;menu.value=false;adding.value=false;message.value=''
  await router.replace('/')
 }
 onMounted(init)

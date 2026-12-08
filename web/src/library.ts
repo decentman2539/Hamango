@@ -9,7 +9,7 @@ export const message=ref('')
 export const loading=ref(true)
 export const scanning=ref(false)
 const coverRevisions = ref<Record<string, number>>({})
-export function coverURL(book: Book) {
+export function coverURL(book: Pick<Book,"id"|"modified">) {
   const revision = coverRevisions.value[book.id] ?? 0
   return '/api/books/'+book.id+'/cover?v='+encodeURIComponent(book.modified)+'-'+revision
 }
@@ -17,13 +17,14 @@ export function refreshCover(book: Book) {
   coverRevisions.value[book.id] = (coverRevisions.value[book.id] ?? 0) + 1
 }
 export const pageURL=(b:Book,n=1)=>'/api/books/'+b.id+'/pages/'+n
-export async function load(){
+export const catalogLoaded=ref(false)
+export async function load(includeBooks=catalogLoaded.value){
  loading.value=true
  try{
- const [res,sources]=await Promise.all([fetch('/api/books'),fetch('/api/libraries')])
- if(!res.ok || !sources.ok)throw Error()
+ const [res,sources]=await Promise.all([includeBooks?fetch('/api/books'):null,fetch('/api/libraries')])
+ if((res && !res.ok) || !sources.ok)throw Error()
  libraries.value=await sources.json()
- books.value=await res.json()
+ if(res){books.value=await res.json();catalogLoaded.value=true}
  }catch{message.value='无法加载书库，请刷新重试'}finally{loading.value=false}
 }
 export interface ScanJob {

@@ -48,15 +48,26 @@ func (lib *Library) SetMetadata(id string, edit MetadataEdit) (Book, error) {
 	if err != nil {
 		return Book{}, err
 	}
+	tx, err := lib.db.Begin()
+	if err != nil {
+		return Book{}, err
+	}
+	defer tx.Rollback()
 	if edit == (MetadataEdit{}) {
-		_, err = lib.db.Exec("DELETE FROM metadata_edits WHERE book_id=?", id)
+		_, err = tx.Exec("DELETE FROM metadata_edits WHERE book_id=?", id)
 	} else {
-		_, err = lib.db.Exec("INSERT INTO metadata_edits(book_id,fields) VALUES(?,?) ON CONFLICT(book_id) DO UPDATE SET fields=excluded.fields", id, string(data))
+		_, err = tx.Exec("INSERT INTO metadata_edits(book_id,fields) VALUES(?,?) ON CONFLICT(book_id) DO UPDATE SET fields=excluded.fields", id, string(data))
 	}
 	if err != nil {
 		return Book{}, err
 	}
 	book.apply(edit)
+	if err := indexBook(tx, book); err != nil {
+		return Book{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return Book{}, err
+	}
 	lib.mu.Lock()
 	defer lib.mu.Unlock()
 	lib.byID[id] = book

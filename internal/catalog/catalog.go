@@ -42,7 +42,7 @@ type Library struct {
 }
 
 func Load(root string, db *sql.DB) (*Library, error) {
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS discovery(book_id TEXT PRIMARY KEY, added INTEGER NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS library_roots(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,path TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS metadata_edits(book_id TEXT PRIMARY KEY,fields TEXT NOT NULL) WITHOUT ROWID")
+	_, err := db.Exec(shelfSchema + "CREATE TABLE IF NOT EXISTS discovery(book_id TEXT PRIMARY KEY, added INTEGER NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS library_roots(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,path TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS metadata_edits(book_id TEXT PRIMARY KEY,fields TEXT NOT NULL) WITHOUT ROWID")
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +145,25 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]Book) error 
 	}
 	defer tx.Rollback()
 	added := time.Now().UnixMilli()
+	if lib.byID == nil {
+		if _, err := tx.Exec("DELETE FROM shelf"); err != nil {
+			return err
+		}
+	} else {
+		for id := range lib.byID {
+			if _, exists := byID[id]; !exists {
+				if _, err := tx.Exec("DELETE FROM shelf WHERE id=?", id); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	for i, book := range books {
+		if old, exists := lib.byID[book.ID]; !exists || old.version != book.version {
+			if err := indexBook(tx, book); err != nil {
+				return err
+			}
+		}
 		if book.Added != 0 {
 			continue
 		}

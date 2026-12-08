@@ -1,0 +1,64 @@
+package catalog
+
+import (
+	"fmt"
+	"path/filepath"
+	"testing"
+)
+
+// BenchmarkShelf50k measures one warm paginated query including its count.
+func BenchmarkShelf50k(b *testing.B) {
+	store, err := OpenTags(filepath.Join(b.TempDir(), "catalog.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.db.Exec(shelfSchema); err != nil {
+		b.Fatal(err)
+	}
+	tx, err := store.db.Begin()
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer tx.Rollback()
+	for i := 0; i < 50000; i++ {
+		id := fmt.Sprintf("%05d", i)
+		book := Book{ID: id, LibraryID: 1, Series: fmt.Sprintf("Series %04d", i%3000)}
+		book.Title = "Volume " + id
+		if err := indexBook(tx, book); err != nil {
+			b.Fatal(err)
+		}
+		tags := []string{fmt.Sprintf("t%05d", i%14000)}
+		if i%2 == 0 {
+			tags = append(tags, "A")
+		}
+		if i%3 == 0 {
+			tags = append(tags, "B")
+		}
+		for _, tag := range tags {
+			if _, err := tx.Exec("INSERT INTO book_tags VALUES(?,?)", id, tag); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		b.Fatal(err)
+	}
+	for _, sample := range []struct {
+		name  string
+		tags  []string
+		total int
+	}{
+		{"common", []string{"A", "B"}, 8334}, {"rare", []string{"A", "t00002"}, 4}, {"empty", []string{"B", "missing"}, 0},
+	} {
+		b.Run(sample.name, func(b *testing.B) {
+			q := ShelfFilter{Libraries: []int64{1}, Tags: sample.tags, Limit: 24}
+			for i := 0; i < b.N; i++ {
+				page, err := store.Shelf(q)
+				if err != nil || page.Total != sample.total || len(page.Items) != min(24, sample.total) {
+					b.Fatalf("total %d, rows %d, error %v", page.Total, len(page.Items), err)
+				}
+			}
+		})
+	}
+}

@@ -2,36 +2,72 @@
 import {user} from "./session"
 import {computed,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {books,libraries,coverURL,scan,scanning,message,type Book} from './library'
+import {libraries,coverURL,scan,scanning,type Book} from './library'
 const route=useRoute()
 const router=useRouter()
 const current=computed(()=>libraries.value.find(lib=>lib.id===Number(route.params.library)))
-const scoped=(b:Book)=>!route.params.library || b.libraryId===Number(route.params.library)
 const panel=ref(false)
-const candidates=computed(()=>Array.from(new Set(books.value.filter(scoped).flatMap(book=>book.tags))).sort())
 const selected=computed(()=>[route.query.tag].flat().filter((tag):tag is string=>typeof tag==='string'))
-const filtered=ref<Book[]>([])
-watch(selected,async (tags,_,onCleanup)=>{
-  filtered.value=[]
-  if(!tags.length)return
-  const controller=new AbortController()
-  onCleanup(()=>controller.abort())
-  try{
-    const query=new URLSearchParams()
-    tags.forEach(tag=>query.append('tag',tag))
-    const response=await fetch('/api/books?'+query,{signal:controller.signal})
-    if(!response.ok)throw Error()
-    filtered.value=await response.json()
-  }catch{if(!controller.signal.aborted)message.value='无法获取筛选结果'}
+const page=computed(()=>{
+ const value=Number(route.query.page)
+ return Number.isSafeInteger(value)&&value>0?value:1
+})
+type Card=Pick<Book,'id'|'libraryId'|'series'|'title'|'pages'|'modified'>
+const results=ref<Card[]>([]), total=ref(0), candidates=ref<string[]>([])
+const loading=ref(true), error=ref(''), retry=ref(0), tagError=ref(false)
+const pages=computed(()=>Math.max(1,Math.ceil(total.value/24)))
+const scope=computed(()=>{
+ const query=new URLSearchParams()
+ if(route.params.library)query.set('library',String(route.params.library))
+ return query.toString()
+})
+const query=computed(()=>{
+ const params=new URLSearchParams(scope.value)
+ params.set('page',String(page.value))
+ if(route.params.series)params.set('series',String(route.params.series))
+ if(route.query.q)params.set('q',String(route.query.q))
+ for(const tag of selected.value)params.append('tag',tag)
+ return params.toString()
+})
+watch([query,retry],async ([params],_,onCleanup)=>{
+ const controller=new AbortController()
+ onCleanup(()=>controller.abort())
+ loading.value=true
+ error.value=''
+ try{
+  const response=await fetch('/api/shelf?'+params,{signal:controller.signal})
+  if(!response.ok)throw Error()
+  const data=await response.json()
+  if(controller.signal.aborted)return
+  results.value=data.items
+  total.value=data.total
+  if(page.value>pages.value)await router.replace({query:{...route.query,page:String(pages.value)}})
+ }catch{if(!controller.signal.aborted)error.value='无法加载书架'}
+ finally{if(!controller.signal.aborted)loading.value=false}
 },{immediate:true})
+watch([panel,scope,retry],async ([open,params],_,onCleanup)=>{
+ candidates.value=[]
+ tagError.value=false
+ if(!open)return
+ const controller=new AbortController()
+ onCleanup(()=>controller.abort())
+ try{
+  const response=await fetch('/api/shelf/tags?'+params,{signal:controller.signal})
+  if(!response.ok)throw Error()
+  const tags=await response.json()
+  if(!controller.signal.aborted)candidates.value=tags
+ }catch{if(!controller.signal.aborted)tagError.value=true}
+})
 function toggle(tag:string){
-  const tags=selected.value.includes(tag)?selected.value.filter(t=>t!==tag):[...selected.value,tag]
-  router.push({query:{...route.query,tag:tags}})
+ const tags=selected.value.includes(tag)?selected.value.filter(t=>t!==tag):[...selected.value,tag]
+ router.push({query:{...route.query,page:undefined,tag:tags}})
 }
-const results=computed(()=>(selected.value.length?filtered.value:books.value).filter(b=>scoped(b)&&(!route.params.series||route.params.series===b.series)&&
- (b.title+' '+b.series).toLowerCase().includes(String(route.query.q||'').toLowerCase())))
 </script>
 <template><div class="wrap"><div class="row"><h1>{{route.params.series || (route.query.q ? '搜索结果' : current?.name || '全部书库')}}</h1><div class="actions"><button @click="panel=!panel" :aria-expanded="panel">筛选{{selected.length ? " · "+selected.length : ""}}</button><button v-if="user?.admin" @click="scan" :disabled="scanning">扫描书库</button></div></div>
-<fieldset v-if="panel"><legend>标签</legend><label v-for="tag in candidates" :key="tag"><input type="checkbox" :checked="selected.includes(tag)" @change="toggle(tag)">{{tag}}</label><span v-if="!candidates.length">尚无标签</span></fieldset>
-<p>{{results.length}} 本书</p><div class="grid"><RouterLink class="card" v-for="b in results" :key="b.id" :to="'/book/'+b.id"><img :src="coverURL(b)" alt="" loading="lazy"><strong>{{b.title}}</strong><small>{{b.series}} · {{b.pages}} 页</small></RouterLink></div>
-<p v-if="!results.length">没有找到书籍</p></div></template>
+<fieldset v-if="panel"><legend>标签</legend><label v-for="tag in candidates" :key="tag"><input type="checkbox" :checked="selected.includes(tag)" @change="toggle(tag)">{{tag}}</label><button v-if="tagError" @click="retry++">重新加载标签</button><span v-else-if="!candidates.length">尚无标签</span></fieldset>
+<p v-if="error" role="alert">{{error}} <button @click="retry++">重试</button></p>
+<p v-else-if="loading">正在加载书架…</p>
+<template v-else><p>{{total}} 本书</p><div class="grid"><RouterLink class="card" v-for="b in results" :key="b.id" :to="'/book/'+b.id"><img :src="coverURL(b)" alt="" loading="lazy"><strong>{{b.title}}</strong><small>{{b.series}} · {{b.pages}} 页</small></RouterLink></div>
+<p v-if="!results.length">没有找到书籍</p>
+<nav v-if="pages>1" aria-label="书架分页"><RouterLink v-if="page>1" :to="{query:{...route.query,page:String(page-1)}}">上一页</RouterLink><span>第 {{page}} / {{pages}} 页</span><RouterLink v-if="page<pages" :to="{query:{...route.query,page:String(page+1)}}">下一页</RouterLink></nav>
+</template></div></template>

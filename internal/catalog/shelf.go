@@ -1,0 +1,107 @@
+package catalog
+
+import (
+	"database/sql"
+	"errors"
+	"strings"
+)
+
+const shelfSchema = `CREATE TABLE IF NOT EXISTS shelf (
+ id TEXT PRIMARY KEY, library_id INTEGER NOT NULL, series TEXT NOT NULL,
+ title TEXT NOT NULL, search TEXT NOT NULL, pages INTEGER NOT NULL, modified TEXT NOT NULL
+ ) WITHOUT ROWID;
+ CREATE INDEX IF NOT EXISTS shelf_by_library ON shelf(library_id,series,title,id);`
+
+func indexBook(tx *sql.Tx, b Book) error {
+	_, err := tx.Exec("INSERT OR REPLACE INTO shelf(id,library_id,series,title,search,pages,modified) VALUES(?,?,?,?,?,?,?)", b.ID, b.LibraryID, b.Series, b.Title, strings.ToLower(b.Title+" "+b.Series), b.Pages, b.Modified)
+	return err
+}
+
+type ShelfFilter struct {
+	Libraries      []int64
+	Tags           []string
+	Search, Series string
+	Limit, Offset  int
+}
+type ShelfItem struct {
+	ID        string `json:"id"`
+	LibraryID int64  `json:"libraryId"`
+	Title     string `json:"title"`
+	Series    string `json:"series"`
+	Pages     int    `json:"pages"`
+	Modified  string `json:"modified"`
+}
+type ShelfPage struct {
+	Items []ShelfItem `json:"items"`
+	Total int         `json:"total"`
+}
+
+func libraryFilter(libraries []int64) (string, []any) {
+	if len(libraries) == 0 {
+		return "0", nil
+	}
+	args := make([]any, len(libraries))
+	for i, id := range libraries {
+		args[i] = id
+	}
+	return "library_id IN (" + strings.TrimSuffix(strings.Repeat("?,", len(args)), ",") + ")", args
+}
+func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
+	result := ShelfPage{Items: []ShelfItem{}}
+	if q.Limit < 1 || q.Limit > 100 || q.Offset < 0 {
+		return result, errors.New("invalid pagination")
+	}
+	scope, args := libraryFilter(q.Libraries)
+	where := " FROM shelf WHERE " + scope
+	if q.Series != "" {
+		where += " AND series=?"
+		args = append(args, q.Series)
+	}
+	if q.Search != "" {
+		where += " AND instr(search,?)>0"
+		args = append(args, strings.ToLower(q.Search))
+	}
+	for _, tag := range cleanTags(q.Tags) {
+		where += " AND id IN (SELECT book_id FROM book_tags WHERE tag=?)"
+		args = append(args, tag)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return result, err
+	}
+	defer tx.Rollback()
+	if err := tx.QueryRow("SELECT COUNT(*)"+where, args...).Scan(&result.Total); err != nil {
+		return result, err
+	}
+	rows, err := tx.Query("SELECT id,library_id,title,series,pages,modified"+where+" ORDER BY library_id,series,title,id LIMIT ? OFFSET ?", append(args, q.Limit, q.Offset)...)
+	if err != nil {
+		return result, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var b ShelfItem
+		if err := rows.Scan(&b.ID, &b.LibraryID, &b.Title, &b.Series, &b.Pages, &b.Modified); err != nil {
+			return result, err
+		}
+		result.Items = append(result.Items, b)
+	}
+	return result, rows.Err()
+}
+
+func (s *Tags) ShelfTags(libraries []int64) ([]string, error) {
+	scope, args := libraryFilter(libraries)
+	rows, err := s.db.Query("SELECT DISTINCT tag FROM shelf JOIN book_tags ON book_id=id WHERE "+scope+" ORDER BY tag", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	tags := []string{}
+	for rows.Next() {
+		var tag string
+		if err := rows.Scan(&tag); err != nil {
+			return nil, err
+		}
+		tags = append(tags, tag)
+	}
+	return tags, rows.Err()
+}
