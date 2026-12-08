@@ -23,7 +23,7 @@ type User struct {
 type Accounts struct{ db *sql.DB }
 
 func New(db *sql.DB) (*Accounts, error) {
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE NOT NULL,password BLOB NOT NULL,admin INTEGER NOT NULL);
+	_, err := db.Exec(keySchema + `CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE NOT NULL,password BLOB NOT NULL,admin INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS sessions(hash BLOB PRIMARY KEY,user_id INTEGER NOT NULL,expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS library_permissions(user_id INTEGER NOT NULL,library_id INTEGER NOT NULL,allowed INTEGER NOT NULL,PRIMARY KEY(user_id,library_id));`)
 	if err != nil {
 		return nil, err
@@ -97,8 +97,12 @@ func (a *Accounts) Login(email, password string) (string, error) {
 }
 func (a *Accounts) Resolve(token string) (User, error) {
 	digest := sha256.Sum256([]byte(token))
+	return a.readUser(a.db.QueryRow("SELECT u.id,u.email,u.admin,u.download FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.hash=? AND s.expires>?", digest[:], time.Now().Unix()))
+}
+
+func (a *Accounts) readUser(row *sql.Row) (User, error) {
 	var u User
-	err := a.db.QueryRow("SELECT u.id,u.email,u.admin,u.download FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.hash=? AND s.expires>?", digest[:], time.Now().Unix()).Scan(&u.ID, &u.Email, &u.Admin, &u.Download)
+	err := row.Scan(&u.ID, &u.Email, &u.Admin, &u.Download)
 	if err == nil && !u.Admin {
 		u.Permissions, err = a.permissions(u.ID)
 	}

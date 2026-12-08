@@ -1,6 +1,7 @@
 import {createApp} from 'vue'
 import {createRouter,createWebHashHistory} from 'vue-router'
 import App from './App.vue'
+import ApiKeys from './ApiKeys.vue'
 import Collections from './Collections.vue'
 import ReadLists from './ReadLists.vue'
 import Dashboard from './Dashboard.vue'
@@ -13,6 +14,7 @@ import Detail from './Detail.vue'
 import Reader from './Reader.vue'
 import './style.css'
 const router=createRouter({history:createWebHashHistory(),routes:[
+ {path:'/account/api-keys',component:ApiKeys},
  {path:'/browse-series/:library?',component:SeriesBrowser},
  {path:'/collections/:id?',component:Collections},{path:'/readlists/:id?',component:ReadLists},{path:'/',component:Dashboard},{path:'/history',component:Dashboard,props:{historyOnly:true}},{path:'/manage/libraries',component:Libraries},{path:'/tasks',component:Tasks},{path:'/library/:library?',component:Shelf},{path:'/library/:library/series/:series',component:Shelf},{path:'/series/:series',component:Shelf},
  {path:'/book/:id',component:Detail},{path:'/book/:id/read',component:Reader}

@@ -182,3 +182,40 @@ func TestDownloadPermissionIsIndependentOfLibraryAccess(t *testing.T) {
 		}
 	}
 }
+
+func TestAPIKeyOwnershipAndRevocation(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	a, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.Create("reader@example.test", "test password", false); err != nil {
+		t.Fatal(err)
+	}
+	key, err := a.CreateKey(1, "Tablet")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.DeleteKey(2, key.ID); err == nil {
+		t.Fatal("deleted another user's key")
+	}
+	u, err := a.ResolveKey(key.Secret)
+	if err != nil || u.ID != 1 || u.Admin {
+		t.Fatal(u, err)
+	}
+	list, err := a.Keys(1)
+	if err != nil || len(list) != 1 || list[0].Secret != "" {
+		t.Fatal("invalid key list", err)
+	}
+	if err = a.DeleteKey(1, key.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.ResolveKey(key.Secret); err == nil {
+		t.Fatal("revoked key accepted")
+	}
+}

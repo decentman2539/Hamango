@@ -26,6 +26,7 @@ func sessionToken(r *http.Request) string {
 
 func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.Progress, lib *catalog.Library) http.Handler {
 	mux := http.NewServeMux()
+	registerAPIKeys(mux, accounts)
 	mux.HandleFunc("/api/me/reader-preferences", readerPreferences(accounts, progress))
 	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
 		empty, err := accounts.Unclaimed()
@@ -34,7 +35,7 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 			return
 		}
 		state := map[string]any{"claim": empty}
-		if u, err := accounts.Resolve(sessionToken(r)); err == nil {
+		if u, err := requestUser(accounts, r); err == nil {
 			state["user"] = u
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -43,7 +44,7 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 	for _, action := range []string{"claim", "login", "users"} {
 		mux.HandleFunc("POST /api/"+action, func(w http.ResponseWriter, r *http.Request) {
 			if action == "users" {
-				u, err := accounts.Resolve(sessionToken(r))
+				u, err := requestUser(accounts, r)
 				if err != nil || !u.Admin {
 					http.Error(w, "需要管理员权限", 403)
 					return
@@ -88,7 +89,7 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 		})
 	}
 	mux.HandleFunc("PUT /api/me/password", func(w http.ResponseWriter, r *http.Request) {
-		user, err := accounts.Resolve(sessionToken(r))
+		user, err := requestUser(accounts, r)
 		if err != nil {
 			http.Error(w, "请登录", 401)
 			return
@@ -119,7 +120,7 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 		w.WriteHeader(204)
 	})
 	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
-		u, err := accounts.Resolve(sessionToken(r))
+		u, err := requestUser(accounts, r)
 		if err != nil {
 			http.Error(w, "请登录", 401)
 			return
@@ -131,7 +132,7 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 		app.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), scopeKey{}, u)))
 	})
 	mux.HandleFunc("GET /api/me/history", func(w http.ResponseWriter, r *http.Request) {
-		user, err := accounts.Resolve(sessionToken(r))
+		user, err := requestUser(accounts, r)
 		if err != nil {
 			http.Error(w, "请登录", 401)
 			return
@@ -152,7 +153,7 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 		json.NewEncoder(w).Encode(visible)
 	})
 	mux.HandleFunc("/api/books/{id}/progress", func(w http.ResponseWriter, r *http.Request) {
-		u, err := accounts.Resolve(sessionToken(r))
+		u, err := requestUser(accounts, r)
 		if err != nil {
 			http.Error(w, "请登录", 401)
 			return

@@ -1,0 +1,67 @@
+package httpapi
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+
+	"mangagopher/internal/access"
+)
+
+func requestUser(accounts *access.Accounts, r *http.Request) (access.User, error) {
+	if key := r.Header.Get("X-API-Key"); key != "" {
+		return accounts.ResolveKey(key)
+	}
+	return accounts.Resolve(sessionToken(r))
+}
+
+func registerAPIKeys(mux *http.ServeMux, accounts *access.Accounts) {
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		user, err := accounts.Resolve(sessionToken(r))
+		if err != nil {
+			http.Error(w, "请先登录以管理密钥", 401)
+			return
+		}
+		var data any
+		status := http.StatusOK
+		switch r.Method {
+		case http.MethodGet:
+			data, err = accounts.Keys(user.ID)
+		case http.MethodPost:
+			var input struct{ Label string }
+			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&input) != nil {
+				http.Error(w, "无效请求", 400)
+				return
+			}
+			data, err = accounts.CreateKey(user.ID, input.Label)
+			status = http.StatusCreated
+		case http.MethodDelete:
+			id, parseErr := strconv.ParseInt(r.PathValue("id"), 10, 64)
+			if parseErr != nil {
+				http.NotFound(w, r)
+				return
+			}
+			err = accounts.DeleteKey(user.ID, id)
+			status = http.StatusNoContent
+		}
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			http.NotFound(w, r)
+		case errors.Is(err, access.ErrKeyLabel):
+			http.Error(w, err.Error(), 400)
+		case err != nil:
+			http.Error(w, "密钥操作失败", 500)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			if status != http.StatusNoContent {
+				json.NewEncoder(w).Encode(data)
+			}
+		}
+	}
+	mux.HandleFunc("GET /api/me/api-keys", handler)
+	mux.HandleFunc("POST /api/me/api-keys", handler)
+	mux.HandleFunc("DELETE /api/me/api-keys/{id}", handler)
+}

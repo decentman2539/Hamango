@@ -11,7 +11,7 @@ import (
 
 func readerPreferences(accounts *access.Accounts, progress *reader.Progress) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		user, err := accounts.Resolve(sessionToken(r))
+		user, err := requestUser(accounts, r)
 		if err != nil {
 			http.Error(w, "请登录", 401)
 			return
