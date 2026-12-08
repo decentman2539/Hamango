@@ -41,9 +41,14 @@ func (s *Tags) RecentCards(libraries []int64, bySeries bool) ([]ShelfItem, error
 	source := " FROM shelf JOIN discovery ON book_id=id WHERE " + scope
 	query := "SELECT " + cardColumns + source
 	if bySeries {
-		query = "SELECT " + cardColumns + " FROM (SELECT " + cardColumns + ",added,row_number() OVER (PARTITION BY library_id,series ORDER BY added DESC,title,id) AS rank" + source + ") WHERE rank=1"
+		query = `WITH visible AS (SELECT library_id,series,max(added) AS added` + source + `
+ GROUP BY library_id,series ORDER BY added DESC,library_id,series LIMIT 12)
+ SELECT cover.id,cover.library_id,cover.title,cover.series,cover.pages,cover.modified
+ FROM visible JOIN shelf cover ON cover.id=` + seriesCoverID + ` ORDER BY visible.added DESC,visible.library_id,visible.series`
+	} else {
+		query += " ORDER BY added DESC,title,id LIMIT 12"
 	}
-	rows, err := s.db.Query(query+" ORDER BY added DESC,title,id LIMIT 12", args...)
+	rows, err := s.db.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}

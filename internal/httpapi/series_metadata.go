@@ -30,11 +30,26 @@ func registerSeriesMetadata(mux *http.ServeMux, store *catalog.Tags) {
 				http.Error(w, "需要管理员权限", 403)
 				return
 			}
-			if err = json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&metadata); err != nil {
+			if r.URL.Path == "/api/series/cover" {
+				var body struct {
+					BookID *string `json:"bookId"`
+				}
+				if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body) != nil || body.BookID == nil {
+					http.Error(w, "无效的卷册", 400)
+					return
+				}
+				err = store.SetSeriesCover(ref, *body.BookID)
+				if err == nil {
+					w.WriteHeader(http.StatusNoContent)
+					return
+				}
+			} else if err = json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&metadata); err != nil {
 				http.Error(w, "无效的系列资料", 400)
 				return
 			}
-			err = store.SaveSeriesMetadata(ref, metadata)
+			if r.URL.Path == "/api/series/metadata" {
+				err = store.SaveSeriesMetadata(ref, metadata)
+			}
 		} else if r.URL.Path == "/api/series/reading" {
 			response, err = store.SeriesReading(ref, account.ID)
 		} else {
@@ -54,5 +69,6 @@ func registerSeriesMetadata(mux *http.ServeMux, store *catalog.Tags) {
 	}
 	mux.HandleFunc("GET /api/series/metadata", handler)
 	mux.HandleFunc("GET /api/series/reading", handler)
+	mux.HandleFunc("PUT /api/series/cover", handler)
 	mux.HandleFunc("PUT /api/series/metadata", handler)
 }

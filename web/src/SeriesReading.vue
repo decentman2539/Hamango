@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import {onMounted,ref} from 'vue'
+import SeriesCoverButton from './SeriesCoverButton.vue'
+import {user} from './session'
 import {coverURL} from './library'
 
 const props=defineProps<{library:string;series:string}>()
@@ -22,6 +24,7 @@ onMounted(load)
     <div><p>已读 {{reading.completed}} / {{reading.total}} 卷</p>
       <RouterLink v-if="reading.bookId" class="primary" :to="'/book/'+reading.bookId+'/read'">{{reading.page ? '继续阅读' : '开始阅读'}}</RouterLink>
       <span v-else>全系列已读完</span>
+      <SeriesCoverButton v-if="user?.admin" :library="Number(library)" :series="series" book-id="" @saved="load"/>
     </div>
   </section>
   <p v-if="failed" role="alert">无法加载系列进度 <button @click="load">重试</button></p>

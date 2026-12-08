@@ -15,6 +15,8 @@ type SeriesMetadata struct {
 const seriesMetadataSchema = `CREATE TABLE IF NOT EXISTS series_metadata (
  library_id INTEGER NOT NULL, series TEXT NOT NULL, summary TEXT NOT NULL,
  publisher TEXT NOT NULL, language TEXT NOT NULL, status TEXT NOT NULL,
+ PRIMARY KEY(library_id,series)) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS series_covers(library_id INTEGER NOT NULL,series TEXT NOT NULL,book_id TEXT NOT NULL,
  PRIMARY KEY(library_id,series)) WITHOUT ROWID;`
 
 var ErrSeriesStatus = errors.New("无效的系列状态")

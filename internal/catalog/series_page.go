@@ -36,8 +36,7 @@ func (s *Tags) SeriesPage(libraries []int64, search string, limit, offset int) (
 	}
 	query := `WITH visible AS (` + groups + ` ORDER BY library_id,series LIMIT ? OFFSET ?)
  SELECT visible.library_id,visible.series,visible.volumes,cover.id,cover.modified
- FROM visible JOIN shelf cover ON cover.id=(
- SELECT id FROM shelf WHERE library_id=visible.library_id AND series=visible.series ORDER BY title,id LIMIT 1)
+ FROM visible JOIN shelf cover ON cover.id=` + seriesCoverID + `
  ORDER BY visible.library_id,visible.series`
 	rows, err := tx.Query(query, append(args, limit, offset)...)
 	if err != nil {

@@ -122,3 +122,66 @@ func TestSeriesReadingEntry(t *testing.T) {
 	}
 	check(1, "", 0, 2)
 }
+
+func TestSeriesCoverSelectionAndFallback(t *testing.T) {
+	store, err := OpenTags(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	root := t.TempDir()
+	for _, name := range []string{"Moon/01.cbz", "Moon/02.cbz", "Other/01.cbz"} {
+		fixture(t, root, name)
+	}
+	lib, err := Load(root, store.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = reader.New(store.db); err != nil {
+		t.Fatal(err)
+	}
+	books := lib.List()
+	ref := SeriesRef{1, "Moon"}
+	check := func(id string) {
+		t.Helper()
+		entry, err := store.SeriesReading(ref, 7)
+		if err != nil || entry.CoverID != id {
+			t.Fatal(entry, err)
+		}
+		page, err := store.SeriesPage([]int64{1}, "Moon", 1, 0)
+		if err != nil || len(page.Items) != 1 || page.Items[0].CoverID != id {
+			t.Fatal(page, err)
+		}
+		cards, err := store.RecentCards([]int64{1}, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, card := range cards {
+			if card.Series == "Moon" {
+				if card.ID != id {
+					t.Fatal(card)
+				}
+				return
+			}
+		}
+		t.Fatal("missing series")
+	}
+	if err := store.SetSeriesCover(ref, books[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetSeriesCover(ref, books[2].ID); err == nil {
+		t.Fatal("accepted a different series")
+	}
+	check(books[1].ID)
+	if err := store.SetSeriesCover(ref, ""); err != nil {
+		t.Fatal(err)
+	}
+	check(books[0].ID)
+	if err := store.SetSeriesCover(ref, books[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec("DELETE FROM shelf WHERE id=?", books[1].ID); err != nil {
+		t.Fatal(err)
+	}
+	check(books[0].ID)
+}
