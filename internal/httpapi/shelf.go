@@ -50,7 +50,7 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 			cards, err = store.ReadingCards(currentUser(r).ID, allowed, false, 25, (page-1)*24)
 			response = map[string]any{"items": cards[:min(len(cards), 24)], "hasNext": len(cards) > 24}
 		case "/api/shelf/tags":
-			response, err = store.ShelfTags(allowed)
+			response, err = store.ShelfTags(allowed, query.Get("q"), query.Get("after"), 24)
 		default:
 			page := 1
 			if query.Has("page") {

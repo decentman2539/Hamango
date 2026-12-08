@@ -131,22 +131,40 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 	return result, rows.Err()
 }
 
-func (s *Tags) ShelfTags(libraries []int64) ([]string, error) {
+type TagPage struct {
+	Items   []string `json:"items"`
+	HasMore bool     `json:"hasMore"`
+}
+
+func (s *Tags) ShelfTags(libraries []int64, search, after string, limit int) (TagPage, error) {
+	page := TagPage{Items: []string{}}
+	if limit < 1 || limit > 100 {
+		return page, errors.New("invalid tag limit")
+	}
 	scope, args := libraryFilter(libraries)
-	rows, err := s.db.Query("SELECT DISTINCT tag FROM shelf JOIN book_tags ON book_id=id WHERE "+scope+" ORDER BY tag", args...)
+	query := "SELECT DISTINCT tag FROM book_tags JOIN shelf ON id=book_id WHERE " + scope + " AND tag>?"
+	args = append(args, after)
+	if search != "" {
+		query += " AND instr(lower(tag),lower(?))>0"
+		args = append(args, search)
+	}
+	rows, err := s.db.Query(query+" ORDER BY tag LIMIT ?", append(args, limit+1)...)
 	if err != nil {
-		return nil, err
+		return page, err
 	}
 	defer rows.Close()
-	tags := []string{}
 	for rows.Next() {
+		if len(page.Items) == limit {
+			page.HasMore = true
+			break
+		}
 		var tag string
 		if err := rows.Scan(&tag); err != nil {
-			return nil, err
+			return page, err
 		}
-		tags = append(tags, tag)
+		page.Items = append(page.Items, tag)
 	}
-	return tags, rows.Err()
+	return page, rows.Err()
 }
 
 func (lib *Library) BookCards(ids []string, canRead func(int64) bool) []ShelfItem {

@@ -61,18 +61,28 @@ watch([query,retry],async ([params],_,onCleanup)=>{
   }
  }
 },{immediate:true})
-watch([panel,scope,retry],async ([open,params],_,onCleanup)=>{
- candidates.value=[]
- tagError.value=false
+const tagSearch=ref(''), afterTag=ref(''), hasMoreTags=ref(false), tagsLoading=ref(false)
+const shownTags=computed(()=>[...new Set([...selected.value,...candidates.value])])
+watch([tagSearch, scope, panel],()=>{afterTag.value='';candidates.value=[]})
+watch([panel,scope,tagSearch,afterTag,retry],async ([open,scopeParams,term,after],_,onCleanup)=>{
  if(!open)return
  const controller=new AbortController()
  onCleanup(()=>controller.abort())
+ tagError.value=false
+ tagsLoading.value=true
+ if(!after)candidates.value=[]
  try{
+  const params=new URLSearchParams(scopeParams)
+  if(term)params.set('q',term)
+  if(after)params.set('after',after)
   const response=await fetch('/api/shelf/tags?'+params,{signal:controller.signal})
   if(!response.ok)throw Error()
-  const tags=await response.json()
-  if(!controller.signal.aborted)candidates.value=tags
+  const result=await response.json()
+  if(controller.signal.aborted)return
+  candidates.value=after?[...candidates.value,...result.items]:result.items
+  hasMoreTags.value=result.hasMore
  }catch{if(!controller.signal.aborted)tagError.value=true}
+ finally{if(!controller.signal.aborted)tagsLoading.value=false}
 })
 function toggle(key:'tag'|'state',value:string){
  const current=key==='tag'?selected.value:states.value
@@ -82,7 +92,7 @@ function toggle(key:'tag'|'state',value:string){
 </script>
 <template><div class="wrap"><div class="row"><h1>{{route.params.series || (route.query.q ? '搜索结果' : current?.name || '全部书库')}}</h1><div class="actions"><button @click="panel=!panel" :aria-expanded="panel">筛选{{filterCount ? " · "+filterCount : ""}}</button><button v-if="user?.admin" @click="scan" :disabled="scanning">扫描书库</button></div></div>
 <fieldset v-if="panel"><legend>阅读状态</legend><label v-for="option in stateOptions" :key="option.value"><input type="checkbox" :checked="states.includes(option.value)" @change="toggle('state',option.value)">{{option.label}}</label></fieldset>
-<fieldset v-if="panel"><legend>标签</legend><label v-for="tag in candidates" :key="tag"><input type="checkbox" :checked="selected.includes(tag)" @change="toggle('tag',tag)">{{tag}}</label><button v-if="tagError" @click="retry++">重新加载标签</button><span v-else-if="!candidates.length">尚无标签</span></fieldset>
+<fieldset v-if="panel"><legend>标签</legend><label>搜索标签 <input type="search" v-model="tagSearch"></label><label v-for="tag in shownTags" :key="tag"><input type="checkbox" :checked="selected.includes(tag)" @change="toggle('tag',tag)">{{tag}}</label><button v-if="tagError" @click="retry++">重新加载标签</button><span v-else-if="tagsLoading">正在查找标签…</span><button v-else-if="hasMoreTags" @click="afterTag=candidates[candidates.length-1]">更多标签</button><span v-else-if="!candidates.length">{{tagSearch?'没有匹配的标签':'尚无标签'}}</span></fieldset>
 <label>排序 <select aria-label="排序" v-model="sort">
  <option value="series">默认系列顺序</option>
  <option value="title">书名升序</option>

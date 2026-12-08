@@ -44,6 +44,14 @@ func BenchmarkShelf50k(b *testing.B) {
 	if err := tx.Commit(); err != nil {
 		b.Fatal(err)
 	}
+	b.Run("tag-search", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			page, err := store.ShelfTags([]int64{1}, "013", "", 24)
+			if err != nil || len(page.Items) != 24 || !page.HasMore {
+				b.Fatalf("tags %+v, %v", page, err)
+			}
+		}
+	})
 	for _, sample := range []struct {
 		name  string
 		tags  []string

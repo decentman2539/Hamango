@@ -152,3 +152,31 @@ func TestShelfSortBeforePagination(t *testing.T) {
 		}
 	}
 }
+
+func TestShelfTagSearchScopesAndContinues(t *testing.T) {
+	store, err := OpenTags(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.db.Exec(shelfSchema); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec("INSERT INTO shelf VALUES ('a',1,'S','A','a',2,''),('b',2,'S','B','b',2,'')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Replace("a", []string{"Sky", "night SKY", "sun"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Replace("b", []string{"Sky secret"}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := store.ShelfTags([]int64{1}, "sky", "", 1)
+	if err != nil || !first.HasMore || len(first.Items) != 1 || first.Items[0] != "Sky" {
+		t.Fatalf("%+v %v", first, err)
+	}
+	next, err := store.ShelfTags([]int64{1}, "sky", first.Items[0], 1)
+	if err != nil || next.HasMore || len(next.Items) != 1 || next.Items[0] != "night SKY" {
+		t.Fatalf("%+v %v", next, err)
+	}
+}
