@@ -3,6 +3,7 @@ package httpapi
 import (
 	"mangagopher/internal/catalog"
 	"net/url"
+	"strconv"
 	"testing"
 )
 
@@ -38,5 +39,34 @@ func TestOPDSSeriesLinkPreservesIdentity(t *testing.T) {
 	u, err := url.Parse(link.Href)
 	if err != nil || u.Path != "/opds/v2/libraries/2/series/春 & 秋 #1" || u.Fragment != "" || link.Title != "春 & 秋 #1" {
 		t.Fatal(link, err)
+	}
+}
+
+func TestCollectionSeriesPage(t *testing.T) {
+	members := make([]catalog.SeriesRef, size+2)
+	for i := range members {
+		members[i] = catalog.SeriesRef{LibraryID: int64(i%2 + 1), Series: "春 / 秋 " + strconv.Itoa(i)}
+	}
+	for _, offset := range []int{0, size, 2 * size} {
+		page := collectionSeriesPage(members, offset)
+		if page == nil || len(page) != min(size, max(0, len(members)-offset)) {
+			t.Fatalf("offset %d, page length %d", offset, len(page))
+		}
+		for i, link := range page {
+			if want := opdsSeriesLink(catalog.SeriesCard{SeriesRef: members[offset+i]}); link != want {
+				t.Fatalf("offset %d item %d: got %+v want %+v", offset, i, link, want)
+			}
+		}
+	}
+}
+
+func BenchmarkCollectionSeriesPage(b *testing.B) {
+	members := make([]catalog.SeriesRef, 3000)
+	for i := range members {
+		members[i] = catalog.SeriesRef{LibraryID: 1, Series: "春 / 秋 " + strconv.Itoa(i)}
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		collectionSeriesPage(members, size)
 	}
 }

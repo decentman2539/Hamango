@@ -57,9 +57,8 @@ func registerOPDSGroups(mux *http.ServeMux, lib *catalog.Library, lists *catalog
 					}
 					found = true
 					title = row.Name
-					for _, series := range row.Series {
-						nav = append(nav, opdsSeriesLink(catalog.SeriesCard{SeriesRef: series}))
-					}
+					total = len(row.Series)
+					feed["navigation"] = collectionSeriesPage(row.Series, offset)
 					break
 				}
 			} else {
@@ -99,7 +98,7 @@ func registerOPDSGroups(mux *http.ServeMux, lib *catalog.Library, lists *catalog
 				http.NotFound(w, r)
 				return
 			}
-			if feed["publications"] == nil {
+			if groupID == 0 {
 				total = len(nav)
 				feed["navigation"] = nav[min(offset, total):min(offset+size, total)]
 			}
@@ -108,4 +107,13 @@ func registerOPDSGroups(mux *http.ServeMux, lib *catalog.Library, lists *catalog
 		mux.HandleFunc("GET "+category.Href, handler)
 		mux.HandleFunc("GET /opds/v2/"+kind+"/{group}", handler)
 	}
+}
+
+func collectionSeriesPage(series []catalog.SeriesRef, offset int) []opdsLink {
+	series = series[min(offset, len(series)):min(offset+size, len(series))]
+	links := make([]opdsLink, 0, len(series))
+	for _, member := range series {
+		links = append(links, opdsSeriesLink(catalog.SeriesCard{SeriesRef: member}))
+	}
+	return links
 }
