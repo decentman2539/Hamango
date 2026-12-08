@@ -458,6 +458,23 @@ async function verifyReaderConnection(page, base, email) {
   await page.setViewportSize({width:1280, height:720})
 }
 
+async function verifyScanWarning(page, base, temp) {
+  const name = 'LongVolumeName'.repeat(8) + '.cbz'
+  const file = path.join(temp, '.local/library', name)
+  fs.writeFileSync(file, 'invalid fixture')
+  await page.setViewportSize({width:320, height:568})
+  await page.goto(base + '/#/tasks')
+  await page.getByRole('button', {name:'扫描书库', exact:true}).click()
+  const warning = page.locator('.scan-job').filter({hasText:name}).first()
+  await warning.getByText('部分文件失败', {exact:true}).waitFor()
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  fs.copyFileSync(path.join(temp, '.local/library/Fern Valley.cbz'), file)
+  await warning.getByRole('button', {name:'重新扫描'}).click()
+  await page.locator('.scan-job').first().getByText('已完成', {exact:true}).waitFor()
+  const books = await (await page.request.get(base + '/api/books')).json()
+  assert(books.some(book => book.source === name))
+}
+
 async function verifyPagedShelfReturn(page, base, temp) {
   const folder = path.join(temp, '.local/library/分页验收')
   fs.mkdirSync(folder)
@@ -849,6 +866,7 @@ with ZipFile(volume, "a") as book:
     await verifyFinishFromDashboard(reader, base)
     await verifyReaderConnection(reader, base, credentials.email)
     await verifyDashboardRename(admin, base)
+    await verifyScanWarning(admin, base, temp)
     await verifyPagedShelfReturn(admin, base, temp)
     const books = await (await admin.request.get(base + '/api/books')).json()
     const sample = books.find(b => b.title === '分页样书01')
