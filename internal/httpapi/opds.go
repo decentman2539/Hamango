@@ -15,10 +15,11 @@ const opdsType = "application/opds+json"
 const opdsRoot = "/opds/v2/catalog"
 
 type opdsLink struct {
-	Href  string `json:"href"`
-	Type  string `json:"type"`
-	Rel   string `json:"rel,omitempty"`
-	Title string `json:"title,omitempty"`
+	Href      string `json:"href"`
+	Type      string `json:"type"`
+	Rel       string `json:"rel,omitempty"`
+	Title     string `json:"title,omitempty"`
+	Templated bool   `json:"templated,omitempty"`
 }
 type publication struct {
 	Metadata map[string]any `json:"metadata"`
@@ -46,6 +47,16 @@ func opdsBook(book catalog.Book, download bool) publication {
 	return pub
 }
 
+var opdsSearchLink = opdsLink{Href: "/opds/v2/search{?query}", Type: opdsType, Rel: "search", Title: "搜索", Templated: true}
+
+func opdsPageLink(path, term string, number int, rel string) opdsLink {
+	params := url.Values{"page": {strconv.Itoa(number)}}
+	if term != "" {
+		params.Set("query", term)
+	}
+	return opdsLink{Href: path + "?" + params.Encode(), Type: opdsType, Rel: rel}
+}
+
 func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags) {
 	mux.HandleFunc("GET "+opdsRoot, func(w http.ResponseWriter, r *http.Request) {
 		sources, err := lib.Sources()
@@ -60,15 +71,20 @@ func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags)
 			}
 		}
 		w.Header().Set("Content-Type", opdsType)
-		json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]string{"title": "MangaGopher"}, "links": []opdsLink{{Href: opdsRoot, Rel: "self", Type: opdsType}}, "navigation": navigation})
+		json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]string{"title": "MangaGopher"}, "links": []opdsLink{{Href: opdsRoot, Rel: "self", Type: opdsType}, opdsSearchLink}, "navigation": navigation})
 	})
-	mux.HandleFunc("GET /opds/v2/libraries/{id}", func(w http.ResponseWriter, r *http.Request) {
+	publications := func(w http.ResponseWriter, r *http.Request) {
+		term := r.URL.Query().Get("query")
+		title := "卷册"
+		if r.URL.Path == "/opds/v2/search" {
+			title = "搜索结果"
+		}
 		libraries, err := visibleLibraries(lib, r, r.PathValue("id"))
 		if err != nil {
 			http.Error(w, "无法读取书库", 500)
 			return
 		}
-		if len(libraries) != 1 {
+		if r.PathValue("id") != "" && len(libraries) != 1 {
 			http.NotFound(w, r)
 			return
 		}
@@ -82,29 +98,27 @@ func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags)
 		}
 		user := currentUser(r)
 		const size = 24
-		shelf, err := store.Shelf(catalog.ShelfFilter{Libraries: libraries, UserID: user.ID, Limit: size, Offset: (page - 1) * size})
+		shelf, err := store.Shelf(catalog.ShelfFilter{Search: term, Libraries: libraries, UserID: user.ID, Limit: size, Offset: (page - 1) * size})
 		if err != nil {
 			http.Error(w, "无法查询书目", 500)
 			return
 		}
 		books := make([]publication, 0, len(shelf.Items))
 		for _, item := range shelf.Items {
-			if book, ok := lib.Lookup(item.ID); ok && book.LibraryID == libraries[0] {
+			if book, ok := lib.Lookup(item.ID); ok && book.LibraryID == item.LibraryID && user.CanRead(book.LibraryID) {
 				books = append(books, opdsBook(book, user.Download))
 			}
 		}
-		pageLink := func(number int, rel string) opdsLink {
-			query := url.Values{"page": {strconv.Itoa(number)}}
-			return opdsLink{Href: r.URL.Path + "?" + query.Encode(), Type: opdsType, Rel: rel}
-		}
-		links := []opdsLink{pageLink(page, "self"), {Href: opdsRoot, Type: opdsType, Rel: "start"}}
+		links := []opdsLink{opdsPageLink(r.URL.Path, term, page, "self"), {Href: opdsRoot, Type: opdsType, Rel: "start"}, opdsSearchLink}
 		if page > 1 {
-			links = append(links, pageLink(page-1, "previous"))
+			links = append(links, opdsPageLink(r.URL.Path, term, page-1, "previous"))
 		}
 		if page*size < shelf.Total {
-			links = append(links, pageLink(page+1, "next"))
+			links = append(links, opdsPageLink(r.URL.Path, term, page+1, "next"))
 		}
 		w.Header().Set("Content-Type", opdsType)
-		json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"title": "卷册", "numberOfItems": shelf.Total, "itemsPerPage": size, "currentPage": page}, "links": links, "publications": books})
-	})
+		json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]any{"title": title, "numberOfItems": shelf.Total, "itemsPerPage": size, "currentPage": page}, "links": links, "publications": books})
+	}
+	mux.HandleFunc("GET /opds/v2/libraries/{id}", publications)
+	mux.HandleFunc("GET /opds/v2/search", publications)
 }

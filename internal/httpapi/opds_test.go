@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"mangagopher/internal/catalog"
+	"net/url"
 	"testing"
 )
 
@@ -21,5 +22,13 @@ func TestOPDSPublicationDownloadPermission(t *testing.T) {
 		if allowed != found || len(pub.Images) != 1 {
 			t.Fatal(pub)
 		}
+	}
+}
+
+func TestOPDSSearchPageLinks(t *testing.T) {
+	link := opdsPageLink("/opds/v2/search", "月 & 海", 2, "next")
+	u, err := url.Parse(link.Href)
+	if err != nil || u.Query().Get("query") != "月 & 海" || u.Query().Get("page") != "2" || link.Rel != "next" {
+		t.Fatal(link, err)
 	}
 }
