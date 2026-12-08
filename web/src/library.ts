@@ -6,6 +6,7 @@ export const libraries=ref<LibrarySource[]>([])
 export const seriesPath=(book:Pick<Book,'libraryId'|'series'>)=>'/library/'+book.libraryId+'/series/'+encodeURIComponent(book.series)
 export const message=ref('')
 export const loading=ref(true)
+export const libraryLoadFailed = ref(false)
 export const scanning=ref(false)
 const coverScanRevision = ref(0)
 const coverRevisions = ref<Record<string, number>>({})
@@ -26,9 +27,10 @@ export async function load(){
  const sources=await fetch('/api/libraries')
  if(!sources.ok)throw Error()
  libraries.value=await sources.json()
+ libraryLoadFailed.value = false
  return true
  }catch{
-  message.value='无法加载书库，请刷新重试'
+  libraryLoadFailed.value = true
   return false
  }finally{loading.value=false}
 }
@@ -66,14 +68,11 @@ export async function scan(retryFailed = false){
    if(!task)throw Error()
    if(task.state!=='running'){
     if (task.report.opened > 0) coverScanRevision.value = task.id
-    const refreshed=await load()
+    await load()
     if(task.state==='done'){
-     message.value=refreshed
-       ? '扫描完成，书库中有 '+task.report.books+' 本书'
-       : '扫描完成，书库列表刷新失败，请刷新页面'
+     message.value='扫描完成，书库中有 '+task.report.books+' 本书'
     }else{
      message.value='书库扫描：'+scanStateLabels[task.state]+'，请在后台任务中查看详情'
-     if(!refreshed)message.value+='。书库列表刷新失败，请刷新页面'
     }
     return
    }

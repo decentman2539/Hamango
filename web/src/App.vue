@@ -3,7 +3,7 @@ import {onMounted,ref,watch} from 'vue'
 import {useRouter,useRoute} from 'vue-router'
 import AccountForm from "./AccountForm.vue"
 import {user,refreshSession} from "./session"
-import {libraries,load,loading,message,scan,scanning} from './library'
+import {libraries,libraryLoadFailed,load,loading,message,scan,scanning} from './library'
 const router=useRouter(), menu=ref<HTMLElement>(), search=ref('')
 const startup = ref<'loading' | 'ready' | 'failed'>('loading')
 async function init() {
@@ -58,6 +58,9 @@ function submit(){const q=search.value.trim();if(q)router.push({path:'/search',q
   <button @click="logout">退出登录</button>
 </nav>
 <div role="status" v-if="message" class="notice">{{message}} <button @click="message=''">关闭</button></div>
+<p v-if="user && startup === 'ready' && libraryLoadFailed" role="alert" class="notice">
+  无法加载书库 <button :disabled="loading" @click="load()">重试</button>
+</p>
 <p v-if="startup === 'failed'" class="notice" role="alert">
   无法读取登录状态 <button @click="init">重试</button>
 </p>
