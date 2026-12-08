@@ -106,3 +106,85 @@ func TestKOReaderDocumentID(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestKOReaderEPUBParagraph(t *testing.T) {
+	const file = "testdata/chapters.epub"
+	for _, test := range []struct {
+		path        string
+		page, block int
+	}{
+		{"/body/DocFragment/body/img.0", 1, 0},
+		{"/body/DocFragment[2]/body/p[2]/text().3", 2, 3},
+		{"/body/DocFragment[2]/body/p[1]/em/text().0", 2, 1},
+		{"/body/DocFragment[2].0", 2, 0},
+	} {
+		page, block, err := DecodeEPUBPosition(file, test.path)
+		if err != nil || page != test.page || block != test.block {
+			t.Fatalf("%s: %d/%d %v", test.path, page, block, err)
+		}
+		s, err := EncodeEPUBPosition(file, page, block)
+		if err != nil {
+			t.Fatal(err)
+		}
+		p, b, err := DecodeEPUBPosition(file, s)
+		if err != nil || p != page || b != block {
+			t.Fatal(s, p, b, err)
+		}
+	}
+	for _, s := range []string{"/body/DocFragment[0].0", "/body/DocFragment[99].0", "/body/DocFragment[2]/body/p[99]/text().0"} {
+		if _, _, err := DecodeEPUBPosition(file, s); err == nil {
+			t.Fatal(s)
+		}
+	}
+}
+
+func TestEPUBSyncSkipsNonLinearPageWithoutRenumberingDeviceFragments(t *testing.T) {
+	z, err := zip.OpenReader("testdata/chapters.epub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	file := filepath.Join(t.TempDir(), "extra.epub")
+	f, err := os.Create(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := zip.NewWriter(f)
+	for _, entry := range z.File {
+		if entry.Name != "OPS/book.opf" {
+			if err := out.Copy(entry); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
+		raw, err := epubXML(entry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		w, err := out.Create(entry.Name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = io.WriteString(w, strings.Replace(string(raw), "<spine>", "<spine><itemref idref=\"contents\" linear=\"no\"/>", 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := out.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := DecodeEPUBPosition(file, "/body/DocFragment.0"); err == nil {
+		t.Fatal("nonlinear entry mapped to web page")
+	}
+	pos, err := EncodeEPUBPosition(file, 2, 3)
+	if err != nil || pos != "/body/DocFragment[3]/body/p[2].0" {
+		t.Fatal(pos, err)
+	}
+	page, block, err := DecodeEPUBPosition(file, pos)
+	if err != nil || page != 2 || block != 3 {
+		t.Fatal(page, block, err)
+	}
+}

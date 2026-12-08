@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"mangagopher/internal/access"
+	"mangagopher/internal/archive"
 	"mangagopher/internal/catalog"
 	"mangagopher/internal/reader"
 )
@@ -53,22 +54,26 @@ func registerKOReader(mux *http.ServeMux, accounts *access.Accounts, lib *catalo
 			return
 		}
 		book := books[0]
-		if strings.EqualFold(filepath.Ext(book.Source), ".epub") {
-			http.Error(w, "尚未支持 EPUB 设备位置", 422)
-			return
-		}
+		epub := strings.EqualFold(filepath.Ext(book.Source), ".epub")
 		if r.Method == http.MethodPut {
-			page, err := strconv.Atoi(doc.Position)
-			if err != nil || page < 1 || page > book.Pages {
-				http.Error(w, "无效页码", 400)
+			var pos reader.Location
+			device := reader.Device{Name: doc.Device, ID: doc.DeviceID}
+			if epub {
+				pos.Page, pos.Block, err = archive.DecodeEPUBPosition(book.Path, doc.Position)
+				device.Position, device.Percentage = doc.Position, doc.Percentage
+			} else {
+				pos.Page, err = strconv.Atoi(doc.Position)
+			}
+			if err != nil || pos.Page < 1 || pos.Page > book.Pages || doc.Percentage < 0 || doc.Percentage > 1 {
+				http.Error(w, "无效阅读位置", 400)
 				return
 			}
-			if err = progress.SaveDeviceLocation(user.ID, book.ID, reader.Location{Page: page}, reader.Device{Name: doc.Device, ID: doc.DeviceID}); err != nil {
+			if err = progress.SaveDeviceLocation(user.ID, book.ID, pos, device); err != nil {
 				http.Error(w, "无法保存进度", 500)
 				return
 			}
 		}
-		page, device, err := progress.DevicePage(user.ID, book.ID)
+		pos, device, err := progress.DeviceLocation(user.ID, book.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			json.NewEncoder(w).Encode(map[string]string{})
 			return
@@ -77,9 +82,21 @@ func registerKOReader(mux *http.ServeMux, accounts *access.Accounts, lib *catalo
 			http.Error(w, "无法读取进度", 500)
 			return
 		}
-		page = min(page, book.Pages)
+		page := min(pos.Page, book.Pages)
 		doc.Position = strconv.Itoa(page)
 		doc.Percentage = float64(page) / float64(book.Pages)
+		if epub {
+			if device.Position != "" {
+				doc.Position, doc.Percentage = device.Position, device.Percentage
+			} else {
+				doc.Position, err = archive.EncodeEPUBPosition(book.Path, page, pos.Block)
+				if err != nil {
+					http.Error(w, "无法转换 EPUB 位置", 422)
+					return
+				}
+				doc.Percentage = float64(page-1) / float64(book.Pages)
+			}
+		}
 		doc.Device, doc.DeviceID = device.Name, device.ID
 		if doc.Device == "" {
 			doc.Device = "MangaGopher"

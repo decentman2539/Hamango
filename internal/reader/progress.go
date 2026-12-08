@@ -86,19 +86,21 @@ func (p *Progress) SaveLocation(user int64, book string, pos Location) error {
 }
 
 type Device struct {
-	Name string
-	ID   string
+	Name       string
+	ID         string
+	Position   string  `json:",omitempty"`
+	Percentage float64 `json:",omitempty"`
 }
 
-func (p *Progress) DevicePage(user int64, book string) (int, Device, error) {
-	var page int
+func (p *Progress) DeviceLocation(user int64, book string) (Location, Device, error) {
+	var pos Location
 	var raw string
 	var device Device
-	err := p.db.QueryRow("SELECT page,device FROM progress WHERE user_id=? AND book_id=?", user, book).Scan(&page, &raw)
+	err := p.db.QueryRow("SELECT page,block,device FROM progress WHERE user_id=? AND book_id=?", user, book).Scan(&pos.Page, &pos.Block, &raw)
 	if err == nil {
 		err = json.Unmarshal([]byte(raw), &device)
 	}
-	return page, device, err
+	return pos, device, err
 }
 
 func (p *Progress) SaveDeviceLocation(user int64, book string, pos Location, device Device) error {
