@@ -13,7 +13,6 @@ import (
 	_ "image/png"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/disintegration/imaging"
 	_ "golang.org/x/image/webp"
@@ -23,14 +22,14 @@ import (
 
 type Covers struct {
 	db       *sql.DB
-	generate sync.Mutex
+	generate chan struct{}
 }
 
 func NewCovers(db *sql.DB) (*Covers, error) {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS covers (
  book_id TEXT PRIMARY KEY, page INTEGER NOT NULL DEFAULT 1,
  version TEXT NOT NULL DEFAULT '', thumbnail BLOB) WITHOUT ROWID`)
-	return &Covers{db: db}, err
+	return &Covers{db: db, generate: make(chan struct{}, 1)}, err
 }
 
 func (c *Covers) Select(id string, page, total int) error {
@@ -42,19 +41,21 @@ func (c *Covers) Select(id string, page, total int) error {
 	return err
 }
 
-func (c *Covers) Image(id, path, version string, total int) ([]byte, error) {
+func (c *Covers) Image(ctx context.Context, id, path, version string, total int) ([]byte, error) {
 	version = "cover-3:" + version
 	if strings.EqualFold(filepath.Ext(path), ".epub") {
 		version = "epub-cover-2:" + version
 	}
-	_, thumbnail, err := c.cached(id, version)
+	_, thumbnail, err := c.cached(ctx, id, version)
 	if err != nil || len(thumbnail) > 0 {
 		return thumbnail, err
 	}
-	c.generate.Lock()
-	defer c.generate.Unlock()
+	if err := c.acquire(ctx); err != nil {
+		return nil, err
+	}
+	defer func() { <-c.generate }()
 	// Another request may have generated the cover or selected a new page.
-	selected, thumbnail, err := c.cached(id, version)
+	selected, thumbnail, err := c.cached(ctx, id, version)
 	if err != nil || len(thumbnail) > 0 {
 		return thumbnail, err
 	}
@@ -62,34 +63,48 @@ func (c *Covers) Image(id, path, version string, total int) ([]byte, error) {
 	if page > total {
 		page = 1
 	}
-	data, err := renderCover(path, page)
+	data, err := renderCover(ctx, path, page)
 	if err != nil {
 		return nil, err
 	}
-	_, err = c.db.Exec(`INSERT INTO covers(book_id,page,version,thumbnail) VALUES(?,?,?,?)
+	_, err = c.db.ExecContext(ctx, `INSERT INTO covers(book_id,page,version,thumbnail) VALUES(?,?,?,?)
  ON CONFLICT(book_id) DO UPDATE SET version=excluded.version,thumbnail=excluded.thumbnail WHERE covers.page=excluded.page`, id, selected, version, data)
 	return data, err
 }
 
-func (c *Covers) cached(id, version string) (int, []byte, error) {
+func (c *Covers) cached(ctx context.Context, id, version string) (int, []byte, error) {
 	var page int
 	var thumbnail []byte
-	err := c.db.QueryRow("SELECT page, CASE WHEN version=? THEN thumbnail END FROM covers WHERE book_id=?", version, id).Scan(&page, &thumbnail)
+	err := c.db.QueryRowContext(ctx, "SELECT page, CASE WHEN version=? THEN thumbnail END FROM covers WHERE book_id=?", version, id).Scan(&page, &thumbnail)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 1, nil, nil
 	}
 	return page, thumbnail, err
 }
 
-func (c *Covers) Preview(path string, page int) ([]byte, error) {
-	c.generate.Lock()
-	defer c.generate.Unlock()
-	return renderCover(path, page)
+func (c *Covers) acquire(ctx context.Context) error {
+	select {
+	case c.generate <- struct{}{}:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
-func renderCover(path string, page int) ([]byte, error) {
+func (c *Covers) Preview(ctx context.Context, path string, page int) ([]byte, error) {
+	if err := c.acquire(ctx); err != nil {
+		return nil, err
+	}
+	defer func() { <-c.generate }()
+	return renderCover(ctx, path, page)
+}
+
+func renderCover(ctx context.Context, path string, page int) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if archive.IsPDF(path) {
-		return archive.RenderPDF(context.Background(), path, page, 320)
+		return archive.RenderPDF(ctx, path, page, 320)
 	}
 	volume, err := archive.Open(path)
 	if err != nil {
@@ -136,6 +151,9 @@ func renderCover(path string, page int) ([]byte, error) {
 	defer stream.Close()
 	source, err := imaging.Decode(stream, imaging.AutoOrientation(format == "jpeg"))
 	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	bounds := source.Bounds()

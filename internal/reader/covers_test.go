@@ -3,6 +3,7 @@ package reader
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"database/sql"
 	"errors"
 	"image"
@@ -53,22 +54,22 @@ func TestCoverSelectionAndCache(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	first, err := store.Image("demo", path, "1", 2)
+	first, err := store.Image(context.Background(), "demo", path, "1", 2)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Select("demo", 2, 2); err != nil {
 		t.Fatal(err)
 	}
-	second, err := store.Image("demo", path, "1", 2)
+	second, err := store.Image(context.Background(), "demo", path, "1", 2)
 	if err != nil || bytes.Equal(first, second) {
 		t.Fatal("cover did not change", err)
 	}
-	shortened, err := store.Image("demo", path, "shortened", 1)
+	shortened, err := store.Image(context.Background(), "demo", path, "shortened", 1)
 	if err != nil || !bytes.Equal(shortened, first) {
 		t.Fatal("missing selected page should fall back to the first page", err)
 	}
-	second, err = store.Image("demo", path, "1", 2)
+	second, err = store.Image(context.Background(), "demo", path, "1", 2)
 	if err != nil || bytes.Equal(second, first) {
 		t.Fatal("restored page should use the original selection", err)
 	}
@@ -83,17 +84,17 @@ func TestCoverSelectionAndCache(t *testing.T) {
 	if b <= r {
 		t.Fatal("expected blue second page")
 	}
-	cached, err := store.Image("demo", "missing", "1", 2)
+	cached, err := store.Image(context.Background(), "demo", "missing", "1", 2)
 	if err != nil || !bytes.Equal(cached, second) {
 		t.Fatal("cache miss", err)
 	}
-	if _, err := store.Image("demo", "missing", "2", 2); err == nil {
+	if _, err := store.Image(context.Background(), "demo", "missing", "2", 2); err == nil {
 		t.Fatal("stale image on new file version")
 	}
 }
 
 func TestEPUBUsesDeclaredLegacyCover(t *testing.T) {
-	data, err := renderCover("../archive/testdata/legacy-cover.epub", 1)
+	data, err := renderCover(context.Background(), "../archive/testdata/legacy-cover.epub", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,7 +110,7 @@ func TestEPUBUsesDeclaredLegacyCover(t *testing.T) {
 
 func TestJPEGCoverOrientation(t *testing.T) {
 	for index, corners := range []string{"0123", "1032", "3210", "2301", "0213", "2031", "3120", "1302"} {
-		data, err := renderCover("testdata/jpeg-orientation.cbz", index+1)
+		data, err := renderCover(context.Background(), "testdata/jpeg-orientation.cbz", index+1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -157,7 +158,7 @@ func TestCoverPreservesFineScreenTone(t *testing.T) {
 	if err := os.WriteFile(path, book.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	data, err := renderCover(path, 1)
+	data, err := renderCover(context.Background(), path, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,15 +191,15 @@ func TestCachedCoverAvailableWhileGenerating(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := "testdata/jpeg-orientation.cbz"
-	want, err := store.Image("cached", path, "v1", 8)
+	want, err := store.Image(context.Background(), "cached", path, "v1", 8)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	store.generate.Lock()
+	store.generate <- struct{}{}
 	done := make(chan error, 1)
 	go func() {
-		got, err := store.Image("cached", "missing.cbz", "v1", 8)
+		got, err := store.Image(context.Background(), "cached", "missing.cbz", "v1", 8)
 		if err == nil && !bytes.Equal(got, want) {
 			err = errors.New("cached thumbnail changed")
 		}
@@ -206,13 +207,42 @@ func TestCachedCoverAvailableWhileGenerating(t *testing.T) {
 	}()
 	select {
 	case err := <-done:
-		store.generate.Unlock()
+		<-store.generate
 		if err != nil {
 			t.Fatal(err)
 		}
 	case <-time.After(time.Second):
-		store.generate.Unlock()
+		<-store.generate
 		<-done
 		t.Fatal("cached cover waited for image generation")
+	}
+}
+
+func TestCanceledPreviewLeavesBusyQueue(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	covers, err := NewCovers(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	covers.generate <- struct{}{}
+	defer func() { <-covers.generate }()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		_, err := covers.Preview(ctx, "missing.cbz", 1)
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("canceled preview still waiting")
 	}
 }

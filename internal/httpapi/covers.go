@@ -28,9 +28,9 @@ func registerCovers(mux *http.ServeMux, lib *catalog.Library, covers *reader.Cov
 				http.Error(w, "无效页码", http.StatusBadRequest)
 				return
 			}
-			data, err = covers.Preview(book.Path, page)
+			data, err = covers.Preview(r.Context(), book.Path, page)
 		} else {
-			data, err = covers.Image(book.ID, book.Path, book.FileVersion(), book.Pages)
+			data, err = covers.Image(r.Context(), book.ID, book.Path, book.FileVersion(), book.Pages)
 		}
 		if err != nil {
 			http.Error(w, "无法生成封面", 500)
