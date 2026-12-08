@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"database/sql"
+	"errors"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestCoverSelectionAndCache(t *testing.T) {
@@ -173,5 +175,44 @@ func TestCoverPreservesFineScreenTone(t *testing.T) {
 				t.Fatalf("screen tone at (%d,%d) = %d, want mid-gray", x, y, r>>8)
 			}
 		}
+	}
+}
+
+func TestCachedCoverAvailableWhileGenerating(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	store, err := NewCovers(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "testdata/jpeg-orientation.cbz"
+	want, err := store.Image("cached", path, "v1", 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	store.generate.Lock()
+	done := make(chan error, 1)
+	go func() {
+		got, err := store.Image("cached", "missing.cbz", "v1", 8)
+		if err == nil && !bytes.Equal(got, want) {
+			err = errors.New("cached thumbnail changed")
+		}
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		store.generate.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		store.generate.Unlock()
+		<-done
+		t.Fatal("cached cover waited for image generation")
 	}
 }

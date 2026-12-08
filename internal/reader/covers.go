@@ -47,19 +47,16 @@ func (c *Covers) Image(id, path, version string, total int) ([]byte, error) {
 	if strings.EqualFold(filepath.Ext(path), ".epub") {
 		version = "epub-cover-2:" + version
 	}
+	_, thumbnail, err := c.cached(id, version)
+	if err != nil || len(thumbnail) > 0 {
+		return thumbnail, err
+	}
 	c.generate.Lock()
 	defer c.generate.Unlock()
-	var selected int
-	var storedVersion string
-	var thumbnail []byte
-	err := c.db.QueryRow("SELECT page,version,thumbnail FROM covers WHERE book_id=?", id).Scan(&selected, &storedVersion, &thumbnail)
-	if errors.Is(err, sql.ErrNoRows) {
-		selected = 1
-	} else if err != nil {
-		return nil, err
-	}
-	if storedVersion == version && len(thumbnail) > 0 {
-		return thumbnail, nil
+	// Another request may have generated the cover or selected a new page.
+	selected, thumbnail, err := c.cached(id, version)
+	if err != nil || len(thumbnail) > 0 {
+		return thumbnail, err
 	}
 	page := selected
 	if page > total {
@@ -72,6 +69,16 @@ func (c *Covers) Image(id, path, version string, total int) ([]byte, error) {
 	_, err = c.db.Exec(`INSERT INTO covers(book_id,page,version,thumbnail) VALUES(?,?,?,?)
  ON CONFLICT(book_id) DO UPDATE SET version=excluded.version,thumbnail=excluded.thumbnail WHERE covers.page=excluded.page`, id, selected, version, data)
 	return data, err
+}
+
+func (c *Covers) cached(id, version string) (int, []byte, error) {
+	var page int
+	var thumbnail []byte
+	err := c.db.QueryRow("SELECT page, CASE WHEN version=? THEN thumbnail END FROM covers WHERE book_id=?", version, id).Scan(&page, &thumbnail)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 1, nil, nil
+	}
+	return page, thumbnail, err
 }
 
 func (c *Covers) Preview(path string, page int) ([]byte, error) {
