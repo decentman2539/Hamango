@@ -12,7 +12,6 @@ import (
 	"net/url"
 	"path"
 	"strings"
-	"unicode"
 )
 
 type epubItem struct {
@@ -110,6 +109,9 @@ type chapterBlock struct {
 	Image         string   `json:"image,omitempty"`
 }
 
+// XML formatting whitespace may be trimmed at block boundaries. Typesetting spaces carry content.
+const xmlWhitespace = " \t\r\n"
+
 func epubBlocks(file *zip.File, svg bool, track bool, pages map[string]int) ([]chapterBlock, error) {
 	raw, err := epubXML(file)
 	if err != nil {
@@ -137,7 +139,7 @@ func epubBlocks(file *zip.File, svg bool, track bool, pages map[string]int) ([]c
 	flush := func() {
 		finishRun()
 		for len(runs) > 0 {
-			runs[0].Text = strings.TrimLeftFunc(runs[0].Text, unicode.IsSpace)
+			runs[0].Text = strings.TrimLeft(runs[0].Text, xmlWhitespace)
 			if runs[0].Break || runs[0].Text != "" {
 				break
 			}
@@ -145,7 +147,7 @@ func epubBlocks(file *zip.File, svg bool, track bool, pages map[string]int) ([]c
 		}
 		for len(runs) > 0 {
 			last := len(runs) - 1
-			runs[last].Text = strings.TrimRightFunc(runs[last].Text, unicode.IsSpace)
+			runs[last].Text = strings.TrimRight(runs[last].Text, xmlWhitespace)
 			if runs[last].Break || runs[last].Text != "" {
 				break
 			}
@@ -280,7 +282,7 @@ func epubBlocks(file *zip.File, svg bool, track bool, pages map[string]int) ([]c
 			}
 		case xml.CharData:
 			if body {
-				if track && len(bytes.TrimSpace(t)) > 0 {
+				if track && len(bytes.Trim(t, xmlWhitespace)) > 0 {
 					path := trail.path()
 					if source == "" {
 						source = path

@@ -274,6 +274,17 @@ func TestChapterDefinitions(t *testing.T) {
 	}
 }
 
+func TestChapterKeepsTypesetSpaces(t *testing.T) {
+	blocks := parseChapter(t, "<html><body>\n<p> 　山月<br/>　潮声&#160; </p>\n<p id='pause'>&#160;</p>\n</body></html>")
+	if len(blocks) != 2 {
+		t.Fatalf("blocks: %+v", blocks)
+	}
+	want := []textRun{{Text: "　山月"}, {Break: true}, {Text: "　潮声\u00a0"}}
+	if !reflect.DeepEqual(blocks[0].Runs, want) || blocks[1].Text != "\u00a0" || blocks[1].source == "" {
+		t.Fatalf("%+v", blocks)
+	}
+}
+
 func TestChapterEmphasis(t *testing.T) {
 	blocks := parseChapter(t, "<html><body><p>读 <strong>这<em>里</em><br/><br/>下一行</strong> 。</p><p><a href='#note'>普通</a></p></body></html>")
 	if len(blocks) != 2 {
