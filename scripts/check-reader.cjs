@@ -1103,6 +1103,23 @@ updated.replace(volume)
   fs.mkdirSync(metadataDir)
   fs.copyFileSync(path.join(seriesFolder, filename), path.join(metadataDir, filename))
   fs.writeFileSync(path.join(directory, '._' + filename), 'macOS sidecar fixture')
+  const keyword = encodeURIComponent(primary.title)
+  const catalogViews = [
+    ['/#/library?q=' + keyword, '.volume-card .card'],
+    ['/#/search?q=' + keyword, '[data-results="/api/shelf"] .card']
+  ]
+  async function checkCachedViews(expected) {
+    for (const [route, selector] of catalogViews) {
+      await page.goto(base + route)
+      await page.locator('.shelf-ready').waitFor({state:'attached'})
+      const books = page.locator(selector).filter({hasText:primary.title})
+      assert.equal(await books.count(), expected, route)
+      const links = await books.evaluateAll(cards => cards.map(card =>
+        (card.matches('a') ? card : card.querySelector('a')).hash))
+      assert.equal(new Set(links).size, expected)
+    }
+  }
+  await checkCachedViews(1)
   await page.goto(base + '/#/manage/libraries')
   await page.getByLabel('书库名称', {exact:true}).fill('第二书库')
   await page.getByLabel('服务器上的绝对目录').fill(directory)
@@ -1116,6 +1133,9 @@ updated.replace(volume)
   const card = page.locator('.volume-card .card')
   await card.first().waitFor()
   assert.equal(await card.count(), 1)
+  const newShelf = page.url()
+  await checkCachedViews(2)
+  await page.goto(newShelf)
   const scanStarted = page.waitForResponse(response => response.request().method() === 'POST' &&
     new URL(response.url()).pathname === '/api/library/scan')
   await page.getByRole('button', {name:'扫描全部书库', exact:true}).click()
