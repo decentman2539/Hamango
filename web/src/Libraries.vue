@@ -39,6 +39,7 @@ async function editName(library: LibrarySource, event: MouseEvent) {
 
 async function saveName(id:number) {
   if (renaming.value) return
+  const editor = user.value
   renaming.value = true
   renameError.value = ''
   try {
@@ -49,6 +50,7 @@ async function saveName(id:number) {
     })
     if (!response.ok) throw Error((await response.text()).trim())
     const updated = await response.json()
+    if (user.value !== editor) return
     libraries.value = libraries.value.map(source => source.id === id ? updated : source)
     renaming.value = false
     await closeRename()

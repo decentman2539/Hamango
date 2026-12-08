@@ -1541,6 +1541,42 @@ assert os.stat(sys.argv[1]).st_size != old.st_size
     await reader.getByLabel('密码', {exact:true}).fill('test-reader')
     await reader.getByRole('button', {name:'登录', exact:true}).click()
     assert.equal(await reader.getByLabel('搜索书库').inputValue(), '')
+    // A previous session's delayed rename must not overwrite the fresh library list.
+    await reader.goto(base + '/#/manage/libraries')
+    const libraryRow = reader.locator('.lists li').first()
+    const libraryURL = base + '/api/libraries/1'
+    let releaseRename, savedRename
+    const delayedRename = new Promise(resolve => { releaseRename = resolve })
+    const serverSaved = new Promise(resolve => { savedRename = resolve })
+    await reader.route(libraryURL, async route => {
+      const response = await route.fetch()
+      assert(response.ok())
+      savedRename()
+      await delayedRename
+      await route.fulfill({response})
+    }, {times:1})
+    await libraryRow.getByRole('button', {name:'重命名'}).click()
+    await reader.getByLabel('新书库名称').fill('首次改名')
+    await reader.getByRole('button', {name:'保存', exact:true}).click()
+    await serverSaved
+    try {
+      await reader.getByRole('button', {name:'导航菜单'}).click()
+      await logout.click()
+      await reader.getByRole('heading', {name:'登录 MangaGopher'}).waitFor()
+      assert((await admin.request.patch(libraryURL, {data:{name:'当前库名'}})).ok())
+      await reader.getByLabel('邮箱').fill(credentials.email)
+      await reader.getByLabel('密码', {exact:true}).fill(credentials.password)
+      await reader.getByRole('button', {name:'登录', exact:true}).click()
+      await reader.getByRole('button', {name:'导航菜单'}).click()
+      await reader.getByRole('link', {name:'当前库名', exact:true}).waitFor()
+    } finally {
+      const finished = reader.waitForEvent('requestfinished', {predicate:r => r.url() === libraryURL && r.method() === 'PATCH'})
+      releaseRename()
+      await finished
+    }
+    await reader.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
+    assert(await reader.getByRole('link', {name:'当前库名', exact:true}).isVisible(), '上一账号的改名响应覆盖了当前书库')
+
   } finally {
     await browser?.close()
     try {
