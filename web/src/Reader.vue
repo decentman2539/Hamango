@@ -316,7 +316,7 @@ onUnmounted(() => {
 })
 </script>
 <template>
-  <section v-if="book" ref="viewport" class="reader-view" :style="{'--footer-inset': bottomInset + 'px'}">
+  <section v-if="book" ref="viewport" class="reader-view" :style="{'--toolbar-inset': chapterInset + 'px', '--footer-inset': bottomInset + 'px'}">
     <div ref="stage" class="reader-stage" :data-background="preferences.background" :class="['scale-'+preferences.scale, {'with-controls':controls}]" @click="tap" @touchstart.passive="startSwipe" @touchcancel="touchStart=undefined" @touchend="finishSwipe" @scrollend="recordScroll">
       <div v-if="resumeFailed" class="page-error" @click.stop>
         <p role="alert">无法读取阅读进度</p>
