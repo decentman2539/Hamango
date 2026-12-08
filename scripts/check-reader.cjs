@@ -547,8 +547,27 @@ async function verifyScanWarning(page, base, temp) {
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '详情页超出手机屏宽')
   await page.getByRole('link', {name:'阅读', exact:true}).click()
   await page.getByAltText('第 1 页', {exact:true}).evaluate(image => image.decode())
+  const lastPageSaved = page.waitForResponse(response => response.request().method() === 'PUT' &&
+    response.url().includes('/progress') && response.request().postDataJSON()?.page === 6)
+  await page.keyboard.press('End')
+  await page.getByAltText('第 6 页', {exact:true}).evaluate(image => image.decode())
+  assert((await lastPageSaved).ok())
   await page.goBack()
   await page.getByRole('heading', {name:replacement.title, exact:true}).waitFor()
+  fs.copyFileSync(path.join(temp, '.local/library/Fern Valley.cbz'), file)
+  await page.goto(base + '/#/tasks')
+  const nextJob = page.waitForResponse(response => response.request().method() === 'POST' &&
+    response.url().endsWith('/api/library/scan'))
+  await page.getByRole('button', {name:'扫描书库', exact:true}).click()
+  const job = await (await nextJob).json()
+  const finished = page.locator('.scan-job').filter({has:page.getByRole('heading', {name:'书库扫描 #' + job.id, exact:true})})
+  await finished.getByText('已完成', {exact:true}).waitFor()
+  await page.goto(base + '/#/book/' + replacement.id)
+  await page.getByRole('link', {name:'阅读', exact:true}).click()
+  await page.getByAltText('第 4 页', {exact:true}).evaluate(image => image.decode())
+  await page.keyboard.press('Escape')
+  assert.equal(await page.locator('.reader-bottom output').innerText(), '4 / 4')
+
 }
 
 async function verifyPagedShelfReturn(page, base, temp) {
