@@ -14,6 +14,7 @@ type File struct {
 	Relative string
 	Size     int64
 	Modified time.Time
+	Stamp    string
 }
 
 func Files(root string) ([]File, int, error) {
@@ -58,7 +59,7 @@ func Files(root string) ([]File, int, error) {
 		if err != nil {
 			return err
 		}
-		files = append(files, File{filepath.ToSlash(relative), info.Size(), info.ModTime()})
+		files = append(files, File{filepath.ToSlash(relative), info.Size(), info.ModTime(), FileVersion(info)})
 		return nil
 	})
 	return files, directories, err

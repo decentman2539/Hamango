@@ -1,4 +1,4 @@
-package httpapi
+package scan
 
 import (
 	"os"
@@ -25,7 +25,7 @@ func TestReplacedPageArchiveWithRestoredMtime(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return pageFileVersion(info)
+		return FileVersion(info)
 	}
 	before := version()
 	if before == "" || before != version() {

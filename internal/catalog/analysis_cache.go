@@ -18,12 +18,13 @@ const analysisSchema = `CREATE TABLE IF NOT EXISTS archive_analysis (
 type cachedMetadata struct {
 	Warning    string `json:",omitempty"`
 	DocumentID string
+	Stamp      string `json:",omitempty"`
 	Version    int
 	Info       archive.ComicInfo
 }
 
 func cacheAnalysis(tx *sql.Tx, b Book) error {
-	metadata, err := json.Marshal(cachedMetadata{Warning: b.metadataWarning, DocumentID: b.documentID, Version: b.analysisVersion, Info: b.ArchiveMetadata})
+	metadata, err := json.Marshal(cachedMetadata{Stamp: b.version.Stamp, Warning: b.metadataWarning, DocumentID: b.documentID, Version: b.analysisVersion, Info: b.ArchiveMetadata})
 	if err != nil {
 		return err
 	}
@@ -64,7 +65,7 @@ func (lib *Library) restoreAnalysis() error {
 			b.Path = filepath.Clean(path.String)
 			b.Source = relative.String
 			b.Bytes = size.Int64
-			b.version = scan.File{Relative: b.Source, Size: b.Bytes, Modified: time.Unix(0, modified.Int64).UTC()}
+			b.version = scan.File{Stamp: cached.Stamp, Relative: b.Source, Size: b.Bytes, Modified: time.Unix(0, modified.Int64).UTC()}
 		}
 		lib.restoredSearch[b.ID] = indexed
 		lib.byID[b.ID] = len(lib.books)

@@ -1,4 +1,4 @@
-package httpapi
+package scan
 
 import (
 	"fmt"
@@ -7,7 +7,7 @@ import (
 )
 
 // A restored mtime can survive both replacement and in-place edits.
-func pageFileVersion(info os.FileInfo) string {
+func FileVersion(info os.FileInfo) string {
 	stat, ok := info.Sys().(*syscall.Stat_t)
 	if !ok {
 		return ""

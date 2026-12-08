@@ -295,6 +295,9 @@ func (lib *Library) previousVolume(libraryID int64, relative string, position in
 }
 
 func (b Book) FileVersion() string {
+	if b.version.Stamp != "" {
+		return fmt.Sprintf("%d-%s", b.analysisVersion, b.version.Stamp)
+	}
 	return fmt.Sprintf("%d-%d-%d", b.analysisVersion, b.Bytes, b.version.Modified.UnixNano())
 }
 
