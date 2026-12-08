@@ -108,6 +108,9 @@ func (lib *Library) refresh() (scan.Report, error) {
 			report.Errors = append(report.Errors, fmt.Sprintf("%s：扫描失败，保留 %d 卷已有书目。%v", source.Name, len(retained), err))
 			continue
 		}
+		reportFileError := func(relative string, err error) {
+			report.Errors = append(report.Errors, fmt.Sprintf("[%s] %s: %v", source.Name, relative, err))
+		}
 		for _, file := range files {
 			key := file.Relative
 			if source.ID != 1 {
@@ -121,7 +124,7 @@ func (lib *Library) refresh() (scan.Report, error) {
 				report.Opened++
 				analysis, err := archive.Analyze(path)
 				if err != nil {
-					report.Errors = append(report.Errors, fmt.Sprintf("%s: %v", file.Relative, err))
+					reportFileError(file.Relative, err)
 					continue
 				}
 				name := filepath.Base(path)
@@ -132,14 +135,14 @@ func (lib *Library) refresh() (scan.Report, error) {
 				}
 				info, metadataErr := analysis.Metadata, analysis.MetadataError
 				if metadataErr != nil {
-					report.Errors = append(report.Errors, fmt.Sprintf("%s: %v", file.Relative, metadataErr))
+					reportFileError(file.Relative, metadataErr)
 				}
 				book = Book{ArchiveMetadata: archiveDefaults(info, title), LibraryID: source.ID, Source: file.Relative, Bytes: file.Size, Modified: file.Modified.UTC().Format("2006-01-02T15:04:05Z"), ID: id, Series: series, Path: path, Pages: analysis.Pages, version: file}
 			}
 			if book.documentID == "" {
 				hash, err := archive.KOReaderDocumentID(path)
 				if err != nil {
-					report.Errors = append(report.Errors, fmt.Sprintf("%s: %v", file.Relative, err))
+					reportFileError(file.Relative, err)
 				} else {
 					book.documentID = hash
 				}

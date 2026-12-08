@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -214,5 +215,38 @@ func TestOfflineLibraryKeepsCatalogue(t *testing.T) {
 	report, err = lib.Refresh()
 	if err != nil || report.Books != 1 {
 		t.Fatalf("deleted: %+v %v", report, err)
+	}
+}
+
+func TestScanErrorsIdentifyLibrary(t *testing.T) {
+	root, other := t.TempDir(), t.TempDir()
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = lib.RenameLibrary(1, "North"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = lib.AddLibrary("South", other); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{root, other} {
+		if err := os.WriteFile(filepath.Join(dir, "01.cbz"), []byte("damaged"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	report, err := lib.Refresh()
+	if err != nil || len(report.Errors) != 2 {
+		t.Fatal(report, err)
+	}
+	for i, name := range []string{"North", "South"} {
+		if !strings.Contains(report.Errors[i], name) || !strings.Contains(report.Errors[i], "01.cbz") {
+			t.Fatal(report.Errors)
+		}
 	}
 }
