@@ -8,37 +8,47 @@ import (
 	"strconv"
 )
 
-func registerCollections(mux *http.ServeMux, store *catalog.Collections, lib *catalog.Library) {
-	knownSeries := func() map[catalog.SeriesRef]bool {
-		known := map[catalog.SeriesRef]bool{}
-		for _, b := range lib.List() {
-			known[catalog.SeriesRef{LibraryID: b.LibraryID, Series: b.Series}] = true
-		}
-		return known
+func knownSeries(lib *catalog.Library) map[catalog.SeriesRef]bool {
+	known := map[catalog.SeriesRef]bool{}
+	for _, b := range lib.List() {
+		known[catalog.SeriesRef{LibraryID: b.LibraryID, Series: b.Series}] = true
 	}
+	return known
+}
+
+func visibleCollections(store *catalog.Collections, lib *catalog.Library, canRead func(int64) bool) ([]catalog.Collection, error) {
+	rows, err := store.All()
+	if err != nil || canRead == nil {
+		return rows, err
+	}
+	known := knownSeries(lib)
+	visible := rows[:0]
+	for _, c := range rows {
+		members := c.Series[:0]
+		for _, s := range c.Series {
+			if canRead(s.LibraryID) && known[s] {
+				members = append(members, s)
+			}
+		}
+		if len(members) > 0 {
+			c.Series = members
+			visible = append(visible, c)
+		}
+	}
+	return visible, nil
+}
+
+func registerCollections(mux *http.ServeMux, store *catalog.Collections, lib *catalog.Library) {
 	mux.HandleFunc("GET /api/collections", func(w http.ResponseWriter, r *http.Request) {
-		rows, err := store.All()
+		user := currentUser(r)
+		canRead := user.CanRead
+		if user.Admin {
+			canRead = nil
+		}
+		rows, err := visibleCollections(store, lib, canRead)
 		if err != nil {
 			http.Error(w, "无法读取合集", 500)
 			return
-		}
-		user := currentUser(r)
-		if !user.Admin {
-			known := knownSeries()
-			visible := rows[:0]
-			for _, c := range rows {
-				members := c.Series[:0]
-				for _, s := range c.Series {
-					if user.CanRead(s.LibraryID) && known[s] {
-						members = append(members, s)
-					}
-				}
-				if len(members) > 0 {
-					c.Series = members
-					visible = append(visible, c)
-				}
-			}
-			rows = visible
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(rows)
@@ -59,7 +69,7 @@ func registerCollections(mux *http.ServeMux, store *catalog.Collections, lib *ca
 			http.Error(w, "无效合集", 400)
 			return
 		}
-		known := knownSeries()
+		known := knownSeries(lib)
 		for _, s := range c.Series {
 			if !known[s] {
 				http.Error(w, "系列已移出书库", 400)

@@ -61,6 +61,24 @@ func opdsSeriesLink(series catalog.SeriesCard) opdsLink {
 	return opdsLink{Href: "/opds/v2/libraries/" + strconv.FormatInt(series.LibraryID, 10) + "/series/" + url.PathEscape(series.Series), Type: opdsType, Title: series.Series}
 }
 
+const size = 24
+
+func writeOPDSPage(w http.ResponseWriter, r *http.Request, title, term string, page, total int, feed map[string]any, extra []opdsLink) {
+	path := r.URL.EscapedPath()
+	links := []opdsLink{opdsPageLink(path, term, page, "self"), {Href: opdsRoot, Type: opdsType, Rel: "start"}, opdsSearchLink}
+	links = append(links, extra...)
+	if page > 1 {
+		links = append(links, opdsPageLink(path, term, page-1, "previous"))
+	}
+	if page*size < total {
+		links = append(links, opdsPageLink(path, term, page+1, "next"))
+	}
+	feed["links"] = links
+	feed["metadata"] = map[string]any{"title": title, "numberOfItems": total, "itemsPerPage": size, "currentPage": page}
+	w.Header().Set("Content-Type", opdsType)
+	json.NewEncoder(w).Encode(feed)
+}
+
 func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags) {
 	mux.HandleFunc("GET "+opdsRoot, func(w http.ResponseWriter, r *http.Request) {
 		sources, err := lib.Sources()
@@ -68,7 +86,7 @@ func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags)
 			http.Error(w, "无法读取书库", 500)
 			return
 		}
-		navigation := []opdsLink{}
+		navigation := groupLinks()
 		for _, source := range sources {
 			if currentUser(r).CanRead(source.ID) {
 				navigation = append(navigation, opdsLink{Href: "/opds/v2/libraries/" + strconv.FormatInt(source.ID, 10), Title: source.Name, Type: opdsType})
@@ -102,7 +120,6 @@ func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags)
 				return
 			}
 			user := currentUser(r)
-			const size = 24
 			var total int
 			feed := map[string]any{}
 
@@ -138,21 +155,11 @@ func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags)
 				}
 				feed["publications"] = books
 			}
-			path := r.URL.EscapedPath()
-			links := []opdsLink{opdsPageLink(path, term, page, "self"), {Href: opdsRoot, Type: opdsType, Rel: "start"}, opdsSearchLink}
+			var extra []opdsLink
 			if !browse && r.PathValue("series") == "" && r.PathValue("id") != "" {
-				links = append(links, opdsLink{Href: path + "/browse", Type: opdsType, Title: "按系列浏览", Rel: "subsection"})
+				extra = append(extra, opdsLink{Href: r.URL.EscapedPath() + "/browse", Type: opdsType, Title: "按系列浏览", Rel: "subsection"})
 			}
-			if page > 1 {
-				links = append(links, opdsPageLink(path, term, page-1, "previous"))
-			}
-			if page*size < total {
-				links = append(links, opdsPageLink(path, term, page+1, "next"))
-			}
-			feed["links"] = links
-			feed["metadata"] = map[string]any{"title": title, "numberOfItems": total, "itemsPerPage": size, "currentPage": page}
-			w.Header().Set("Content-Type", opdsType)
-			json.NewEncoder(w).Encode(feed)
+			writeOPDSPage(w, r, title, term, page, total, feed, extra)
 		}
 	}
 	publications := feedHandler(false)
