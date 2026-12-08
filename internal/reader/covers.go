@@ -5,9 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"image"
+	_ "image/gif"
 	"image/jpeg"
 	_ "image/png"
 	"sync"
+
+	_ "golang.org/x/image/webp"
 
 	"mangagopher/internal/archive"
 )

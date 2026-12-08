@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"mangagopher/internal/archive"
 	"mangagopher/internal/scan"
 )
 
@@ -14,8 +15,13 @@ const analysisSchema = `CREATE TABLE IF NOT EXISTS archive_analysis (
  bytes INTEGER NOT NULL, modified_ns INTEGER NOT NULL, metadata TEXT NOT NULL
  ) WITHOUT ROWID;`
 
+type cachedMetadata struct {
+	Version int
+	Info    archive.ComicInfo
+}
+
 func cacheAnalysis(tx *sql.Tx, b Book) error {
-	metadata, err := json.Marshal(b.ArchiveMetadata)
+	metadata, err := json.Marshal(cachedMetadata{Version: archive.AnalysisVersion, Info: b.ArchiveMetadata})
 	if err != nil {
 		return err
 	}
@@ -40,7 +46,9 @@ func (lib *Library) restoreAnalysis() error {
 			return err
 		}
 		// Legacy shelf rows have no analysis and are refreshed or removed on the first scan.
-		if metadata.Valid && json.Unmarshal([]byte(metadata.String), &b.ArchiveMetadata) == nil {
+		var cached cachedMetadata
+		if metadata.Valid && json.Unmarshal([]byte(metadata.String), &cached) == nil && cached.Version == archive.AnalysisVersion {
+			b.ArchiveMetadata = cached.Info
 			b.Path = filepath.Clean(path.String)
 			b.Source = relative.String
 			b.Bytes = size.Int64

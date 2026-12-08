@@ -15,8 +15,15 @@ type Volume struct {
 	Pages []*zip.File
 }
 
+// AnalysisVersion changes when a cached page count, order or archive metadata can change.
+const AnalysisVersion = 2
+
 func ImageType(name string) string {
 	switch strings.ToLower(path.Ext(name)) {
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
 	case ".png":
 		return "image/png"
 	case ".jpg", ".jpeg":

@@ -15,7 +15,7 @@ func TestNumericPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	z := zip.NewWriter(f)
-	for _, name := range []string{"10.png", "notes.txt", "2.png", "1.png"} {
+	for _, name := range []string{"10.png", "notes.txt", "2.GIF", "1.WeBP"} {
 		w, err := z.Create(name)
 		if err != nil {
 			t.Fatal(err)
@@ -34,7 +34,7 @@ func TestNumericPages(t *testing.T) {
 	if len(book.Pages) != 3 {
 		t.Fatal(len(book.Pages))
 	}
-	for i, want := range []string{"1.png", "2.png", "10.png"} {
+	for i, want := range []string{"1.WeBP", "2.GIF", "10.png"} {
 		if book.Pages[i].Name != want {
 			t.Errorf("page %d: %s", i+1, book.Pages[i].Name)
 		}
