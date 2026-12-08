@@ -358,6 +358,22 @@ async function verifyListNavigation(page, base) {
   console.log('通过：书单导航失败后可原位重试，按书单顺序跨卷并返回。')
 }
 
+async function verifyFinishFromDashboard(page, base) {
+  await page.goto(base + '/#/')
+  const ongoing = page.locator('[data-home-row="继续阅读"]').getByRole('link', {name:/Moon Atlas/})
+  await ongoing.click()
+  await page.getByAltText('第 2 页', {exact:true}).evaluate(img => img.decode())
+  const saved = page.waitForResponse(r => r.request().method() === 'PUT' &&
+    r.url().includes('/progress') && r.request().postDataJSON().page === 10)
+  await page.keyboard.press('End')
+  await page.getByAltText('第 10 页', {exact:true}).evaluate(img => img.decode())
+  assert((await saved).ok())
+  await page.goBack()
+  const recent = page.locator('[data-home-row="最近阅读的书籍"]').getByRole('link', {name:/Moon Atlas/})
+  await recent.getByText('已读完', {exact:true}).waitFor()
+  assert.equal(await ongoing.count(), 0)
+}
+
 async function verifyReaderConnection(page, base, email) {
   await page.setViewportSize({width:320, height:568})
   await page.goto(base + '/#/account/api-keys')
@@ -767,6 +783,7 @@ with ZipFile(volume, "a") as book:
     await verifySeriesMark(admin, base)
     await verifyBatchFilters(reader, base)
     await verifySkippedPage(reader, base)
+    await verifyFinishFromDashboard(reader, base)
     await verifyReaderConnection(reader, base, credentials.email)
     await verifyPagedShelfReturn(admin, base, temp)
     await reader.goto(base + '/#/library')
