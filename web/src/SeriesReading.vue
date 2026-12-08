@@ -3,6 +3,7 @@ import {onBeforeUnmount,onMounted,ref} from 'vue'
 import SeriesCoverButton from './SeriesCoverButton.vue'
 import {user} from './session'
 import {coverURL} from './library'
+import {waitForLibraryProgress} from './readStatus'
 
 const props=defineProps<{library:string;series:string}>()
 interface Reading { coverId:string; modified:string; bookId:string; page:number; total:number; completed:number }
@@ -17,6 +18,8 @@ async function load() {
   request = controller
   failed.value=false
   try {
+    await waitForLibraryProgress()
+    controller.signal.throwIfAborted()
     const response=await fetch('/api/series/reading?'+new URLSearchParams(props), {signal:controller.signal})
     if(!response.ok) throw Error()
     const result = await response.json()
