@@ -153,6 +153,8 @@ function toggle(key: 'tag' | 'excludeTag' | 'state', value: string) {
 </template></div></template>
 
 <style scoped>
+.row { flex-wrap: wrap; }
+.row h1 { overflow-wrap: anywhere; max-width: 100%; }
 .volume-card { position:relative; min-width:0 }
 .volume-card input { position:absolute; z-index:1; left:4px; top:4px; width:22px; height:22px; margin:0; accent-color:#efad37 }
 .tag-option { display: inline-flex; align-items: center; gap: 6px; margin: 4px; padding: 3px 4px 3px 8px; border: 1px solid #555; border-radius: 6px; }
