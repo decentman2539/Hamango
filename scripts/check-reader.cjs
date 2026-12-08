@@ -54,16 +54,36 @@ async function verifyPdf(page, base, env) {
   await page.goto(base + '/#/library')
   await page.locator('.volume-card .card').filter({hasText: 'Colors'}).click()
   const detail = page.url()
+  const bookID = new URL(detail).hash.split('/').pop()
+  const progressURL = base + '/api/books/' + bookID + '/progress?location=true'
+  async function savedPage() {
+    const response = await page.request.get(progressURL)
+    assert(response.ok())
+    return (await response.json()).page
+  }
   await page.getByRole('link', {name: '阅读', exact: true}).click()
   const first = page.getByAltText('第 1 页', {exact: true})
   await first.evaluate(img => img.decode())
   await checkCancellation(env, () => page.keyboard.press('ArrowRight'), async () => {
     const loading = page.getByRole('status').filter({hasText: '正在加载第 2 页'})
     await loading.waitFor({timeout: 2000})
+    assert.equal(await savedPage(), 1)
     await page.keyboard.press('ArrowLeft')
     await first.evaluate(img => img.decode())
     assert.equal(await loading.count(), 0)
   })
+  await page.route(url => url.pathname === '/api/books/' + bookID + '/pages/2',
+    route => route.fulfill({status: 503}), {times: 1})
+  await page.keyboard.press('ArrowRight')
+  const retryPage = page.getByRole('button', {name: '重新加载本页'})
+  await retryPage.waitFor()
+  assert.equal(await savedPage(), 1)
+  const saved = page.waitForResponse(response => response.url() === progressURL &&
+    response.request().method() === 'PUT' && response.request().postDataJSON().page === 2)
+  await retryPage.click()
+  await page.getByAltText('第 2 页', {exact: true}).evaluate(img => img.decode())
+  assert((await saved).ok())
+  assert.equal(await savedPage(), 2)
   await page.goto(detail)
   await page.getByText('管理卷册', {exact: true}).click()
   const choose = page.getByRole('button', {name: '选择封面'})
