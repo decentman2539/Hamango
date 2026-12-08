@@ -6,7 +6,7 @@ import SeriesReading from "./SeriesReading.vue"
 import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {libraries,coverURL,scan,scanning} from './library'
-import {loadShelfPage,type ShelfCard} from './shelfPages'
+import {loadShelfPage,ShelfFilterError,type ShelfCard} from './shelfPages'
 import {restoreShelfScroll} from './shelfScroll'
 const route=useRoute()
 const router=useRouter()
@@ -82,7 +82,9 @@ watch([query,retry],async ([params],_,onCleanup)=>{
   results.value=data.items
   total.value=data.total
   if(page.value>pages.value)await router.replace({query:{...route.query,page:String(pages.value)}})
- }catch{if(!controller.signal.aborted)error.value='无法加载书架'}
+ }catch(cause){
+  if(!controller.signal.aborted)error.value=cause instanceof ShelfFilterError ? cause.message : '无法加载书架'
+ }
  finally{
   if(!controller.signal.aborted){
    loading.value=false

@@ -77,7 +77,12 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 			if query.Has("page") {
 				page, err = strconv.Atoi(query.Get("page"))
 			}
-			if err != nil || page < 1 || page > 100000000 || len(query["tag"])+len(query["excludeTag"]) > 64 || len(query["state"]) > 3 {
+			const maxTagFilters = 64
+			if len(query["tag"])+len(query["excludeTag"]) > maxTagFilters {
+				http.Error(w, fmt.Sprintf("包含和排除合计最多可选 %d 个标签", maxTagFilters), http.StatusBadRequest)
+				return
+			}
+			if err != nil || page < 1 || page > 100000000 || len(query["state"]) > 3 {
 				http.Error(w, "无效筛选或页码", 400)
 				return
 			}

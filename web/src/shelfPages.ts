@@ -5,6 +5,8 @@ export type ShelfCard = Pick<Book,'id'|'libraryId'|'series'|'title'|'pages'|'mod
 export interface SeriesCard { libraryId:number; series:string; coverId:string; modified:string; volumes:number }
 interface Page<T> { items:T[]; total:number }
 
+export class ShelfFilterError extends Error {}
+
 function pageLoader<T>(endpoint:string) {
   const pages = new Map<string,{revision:string; page:Page<T>}>()
   return async (user:number, query:string, signal:AbortSignal):Promise<Page<T>> => {
@@ -20,6 +22,7 @@ function pageLoader<T>(endpoint:string) {
       }
     }
     const response = await fetch(endpoint + '?' + query, {signal})
+    if (response.status === 400) throw new ShelfFilterError((await response.text()).trim())
     if (!response.ok) throw Error('无法加载书架')
     const page: Page<T> = await response.json()
     const revision = response.headers.get('X-Shelf-Revision')
