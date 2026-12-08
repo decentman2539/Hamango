@@ -7,7 +7,7 @@ import (
 	"io"
 	"path"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -33,12 +33,11 @@ func (v *Volume) add(name string, open func() (io.ReadCloser, error)) {
 	if strings.HasPrefix(path.Base(name), "._") || strings.Contains("/"+name, "/__MACOSX/") {
 		return
 	}
-	file := member{name, open}
 	if ImageType(name) != "" {
-		v.Pages = append(v.Pages, file)
+		v.Pages = append(v.Pages, member{name, open})
 	}
 	if v.metadata == nil && strings.EqualFold(path.Base(name), "ComicInfo.xml") {
-		v.metadata = &file
+		v.metadata = &member{name, open}
 	}
 }
 
@@ -126,17 +125,19 @@ func Open(filename string) (*Volume, error) {
 		v.Close()
 		return nil, errors.New("archive contains no readable pages")
 	}
-	sort.SliceStable(v.Pages, func(i, j int) bool {
-		a, b := v.Pages[i].Name, v.Pages[j].Name
-		dirA, a := path.Split(a)
-		dirB, b := path.Split(b)
+	slices.SortStableFunc(v.Pages, func(left, right member) int {
+		dirA, a := path.Split(left.Name)
+		dirB, b := path.Split(right.Name)
 		if dirA != dirB {
-			return naturalCompare(dirA, dirB) < 0
+			return naturalCompare(dirA, dirB)
 		}
 		if numberA, numberB := isPageNumber(a), isPageNumber(b); numberA != numberB {
-			return numberA
+			if numberA {
+				return -1
+			}
+			return 1
 		}
-		return naturalCompare(a, b) < 0
+		return naturalCompare(a, b)
 	})
 	return v, nil
 }
