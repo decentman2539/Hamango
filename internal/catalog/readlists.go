@@ -138,15 +138,18 @@ type ListNavigation struct {
 
 func (l *ReadLists) Navigation(listID int64, bookID string, libraries []int64) (ListNavigation, error) {
 	members, args := listMemberRows(false, libraries)
-	query := `SELECT list_id,name,previous_id,next_id FROM (
- SELECT list.id AS list_id,list.name,shelf.id AS book_id,
- lag(shelf.id,1,'') OVER member_order AS previous_id,
- lead(shelf.id,1,'') OVER member_order AS next_id` + members + `
- WHERE list.id=?
- WINDOW member_order AS (ORDER BY member.key)
- ) WHERE book_id=?`
+	query := `WITH target AS MATERIALIZED (
+ SELECT member.key AS position FROM readlists list CROSS JOIN json_each(list.books) member
+ WHERE list.id=? AND member.value=?
+ )
+ SELECT list.id,list.name,
+ coalesce(json_extract(list.books,'$[' || max(member.key) FILTER (WHERE member.key < target.position) || ']'),''),
+ coalesce(json_extract(list.books,'$[' || min(member.key) FILTER (WHERE member.key > target.position) || ']'),'')` + members + `
+ CROSS JOIN target WHERE list.id=?
+ GROUP BY list.id HAVING count(*) FILTER (WHERE member.key=target.position)>0`
 	var navigation ListNavigation
-	err := l.db.QueryRow(query, append(args, listID, bookID)...).Scan(&navigation.ID, &navigation.Name, &navigation.Previous, &navigation.Next)
+	params := append([]any{listID, bookID}, args...)
+	err := l.db.QueryRow(query, append(params, listID)...).Scan(&navigation.ID, &navigation.Name, &navigation.Previous, &navigation.Next)
 	return navigation, err
 }
 

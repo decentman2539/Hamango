@@ -62,3 +62,36 @@ func BenchmarkLongSeriesDetail(b *testing.B) {
 		})
 	}
 }
+
+func BenchmarkLongReadListNavigation(b *testing.B) {
+	store := longSeriesStore(b)
+	lists, err := NewReadLists(store.db)
+	if err != nil {
+		b.Fatal(err)
+	}
+	list := ReadList{Name: "Reverse"}
+	for i := 10000; i >= 1; i-- {
+		list.Books = append(list.Books, strconv.Itoa(i))
+	}
+	if err := lists.Save(&list); err != nil {
+		b.Fatal(err)
+	}
+	for _, index := range []int{0, 4999, 9999} {
+		b.Run(strconv.Itoa(index+1), func(b *testing.B) {
+			var previous, next string
+			if index > 0 {
+				previous = list.Books[index-1]
+			}
+			if index+1 < len(list.Books) {
+				next = list.Books[index+1]
+			}
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				nav, err := lists.Navigation(list.ID, list.Books[index], []int64{1})
+				if err != nil || nav.Previous != previous || nav.Next != next {
+					b.Fatal(nav, err)
+				}
+			}
+		})
+	}
+}
