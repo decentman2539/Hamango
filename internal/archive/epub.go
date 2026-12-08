@@ -68,10 +68,11 @@ func epubPath(document, href string) (string, error) {
 }
 
 type textRun struct {
-	Break  bool   `json:"break,omitempty"`
-	Text   string `json:"text,omitempty"`
-	Bold   bool   `json:"bold,omitempty"`
-	Italic bool   `json:"italic,omitempty"`
+	Fragment string `json:"fragment,omitempty"`
+	Break    bool   `json:"break,omitempty"`
+	Text     string `json:"text,omitempty"`
+	Bold     bool   `json:"bold,omitempty"`
+	Italic   bool   `json:"italic,omitempty"`
 }
 
 type chapterBlock struct {
@@ -97,11 +98,12 @@ func epubBlocks(file *zip.File, svg bool, track bool) ([]chapterBlock, error) {
 	kind := "p"
 	var runs []textRun
 	var bold, italic int
+	var fragment string
 	finishRun := func() {
 		if content.Len() == 0 {
 			return
 		}
-		runs = append(runs, textRun{Text: content.String(), Bold: bold > 0, Italic: italic > 0})
+		runs = append(runs, textRun{Fragment: fragment, Text: content.String(), Bold: bold > 0, Italic: italic > 0})
 		content.Reset()
 	}
 	flush := func() {
@@ -123,7 +125,7 @@ func epubBlocks(file *zip.File, svg bool, track bool) ([]chapterBlock, error) {
 		}
 		if len(runs) > 0 {
 			block := chapterBlock{source: source, Kind: kind, Anchors: anchors}
-			if len(runs) == 1 && !runs[0].Break && !runs[0].Bold && !runs[0].Italic {
+			if len(runs) == 1 && runs[0].Fragment == "" && !runs[0].Break && !runs[0].Bold && !runs[0].Italic {
 				block.Text = runs[0].Text
 			} else {
 				block.Runs = runs
@@ -152,6 +154,22 @@ func epubBlocks(file *zip.File, svg bool, track bool) ([]chapterBlock, error) {
 				continue
 			}
 			switch t.Name.Local {
+			case "a":
+				finishRun()
+				fragment = ""
+				for _, attr := range t.Attr {
+					if attr.Name.Local != "href" {
+						continue
+					}
+					u, err := url.Parse(attr.Value)
+					if err != nil || u.Fragment == "" {
+						continue
+					}
+					dest, pathErr := epubPath(file.Name, attr.Value)
+					if strings.HasPrefix(attr.Value, "#") || (pathErr == nil && dest == file.Name) {
+						fragment = u.Fragment
+					}
+				}
 			case "strong", "b":
 				finishRun()
 				bold++
@@ -208,6 +226,9 @@ func epubBlocks(file *zip.File, svg bool, track bool) ([]chapterBlock, error) {
 				continue
 			}
 			switch t.Name.Local {
+			case "a":
+				finishRun()
+				fragment = ""
 			case "strong", "b":
 				finishRun()
 				bold--
