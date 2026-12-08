@@ -1178,6 +1178,28 @@ async function verifyPagedShelfReturn(page, base, temp) {
   await page.setViewportSize({width:375, height:640})
   const books = await (await page.request.get(base + '/api/books')).json()
   const sample = books.find(book => book.title === '分页样书01')
+  const requestedCovers = new Set()
+  const recordCover = route => {
+    requestedCovers.add(route.request().url())
+    return route.continue()
+  }
+  await page.route('**/cover?*', recordCover)
+  try {
+    await page.goto(base + '/#/library/1?q=分页样书')
+    const images = page.locator('.volume-card img')
+    await page.locator('.volume-card:first-child img[src]').evaluate(image => image.decode())
+    await page.waitForLoadState('networkidle')
+    assert.equal(await images.count(), 24)
+    console.log('手机书架首屏封面请求数：' + requestedCovers.size)
+    assert(requestedCovers.size > 0 && requestedCovers.size <= 8)
+    await images.last().scrollIntoViewIfNeeded()
+    await page.waitForFunction(() => {
+      const image = document.querySelector('.volume-card:last-child img')
+      return image?.complete && image.naturalWidth > 0
+    })
+  } finally {
+    await page.unroute('**/cover?*', recordCover)
+  }
   await page.goto(base + '/#/library/1?q=分页样书&sort=title-desc&page=99')
   await page.getByText('第 4 / 4 页', {exact:true}).waitFor()
   const lastPageTitles = page.locator('.volume-card strong')
@@ -1867,7 +1889,8 @@ assert os.stat(sys.argv[1]).st_size != old.st_size
     await replacedCard.getByText('· 4 页', {exact:true}).waitFor()
     await admin.getByRole('button', {name:'扫描书库', exact:true}).click()
     await replacedCard.getByText('· 6 页', {exact:true}).waitFor()
-    await replacedCard.locator('img').evaluate(image => image.decode())
+    await replacedCard.scrollIntoViewIfNeeded()
+    await replacedCard.locator('img[src]').evaluate(image => image.decode())
     const freshCover = await admin.request.get(coverURL, {headers:{'If-None-Match':replacement.headers().etag}})
     assert.equal(freshCover.status(), 200)
     const preview = await admin.request.get(coverURL + '?page=2')
