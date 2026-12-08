@@ -91,7 +91,7 @@ const sections=computed(()=>[
     <p v-if="loading" role="status">正在加载阅读记录…</p>
     <p v-else-if="!error && !history.length">暂无阅读记录</p>
     <ol class="history"><li v-for="entry in history" :key="entry.book.id">
-      <RouterLink :to="'/book/'+entry.book.id+'/read'"><img :src="coverURL(entry.book)" alt=""><span><strong>{{entry.book.title}}</strong><small>{{entry.page>=entry.book.pages?'已读完':'第 '+entry.page+' 页'}} · {{entry.book.pages}} 页</small></span></RouterLink>
+      <RouterLink :to="'/book/'+entry.book.id+'/read'"><img :src="coverURL(entry.book)" alt=""><span><strong class="card-title" :title="entry.book.title">{{entry.book.title}}</strong><small>{{entry.page>=entry.book.pages?'已读完':'第 '+entry.page+' 页'}} · {{entry.book.pages}} 页</small></span></RouterLink>
       <time v-if="entry.readAt">{{new Date(entry.readAt).toLocaleString()}}</time>
     </li></ol>
     <nav v-if="page>1 || hasNext" aria-label="历史分页"><RouterLink v-if="page>1" :to="{query:{page:String(page-1)}}">上一页</RouterLink><span>第 {{page}} 页</span><RouterLink v-if="hasNext" :to="{query:{page:String(page+1)}}">下一页</RouterLink></nav>

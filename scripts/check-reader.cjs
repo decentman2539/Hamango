@@ -570,6 +570,11 @@ async function verifyScanWarning(page, base, temp) {
   await page.goto(base + '/#/history')
   const historyEntry = page.getByRole('link').filter({hasText:replacement.title})
   await historyEntry.getByText('已读完 · 4 页', {exact:true}).waitFor()
+  const historyTitle = historyEntry.locator('strong')
+  const titleBounds = await historyTitle.boundingBox()
+  const coverBounds = await historyEntry.locator('img').boundingBox()
+  assert(titleBounds.height < coverBounds.height, '历史中的长标题高于封面')
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '阅读历史超出手机宽度')
   const nextBook = books.find(book => book.source === 'Amber Coast.cbz')
   assert((await page.request.delete(base + '/api/books/' + nextBook.id + '/progress')).ok())
   const listResponse = await page.request.post(base + '/api/readlists', {
