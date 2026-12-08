@@ -11,6 +11,14 @@ import (
 )
 
 func BenchmarkOpenCBZPage(b *testing.B) {
+	benchmarkOpenCBZPage(b, 37)
+}
+
+func BenchmarkOpenOrderedCBZPage(b *testing.B) {
+	benchmarkOpenCBZPage(b, 1)
+}
+
+func benchmarkOpenCBZPage(b *testing.B, stride int) {
 	const pages = 1000
 	filename := filepath.Join(b.TempDir(), "large.cbz")
 	f, err := os.Create(filename)
@@ -19,7 +27,7 @@ func BenchmarkOpenCBZPage(b *testing.B) {
 	}
 	z := zip.NewWriter(f)
 	for i := range pages {
-		n := i*37%pages + 1
+		n := i*stride%pages + 1
 		w, err := z.Create(fmt.Sprintf("Chapter/Page%d.jpg", n))
 		if err != nil {
 			b.Fatal(err)
