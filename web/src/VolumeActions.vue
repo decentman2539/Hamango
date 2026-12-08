@@ -4,7 +4,7 @@ import AddToReadList from './AddToReadList.vue'
 import {setReadStatus} from './readStatus'
 import {user} from './session'
 
-const props = defineProps<{books: {id:string; pages:number}[]}>()
+const props = defineProps<{books: {id:string; pages:number}[]; selectAllLabel:string}>()
 const selected = defineModel<string[]>({required:true})
 const saving = defineModel<boolean>('saving', {required:true})
 const emit = defineEmits<{changed:[]}>()
@@ -35,6 +35,8 @@ async function mark(completed:boolean) {
 <template>
   <div v-if="selected.length" class="actions volume-actions">
     <span>已选择 {{selected.length}} 卷</span>
+    <button v-if="selected.length < books.length" :disabled="saving"
+      @click="selected=books.map(book => book.id)">{{selectAllLabel}}</button>
     <button :disabled="saving" @click="mark(true)">标记已读</button>
     <button :disabled="saving" @click="mark(false)">标记未读</button>
     <AddToReadList v-if="user?.admin" :books="selected" :disabled="saving" @saved="notice=$event;selected=[]"/>

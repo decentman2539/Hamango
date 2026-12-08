@@ -137,7 +137,7 @@ function toggle(key: 'tag' | 'excludeTag' | 'state', value: string) {
  <option value="newest">最近入库优先</option>
  <option value="oldest">最早入库优先</option>
 </select></label>
-<VolumeActions :key="query" v-model="selectedBooks" v-model:saving="savingSelection" :books="results" @changed="afterVolumeProgressChange"/>
+<VolumeActions select-all-label="全选本页" :key="query" v-model="selectedBooks" v-model:saving="savingSelection" :books="results" @changed="afterVolumeProgressChange"/>
 <p v-if="error" role="alert">{{error}} <button @click="retry++">重试</button></p>
 <p v-else-if="loading">正在加载书架…</p>
 <template v-else><p>{{total}} 本书</p><div class="grid shelf-ready"><div class="volume-card" v-for="b in results" :key="b.id">

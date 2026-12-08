@@ -64,7 +64,7 @@ watch(query,(term,_,cleanup)=>{
     <template v-for="row in rows" :key="row.endpoint">
       <section v-if="row.cards.length || row.failed || row.loading" :aria-label="row.name" class="home-section">
         <h2>{{row.name}}</h2>
-        <VolumeActions v-if="row.endpoint==='/api/shelf'" :key="query" v-model="selected" v-model:saving="saving"
+        <VolumeActions select-all-label="全选已加载卷册" v-if="row.endpoint==='/api/shelf'" :key="query" v-model="selected" v-model:saving="saving"
           :books="row.cards.flatMap(card=>card.book ? [card.book] : [])"/>
         <div v-if="row.cards.length" class="carousel">
           <div v-for="card in row.cards" :key="card.path" class="card search-card">
