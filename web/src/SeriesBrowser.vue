@@ -59,3 +59,13 @@ watch([library,page,query,retry],async ([id,p,q],_,cleanup)=>{
   </template>
 </div>
 </template>
+
+<style scoped>
+.row h1 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.row > a {
+  flex-shrink: 0;
+}
+</style>
