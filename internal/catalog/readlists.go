@@ -56,6 +56,9 @@ func newListStore(db *sql.DB, table string) (*ReadLists, error) {
 			return nil, err
 		}
 	}
+	if _, err := tx.Exec("CREATE INDEX IF NOT EXISTS " + table + "_name ON " + table + "(name)"); err != nil {
+		return nil, err
+	}
 	return &ReadLists{db, table}, tx.Commit()
 }
 
