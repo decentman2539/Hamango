@@ -85,9 +85,6 @@ func (lib *Library) Refresh() (scan.Report, error) {
 func (lib *Library) Scan(retryFailed bool) (scan.Report, error) {
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
-	if retryFailed {
-		lib.invalidZIP = nil
-	}
 	sources, err := lib.Sources()
 	if err != nil {
 		return scan.Report{}, err
@@ -155,7 +152,7 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 			id := book.ID
 			path := filepath.Join(source.Path, file.Relative)
 			file.Modified = file.Modified.UTC()
-			if previous, ok := lib.invalidZIP[path]; ok && previous == file {
+			if previous, ok := lib.invalidZIP[path]; ok && previous == file && !retryFailed {
 				invalidZIP[path] = file
 				reportFileError(file.Relative, zip.ErrFormat)
 				continue

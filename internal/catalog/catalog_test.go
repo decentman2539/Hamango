@@ -529,11 +529,19 @@ func TestOfflineScanRetainsInvalidArchiveVersion(t *testing.T) {
 	if err != nil || report.Books != 1 || len(report.Errors) != 1 {
 		t.Fatalf("offline: %+v %v", report, err)
 	}
+	report, err = lib.Scan(true)
+	if err != nil || report.Books != 1 || len(report.Errors) != 1 {
+		t.Fatalf("retry offline: %+v %v", report, err)
+	}
 	if err := os.Rename(offline, root); err != nil {
 		t.Fatal(err)
 	}
 	report, err = lib.Refresh()
 	if err != nil || report.Opened != 0 || len(report.Errors) != 1 || !strings.Contains(report.Errors[0], "Damaged.cbz") {
 		t.Fatalf("unchanged after remount: %+v %v", report, err)
+	}
+	report, err = lib.Scan(true)
+	if err != nil || report.Opened != 1 || len(report.Errors) != 1 || !strings.Contains(report.Errors[0], "Damaged.cbz") {
+		t.Fatalf("retry online: %+v %v", report, err)
 	}
 }
