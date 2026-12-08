@@ -68,7 +68,7 @@ func (v *Volume) add(name string, source memberSource) {
 }
 
 // AnalysisVersion changes when a cached page count, order or archive metadata can change.
-const AnalysisVersion = 9
+const AnalysisVersion = 10
 
 func ImageType(name string) string {
 	switch strings.ToLower(path.Ext(name)) {
@@ -143,7 +143,7 @@ func Open(filename string) (*Volume, error) {
 		v.closer = z
 		v.Pages = make([]member, 0, min(len(z.File), 1024))
 		for _, f := range z.File {
-			if !f.FileInfo().IsDir() {
+			if f.Mode().IsRegular() {
 				v.add(f.Name, f)
 			}
 		}

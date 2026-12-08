@@ -27,6 +27,15 @@ func TestNumericPages(t *testing.T) {
 		}
 		io.WriteString(w, name)
 	}
+	link := &zip.FileHeader{Name: "0.png"}
+	link.SetMode(os.ModeSymlink | 0777)
+	w, err := z.CreateHeader(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(w, "1.WeBP"); err != nil {
+		t.Fatal(err)
+	}
 	if err := z.Close(); err != nil {
 		t.Fatal(err)
 	}

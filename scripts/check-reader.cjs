@@ -1560,6 +1560,11 @@ with ZipFile(volume) as original, ZipFile(volume.with_suffix(".tmp"), "w") as up
         pixels = original.read(entry)
         updated.writestr(names[number - 1], pixels)
         Path("expected-" + entry.filename).write_bytes(pixels)
+    from zipfile import ZipInfo
+    link = ZipInfo("0.png")
+    link.create_system = 3
+    link.external_attr = 0o120777 << 16
+    updated.writestr(link, "cover.png")
     updated.writestr("Part2/@eaDir/2.png/SYNOPHOTO_THUMB_M.jpg", original.read("5.png"))
     updated.writestr("__MACOSX/cover.png", original.read("5.png"))
     updated.writestr("._page1.png", b"resource fork")
