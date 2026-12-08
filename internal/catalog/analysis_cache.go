@@ -38,7 +38,7 @@ func (lib *Library) restoreAnalysis() error {
 		return err
 	}
 	defer rows.Close()
-	lib.byID = make(map[string]Book)
+	lib.byID = make(map[string]int)
 	lib.restoredSearch = make(map[string]string)
 	for rows.Next() {
 		var b Book
@@ -59,7 +59,8 @@ func (lib *Library) restoreAnalysis() error {
 			b.version = scan.File{Relative: b.Source, Size: b.Bytes, Modified: time.Unix(0, modified.Int64).UTC()}
 		}
 		lib.restoredSearch[b.ID] = indexed
-		lib.byID[b.ID] = b
+		lib.byID[b.ID] = len(lib.books)
+		lib.books = append(lib.books, b)
 	}
 	return rows.Err()
 }

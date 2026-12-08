@@ -42,7 +42,7 @@ type Library struct {
 	mu             sync.RWMutex
 	books          []Book
 	documents      map[string][]string
-	byID           map[string]Book
+	byID           map[string]int
 }
 
 func Load(root string, db *sql.DB) (*Library, error) {
@@ -88,30 +88,32 @@ func (lib *Library) refresh() (scan.Report, error) {
 		return report, err
 	}
 	books := []Book{}
-	byID := map[string]Book{}
+	byID := map[string]int{}
 	for _, source := range sources {
 		files, err := scan.Files(source.Path)
 		if err != nil {
 			// A failed directory walk cannot tell us which volumes were deleted.
 			var retained []Book
-			for _, book := range lib.byID {
+			for _, book := range lib.books {
 				if book.LibraryID == source.ID && book.Source != "" && book.Path == filepath.Join(source.Path, book.Source) {
 					book.apply(edits[book.ID])
 					retained = append(retained, book)
-					byID[book.ID] = book
 				}
 			}
 			if source.ID == 1 && len(retained) == 0 {
 				return report, err
 			}
 			sort.Slice(retained, func(i, j int) bool { return retained[i].Source < retained[j].Source })
-			books = append(books, retained...)
+			for _, book := range retained {
+				byID[book.ID] = len(books)
+				books = append(books, book)
+			}
 			report.Errors = append(report.Errors, fmt.Sprintf("%s：扫描失败，保留 %d 卷已有书目。%v", source.Name, len(retained), err))
 			continue
 		}
 		books = slices.Grow(books, len(files))
 		if len(byID) == 0 {
-			byID = make(map[string]Book, len(files))
+			byID = make(map[string]int, len(files))
 		}
 		reportFileError := func(relative string, err error) {
 			report.Errors = append(report.Errors, fmt.Sprintf("[%s] %s: %v", source.Name, relative, err))
@@ -153,8 +155,8 @@ func (lib *Library) refresh() (scan.Report, error) {
 				}
 			}
 			book.apply(edits[id])
+			byID[id] = len(books)
 			books = append(books, book)
-			byID[id] = book
 		}
 	}
 	if err := lib.recordDiscoveries(books, byID); err != nil {
@@ -187,11 +189,19 @@ func (lib *Library) List() []Book {
 func (lib *Library) Lookup(id string) (Book, bool) {
 	lib.mu.RLock()
 	defer lib.mu.RUnlock()
-	book, ok := lib.byID[id]
-	return book, ok
+	return lib.lookup(id)
 }
 
-func (lib *Library) recordDiscoveries(books []Book, byID map[string]Book) error {
+// lookup requires a stable snapshot or the read lock.
+func (lib *Library) lookup(id string) (Book, bool) {
+	i, ok := lib.byID[id]
+	if !ok {
+		return Book{}, false
+	}
+	return lib.books[i], true
+}
+
+func (lib *Library) recordDiscoveries(books []Book, byID map[string]int) error {
 	tx, err := lib.db.Begin()
 	if err != nil {
 		return err
@@ -209,7 +219,7 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]Book) error 
 		}
 	}
 	for i, book := range books {
-		if old, exists := lib.byID[book.ID]; !exists || old.version != book.version || old.Path != book.Path || old.documentID != book.documentID {
+		if old, exists := lib.lookup(book.ID); !exists || old.version != book.version || old.Path != book.Path || old.documentID != book.documentID {
 			if err := cacheAnalysis(tx, book); err != nil {
 				return err
 			}
@@ -233,7 +243,6 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]Book) error 
 			return err
 		}
 		books[i] = book
-		byID[book.ID] = book
 	}
 	if err := tx.Commit(); err != nil {
 		return err
@@ -247,7 +256,7 @@ func (lib *Library) DocumentBooks(hash string, canRead func(int64) bool) []Book 
 	defer lib.mu.RUnlock()
 	var matches []Book
 	for _, id := range lib.documents[hash] {
-		book := lib.byID[id]
+		book := lib.books[lib.byID[id]]
 		if canRead(book.LibraryID) {
 			matches = append(matches, book)
 		}

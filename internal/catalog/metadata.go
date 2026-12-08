@@ -70,13 +70,7 @@ func (lib *Library) SetMetadata(id string, edit MetadataEdit) (Book, error) {
 	}
 	lib.mu.Lock()
 	defer lib.mu.Unlock()
-	lib.byID[id] = book
-	for i := range lib.books {
-		if lib.books[i].ID == id {
-			lib.books[i] = book
-			break
-		}
-	}
+	lib.books[lib.byID[id]] = book
 	return book, nil
 }
 
