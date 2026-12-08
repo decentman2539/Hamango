@@ -420,6 +420,31 @@ with ZipFile(volume, "a") as book:
     await admin.getByRole('button', {name:'导航菜单'}).click()
     await admin.getByRole('button', {name:'扫描书库'}).click()
     const read = admin.getByRole('link', {name: '阅读', exact: true})
+    await read.waitFor()
+    // Refresh a different volume while this one is being read privately.
+    const changedFile = path.join(temp, '.local/library/Colors.pdf')
+    const changedTime = new Date(fs.statSync(changedFile).mtimeMs + 2000)
+    fs.utimesSync(changedFile, changedTime, changedTime)
+    let releaseStatus
+    const holdStatus = new Promise(resolve => { releaseStatus = resolve })
+    await admin.route('**/api/tasks', async route => {
+      await holdStatus
+      await route.continue()
+    }, {times:1})
+    await admin.getByRole('button', {name:'导航菜单'}).click()
+    await admin.getByRole('button', {name:'扫描书库'}).click()
+    await admin.getByRole('link', {name:'无痕阅读'}).click()
+    await admin.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
+    await admin.keyboard.press('ArrowRight')
+    const privatePage = admin.getByAltText('第 2 页', {exact:true})
+    await privatePage.evaluate(img => img.decode())
+    releaseStatus()
+    await admin.getByRole('status').filter({hasText:'扫描完成'}).waitFor()
+    assert(await privatePage.isVisible())
+    const privateProgress = await admin.request.get(detailEndpoint + '/progress?recorded=true')
+    assert.equal(await privateProgress.json(), 0)
+    await admin.keyboard.press('Escape')
+    await admin.locator('.reader-top a').first().click()
     await read.click()
     const decode = (page, n) => page.getByAltText('第 ' + n + ' 页', {exact:true}).evaluate(img => img.decode())
     async function turn(page, n) {
