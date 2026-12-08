@@ -358,6 +358,37 @@ async function verifyListNavigation(page, base) {
   console.log('通过：书单导航失败后可原位重试，按书单顺序跨卷并返回。')
 }
 
+async function verifyReaderConnection(page, base, email) {
+  await page.setViewportSize({width:320, height:568})
+  await page.goto(base + '/#/account/api-keys')
+  await page.getByText('连接阅读器', {exact:true}).click()
+  const feed = await page.locator('.connection a').getAttribute('href')
+  assert.equal(feed, base + '/opds/v2/catalog')
+  await page.getByLabel('密钥名称').fill('平板阅读器')
+  await page.getByRole('button', {name:'创建密钥'}).click()
+  const field = page.getByLabel('新密钥（仅显示一次）')
+  await field.waitFor()
+  // A NAS accessed over plain HTTP may have no Clipboard API.
+  await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {value:undefined, configurable:true}))
+  await page.getByRole('button', {name:'复制密钥'}).click()
+  const selected = await field.evaluate(input => input.value.slice(input.selectionStart, input.selectionEnd))
+  assert(selected.length > 0 && selected === await field.inputValue())
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  const headers = {Authorization:'Basic ' + Buffer.from(email + ':' + selected).toString('base64')}
+  const catalog = await fetch(feed, {headers})
+  assert.equal(catalog.status, 200)
+  assert((await catalog.json()).metadata.title)
+  await page.getByRole('button', {name:'已保存'}).click()
+  await page.reload()
+  await page.getByText('平板阅读器', {exact:true}).waitFor()
+  assert.equal(await field.count(), 0)
+  await page.getByRole('button', {name:'撤销', exact:true}).click()
+  await page.getByRole('button', {name:'确认撤销'}).click()
+  await page.getByText('暂无密钥', {exact:true}).waitFor()
+  assert.equal((await fetch(feed, {headers})).status, 401)
+  await page.setViewportSize({width:1280, height:720})
+}
+
 async function verifyPagedShelfReturn(page, base, temp) {
   const folder = path.join(temp, '.local/library/分页验收')
   fs.mkdirSync(folder)
@@ -729,6 +760,7 @@ with ZipFile(volume, "a") as book:
     await verifySeriesMark(admin, base)
     await verifyBatchFilters(reader, base)
     await verifySkippedPage(reader, base)
+    await verifyReaderConnection(reader, base, credentials.email)
     await verifyPagedShelfReturn(admin, base, temp)
     await reader.goto(base + '/#/library')
     await reader.getByRole('button', {name:'导航菜单'}).click()
