@@ -191,8 +191,8 @@ func (s *Tags) ShelfTags(libraries []int64, search, after string, limit int) (Ta
 	query := "SELECT DISTINCT tag FROM book_tags JOIN shelf ON id=book_id WHERE " + scope + " AND tag>?"
 	args = append(args, after)
 	if search != "" {
-		query += " AND instr(lower(tag),lower(?))>0"
-		args = append(args, search)
+		query += " AND instr(unicode_lower(tag),?)>0"
+		args = append(args, strings.ToLower(search))
 	}
 	rows, err := s.db.Query(query+" ORDER BY tag LIMIT ?", append(args, limit+1)...)
 	if err != nil {

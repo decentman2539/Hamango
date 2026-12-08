@@ -182,18 +182,18 @@ func TestShelfTagSearchScopesAndContinues(t *testing.T) {
 	if _, err := store.db.Exec("INSERT INTO shelf VALUES ('a',1,'S','A','a',2,''),('b',2,'S','B','b',2,'')"); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Replace("a", []string{"Sky", "night SKY", "sun"}); err != nil {
+	if err := store.Replace("a", []string{"Café", "night CAFÉ", "sun"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.Replace("b", []string{"Sky secret"}); err != nil {
+	if err := store.Replace("b", []string{"Café secret"}); err != nil {
 		t.Fatal(err)
 	}
-	first, err := store.ShelfTags([]int64{1}, "sky", "", 1)
-	if err != nil || !first.HasMore || len(first.Items) != 1 || first.Items[0] != "Sky" {
+	first, err := store.ShelfTags([]int64{1}, "CAFÉ", "", 1)
+	if err != nil || !first.HasMore || len(first.Items) != 1 || first.Items[0] != "Café" {
 		t.Fatalf("%+v %v", first, err)
 	}
-	next, err := store.ShelfTags([]int64{1}, "sky", first.Items[0], 1)
-	if err != nil || next.HasMore || len(next.Items) != 1 || next.Items[0] != "night SKY" {
+	next, err := store.ShelfTags([]int64{1}, "CAFÉ", first.Items[0], 1)
+	if err != nil || next.HasMore || len(next.Items) != 1 || next.Items[0] != "night CAFÉ" {
 		t.Fatalf("%+v %v", next, err)
 	}
 }
