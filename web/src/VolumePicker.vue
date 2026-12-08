@@ -13,6 +13,12 @@ const volumes = ref<Pick<Book,'id'|'title'>[]>([])
 const panel = ref<HTMLElement>()
 const pageSize = 24
 
+function rangeLabel(range: number) {
+  const first = (range - 1) * pageSize + 1
+  const last = Math.min(range * pageSize, total.value)
+  return first === last ? String(first) : first + '–' + last
+}
+
 function toggle(event: Event) {
   opened.value = (event.target as HTMLElement).matches(':popover-open')
   if (opened.value) page.value = Math.ceil(props.position / pageSize)
@@ -59,7 +65,11 @@ watch([opened, page, attempt], async ([visible, currentPage], _, cleanup) => {
       </ul>
       <div v-if="total > pageSize" class="paging">
         <button :disabled="page===1" @click="page--">上一页</button>
-        <span>{{page}} / {{Math.ceil(total/pageSize)}}</span>
+        <select v-model.number="page" aria-label="卷册范围">
+          <option v-for="range in Math.ceil(total/pageSize)" :key="range" :value="range">
+            {{ rangeLabel(range) }}
+          </option>
+        </select>
         <button :disabled="page*pageSize>=total" @click="page++">下一页</button>
       </div>
     </template>
@@ -75,5 +85,7 @@ button[popovertarget] { anchor-name: --volume-trigger; }
 ul { list-style: none; padding: 0; margin: 0; }
 a { display: block; padding: 9px 12px; overflow-wrap: anywhere; }
 a[aria-current=page] { color: #ffc15c; background: #404040; }
+.paging select {min-width:0;max-width:44%;padding:6px}
+.paging button {padding:7px}
 .paging { display: flex; align-items: center; justify-content: space-between; padding: 4px; }
 </style>
