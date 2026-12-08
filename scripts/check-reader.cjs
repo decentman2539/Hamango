@@ -878,6 +878,31 @@ async function verifyScanWarning(page, base, temp) {
 
 }
 
+async function verifyAddedLibrary(page, base, temp) {
+  const primary = (await (await page.request.get(base + '/api/books')).json())
+    .find(book => book.title === '分页样书01')
+  assert(primary)
+  const filename = path.basename(primary.source)
+  const progress = base + '/api/books/' + primary.id + '/progress?location=true'
+  assert((await page.request.put(progress, {data:{page:2,block:0}})).ok())
+  const directory = path.join(temp, 'second-library')
+  fs.mkdirSync(directory)
+  fs.copyFileSync(path.join(temp, '.local/library', primary.source), path.join(directory, filename))
+  await page.goto(base + '/#/manage/libraries')
+  await page.getByLabel('书库名称', {exact:true}).fill('第二书库')
+  await page.getByLabel('服务器上的绝对目录').fill(directory)
+  await page.getByRole('button', {name:'添加并扫描'}).click()
+  await page.getByRole('heading', {name:'第二书库', exact:true}).waitFor()
+  const card = page.locator('.volume-card .card')
+  await card.first().waitFor()
+  assert.equal(await card.count(), 1)
+  await card.click()
+  await page.getByRole('link', {name:'阅读', exact:true}).click()
+  await page.getByAltText('第 1 页', {exact:true}).evaluate(image => image.decode())
+  await page.goto(base + '/#/book/' + primary.id + '/read')
+  await page.getByAltText('第 2 页', {exact:true}).evaluate(image => image.decode())
+}
+
 async function verifyPagedShelfReturn(page, base, temp) {
   const folder = path.join(temp, '.local/library/分页验收')
   fs.mkdirSync(folder)
@@ -1606,6 +1631,7 @@ assert os.stat(sys.argv[1]).st_size != old.st_size
     }
     await reader.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
     assert(await reader.getByRole('link', {name:'当前库名', exact:true}).isVisible(), '上一账号的改名响应覆盖了当前书库')
+    await verifyAddedLibrary(admin, base, temp)
 
   } finally {
     await browser?.close()
