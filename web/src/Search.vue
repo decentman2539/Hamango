@@ -21,6 +21,7 @@ const groups=[
 ]
 interface Row {name:string; endpoint:string; cards:Card[]; page:number; more:boolean; loading:boolean; failed:boolean}
 const rows=ref<Row[]>([])
+const awaitingFirstPage = computed(() => rows.value.some(row => row.loading && row.page === 1))
 const repeatedSeries = computed(() => {
   const seen = new Set<string>()
   const repeated = new Set<string>()
@@ -118,9 +119,10 @@ watch(()=>route.fullPath,async (_,__,cleanup)=>{
   <article ref="results" class="wrap" :class="{'shelf-ready':ready}">
     <h1>搜索结果<span v-if="query"> · {{query}}</span></h1>
     <p v-if="!query">请输入搜索词</p>
+    <p v-else-if="awaitingFirstPage" role="status">正在搜索…</p>
     <p v-else-if="rows.every(row=>!row.loading && !row.failed && !row.cards.length)">没有找到匹配结果</p>
     <template v-for="row in rows" :key="row.endpoint">
-      <section v-if="row.cards.length || row.failed || row.loading" :aria-label="row.name" class="home-section">
+      <section v-if="row.cards.length || row.failed" :aria-label="row.name" class="home-section">
         <h2>{{row.name}}</h2>
         <VolumeActions select-all-label="全选已加载卷册" v-if="row.endpoint==='/api/shelf'" :key="query" v-model="selected" v-model:saving="saving"
           :books="row.cards.flatMap(card=>card.book ? [card.book] : [])"/>
@@ -134,7 +136,7 @@ watch(()=>route.fullPath,async (_,__,cleanup)=>{
           </RouterLink>
           </div>
         </div>
-        <p v-if="row.loading" role="status">正在搜索…</p>
+        <p v-if="row.loading" role="status">正在加载更多{{row.name}}…</p>
         <p v-else-if="row.failed" role="alert">搜索失败 <button @click="load(row)">重试</button></p>
         <button v-else-if="row.more" @click="load(row)">加载更多{{row.name}}</button>
       </section>
