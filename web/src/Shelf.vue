@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {routePage} from './pagination'
 import {user} from "./session"
 import SeriesMetadata from "./SeriesMetadata.vue"
 import VolumeActions from "./VolumeActions.vue"
@@ -32,10 +33,7 @@ const sort=computed({
  get:()=>String(route.query.sort || 'series'),
  set:(value:string)=>router.push({query:{...route.query,sort:value==='series'?undefined:value,page:undefined}})
 })
-const page=computed(()=>{
- const value=Number(route.query.page)
- return Number.isSafeInteger(value)&&value>0?value:1
-})
+const page=computed(() => routePage(route.query.page))
 
 const results=ref<ShelfCard[]>([]), total=ref(0), candidates=ref<string[]>([])
 const loading=ref(true), error=ref(''), retry=ref(0), tagError=ref(false)

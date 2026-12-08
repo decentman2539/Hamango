@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {routePage} from './pagination'
 import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {coverURL,libraries,seriesPath} from './library'
@@ -9,7 +10,7 @@ const route=useRoute(), router=useRouter()
 const items=ref<SeriesCard[]>([]), total=ref(0), loading=ref(true), failed=ref(false), retry=ref(0)
 const library=computed(()=>String(route.params.library || ''))
 const shelf=computed(()=>library.value ? '/library/'+library.value : '/library')
-const page=computed(()=>Math.max(1,Number(route.query.page)||1))
+const page=computed(()=>routePage(route.query.page))
 const query=computed(()=>String(route.query.q || ''))
 const term=ref('')
 watch([query, page, library], ([value]) => {

@@ -4,6 +4,7 @@ const positions = historyPositions<Record<string, number>>()
 </script>
 
 <script setup lang="ts">
+import {routePage} from './pagination'
 import {computed,nextTick,watch,ref} from 'vue'
 import {coverURL,seriesPath,type Book} from './library'
 
@@ -18,7 +19,7 @@ interface HistoryEntry {book:Card;page:number;readAt:number}
 const history=ref<HistoryEntry[]>([]), ongoing=ref<HistoryEntry[]>([])
 const newest=ref<Card[]>([]),series=ref<Card[]>([])
 const error=ref(''), loading=ref(true), retry=ref(0), hasNext=ref(false)
-const page=computed(()=>Math.max(1,Number(route.query.page)||1))
+const page=computed(()=>routePage(route.query.page, 10_000_000))
 const dashboard = ref<HTMLElement>()
 let entry = ''
 function rememberRows() {

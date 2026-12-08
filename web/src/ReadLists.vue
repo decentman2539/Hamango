@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {routePage} from './pagination'
 import {computed, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {message,coverURL,type Book} from './library'
@@ -32,8 +33,7 @@ watch(listReady, ready => {
 const memberPages=computed(()=>Math.max(1,Math.ceil((selected.value?.count??0)/24)))
 const memberPage = computed({
   get() {
-    const page = Number(route.query.page)
-    return Number.isSafeInteger(page) && page > 0 ? Math.min(page, memberPages.value) : 1
+    return Math.min(routePage(route.query.page, Number.MAX_SAFE_INTEGER), memberPages.value)
   },
   set(page:number) {
     router.push({path:route.path, query:{...route.query, page:page > 1 ? String(page) : undefined}})
