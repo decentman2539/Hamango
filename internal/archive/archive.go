@@ -144,35 +144,60 @@ func Open(filename string) (*Volume, error) {
 		v.Close()
 		return nil, errors.New("archive contains no readable pages")
 	}
-	type sortablePage struct {
-		member
-		dir, base string
-		numbered  bool
-	}
-	pages := make([]sortablePage, len(v.Pages))
-	for i, page := range v.Pages {
-		dir, base := path.Split(strings.ToLower(page.Name))
-		pages[i] = sortablePage{page, dir, base, isPageNumber(base)}
-	}
-	order := make([]int, len(pages))
-	for i := range order {
-		order[i] = i
-	}
-	slices.SortStableFunc(order, func(i, j int) int {
-		left, right := &pages[i], &pages[j]
-		if left.dir != right.dir {
-			return naturalCompare(left.dir, right.dir)
+	if !pagesOrdered(v.Pages) {
+		type sortablePage struct {
+			member
+			key pageSortKey
 		}
-		if left.numbered != right.numbered {
-			if left.numbered {
-				return -1
-			}
-			return 1
+		pages := make([]sortablePage, len(v.Pages))
+		for i, page := range v.Pages {
+			pages[i] = sortablePage{page, pageKey(page.Name)}
 		}
-		return naturalCompare(left.base, right.base)
-	})
-	for i, index := range order {
-		v.Pages[i] = pages[index].member
+		order := make([]int, len(pages))
+		for i := range order {
+			order[i] = i
+		}
+		slices.SortStableFunc(order, func(i, j int) int {
+			return comparePageKeys(pages[i].key, pages[j].key)
+		})
+		for i, index := range order {
+			v.Pages[i] = pages[index].member
+		}
 	}
 	return v, nil
+}
+
+type pageSortKey struct {
+	dir, base string
+	numbered  bool
+}
+
+func pageKey(name string) pageSortKey {
+	dir, base := path.Split(strings.ToLower(name))
+	return pageSortKey{dir, base, isPageNumber(base)}
+}
+
+func pagesOrdered(pages []member) bool {
+	var previous pageSortKey
+	for i, page := range pages {
+		current := pageKey(page.Name)
+		if i > 0 && comparePageKeys(previous, current) > 0 {
+			return false
+		}
+		previous = current
+	}
+	return true
+}
+
+func comparePageKeys(left, right pageSortKey) int {
+	if left.dir != right.dir {
+		return naturalCompare(left.dir, right.dir)
+	}
+	if left.numbered != right.numbered {
+		if left.numbered {
+			return -1
+		}
+		return 1
+	}
+	return naturalCompare(left.base, right.base)
 }
