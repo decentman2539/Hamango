@@ -63,7 +63,8 @@ func (lib *Library) AddLibrary(name, path string) (Source, error) {
 			root = resolved
 		}
 		existingInfo, _ := os.Stat(root)
-		if existing.Name == name || os.SameFile(info, existingInfo) || containsLibraryPath(root, path) || containsLibraryPath(path, root) {
+		if existing.Name == name || containsLibraryPath(root, path) || containsLibraryPath(path, root) ||
+			hasDirectoryAncestor(path, existingInfo) || hasDirectoryAncestor(root, info) {
 			return source, errors.New("书库名称重复或目录重叠")
 		}
 	}
@@ -74,6 +75,24 @@ func (lib *Library) AddLibrary(name, path string) (Source, error) {
 		return Source{}, err
 	}
 	return source, nil
+}
+
+// Bind mounts can expose a library root under an unrelated absolute path.
+func hasDirectoryAncestor(path string, directory os.FileInfo) bool {
+	if directory == nil {
+		return false
+	}
+	for {
+		info, err := os.Stat(path)
+		if err == nil && os.SameFile(info, directory) {
+			return true
+		}
+		parent := filepath.Dir(path)
+		if parent == path {
+			return false
+		}
+		path = parent
+	}
 }
 
 func containsLibraryPath(root, path string) bool {
