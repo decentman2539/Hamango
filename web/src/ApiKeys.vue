@@ -31,16 +31,17 @@ async function load(){
   }catch{error.value='无法加载密钥'}
 }
 async function create(){
+  const submittedLabel = label.value
   busy.value=true
   error.value=''
   try{
-    const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label:label.value})})
+    const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label:submittedLabel})})
     if(!response.ok)throw Error((await response.text()).trim())
     const key=await response.json()
     keys.value.push({id:key.id,label:key.label})
     copyState.value='idle'
     secret.value={id:key.id,key:key.key}
-    label.value=''
+    if (label.value === submittedLabel) label.value = ''
   }catch(e){error.value=e instanceof Error?e.message:'无法创建密钥'}
   finally{busy.value=false}
 }
