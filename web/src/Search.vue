@@ -7,7 +7,7 @@ const positions = historyPositions<Record<string, SearchPosition>>()
 <script setup lang="ts">
 import {computed, nextTick, ref, watch} from 'vue'
 import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute} from 'vue-router'
-import {coverURL, libraries, seriesPath} from './library'
+import {completedScan, coverURL, libraries, seriesPath} from './library'
 
 import {loadShelfPage, loadSeriesPage} from './shelfPages'
 import {user} from './session'
@@ -108,16 +108,26 @@ async function loadResults(row: Row) {
   if (request.aborted) return
   const element = carousel(row.endpoint)
   if (element) element.scrollLeft = saved.left
+  if (row.endpoint === '/api/shelf') {
+    const visible = new Set(row.cards.map(card => card.book?.id))
+    selected.value = selected.value.filter(id => visible.has(id))
+  }
   row.restore = undefined
 }
-watch(()=>route.fullPath,async (_,__,cleanup)=>{
+const scanRevision = ref(completedScan.value)
+watch([completedScan, saving], ([revision, busy]) => {
+  if (!busy) scanRevision.value = revision
+})
+watch([()=>route.fullPath, scanRevision],async ([path], [previousPath], cleanup)=>{
+  const refreshing = path === previousPath
+  if (refreshing) remember()
   const controller=new AbortController()
   cleanup(()=>controller.abort())
   signal=controller.signal
   entry=positions.key(route.fullPath)
   const snapshot=positions.get(entry)
   ready.value=false
-  selected.value=[]
+  if (!refreshing) selected.value=[]
   saving.value=false
   rows.value=groups.map(group=>({...group,cards:[],page:1,more:false,loading:false,failed:false}))
   if(query.value) await Promise.all(rows.value.map(row => {
@@ -140,7 +150,7 @@ watch(()=>route.fullPath,async (_,__,cleanup)=>{
     <template v-for="row in rows" :key="row.endpoint">
       <section v-if="row.cards.length || row.failed" :aria-label="row.name" class="home-section">
         <h2>{{row.name}}</h2>
-        <VolumeActions select-all-label="全选已加载卷册" v-if="row.endpoint==='/api/shelf'" :key="query" v-model="selected" v-model:saving="saving"
+        <VolumeActions select-all-label="全选已加载卷册" v-if="row.endpoint==='/api/shelf' && !row.restore" :key="query" v-model="selected" v-model:saving="saving"
           :books="row.cards.flatMap(card=>card.book ? [card.book] : [])"/>
         <div v-if="row.cards.length" class="carousel" :data-results="row.endpoint">
           <div v-for="card in row.cards" :key="card.path" class="card search-card">

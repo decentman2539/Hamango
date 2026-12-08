@@ -969,6 +969,12 @@ async function verifyPagedShelfReturn(page, base, temp) {
   const targets = await cards.locator('a').evaluateAll(links => links.map(link => link.href))
   assert.equal(new Set(targets).size, 48)
   assert(await selected.isChecked())
+  fs.copyFileSync(path.join(folder,'分页样书01.cbz'), path.join(folder,'分页样书00.cbz'))
+  await page.getByRole('button', {name:'导航菜单'}).click()
+  await page.getByRole('button', {name:'扫描书库', exact:true}).click()
+  await matches.getByRole('link', {name:/分页样书00/}).waitFor({timeout:5000})
+  await cards.nth(47).waitFor({timeout:3000})
+  assert(await matches.getByLabel('选择 分页样书01', {exact:true}).isChecked())
   await page.unroute('**/cover?*')
 }
 

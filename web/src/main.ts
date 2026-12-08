@@ -17,7 +17,7 @@ import Detail from './Detail.vue'
 import Reader from './Reader.vue'
 import './style.css'
 const router=createRouter({history:createWebHashHistory(),routes:[
- {path:'/search',component:Search},
+ {path:'/search',component:Search,meta:{keepMountedDuringLibraryRefresh:true}},
  {path:'/account/password',name:'change-password',component:ChangePassword,meta:{keepMountedDuringLibraryRefresh:true}},
  {path:'/manage/readers/new',name:'add-reader',component:AccountForm,meta:{keepMountedDuringLibraryRefresh:true}},
  {path:'/account/api-keys',component:ApiKeys,meta:{keepMountedDuringLibraryRefresh:true}},
