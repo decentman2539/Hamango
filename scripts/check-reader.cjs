@@ -453,8 +453,8 @@ async function verifyListNavigation(page, base) {
   await preferenceError.waitFor({timeout:2000})
   assert(await page.locator('.reader-stage.scale-screen').isVisible())
   for (const [key, field, value] of [
-    ['c','scale','width'], ['c','scale','original'], ['c','scale','screen'],
-    ['r','direction','rtl'], ['l','direction','ltr'], ['r','direction','rtl']
+    ['r','direction','rtl'], ['l','direction','ltr'], ['r','direction','rtl'],
+    ['c','scale','width'], ['c','scale','original']
   ]) {
     const saved = page.waitForResponse(r => r.url().endsWith('/api/me/reader-preferences') &&
       r.request().method() === 'PUT', {timeout:2000})
@@ -468,6 +468,7 @@ async function verifyListNavigation(page, base) {
         stage.scrollLeft = 0
         const left = image.getBoundingClientRect().left - stage.getBoundingClientRect().left
         stage.scrollLeft = stage.scrollWidth
+        stage.scrollTop = stage.scrollHeight
         const right = image.getBoundingClientRect().right - stage.getBoundingClientRect().left
         return {left, right, viewport:stage.clientWidth, width:image.getBoundingClientRect().width}
       })
@@ -482,6 +483,12 @@ async function verifyListNavigation(page, base) {
   await page.keyboard.press('ArrowLeft')
   await page.getByAltText('第 2 页', {exact:true}).evaluate(image => image.decode())
   assert((await advance).ok())
+  const stage = page.locator('.reader-stage.scale-original')
+  assert.deepEqual(await stage.evaluate(el => [el.scrollLeft, el.scrollTop]), [0, 0])
+  const fitSaved = page.waitForResponse(r => r.url().endsWith('/api/me/reader-preferences') &&
+    r.request().method() === 'PUT' && r.request().postDataJSON().scale === 'screen')
+  await page.keyboard.press('c')
+  assert((await fitSaved).ok())
   let releasePreferences
   const gate = new Promise(resolve => { releasePreferences = resolve })
   await page.route('**/api/me/reader-preferences', async route => {
