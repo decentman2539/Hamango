@@ -45,16 +45,19 @@ func registerKOReader(mux *http.ServeMux, accounts *access.Accounts, lib *catalo
 				return
 			}
 		}
-		books := lib.DocumentBooks(doc.Document, user.CanRead)
-		if len(books) == 0 {
+		book, err := lib.DocumentBook(doc.Document, user.CanRead)
+		if errors.Is(err, sql.ErrNoRows) {
 			http.NotFound(w, r)
 			return
 		}
-		if len(books) > 1 {
-			http.Error(w, "多个卷册具有相同文档标识", 409)
+		if errors.Is(err, catalog.ErrAmbiguousDocument) {
+			http.Error(w, err.Error(), 409)
 			return
 		}
-		book := books[0]
+		if err != nil {
+			http.Error(w, "无法查找卷册", 500)
+			return
+		}
 		epub := strings.EqualFold(filepath.Ext(book.Source), ".epub")
 		if r.Method == http.MethodPut {
 			var pos reader.Location

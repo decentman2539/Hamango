@@ -3,6 +3,7 @@ package catalog
 import (
 	"archive/zip"
 	"database/sql"
+	"fmt"
 	"mangagopher/internal/scan"
 	"os"
 	"path/filepath"
@@ -729,5 +730,23 @@ func TestPDFAnalyzerUnavailableDuringRefresh(t *testing.T) {
 	report, err = lib.Refresh()
 	if err != nil || report.OpenReasons["changed"] != 1 || len(report.Errors) != 0 {
 		t.Fatalf("restored pdfinfo: %+v, %v", report, err)
+	}
+}
+
+func BenchmarkKOReaderDuplicateLookup(b *testing.B) {
+	const copies = 5000
+	lib := Library{books: make([]Book, copies), byID: make(map[string]int, copies), documents: map[string][]string{"same": make([]string, copies)}}
+	for i := range copies {
+		id := fmt.Sprint(i)
+		lib.books[i] = Book{ID: id, LibraryID: 1}
+		lib.byID[id] = i
+		lib.documents["same"][i] = id
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if _, err := lib.DocumentBook("same", func(int64) bool { return true }); err != ErrAmbiguousDocument {
+			b.Fatal("expected ambiguous document")
+		}
 	}
 }

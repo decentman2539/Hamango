@@ -365,15 +365,24 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 	return nil
 }
 
-func (lib *Library) DocumentBooks(hash string, canRead func(int64) bool) []Book {
+var ErrAmbiguousDocument = errors.New("多个卷册具有相同文档标识")
+
+func (lib *Library) DocumentBook(hash string, canRead func(int64) bool) (Book, error) {
 	lib.mu.RLock()
 	defer lib.mu.RUnlock()
-	var matches []Book
+	var match *Book
 	for _, id := range lib.documents[hash] {
-		book := lib.books[lib.byID[id]]
-		if canRead(book.LibraryID) {
-			matches = append(matches, book)
+		book := &lib.books[lib.byID[id]]
+		if !canRead(book.LibraryID) {
+			continue
 		}
+		if match != nil {
+			return Book{}, ErrAmbiguousDocument
+		}
+		match = book
 	}
-	return matches
+	if match == nil {
+		return Book{}, sql.ErrNoRows
+	}
+	return *match, nil
 }
