@@ -112,12 +112,18 @@ type chapterBlock struct {
 // XML formatting whitespace may be trimmed at block boundaries. Typesetting spaces carry content.
 const xmlWhitespace = " \t\r\n"
 
+func xhtmlDecoder(raw []byte) *xml.Decoder {
+	dec := xml.NewDecoder(bytes.NewReader(raw))
+	dec.Entity = xml.HTMLEntity
+	return dec
+}
+
 func epubBlocks(file *zip.File, svg bool, track bool, pages map[string]int) ([]chapterBlock, error) {
 	raw, err := epubXML(file)
 	if err != nil {
 		return nil, err
 	}
-	dec := xml.NewDecoder(bytes.NewReader(raw))
+	dec := xhtmlDecoder(raw)
 	var blocks []chapterBlock
 	var trail elementTrail
 	var source string

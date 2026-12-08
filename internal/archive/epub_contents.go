@@ -2,7 +2,6 @@ package archive
 
 import (
 	"archive/zip"
-	"bytes"
 	"encoding/xml"
 	"fmt"
 	"io"
@@ -76,7 +75,7 @@ func contentsTarget(document, href string, pages map[string]int) ContentsEntry {
 }
 
 func navigationLinks(raw []byte, document string, pages map[string]int) ([]ContentsEntry, error) {
-	dec := xml.NewDecoder(bytes.NewReader(raw))
+	dec := xhtmlDecoder(raw)
 	var entries []ContentsEntry
 	var title strings.Builder
 	var target ContentsEntry

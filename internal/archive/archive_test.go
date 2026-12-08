@@ -275,7 +275,7 @@ func TestChapterDefinitions(t *testing.T) {
 }
 
 func TestChapterKeepsTypesetSpaces(t *testing.T) {
-	blocks := parseChapter(t, "<html><body>\n<p> 　山月<br/>　潮声&#160; </p>\n<p id='pause'>&#160;</p>\n</body></html>")
+	blocks := parseChapter(t, "<html><body>\n<p> 　山月<br/>　潮声&nbsp; </p>\n<p id='pause'>&#160;</p>\n</body></html>")
 	if len(blocks) != 2 {
 		t.Fatalf("blocks: %+v", blocks)
 	}
