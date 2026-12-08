@@ -16,7 +16,7 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		if !currentUser(r).Admin {
+		if !currentUser(r).Admin || r.URL.Query().Get("available") == "true" {
 			visible := lists[:0]
 			for _, list := range lists {
 				items := list.Books[:0]

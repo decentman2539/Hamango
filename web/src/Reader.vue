@@ -2,9 +2,10 @@
 import {computed,ref,watch,onMounted,onUnmounted} from 'vue'
 import {getReadLists,type ReadList} from './readlists'
 import {useRoute} from 'vue-router'
-import {books,pageURL,message} from './library'
+import {useBookDetail} from './bookDetail'
+import {pageURL,message} from './library'
 const route=useRoute(),n=ref(1)
-const book=computed(()=>books.value.find(b=>b.id===route.params.id))
+const {book,status,refresh}=useBookDetail()
 const privateMode=computed(()=>route.query.incognito==='true')
 const list=ref<ReadList>()
 watch(()=>route.query.list,async (id,_,cleanup)=>{
@@ -13,12 +14,12 @@ watch(()=>route.query.list,async (id,_,cleanup)=>{
  list.value=undefined
  if(!id)return
  try{
-  const found=(await getReadLists()).find(item=>item.id===Number(id))
+  const found=(await getReadLists(true)).find(item=>item.id===Number(id))
   if(active)list.value=found
  }catch{if(active)message.value='无法加载阅读列表'}
 },{immediate:true})
 const nextBook=computed(()=>{
- const order=list.value?.books.filter(id=>books.value.some(b=>b.id===id))??[]
+ const order=list.value?.books??[]
  const index=order.indexOf(String(route.params.id))
  return index>=0?order[index+1]:undefined
 })
@@ -171,7 +172,7 @@ onUnmounted(() => window.removeEventListener('keydown', key))
     </template>
     <p v-if="message" role="status" class="reader-message">{{message}} <button @click="message=''">关闭</button></p>
   </section>
-  <p v-else>书籍不存在</p>
+  <p v-else>{{status}} <button v-if="status!=='正在加载卷册…'" @click="refresh">重试</button></p>
 </template>
 <style scoped>
 .reader-view{position:fixed;inset:0;background:#080808;z-index:5}

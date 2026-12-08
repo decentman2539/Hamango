@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import {ref} from 'vue'
-import {books,message,type Book,type VolumeMetadata} from './library'
+import {catalogLoaded,message,type Book,type VolumeMetadata} from './library'
 import {user} from './session'
 
+const emit=defineEmits<{saved:[]}>()
 const props=defineProps<{book:Book}>()
 type Field=keyof VolumeMetadata
 const fields: {key:Field;label:string}[]=[
@@ -28,9 +29,8 @@ async function save(){
       method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(draft.value)
     })
     if(!response.ok) throw Error((await response.text()).trim())
-    const saved:Book=await response.json()
-    const index=books.value.findIndex(book=>book.id===saved.id)
-    if(index>=0) books.value[index]={...saved,tags:books.value[index].tags}
+    catalogLoaded.value=false
+    emit('saved')
     editing.value=false
   } catch(e){message.value=e instanceof Error?e.message:'无法保存元数据'}
   finally{saving.value=false}

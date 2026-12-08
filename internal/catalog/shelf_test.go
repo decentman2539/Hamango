@@ -47,3 +47,35 @@ func TestShelfPagesScopeTagsAndRefresh(t *testing.T) {
 		t.Fatalf("empty scope %+v %v", page, err)
 	}
 }
+
+func TestBookDetailHasScopedNeighboursAndTags(t *testing.T) {
+	store, err := OpenTags(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	root := t.TempDir()
+	for _, file := range []string{"Moon/01.cbz", "Moon/02.cbz", "Moon/03.cbz"} {
+		fixture(t, root, file)
+	}
+	lib, err := Load(root, store.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := t.TempDir()
+	fixture(t, second, "Moon/02a.cbz")
+	if _, err = lib.AddLibrary("Second", second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = lib.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	books := lib.List()
+	if err = store.Replace(books[1].ID, []string{"tag"}); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := store.Detail(books[1])
+	if err != nil || detail.Previous != books[0].ID || detail.Next != books[2].ID || detail.Position != 2 || len(detail.Book.Tags) != 1 {
+		t.Fatalf("%+v %v", detail, err)
+	}
+}

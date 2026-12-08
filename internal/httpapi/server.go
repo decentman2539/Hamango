@@ -88,6 +88,20 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		w.WriteHeader(201)
 		json.NewEncoder(w).Encode(source)
 	})
+	mux.HandleFunc("GET /api/books/{id}", func(w http.ResponseWriter, r *http.Request) {
+		book, ok := lib.Lookup(r.PathValue("id"))
+		if !ok || !currentUser(r).CanRead(book.LibraryID) {
+			http.NotFound(w, r)
+			return
+		}
+		detail, err := tags.Detail(book)
+		if err != nil {
+			http.Error(w, "无法读取卷册详情", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(detail)
+	})
 	mux.HandleFunc("GET /api/books", func(w http.ResponseWriter, r *http.Request) {
 		books, err := tags.Books(lib, r.URL.Query()["tag"])
 		if err != nil {
