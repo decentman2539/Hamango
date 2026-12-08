@@ -3,6 +3,7 @@ import {computed, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {message,coverURL,type Book} from './library'
 import {user} from './session'
+import {restoreShelfScroll} from './shelfScroll'
 import {waitForLibraryProgress} from './readStatus'
 import {getSummaries,saveReadList,type ListSummary} from './readlists'
 
@@ -23,6 +24,11 @@ const memberOffset=computed(()=>(memberPage.value-1)*24)
 const reading=ref<{bookId:string;page:number}>()
 const members=ref<string[]>([])
 const membersLoading=ref(false)
+const listReady = computed(() => loadState.value === 'ready' &&
+  (!route.params.id || (!!selected.value && !membersLoading.value && !memberError.value)))
+watch(listReady, ready => {
+  if (ready) restoreShelfScroll(route.fullPath)
+}, {flush: 'post'})
 const memberPages=computed(()=>Math.max(1,Math.ceil((selected.value?.count??0)/24)))
 const memberPage = computed({
   get() {
@@ -159,7 +165,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
 </script>
 
 <template>
-<div class="wrap">
+<div class="wrap" :class="{'shelf-ready': listReady}">
   <p v-if="loadState==='error'" role="alert">无法加载阅读列表 <button @click="refresh">重试</button></p>
   <p v-else-if="loadState==='loading'">正在加载阅读列表…</p>
   <template v-else-if="!route.params.id">
@@ -198,7 +204,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
     <p v-if="candidateError || memberError">{{candidateError || memberError}} <button @click="retry++">重试</button></p>
     <ol :start="memberOffset+1" class="lists"><li v-for="(id,i) in members" :key="id">
       <div class="actions"><template v-if="byID.has(id)">
-        <img :src="coverURL(byID.get(id)!)" alt="" width="48">
+        <img :src="coverURL(byID.get(id)!)" alt="" width="48" height="68">
         <RouterLink :to="readerLink(id)">{{byID.get(id)?.title}}</RouterLink>
       </template><span v-else>书籍已移出书库</span>
       <div class="member-controls" v-if="user?.admin">
@@ -218,6 +224,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
 .wrap { overflow-wrap: anywhere; }
 .row { flex-wrap: wrap; gap: 8px 18px; }
 .row h1 { min-width: 0; }
+ol img { object-fit: contain; }
 .primary { display: inline-block; margin: 8px 0 16px; }
 @media (max-width: 600px) {
   .actions, nav { gap: 8px; }
