@@ -62,6 +62,19 @@ with tempfile.TemporaryDirectory() as directory:
                     tags.append("B")
                 db.executemany("INSERT INTO book_tags VALUES(?,?)", [(book, t) for t in tags])
         db.close()
+        if not args.scan_sample:
+            for number in (1, 125, 126):
+                elapsed = []
+                expected = range((number - 1) * 24, min(3000, number * 24))
+                for _ in range(args.samples + 1):
+                    start = time.perf_counter_ns()
+                    with client.open(base + f"/series?page={number}") as response:
+                        result = json.load(response)
+                    elapsed.append((time.perf_counter_ns() - start) / 1e6)
+                    assert result["total"] == 3000
+                    assert [(s["series"], s["volumes"]) for s in result["items"]] == [
+                        (f"Series {i:04}", len(range(i, 50_000, 3000))) for i in expected]
+                print(f"series page={number} warm p50={statistics.median(elapsed[1:]):.2f} ms")
         cases = [
             ((), range(50_000)),
             (("A", "B"), range(0, 50_000, 6)),
