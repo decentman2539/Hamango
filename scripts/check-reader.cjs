@@ -732,7 +732,18 @@ async function verifyScanWarning(page, base, temp) {
     return new Set(visible.map(rect => rect.top)).size
   })
   assert.equal(lines, 2, '手机书卡长标题占用 ' + lines + ' 行')
-  await cardTitle.click()
+  const search = page.getByLabel('搜索书库')
+  await search.fill(replacement.title)
+  await search.press('Enter')
+  const resultTitle = page.locator('[data-results="/api/shelf"] strong').filter({hasText:replacement.title})
+  const height = await resultTitle.evaluate(el => {
+    const range = document.createRange()
+    range.selectNodeContents(el)
+    return el.getBoundingClientRect().height / range.getClientRects()[0].height
+  })
+  assert(height <= 2.5, '搜索书卡上的长书名超过两行：' + height)
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+  await resultTitle.click()
   await page.getByRole('heading', {name:replacement.title, exact:true}).waitFor()
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '详情页超出手机屏宽')
   await page.getByRole('link', {name:'阅读', exact:true}).click()
