@@ -94,6 +94,9 @@ onUnmounted(()=>{request.abort();if(imageURL.value)URL.revokeObjectURL(imageURL.
 </template>
 <style scoped>
 .chapter{margin:auto;max-width:68ch;padding:clamp(20px,5vw,56px);text-align:start;color:inherit;line-height:1.7;font:1.18rem/1.7 Georgia,serif;overflow-wrap:anywhere}
+.with-controls .chapter:not(.image-chapter) {
+  padding-top: max(clamp(20px,5vw,56px), v-bind('props.inset + "px"'));
+}
 .chapter button{display:inline;padding:0;background:none;color:inherit;font:inherit;text-decoration:underline}
 .chapter .bold{font-weight:bold}.chapter .italic{font-style:italic}
 .chapter>*{scroll-margin-top:v-bind('props.inset + "px"')}.chapter p{color:inherit}
