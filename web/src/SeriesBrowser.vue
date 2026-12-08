@@ -11,7 +11,9 @@ const shelf=computed(()=>library.value ? '/library/'+library.value : '/library')
 const page=computed(()=>Math.max(1,Number(route.query.page)||1))
 const query=computed(()=>String(route.query.q || ''))
 const term=ref('')
-watch(query,value=>{term.value=value},{immediate:true})
+watch([query, page, library], ([value]) => {
+  term.value = value
+}, {immediate: true})
 function search(){router.push({query:{q:term.value.trim() || undefined}})}
 watch([library,page,query,retry],async ([id,p,q],_,cleanup)=>{
   const controller=new AbortController()
