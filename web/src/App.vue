@@ -17,10 +17,19 @@ async function init() {
     startup.value = 'failed'
   }
 }
-async function logout(){
- const result=await fetch('/api/logout',{method:'POST'})
- if(!result.ok){message.value='退出失败';return}
- await signedOut()
+const loggingOut = ref(false)
+async function logout() {
+  if (loggingOut.value) return
+  loggingOut.value = true
+  try {
+    const result = await fetch('/api/logout', {method:'POST'})
+    if (!result.ok) throw Error()
+    await signedOut()
+  } catch {
+    message.value = '退出失败，请重试'
+  } finally {
+    loggingOut.value = false
+  }
 }
 async function signedOut(notice=''){
  libraries.value=[];user.value=undefined;message.value=notice
@@ -55,7 +64,7 @@ function submit(){const q=search.value.trim();if(q)router.push({path:'/search',q
   <RouterLink v-if="user?.admin" to="/manage/readers/new" @click="menu?.hidePopover()">添加读者</RouterLink>
   <RouterLink to="/account/api-keys" @click="menu?.hidePopover()">API 密钥</RouterLink>
   <RouterLink to="/account/password" @click="menu?.hidePopover()">修改密码</RouterLink>
-  <button @click="logout">退出登录</button>
+  <button :disabled="loggingOut" @click="logout">退出登录</button>
 </nav>
 <div role="status" v-if="message" class="notice">{{message}} <button @click="message=''">关闭</button></div>
 <p v-if="user && startup === 'ready' && libraryLoadFailed" role="alert" class="notice">
