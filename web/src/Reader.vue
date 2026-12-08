@@ -4,6 +4,7 @@ import {useRoute} from 'vue-router'
 import EpubPage from './EpubPage.vue'
 import EpubContents from './EpubContents.vue'
 import {useBookDetail} from './bookDetail'
+import {waitForProgress,writeProgress} from './readStatus'
 import {pageURL,message} from './library'
 const route=useRoute(),n=ref(1)
 const {book,detail,status,refresh}=useBookDetail()
@@ -39,7 +40,6 @@ watch([book, n], () => { pageFailed.value = false })
 const ready=ref(false)
 const resumeFailed = ref(false)
 const resumeAttempt = ref(0)
-let pending=Promise.resolve()
 watch([book,privateMode,resumeAttempt],async ([b,incognito],_,cleanup)=>{
  let active=true
  cleanup(()=>{active=false})
@@ -48,9 +48,10 @@ watch([book,privateMode,resumeAttempt],async ([b,incognito],_,cleanup)=>{
  anchorTarget.value=undefined
  if(!b)return
  try{
-  await pending
   let page=1
   if(!incognito){
+   await waitForProgress(b.id)
+   if(!active)return
    const response=await fetch('/api/books/'+b.id+'/progress?location=true')
    if(!response.ok)throw Error()
    const position=await response.json()
@@ -68,12 +69,9 @@ function recordScroll(){
 function record(block=0){
  const b=book.value,page=n.value
  if(!b||privateMode.value||!ready.value)return
- pending=pending.then(async ()=>{
-  const response=await fetch('/api/books/'+b.id+'/progress?location=true',{
-   method:'PUT',headers:{'Content-Type':'application/json'},keepalive:true,body:JSON.stringify({page,block})
-  })
-  if(!response.ok)throw Error()
- }).catch(()=>{message.value='阅读进度保存失败'})
+ void writeProgress(b.id, {
+   method:'PUT', headers:{'Content-Type':'application/json'}, keepalive:true, body:JSON.stringify({page,block})
+ }, '?location=true').catch(()=>{message.value='阅读进度保存失败'})
 }
 type Direction = 'ltr' | 'rtl'
 type Scale = 'screen' | 'width' | 'original'

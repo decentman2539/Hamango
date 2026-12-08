@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {onMounted, ref} from 'vue'
 
-import {setReadStatus} from './readStatus'
+import {setReadStatus,waitForProgress} from './readStatus'
 
 const props = defineProps<{id:string; pages:number}>()
 const page = ref<number>()
@@ -12,6 +12,7 @@ const endpoint = '/api/books/' + props.id + '/progress'
 async function load() {
   error.value = ''
   try {
+    await waitForProgress(props.id)
     const response = await fetch(endpoint + '?recorded=true')
     if (!response.ok) throw Error()
     page.value = await response.json()
