@@ -370,7 +370,7 @@ async function verifyListNavigation(page, base) {
   const gate = new Promise(resolve => { releasePreferences = resolve })
   await page.route('**/api/me/reader-preferences', async route => {
     await gate
-    await route.continue()
+    await route.fulfill({status:503})
   }, {times:1})
   await page.reload()
   const resumed = page.getByAltText('第 2 页', {exact:true})
@@ -383,6 +383,11 @@ async function verifyListNavigation(page, base) {
     releasePreferences()
     await preferences
   }
+  await page.keyboard.press('ArrowRight')
+  assert(await resumed.isVisible(), '方向设置读取失败后页码发生变化')
+  await page.getByRole('button', {name:'重新读取设置'}).click()
+  await page.waitForFunction(() => !document.querySelector('.reader-options select')?.disabled)
+  await settings.click()
   await page.getByAltText('第 2 页', {exact:true}).evaluate(image => image.decode())
   await page.keyboard.press('ArrowRight')
   await page.getByAltText('第 1 页', {exact:true}).evaluate(image => image.decode())
