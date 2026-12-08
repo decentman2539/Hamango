@@ -6,12 +6,12 @@ const positions = new Map<string, Record<string, SearchPosition>>()
 <script setup lang="ts">
 import {computed, nextTick, ref, watch} from 'vue'
 import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute} from 'vue-router'
-import {coverURL, seriesPath} from './library'
+import {coverURL, libraries, seriesPath} from './library'
 
 import {restoreShelfScroll} from './shelfScroll'
 import VolumeActions from './VolumeActions.vue'
 
-interface Card {book?:{id:string;pages:number}; title:string; path:string; image?:string; subtitle?:string}
+interface Card {libraryId?:number; book?:{id:string;pages:number}; title:string; path:string; image?:string; subtitle?:string}
 const groups=[
   {name:'系列',endpoint:'/api/series'},
   {name:'卷册',endpoint:'/api/shelf'},
@@ -20,6 +20,20 @@ const groups=[
 ]
 interface Row {name:string; endpoint:string; cards:Card[]; page:number; more:boolean; loading:boolean; failed:boolean}
 const rows=ref<Row[]>([])
+const repeatedSeries = computed(() => {
+  const seen = new Set<string>()
+  const repeated = new Set<string>()
+  for (const card of rows.value.find(row => row.endpoint === '/api/series')?.cards ?? []) {
+    if (seen.has(card.title)) repeated.add(card.title)
+    seen.add(card.title)
+  }
+  return repeated
+})
+function seriesLibrary(card:Card) {
+  if (card.libraryId && repeatedSeries.value.has(card.title)) {
+    return libraries.value.find(library => library.id === card.libraryId)?.name
+  }
+}
 const route=useRoute()
 const query=computed(()=>String(route.query.q || '').trim())
 let signal:AbortSignal
@@ -56,7 +70,7 @@ async function load(row:Row) {
     if(request.aborted)return
     for(const item of data.items){
       if(row.endpoint==='/api/series'){
-        row.cards.push({title:item.series,path:seriesPath(item),subtitle:item.volumes+' 卷',image:coverURL({id:item.coverId,modified:item.modified})})
+        row.cards.push({title:item.series,libraryId:item.libraryId,path:seriesPath(item),subtitle:item.volumes+' 卷',image:coverURL({id:item.coverId,modified:item.modified})})
       }else if(row.endpoint==='/api/shelf'){
         row.cards.push({book:{id:item.id,pages:item.pages},title:item.title,path:'/book/'+item.id,subtitle:item.series,image:coverURL(item)})
       }else{
@@ -111,7 +125,7 @@ watch(()=>route.fullPath,async (_,__,cleanup)=>{
               :disabled="saving" :aria-label="'选择 '+card.title">
             <RouterLink :to="card.path">
             <img v-if="card.image" :src="card.image" alt="" loading="lazy">
-            <strong>{{card.title}}</strong><small v-if="card.subtitle">{{card.subtitle}}</small>
+            <strong>{{card.title}}</strong><small v-if="card.subtitle"><template v-if="seriesLibrary(card)">{{seriesLibrary(card)}} · </template>{{card.subtitle}}</small>
           </RouterLink>
           </div>
         </div>
