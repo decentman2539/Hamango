@@ -17,9 +17,16 @@ function cancelLoad(){
 }
 onBeforeUnmount(cancelLoad)
 const error=ref('')
+const loadFailed=ref(false)
 
-async function open(){
+function open(){
   name.value=''
+  dialog.value?.showModal()
+  void loadLists()
+}
+
+async function loadLists(){
+  loadFailed.value=false
   error.value=''
   cancelLoad()
   const controller = new AbortController()
@@ -27,14 +34,13 @@ async function open(){
   loading.value=true
   lists.value=[]
   destination.value=null
-  dialog.value?.showModal()
   try{
     const result=await getSummaries(undefined,controller.signal)
     if(controller.signal.aborted)return
     lists.value=result
     destination.value=lists.value[0]?.id ?? 0
   }catch{
-    if(!controller.signal.aborted)error.value='无法读取书单，请关闭后重试'
+    if(!controller.signal.aborted)loadFailed.value=true
   }finally{
     if(request===controller){
       loading.value=false
@@ -82,7 +88,7 @@ async function save(){
   <dialog ref="dialog" aria-label="加入阅读列表" @cancel="saving ? $event.preventDefault() : cancelLoad()">
     <form @submit.prevent="save">
       <h2>加入阅读列表</h2>
-      <label>目标书单
+      <label v-if="!loadFailed">目标书单
         <select v-model="destination" :disabled="busy">
           <option v-if="destination===null" :value="null" disabled>请选择书单</option>
           <option v-for="list in lists" :key="list.id" :value="list.id">{{list.name}}</option>
@@ -90,7 +96,8 @@ async function save(){
         </select>
       </label>
       <label v-if="destination===0">书单名称 <input v-model="name" required :disabled="busy"></label>
-      <p v-if="error" role="alert">{{error}}</p>
+      <p v-if="loadFailed" role="alert">无法读取书单 <button type="button" @click="loadLists">重试</button></p>
+      <p v-else-if="error" role="alert">{{error}}</p>
       <div class="actions">
         <button :disabled="busy || destination===null || (destination===0 && !name.trim())">确认添加</button>
         <button type="button" :disabled="saving" @click="cancelLoad();dialog?.close()">取消</button>
