@@ -44,6 +44,15 @@ func BenchmarkShelf50k(b *testing.B) {
 	if err := tx.Commit(); err != nil {
 		b.Fatal(err)
 	}
+	b.Run("title-deep", func(b *testing.B) {
+		q := ShelfFilter{Libraries: []int64{1}, Sort: "title", Limit: 24, Offset: 48000}
+		for i := 0; i < b.N; i++ {
+			page, err := store.Shelf(q)
+			if err != nil || page.Total != 50000 || len(page.Items) != 24 || page.Items[0].ID != "48000" || page.Items[23].ID != "48023" {
+				b.Fatalf("unexpected title page: %+v, %v", page, err)
+			}
+		}
+	})
 	b.Run("tag-search", func(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			page, err := store.ShelfTags([]int64{1}, "013", "", 24)

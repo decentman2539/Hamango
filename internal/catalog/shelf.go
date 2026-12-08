@@ -18,6 +18,7 @@ const shelfSchema = `CREATE TABLE IF NOT EXISTS shelf (
  title TEXT NOT NULL, search TEXT NOT NULL, pages INTEGER NOT NULL, modified TEXT NOT NULL
  ) WITHOUT ROWID;
  CREATE INDEX IF NOT EXISTS shelf_by_library ON shelf(library_id,series,title,id);
+ CREATE INDEX IF NOT EXISTS shelf_by_title ON shelf(library_id,title,id);
  DROP INDEX IF EXISTS shelf_by_volume;
  CREATE INDEX IF NOT EXISTS shelf_by_volume_number ON shelf(library_id,series,` + volumeOrder + `);`
 
