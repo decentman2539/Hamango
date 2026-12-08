@@ -61,3 +61,22 @@ header > form input {max-width:100%}
   overflow: hidden;
   align-self: start;
 }
+
+.cover-select {
+  position: absolute;
+  z-index: 1;
+  inset: 0 auto auto 0;
+  width: 44px;
+  height: 44px;
+  padding: 4px;
+  box-sizing: border-box;
+  display: flex;
+  cursor: pointer;
+}
+.cover-select input {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  cursor: inherit;
+  accent-color: #efad37;
+}

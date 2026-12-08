@@ -150,8 +150,8 @@ watch([()=>route.fullPath, scanRevision],async ([path], [previousPath], cleanup)
           :books="row.cards.flatMap(card=>card.book ? [card.book] : [])"/>
         <div v-if="row.cards.length" class="carousel" :data-results="row.endpoint">
           <div v-for="card in row.cards" :key="card.path" class="card search-card">
-            <input v-if="card.book" type="checkbox" v-model="selected" :value="card.book.id"
-              :disabled="saving" :aria-label="'选择 '+card.title">
+            <label v-if="card.book" class="cover-select"><input type="checkbox" v-model="selected" :value="card.book.id"
+              :disabled="saving" :aria-label="'选择 '+card.title"></label>
             <RouterLink :to="card.path">
             <img v-if="card.image" v-nearby-cover="card.image" alt="">
             <strong class="card-title" :title="card.title">{{card.title}}</strong><small v-if="subtitles.get(card.path)">{{subtitles.get(card.path)}}</small>
@@ -170,5 +170,4 @@ watch([()=>route.fullPath, scanRevision],async ([path], [previousPath], cleanup)
 h1 { overflow-wrap: anywhere; }
 .search-card { position:relative }
 .search-card a { display:grid; gap:6px }
-.search-card input { position:absolute; top:4px; left:4px; width:22px; height:22px; margin:0; accent-color:#efad37 }
 </style>

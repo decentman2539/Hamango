@@ -198,7 +198,7 @@ function toggle(key: 'tag' | 'excludeTag' | 'state', value: string) {
 <p v-if="error" role="alert">{{error}} <button @click="retry++">重试</button></p>
 <p v-else-if="loading">正在加载书架…</p>
 <template v-else><p v-if="total">{{total}} 本书</p><div class="grid" :class="{'shelf-ready':layoutReady}"><div class="volume-card" v-for="b in results" :key="b.id">
-<input type="checkbox" v-model="selectedBooks" :value="b.id" :aria-label="'选择 '+b.title" :disabled="savingSelection">
+<label class="cover-select"><input type="checkbox" v-model="selectedBooks" :value="b.id" :aria-label="'选择 '+b.title" :disabled="savingSelection"></label>
 <RouterLink class="card" :to="'/book/'+b.id"><img v-nearby-cover="coverURL(b)" alt=""><strong class="card-title" :title="b.title">{{b.title}}</strong><small class="card-meta"><span v-if="subtitles.get(b)" class="series-name" :title="subtitles.get(b)">{{subtitles.get(b)}}</span><span>{{subtitles.get(b) ? '· ' : ''}}{{b.pages}} 页</span></small></RouterLink></div></div>
 <template v-if="!total">
   <p>没有找到书籍</p>
@@ -215,7 +215,6 @@ function toggle(key: 'tag' | 'excludeTag' | 'state', value: string) {
 .series-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .card-meta > :last-child { flex:none; }
 .volume-card { position:relative; min-width:0 }
-.volume-card input { position:absolute; z-index:1; left:4px; top:4px; width:22px; height:22px; margin:0; accent-color:#efad37 }
 .tag-search { display:flex; align-items:center; gap:8px; margin:0 0 8px; }
 .tag-search input { min-width:0; flex:1; max-width:24rem; }
 .tag-option { display: inline-flex; align-items: center; gap: 6px; margin: 4px; padding: 3px 4px 3px 8px; border: 1px solid #555; border-radius: 6px; }
