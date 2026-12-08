@@ -9,7 +9,7 @@ import {getSummaries,saveReadList,type ListSummary} from './readlists'
 const route = useRoute()
 const router = useRouter()
 const lists = ref<ListSummary[]>([])
-const loaded = ref(false)
+const loadState = ref<'loading' | 'ready' | 'error'>('loading')
 const busy = ref(false)
 const newName = ref('')
 const addition = ref('')
@@ -72,20 +72,23 @@ watch([selected,search,candidatePage,retry],async ([list,q,page],_,cleanup)=>{
 },{immediate:true})
 
 async function refresh() {
-  lists.value = await getSummaries()
-  loaded.value = true
+  loadState.value = 'loading'
+  try {
+    lists.value = await getSummaries()
+    loadState.value = 'ready'
+  } catch {
+    loadState.value = 'error'
+  }
 }
-onMounted(async () => {
-  try { await refresh() } catch { message.value = '无法加载阅读列表' }
-})
+onMounted(refresh)
 
 async function create() {
  busy.value=true
  try {
   const list=await saveReadList({id:0,revision:0,name:newName.value,books:[]})
-  await refresh()
   newName.value=''
   await router.push('/readlists/'+list.id)
+  await refresh()
  }catch(e){message.value=e instanceof Error?e.message:'创建书单失败'}
  finally{busy.value=false}
 }
@@ -106,7 +109,7 @@ async function editList(){
   if(remove)await router.replace('/readlists')
  }catch(e){message.value=e instanceof Error?e.message:'无法修改书单'}
  finally{
-  try{await refresh()}catch{message.value='无法刷新书单，请重新加载'}
+  await refresh()
   busy.value=false
  }
 }
@@ -122,7 +125,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
   if(!response.ok)throw Error((await response.text()).trim())
  }catch(e){message.value=e instanceof Error?e.message:'保存书单失败'}
  finally{
-  try{await refresh()}catch{message.value='无法刷新书单，请重新加载'}
+  await refresh()
   busy.value=false
  }
 }
@@ -130,7 +133,9 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
 
 <template>
 <div class="wrap">
-  <template v-if="!route.params.id">
+  <p v-if="loadState==='error'" role="alert">无法加载阅读列表 <button @click="refresh">重试</button></p>
+  <p v-else-if="loadState==='loading'">正在加载阅读列表…</p>
+  <template v-else-if="!route.params.id">
     <h1>阅读列表</h1>
     <form v-if="user?.admin" class="actions" @submit.prevent="create">
       <label>列表名称 <input v-model="newName" required></label>
@@ -139,7 +144,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
     <ul class="lists"><li v-for="list in lists" :key="list.id">
       <RouterLink :to="'/readlists/'+list.id">{{list.name}} · {{list.count}} 本书</RouterLink>
     </li></ul>
-    <p v-if="loaded && !lists.length">暂无阅读列表</p>
+    <p v-if="!lists.length">暂无阅读列表</p>
   </template>
   <template v-else-if="selected">
     <RouterLink to="/readlists">← 阅读列表</RouterLink>
@@ -178,7 +183,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
     <nav v-if="memberPages>1"><button :disabled="memberPage===1" @click="memberPage--">上一页成员</button><span>{{memberPage}} / {{memberPages}}</span><button :disabled="memberPage===memberPages" @click="memberPage++">下一页成员</button></nav>
     <p v-if="!selected.count">列表中暂无卷册</p>
   </template>
-  <p v-else-if="loaded">阅读列表不存在</p>
+  <p v-else>阅读列表不存在</p>
 </div>
 </template>
 
