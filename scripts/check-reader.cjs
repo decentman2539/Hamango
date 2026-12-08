@@ -894,6 +894,46 @@ async function verifyScanWarning(page, base, temp) {
 
 }
 
+async function verifyOPDSCollectionPages(admin, reader, base, temp, primary, secondLibrary) {
+  const libraryRoot = path.join(temp, '.local/library')
+  const before = await (await admin.request.get(base + '/api/books')).json()
+  const visible = []
+  for (let i = 0; i < 26; i++) {
+    const series = '星 & 海 #' + String(i).padStart(2, '0')
+    const directory = path.join(libraryRoot, series)
+    fs.mkdirSync(directory)
+    fs.copyFileSync(path.join(libraryRoot, primary.source), path.join(directory, '卷一.cbz'))
+    visible.unshift({libraryId:primary.libraryId, series})
+  }
+  await admin.goto(base + '/#/library')
+  await admin.getByRole('button', {name:'扫描书库', exact:true}).click()
+  await admin.getByRole('status').filter({hasText:'扫描完成，书库中有 ' + (before.length + visible.length) + ' 本书'}).waitFor()
+  const members = visible.slice()
+  members.splice(23, 0, {libraryId:secondLibrary.id, series:primary.series})
+  const created = await admin.request.post(base + '/api/collections', {data:{name:'设备分页', series:members}})
+  assert.equal(created.status(), 200)
+  const collection = await created.json()
+  const load = async href => {
+    const response = await reader.request.get(new URL(href, base).href)
+    assert.equal(response.status(), 200)
+    assert.equal(response.headers()['content-type'], 'application/opds+json')
+    return response.json()
+  }
+  const first = await load('/opds/v2/collections/' + collection.id)
+  const next = first.links.find(link => link.rel === 'next')
+  assert(next)
+  const second = await load(next.href)
+  assert.deepEqual([first.metadata.currentPage, second.metadata.currentPage], [1, 2])
+  assert.deepEqual([first.metadata.numberOfItems, second.metadata.numberOfItems], [26, 26])
+  assert.deepEqual([first.navigation.length, second.navigation.length], [24, 2])
+  assert.deepEqual([...first.navigation, ...second.navigation].map(link => link.title), visible.map(member => member.series))
+  assert(!second.links.some(link => link.rel === 'next'))
+  const back = await load(second.links.find(link => link.rel === 'previous').href)
+  assert.deepEqual(back.navigation, first.navigation)
+  const volumes = await load(second.navigation[0].href)
+  assert.equal(volumes.publications.length, 1)
+}
+
 async function verifyAddedLibrary(page, reader, base, temp) {
   const primary = (await (await page.request.get(base + '/api/books')).json())
     .find(book => book.title === '分页样书01')
@@ -976,6 +1016,7 @@ async function verifyAddedLibrary(page, reader, base, temp) {
   const {user} = await (await reader.request.get(base + '/api/session')).json()
   const sources = await (await page.request.get(base + '/api/libraries')).json()
   const secondLibrary = sources.find(source => source.name === '第二书库')
+  await verifyOPDSCollectionPages(page, reader, base, temp, primary, secondLibrary)
   const grant = await page.request.put(base + '/api/readers/' + user.id + '/libraries/' + secondLibrary.id, {data:true})
   assert(grant.ok())
   await reader.reload()
