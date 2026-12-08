@@ -19,13 +19,15 @@ async function load() {
   } catch { error.value = '无法读取系列资料' }
 }
 async function save() {
+  if (busy.value || !draft.value) return
+  const submitted = JSON.stringify(draft.value)
   busy.value = true
   error.value = ''
   try {
-    const response = await fetch(endpoint.value, {method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(draft.value)})
+    const response = await fetch(endpoint.value, {method:'PUT',headers:{'Content-Type':'application/json'},body:submitted})
     if (!response.ok) throw Error()
     stored.value = await response.json()
-    draft.value = undefined
+    if (JSON.stringify(draft.value) === submitted) draft.value = undefined
   } catch { error.value = '无法保存系列资料' }
   finally { busy.value = false }
 }

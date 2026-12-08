@@ -184,6 +184,27 @@ async function verifySeriesMark(page, base) {
   await page.goto(base + '/#/library')
   await page.locator('.volume-card .card').filter({hasText:'Moon Atlas'}).click()
   await page.getByRole('link', {name:'← 系列'}).click()
+  await page.getByRole('button', {name:'编辑系列资料'}).click()
+  const summary = page.getByLabel('简介')
+  const save = page.getByRole('button', {name:'保存系列资料'})
+  await summary.fill('系列简介初稿')
+  const metadata = '**/api/series/metadata?**'
+  let releaseSave
+  const delayedSave = new Promise(resolve => { releaseSave = resolve })
+  await page.route(metadata, async route => {
+    const response = await route.fetch()
+    await delayedSave
+    await route.fulfill({response})
+  }, {times:1})
+  const sent = page.waitForRequest(r => r.method() === 'PUT' && r.url().includes('/api/series/metadata?'))
+  await save.click()
+  await sent
+  await summary.fill('补充后的系列简介')
+  releaseSave()
+  await save.click()
+  await page.getByText('补充后的系列简介', {exact:true}).waitFor()
+  await page.reload()
+  await page.getByText('补充后的系列简介', {exact:true}).waitFor()
   let release
   const gate = new Promise(resolve => { release = resolve })
   const pattern = '**/api/series/reading?**'
