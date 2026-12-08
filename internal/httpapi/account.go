@@ -119,7 +119,7 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 		http.SetCookie(w, &http.Cookie{Name: "mg_session", Path: "/", MaxAge: -1, HttpOnly: true})
 		w.WriteHeader(204)
 	})
-	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+	protected := func(w http.ResponseWriter, r *http.Request) {
 		u, err := requestUser(accounts, r)
 		if err != nil {
 			http.Error(w, "请登录", 401)
@@ -130,7 +130,9 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 			return
 		}
 		app.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), scopeKey{}, u)))
-	})
+	}
+	mux.HandleFunc("/api/", protected)
+	mux.HandleFunc("/opds/", protected)
 	mux.HandleFunc("GET /api/me/history", func(w http.ResponseWriter, r *http.Request) {
 		user, err := requestUser(accounts, r)
 		if err != nil {
@@ -200,7 +202,7 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 	})
 	mux.Handle("/", app)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/") {
+		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/opds/") {
 			w.Header().Set("Cache-Control", "private, no-store")
 			if r.Method != "GET" && r.Method != "HEAD" && r.Header.Get("Sec-Fetch-Site") == "cross-site" {
 				http.Error(w, "cross-site request", 403)

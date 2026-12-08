@@ -19,6 +19,7 @@ import (
 func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts, progress *reader.Progress, lists *catalog.ReadLists, collections *catalog.Collections, jobs *scan.Jobs, covers *reader.Covers) http.Handler {
 	mux := http.NewServeMux()
 	registerShelf(mux, lib, tags)
+	registerOPDS(mux, lib, tags)
 	registerReadLists(mux, lists, lib)
 	registerCollections(mux, collections, lib)
 	registerCovers(mux, lib, covers)

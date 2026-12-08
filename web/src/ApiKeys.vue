@@ -46,6 +46,7 @@ onMounted(load)
 <template>
 <section class="wrap">
   <h1>API 密钥</h1>
+  <p><a href="/opds/v2/catalog">OPDS 2.0 书库目录</a></p>
   <p v-if="error" role="alert">{{error}} <button v-if="!ready" @click="load">重试</button></p>
   <template v-if="ready">
     <form @submit.prevent="create">
