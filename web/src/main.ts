@@ -23,7 +23,7 @@ const router=createRouter({history:createWebHashHistory(),routes:[
  {path:'/account/api-keys',component:ApiKeys,meta:{keepMountedDuringLibraryRefresh:true}},
  {path:'/browse-series/:library?',component:SeriesBrowser},
  {path:'/collections/:id?',component:Collections},{path:'/readlists/:id?',component:ReadLists},{path:'/',component:Dashboard},{path:'/history',component:Dashboard,props:{historyOnly:true}},{path:'/manage/libraries',component:Libraries,meta:{keepMountedDuringLibraryRefresh:true}},{path:'/tasks',component:Tasks},{path:'/library/:library?',component:Shelf},{path:'/library/:library/series/:series',component:Shelf},{path:'/series/:series',component:Shelf},
- {path:'/book/:id',component:Detail},{path:'/book/:id/read',component:Reader}
+ {path:'/book/:id',component:Detail},{path:'/book/:id/read',component:Reader,meta:{keepMountedDuringLibraryRefresh:true}}
 ],scrollBehavior(to,from,saved){
  if (!saved && to.path === from.path && to.matched.some(record => record.components?.default === Shelf)) {
   const listQuery = (query: typeof to.query) => {
