@@ -118,7 +118,12 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 			if newSource != nil {
 				return report, err
 			}
-			// A failed directory walk cannot tell us which volumes were deleted.
+			// A failed walk cannot establish which files have changed or disappeared.
+			for path, version := range lib.invalidZIP {
+				if containsLibraryPath(source.Path, path) {
+					invalidZIP[path] = version
+				}
+			}
 			var retained []Book
 			for _, book := range lib.books {
 				if book.LibraryID == source.ID && book.Source != "" && book.Path == filepath.Join(source.Path, book.Source) {

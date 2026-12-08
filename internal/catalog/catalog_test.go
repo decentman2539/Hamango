@@ -505,3 +505,35 @@ func TestAddLibraryUnderFilesystemRoot(t *testing.T) {
 		t.Fatal("allowed a second library under the filesystem root")
 	}
 }
+
+func TestOfflineScanRetainsInvalidArchiveVersion(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "Good.cbz")
+	if err := os.WriteFile(filepath.Join(root, "Damaged.cbz"), []byte("invalid"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	offline := filepath.Join(t.TempDir(), "offline")
+	if err := os.Rename(root, offline); err != nil {
+		t.Fatal(err)
+	}
+	report, err := lib.Refresh()
+	if err != nil || report.Books != 1 || len(report.Errors) != 1 {
+		t.Fatalf("offline: %+v %v", report, err)
+	}
+	if err := os.Rename(offline, root); err != nil {
+		t.Fatal(err)
+	}
+	report, err = lib.Refresh()
+	if err != nil || report.Opened != 0 || len(report.Errors) != 1 || !strings.Contains(report.Errors[0], "Damaged.cbz") {
+		t.Fatalf("unchanged after remount: %+v %v", report, err)
+	}
+}
