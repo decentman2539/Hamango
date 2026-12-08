@@ -43,7 +43,7 @@ watch([library,page,query,retry],async ([id,p,q],_,cleanup)=>{
 <template>
 <div class="wrap">
   <div class="row"><h1>{{libraries.find(l=>String(l.id)===library)?.name || '全部书库'}} · 系列</h1>
-    <RouterLink :to="shelf">按卷册浏览</RouterLink></div>
+    <RouterLink :to="{path:shelf, query:{q:query || undefined}}">按卷册浏览</RouterLink></div>
   <form @submit.prevent="search"><label>系列名称 <input type="search" v-model="term"></label> <button>搜索系列</button></form>
   <p v-if="failed" role="alert">无法加载系列 <button @click="retry++">重试</button></p>
   <p v-else-if="loading">正在加载系列…</p>
