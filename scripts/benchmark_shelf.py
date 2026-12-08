@@ -101,6 +101,7 @@ with tempfile.TemporaryDirectory() as directory:
         cases = [
             ((), (), range(50_000)),
             ((popular, frequent), (), range(0, 50_000, 6)),
+            ((tag_names[2],), (), range(2, 50_000, 14_000)),
             ((popular, tag_names[2]), (), range(2, 50_000, 14_000)),
             ((frequent, "missing"), (), ()),
             ((popular,), (frequent, tag_names[2]),

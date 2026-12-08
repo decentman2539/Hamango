@@ -60,6 +60,7 @@ func BenchmarkShelf50k(b *testing.B) {
 	}{
 		{"common", []string{"A", "B"}, 8334, 0}, {"rare", []string{"A", "t00002"}, 4, 0}, {"empty", []string{"B", "missing"}, 0, 0},
 		{"past-end", []string{"A", "B"}, 8334, 8352},
+		{"single-common", []string{"A"}, 25000, 0}, {"single-rare", []string{"t00002"}, 4, 0},
 	} {
 		b.Run(sample.name, func(b *testing.B) {
 			q := ShelfFilter{Libraries: []int64{1}, Tags: sample.tags, Limit: 24, Offset: sample.offset}

@@ -153,7 +153,18 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 			}
 		}
 	} else if len(tags) == 1 {
-		where += " AND id IN (SELECT book_id FROM book_tags WHERE tag=?)"
+		// A tag that fits on one page is cheaper to read from the tag index.
+		// For common tags SQLite can walk the shelf in the requested order.
+		var more bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM book_tags WHERE tag=? LIMIT 1 OFFSET ?)", tags[0], q.Limit).Scan(&more); err != nil {
+			return result, err
+		}
+		if more {
+			where += " AND id IN (SELECT book_id FROM book_tags WHERE tag=?)"
+		} else {
+			from = " FROM book_tags seed CROSS JOIN" + strings.TrimPrefix(from, " FROM")
+			where += " AND seed.tag=? AND shelf.id=seed.book_id"
+		}
 		args = append(args, tags[0])
 	}
 	for _, tag := range cleanTags(q.ExcludedTags) {
