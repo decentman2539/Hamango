@@ -2,8 +2,10 @@
 package catalog
 
 import (
+	"archive/zip"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"slices"
@@ -36,7 +38,8 @@ type Book struct {
 }
 
 type Library struct {
-	restoredSearch map[string]string // Released after the startup scan reconciles the on-disk index.
+	invalidZIP     map[string]scan.File // Previous scan, guarded by scanMu.
+	restoredSearch map[string]string    // Released after the startup scan reconciles the on-disk index.
 	db             *sql.DB
 	scanMu         sync.Mutex
 	mu             sync.RWMutex
@@ -89,6 +92,7 @@ func (lib *Library) refresh() (scan.Report, error) {
 	}
 	books := []Book{}
 	byID := map[string]int{}
+	invalidZIP := make(map[string]scan.File)
 	var primaryScanErr error
 	var readableSource bool
 	for _, source := range sources {
@@ -130,10 +134,18 @@ func (lib *Library) refresh() (scan.Report, error) {
 			book, exists := lib.Lookup(id)
 			path := filepath.Join(source.Path, file.Relative)
 			file.Modified = file.Modified.UTC()
+			if previous, ok := lib.invalidZIP[path]; ok && previous == file {
+				invalidZIP[path] = file
+				reportFileError(file.Relative, zip.ErrFormat)
+				continue
+			}
 			if !exists || book.version != file || book.Path != path {
 				report.Opened++
 				analysis, err := archive.Analyze(path)
 				if err != nil {
+					if errors.Is(err, zip.ErrFormat) {
+						invalidZIP[path] = file
+					}
 					reportFileError(file.Relative, err)
 					continue
 				}
@@ -168,6 +180,7 @@ func (lib *Library) refresh() (scan.Report, error) {
 	if err := lib.recordDiscoveries(books, byID); err != nil {
 		return report, err
 	}
+	lib.invalidZIP = invalidZIP
 	documents := make(map[string][]string)
 	for _, book := range books {
 		if book.documentID != "" {

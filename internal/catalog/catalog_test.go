@@ -52,6 +52,15 @@ func TestRefreshNestedSeries(t *testing.T) {
 	if len(books) != 2 || books[0].ID == books[1].ID || books[0].Series != "A" || books[1].Series != "B" {
 		t.Fatalf("books: %+v", books)
 	}
+	unchanged, err := lib.Refresh()
+	if err != nil || unchanged.Opened != 0 || len(unchanged.Errors) != 1 || !strings.Contains(unchanged.Errors[0], "broken.cbz") {
+		t.Fatalf("unchanged damaged file: %+v %v", unchanged, err)
+	}
+	fixture(t, dir, "broken.cbz")
+	repaired, err := lib.Refresh()
+	if err != nil || repaired.Opened != 1 || len(repaired.Errors) != 0 || repaired.Books != 3 {
+		t.Fatalf("repaired archive: %+v %v", repaired, err)
+	}
 	if err := os.Remove(filepath.Join(dir, "broken.cbz")); err != nil {
 		t.Fatal(err)
 	}
