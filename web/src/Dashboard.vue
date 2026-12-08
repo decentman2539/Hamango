@@ -4,8 +4,9 @@ import {coverURL,seriesPath,type Book} from './library'
 
 import {restoreShelfScroll} from './shelfScroll'
 import {waitForLibraryProgress} from './readStatus'
-import {useRoute} from 'vue-router'
+import {useRoute, useRouter} from 'vue-router'
 const route=useRoute()
+const router=useRouter()
 const props=defineProps<{historyOnly?:boolean}>()
 type Card=Pick<Book,'id'|'title'|'series'|'pages'|'libraryId'|'modified'>
 interface HistoryEntry {book:Card;page:number;readAt:number}
@@ -29,7 +30,14 @@ watch([()=>props.historyOnly,page,retry],async ([historyOnly,currentPage],_,clea
   if(!response.ok)throw Error()
   const data=await response.json()
   if(controller.signal.aborted)return
-  if(historyOnly){history.value=data.items;hasNext.value=data.hasNext}
+  if (historyOnly) {
+    if (currentPage > 1 && data.items.length === 0) {
+      await router.replace({query: {...route.query, page: undefined}})
+      return
+    }
+    history.value = data.items
+    hasNext.value = data.hasNext
+  }
   else {history.value=data.recent;ongoing.value=data.continue;newest.value=data.books;series.value=data.series}
  }catch{if(!controller.signal.aborted)error.value=historyOnly?'无法读取阅读记录':'无法加载主页'}
  finally{
