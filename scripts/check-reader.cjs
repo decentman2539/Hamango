@@ -1615,6 +1615,11 @@ with ZipFile(volume, "a") as book:
       const progress = detail + '/progress?location=true'
       assert((await admin.request.patch(detail + '/tags', {data:{add:['favorite']}})).ok())
       assert((await admin.request.put(progress, {data:{page:2,block:0}})).ok())
+      const reader = await browser.newPage()
+      const credentials = {email:'reader@example.test', password:'test-reader'}
+      assert((await admin.request.post(base + '/api/users', {data:credentials})).ok())
+      assert((await reader.request.post(base + '/api/login', {data:credentials})).ok())
+      assert((await reader.request.put(progress, {data:{page:5,block:0}})).ok())
       const library = path.join(temp, '.local/library')
       const moved = 'Series B/Renamed.cbz'
       fs.mkdirSync(path.join(library, 'Series B'))
@@ -1642,12 +1647,18 @@ with ZipFile(volume, "a") as book:
       } else {
         assert.equal(destination.id, book.id, '移动后的卷册应保留原 ID')
       }
+      await stop()
+      await start()
       const response = await admin.request.get(detail)
       assert.equal(response.status(), 200)
       assert((await response.json()).book.tags.includes('favorite'))
       assert.equal((await (await admin.request.get(progress)).json()).page, 2)
       await admin.goto(base + '/#/book/' + book.id + '/read')
       await admin.getByAltText('第 2 页', {exact:true}).evaluate(img => img.decode())
+      const readerProgress = await reader.request.get(progress)
+      assert.equal((await readerProgress.json()).page, 5)
+      await reader.goto(base + '/#/book/' + book.id + '/read')
+      await reader.getByAltText('第 5 页', {exact:true}).evaluate(img => img.decode())
       return
     }
     const search = admin.getByLabel('搜索书库')
