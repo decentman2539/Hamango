@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import {computed,watch,ref} from 'vue'
+import {computed,nextTick,watch,ref} from 'vue'
 import {coverURL,seriesPath,type Book} from './library'
 
+import {restoreShelfScroll} from './shelfScroll'
 import {waitForLibraryProgress} from './readStatus'
 import {useRoute} from 'vue-router'
 const route=useRoute()
@@ -31,7 +32,15 @@ watch([()=>props.historyOnly,page,retry],async ([historyOnly,currentPage],_,clea
   if(historyOnly){history.value=data.items;hasNext.value=data.hasNext}
   else {history.value=data.recent;ongoing.value=data.continue;newest.value=data.books;series.value=data.series}
  }catch{if(!controller.signal.aborted)error.value=historyOnly?'无法读取阅读记录':'无法加载主页'}
- finally{if(!controller.signal.aborted)loading.value=false}
+ finally{
+  if(!controller.signal.aborted){
+   loading.value=false
+   if(historyOnly && !error.value){
+    await nextTick()
+    if(!controller.signal.aborted)restoreShelfScroll(route.fullPath)
+   }
+  }
+ }
 },{immediate:true})
 const sections=computed(()=>[
   {name:'继续阅读',items:ongoing.value.map(e=>({book:e.book,title:e.book.title,link:'/book/'+e.book.id+'/read',progress:e.page,note:'第 '+e.page+' 页 / '+e.book.pages+' 页'}))},
@@ -46,7 +55,7 @@ const sections=computed(()=>[
   <p v-if="error" role="alert">{{error}} <button @click="refresh">重试</button></p>
   <template v-if="historyOnly">
     <p v-if="!loading && !error && !history.length">暂无阅读记录</p>
-    <ol class="history"><li v-for="entry in history" :key="entry.book.id">
+    <ol class="history" :class="{'shelf-ready':!loading && !error}"><li v-for="entry in history" :key="entry.book.id">
       <RouterLink :to="'/book/'+entry.book.id+'/read'"><img :src="coverURL(entry.book)" alt=""><span><strong>{{entry.book.title}}</strong><small>{{entry.page>=entry.book.pages?'已读完':'第 '+entry.page+' 页'}} · {{entry.book.pages}} 页</small></span></RouterLink>
       <time v-if="entry.readAt">{{new Date(entry.readAt).toLocaleString()}}</time>
     </li></ol>
@@ -69,6 +78,7 @@ const sections=computed(()=>[
 </template>
 
 <style scoped>
+.history img {aspect-ratio: 2 / 3; object-fit: contain}
 .card-cover {position: relative}
 .card-cover img {display: block}
 .card-cover progress {
