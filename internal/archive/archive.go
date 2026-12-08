@@ -8,7 +8,6 @@ import (
 	"path"
 	"path/filepath"
 	"sort"
-	"strconv"
 	"strings"
 )
 
@@ -41,7 +40,7 @@ func (v *Volume) add(name string, open func() (io.ReadCloser, error)) {
 }
 
 // AnalysisVersion changes when a cached page count, order or archive metadata can change.
-const AnalysisVersion = 3
+const AnalysisVersion = 4
 
 func ImageType(name string) string {
 	switch strings.ToLower(path.Ext(name)) {
@@ -58,9 +57,45 @@ func ImageType(name string) string {
 	}
 }
 
-func pageNumber(name string) (uint64, error) {
-	base := path.Base(name)
-	return strconv.ParseUint(strings.TrimSuffix(base, path.Ext(base)), 10, 64)
+func isPageNumber(name string) bool {
+	stem := strings.TrimSuffix(name, path.Ext(name))
+	_, rest := splitDigits(stem)
+	return stem != "" && rest == ""
+}
+
+// Compare digit runs by magnitude without converting them to machine integers.
+func naturalCompare(a, b string) int {
+	originalA, originalB := a, b
+	for len(a) > 0 && len(b) > 0 {
+		if a[0] >= '0' && a[0] <= '9' && b[0] >= '0' && b[0] <= '9' {
+			var left, right string
+			left, a = splitDigits(a)
+			right, b = splitDigits(b)
+			if len(left) != len(right) {
+				return len(left) - len(right)
+			}
+			if cmp := strings.Compare(left, right); cmp != 0 {
+				return cmp
+			}
+			continue
+		}
+		if a[0] != b[0] {
+			return int(a[0]) - int(b[0])
+		}
+		a, b = a[1:], b[1:]
+	}
+	if len(a) != len(b) {
+		return len(a) - len(b)
+	}
+	return strings.Compare(originalA, originalB)
+}
+
+func splitDigits(name string) (digits, rest string) {
+	end := 0
+	for end < len(name) && name[end] >= '0' && name[end] <= '9' {
+		end++
+	}
+	return strings.TrimLeft(name[:end], "0"), name[end:]
 }
 
 func Open(filename string) (*Volume, error) {
@@ -90,15 +125,15 @@ func Open(filename string) (*Volume, error) {
 	}
 	sort.SliceStable(v.Pages, func(i, j int) bool {
 		a, b := v.Pages[i].Name, v.Pages[j].Name
-		x, ex := pageNumber(a)
-		y, ey := pageNumber(b)
-		if ex == nil && ey == nil && x != y {
-			return x < y
+		dirA, a := path.Split(a)
+		dirB, b := path.Split(b)
+		if dirA != dirB {
+			return naturalCompare(dirA, dirB) < 0
 		}
-		if (ex == nil) != (ey == nil) {
-			return ex == nil
+		if numberA, numberB := isPageNumber(a), isPageNumber(b); numberA != numberB {
+			return numberA
 		}
-		return a < b
+		return naturalCompare(a, b) < 0
 	})
 	return v, nil
 }
