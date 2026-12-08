@@ -1627,7 +1627,8 @@ with ZipFile(volume, "a") as book:
     await admin.getByText('创建并登录').click()
     await admin.locator('.volume-card .card').first().waitFor()
     const checkCopy = process.argv.includes('--volume-copy')
-    if (checkCopy || process.argv.includes('--volume-move')) {
+    const checkSwap = process.argv.includes('--volume-swap')
+    if (checkCopy || checkSwap || process.argv.includes('--volume-move')) {
       const list = await (await admin.request.get(base + '/api/books')).json()
       const book = list.find(item => item.title === 'Moon Atlas')
       assert(book)
@@ -1641,15 +1642,27 @@ with ZipFile(volume, "a") as book:
       assert((await reader.request.post(base + '/api/login', {data:credentials})).ok())
       assert((await reader.request.put(progress, {data:{page:5,block:0}})).ok())
       const library = path.join(temp, '.local/library')
-      const moved = 'Series B/Renamed.cbz'
-      fs.mkdirSync(path.join(library, 'Series B'))
-      const transfer = checkCopy ? fs.copyFileSync : fs.renameSync
-      transfer(path.join(library, book.source), path.join(library, moved))
+      const other = list.find(item => item.title === 'Fern Valley')
+      const moved = checkSwap ? other.source : 'Series B/Renamed.cbz'
+      if (checkSwap) {
+        const staged = path.join(library, 'swap.tmp')
+        fs.renameSync(path.join(library, moved), staged)
+        fs.renameSync(path.join(library, book.source), path.join(library, moved))
+        fs.renameSync(staged, path.join(library, book.source))
+      } else {
+        fs.mkdirSync(path.join(library, 'Series B'))
+        const transfer = checkCopy ? fs.copyFileSync : fs.renameSync
+        transfer(path.join(library, book.source), path.join(library, moved))
+      }
       await admin.getByRole('button', {name:'扫描全部书库', exact:true}).click()
       await admin.getByRole('status').filter({hasText:'扫描完成'}).waitFor()
       const current = await (await admin.request.get(base + '/api/books')).json()
       const destination = current.find(item => item.source === moved)
       assert(destination, '新路径应已入库')
+      if (checkSwap) {
+        const counterpart = current.find(item => item.source === book.source)
+        assert.deepEqual([destination.id, counterpart?.id], [book.id, other.id], '互换文件名后两个原 ID 应随各自内容移动')
+      }
       if (checkCopy) {
         assert.notEqual(destination.id, book.id)
         const copyDetail = base + '/api/books/' + destination.id
