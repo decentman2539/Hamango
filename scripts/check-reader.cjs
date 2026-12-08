@@ -363,7 +363,9 @@ async function verifyEpubImage(page, base, temp) {
   execFileSync('python3', ['-c', `
 from pathlib import Path
 from zipfile import ZipFile
+import os
 p = Path(".local/library/Chapter Study.epub")
+original = p.stat()
 updated = p.with_suffix(".tmp")
 with ZipFile(p) as old, ZipFile(updated, "w") as new:
     for entry in old.infolist():
@@ -375,6 +377,10 @@ with ZipFile(p) as old, ZipFile(updated, "w") as new:
         if entry.filename == "OPS/p/a.xhtml":
             data = data.replace(b"<p>The end.</p>", b"<p>Night</p>" * 40 + b'<p id="dawn">A new ending.</p>' + b"<p>Morning</p>" * 40)
         new.writestr(entry, data)
+with ZipFile(updated, "a") as new:
+    new.comment = bytes(original.st_size - updated.stat().st_size)
+os.utime(updated, ns=(original.st_atime_ns, original.st_mtime_ns))
+assert updated.stat().st_size == original.st_size
 updated.replace(p)
 `], {cwd:temp})
   await releaseScan()
@@ -1626,6 +1632,11 @@ with ZipFile(volume, "a") as book:
 `], {cwd:temp})
     fs.copyFileSync(path.join(root, 'internal/archive/testdata/chapters.epub'),
       path.join(temp, '.local/library/Chapter Study.epub'))
+    execFileSync('python3', ['-c', `
+from zipfile import ZipFile
+with ZipFile(".local/library/Chapter Study.epub", "a") as book:
+    book.comment = bytes(8192)
+`], {cwd:temp})
     const env = preparePdf(temp)
     if (!process.env.MG_CHECK_SERVER) execFileSync('go', ['build', '-o', executable, './cmd/mangagopher'], {cwd: root})
     const probe = net.createServer()
