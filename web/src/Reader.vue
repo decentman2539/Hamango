@@ -179,6 +179,7 @@ function toggleControls() {
   if (!controls.value) settings.value = false
 }
 function turnSide(side: number) {
+  if (!ready.value || preferencesState.value === "loading") return
   move(preferences.value.direction === 'rtl' ? -side : side)
 }
 let touchStart: {x: number; y: number} | undefined

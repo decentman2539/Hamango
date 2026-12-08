@@ -366,9 +366,23 @@ async function verifyListNavigation(page, base) {
   await page.keyboard.press('ArrowLeft')
   await page.getByAltText('第 2 页', {exact:true}).evaluate(image => image.decode())
   assert((await advance).ok())
-  const preferences = page.waitForResponse(r => r.url().endsWith('/api/me/reader-preferences'))
+  let releasePreferences
+  const gate = new Promise(resolve => { releasePreferences = resolve })
+  await page.route('**/api/me/reader-preferences', async route => {
+    await gate
+    await route.continue()
+  }, {times:1})
   await page.reload()
-  await preferences
+  const resumed = page.getByAltText('第 2 页', {exact:true})
+  await resumed.evaluate(image => image.decode())
+  try {
+    await page.keyboard.press('ArrowRight')
+    assert(await resumed.isVisible(), '读取方向设置期间页码发生变化')
+  } finally {
+    const preferences = page.waitForResponse(r => r.url().endsWith('/api/me/reader-preferences'))
+    releasePreferences()
+    await preferences
+  }
   await page.getByAltText('第 2 页', {exact:true}).evaluate(image => image.decode())
   await page.keyboard.press('ArrowRight')
   await page.getByAltText('第 1 页', {exact:true}).evaluate(image => image.decode())
