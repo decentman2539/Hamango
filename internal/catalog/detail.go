@@ -1,5 +1,7 @@
 package catalog
 
+import "database/sql"
+
 type BookDetail struct {
 	Book     Book   `json:"book"`
 	Previous string `json:"previous"`
@@ -14,15 +16,7 @@ func (s *Tags) Detail(book Book) (BookDetail, error) {
 		return detail, err
 	}
 	defer tx.Rollback()
-	err = tx.QueryRow(`SELECT previous, next, position FROM (
- SELECT id,coalesce(nullif(first_value(id) OVER neighbors,id),'') AS previous,
- coalesce(nullif(last_value(id) OVER neighbors,id),'') AS next,
- row_number() OVER series_order AS position
- FROM shelf WHERE library_id=? AND series=?
- WINDOW series_order AS (ORDER BY `+volumeOrder+`),
- neighbors AS (series_order ROWS BETWEEN 1 PRECEDING AND 1 FOLLOWING)
- ) WHERE id=?`, book.LibraryID, book.Series, book.ID).Scan(&detail.Previous, &detail.Next, &detail.Position)
-	if err != nil {
+	if err := detail.readSeriesPosition(tx); err != nil {
 		return detail, err
 	}
 	rows, err := tx.Query("SELECT tag FROM book_tags WHERE book_id=? ORDER BY tag", book.ID)
@@ -39,4 +33,31 @@ func (s *Tags) Detail(book Book) (BookDetail, error) {
 		detail.Book.Tags = append(detail.Book.Tags, tag)
 	}
 	return detail, rows.Err()
+}
+
+func (detail *BookDetail) readSeriesPosition(tx *sql.Tx) error {
+	book := detail.Book
+	rows, err := tx.Query("SELECT id FROM shelf WHERE library_id=? AND series=? ORDER BY "+volumeOrder, book.LibraryID, book.Series)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var id string
+	for rows.Next() {
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		detail.Position++
+		if id == book.ID {
+			if rows.Next() {
+				return rows.Scan(&detail.Next)
+			}
+			return rows.Err()
+		}
+		detail.Previous = id
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return sql.ErrNoRows
 }
