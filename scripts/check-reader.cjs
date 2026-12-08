@@ -504,6 +504,22 @@ with ZipFile(volume, "a") as book:
     await admin.locator('.summary').filter({hasText:'扫描期间填写的简介'}).waitFor()
     assert.equal((await (await admin.request.get(detailEndpoint)).json()).book.writer, '同期编辑的作者')
     await admin.getByRole('button', {name:'编辑元数据'}).click()
+    const authorOverride = admin.getByLabel('手工设置作者')
+    assert(await authorOverride.isChecked())
+    await authorOverride.uncheck()
+    await admin.getByRole('button', {name:'保存元数据'}).click()
+    await admin.getByRole('button', {name:'编辑元数据'}).waitFor()
+    const restoredBook = (await (await admin.request.get(detailEndpoint)).json()).book
+    assert.equal(restoredBook.writer, '林星')
+    assert.equal(restoredBook.summary, '扫描期间填写的简介')
+    for (const [writer, expected] of [['同期编辑的作者', false], ['林星', true]]) {
+      const response = await admin.request.get(base + '/api/shelf', {params:{q:writer}})
+      assert(response.ok())
+      const shelf = await response.json()
+      assert.equal(shelf.items.some(item => item.id === restoredBook.id), expected)
+    }
+    await admin.getByRole('button', {name:'编辑元数据'}).click()
+    assert.equal(await authorOverride.isChecked(), false)
     await summary.fill('即将移出书库的卷册')
     const moonFile = path.join(temp, '.local/library/星图选集/007.cbz')
     const outsideLibrary = path.join(temp, 'removed.cbz')
