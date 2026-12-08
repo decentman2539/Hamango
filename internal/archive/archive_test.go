@@ -2,10 +2,13 @@ package archive
 
 import (
 	"archive/zip"
+	"bytes"
 	"context"
+	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -80,9 +83,23 @@ func TestEPUBTextChapter(t *testing.T) {
 	}
 	defer stream.Close()
 	raw, err := io.ReadAll(stream)
-	if err != nil || kind != "application/json" || !strings.Contains(string(raw), "Beyond the moon the sky cleared.") || !strings.Contains(string(raw), "data:image/png;base64,") {
+	if err != nil || kind != "application/json" || !strings.Contains(string(raw), "data:image/png;base64,") {
 		t.Fatal(kind, err)
 	}
+	var blocks []chapterBlock
+	if err := json.Unmarshal(raw, &blocks); err != nil {
+		t.Fatal(err)
+	}
+	for _, block := range blocks {
+		text := block.Text
+		for _, run := range block.Runs {
+			text += run.Text
+		}
+		if text == "Beyond the moon the sky cleared." {
+			return
+		}
+	}
+	t.Fatal("chapter paragraph missing")
 }
 
 func TestEPUBContentsFollowNavigationLabels(t *testing.T) {
@@ -189,5 +206,32 @@ func TestEPUBSyncSkipsNonLinearPageWithoutRenumberingDeviceFragments(t *testing.
 	page, block, err := DecodeEPUBPosition(file, pos)
 	if err != nil || page != 2 || block != 3 {
 		t.Fatal(page, block, err)
+	}
+}
+
+func TestChapterEmphasis(t *testing.T) {
+	var buf bytes.Buffer
+	z := zip.NewWriter(&buf)
+	w, err := z.Create("chapter.xhtml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = io.WriteString(w, "<html><body><p>读 <strong>这<em>里</em></strong> 。</p><p>普通</p></body></html>"); err != nil {
+		t.Fatal(err)
+	}
+	if err = z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := zip.NewReader(bytes.NewReader(buf.Bytes()), int64(buf.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks, err := epubBlocks(files.File[0], false, true)
+	if err != nil || len(blocks) != 2 {
+		t.Fatal(blocks, err)
+	}
+	want := []textRun{{Text: "读 "}, {Text: "这", Bold: true}, {Text: "里", Bold: true, Italic: true}, {Text: " 。"}}
+	if !reflect.DeepEqual(blocks[0].Runs, want) || blocks[1].Text != "普通" {
+		t.Fatal(blocks)
 	}
 }

@@ -2,7 +2,8 @@
 import {onMounted,onUnmounted,ref,watch} from 'vue'
 const props=defineProps<{src:string; page:number; target?:{fragment:string;block?:number}}>()
 const emit=defineEmits<{load:[];error:[]}>()
-interface Block {kind:string; text?:string; image?:string; anchors?:string[]}
+interface TextRun {text:string; bold?:boolean; italic?:boolean}
+interface Block {runs?:TextRun[]; kind:string; text?:string; image?:string; anchors?:string[]}
 const blocks=ref<Block[]>()
 const imageURL=ref('')
 const chapterElement=ref<HTMLElement>()
@@ -50,12 +51,13 @@ onUnmounted(()=>{request.abort();if(imageURL.value)URL.revokeObjectURL(imageURL.
   <article ref="chapterElement" v-else-if="blocks" class="chapter" :aria-label="'第 '+page+' 章'">
     <template v-for="(block,i) in blocks" :key="i">
       <img v-if="block.image" :src="block.image" :alt="block.text || ''">
-      <component v-else :is="/^h[1-6]$/.test(block.kind)?block.kind:'p'">{{block.text}}</component>
+      <component v-else :is="/^h[1-6]$/.test(block.kind)?block.kind:'p'"><template v-if="block.runs"><span v-for="(run,j) in block.runs" :key="j" :class="{bold:run.bold,italic:run.italic}">{{run.text}}</span></template><template v-else>{{block.text}}</template></component>
     </template>
   </article>
 </template>
 <style scoped>
 .chapter{margin:auto;max-width:68ch;padding:clamp(20px,5vw,56px);text-align:start;color:inherit;line-height:1.7;font:1.18rem/1.7 Georgia,serif;overflow-wrap:anywhere}
+.bold{font-weight:bold}.italic{font-style:italic}
 .chapter>*{scroll-margin-top:72px}.chapter p{color:inherit}
 article.chapter img{width:auto;height:auto;max-width:100%}
 </style>

@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"unicode"
 )
 
 type epubItem struct {
@@ -62,7 +63,14 @@ func epubPath(document, href string) (string, error) {
 	return name, nil
 }
 
+type textRun struct {
+	Text   string `json:"text"`
+	Bold   bool   `json:"bold,omitempty"`
+	Italic bool   `json:"italic,omitempty"`
+}
+
 type chapterBlock struct {
+	Runs    []textRun `json:"runs,omitempty"`
 	source  string
 	Anchors []string `json:"anchors,omitempty"`
 	Kind    string   `json:"kind"`
@@ -82,12 +90,43 @@ func epubBlocks(file *zip.File, svg bool, track bool) ([]chapterBlock, error) {
 	var content strings.Builder
 	var anchors []string
 	kind := "p"
+	var runs []textRun
+	var bold, italic int
+	finishRun := func() {
+		if content.Len() == 0 {
+			return
+		}
+		runs = append(runs, textRun{Text: content.String(), Bold: bold > 0, Italic: italic > 0})
+		content.Reset()
+	}
 	flush := func() {
-		if text := strings.TrimSpace(content.String()); text != "" {
-			blocks = append(blocks, chapterBlock{source: source, Kind: kind, Text: text, Anchors: anchors})
+		finishRun()
+		for len(runs) > 0 {
+			runs[0].Text = strings.TrimLeftFunc(runs[0].Text, unicode.IsSpace)
+			if runs[0].Text != "" {
+				break
+			}
+			runs = runs[1:]
+		}
+		for len(runs) > 0 {
+			last := len(runs) - 1
+			runs[last].Text = strings.TrimRightFunc(runs[last].Text, unicode.IsSpace)
+			if runs[last].Text != "" {
+				break
+			}
+			runs = runs[:last]
+		}
+		if len(runs) > 0 {
+			block := chapterBlock{source: source, Kind: kind, Anchors: anchors}
+			if len(runs) == 1 && !runs[0].Bold && !runs[0].Italic {
+				block.Text = runs[0].Text
+			} else {
+				block.Runs = runs
+			}
+			blocks = append(blocks, block)
 			anchors = nil
 		}
-		content.Reset()
+		runs = nil
 		source = ""
 	}
 	body := svg
@@ -108,6 +147,12 @@ func epubBlocks(file *zip.File, svg bool, track bool) ([]chapterBlock, error) {
 				continue
 			}
 			switch t.Name.Local {
+			case "strong", "b":
+				finishRun()
+				bold++
+			case "em", "i":
+				finishRun()
+				italic++
 			case "script", "style", "iframe", "object":
 				if err := dec.Skip(); err != nil {
 					return nil, err
@@ -148,6 +193,17 @@ func epubBlocks(file *zip.File, svg bool, track bool) ([]chapterBlock, error) {
 				}
 			}
 		case xml.EndElement:
+			if !body {
+				continue
+			}
+			switch t.Name.Local {
+			case "strong", "b":
+				finishRun()
+				bold--
+			case "em", "i":
+				finishRun()
+				italic--
+			}
 			if body && track && len(trail) > 0 {
 				trail = trail[:len(trail)-1]
 			}
