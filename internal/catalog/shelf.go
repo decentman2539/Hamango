@@ -12,8 +12,12 @@ const shelfSchema = `CREATE TABLE IF NOT EXISTS shelf (
  ) WITHOUT ROWID;
  CREATE INDEX IF NOT EXISTS shelf_by_library ON shelf(library_id,series,title,id);`
 
+func searchText(b Book) string {
+	return strings.ToLower(strings.TrimSpace(b.Title + " " + b.Series + " " + b.Writer))
+}
+
 func indexBook(tx *sql.Tx, b Book) error {
-	_, err := tx.Exec("INSERT OR REPLACE INTO shelf(id,library_id,series,title,search,pages,modified) VALUES(?,?,?,?,?,?,?)", b.ID, b.LibraryID, b.Series, b.Title, strings.ToLower(b.Title+" "+b.Series), b.Pages, b.Modified)
+	_, err := tx.Exec("INSERT OR REPLACE INTO shelf(id,library_id,series,title,search,pages,modified) VALUES(?,?,?,?,?,?,?)", b.ID, b.LibraryID, b.Series, b.Title, searchText(b), b.Pages, b.Modified)
 	return err
 }
 

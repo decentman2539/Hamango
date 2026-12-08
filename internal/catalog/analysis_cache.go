@@ -31,7 +31,7 @@ func cacheAnalysis(tx *sql.Tx, b Book) error {
 }
 
 func (lib *Library) restoreAnalysis() error {
-	rows, err := lib.db.Query(`SELECT s.id,s.library_id,s.series,s.pages,s.modified,coalesce(d.added,0),
+	rows, err := lib.db.Query(`SELECT s.id,s.search,s.library_id,s.series,s.pages,s.modified,coalesce(d.added,0),
  a.path,a.relative,a.bytes,a.modified_ns,a.metadata FROM shelf s
  LEFT JOIN discovery d ON d.book_id=s.id LEFT JOIN archive_analysis a ON a.book_id=s.id`)
 	if err != nil {
@@ -39,11 +39,13 @@ func (lib *Library) restoreAnalysis() error {
 	}
 	defer rows.Close()
 	lib.byID = make(map[string]Book)
+	lib.restoredSearch = make(map[string]string)
 	for rows.Next() {
 		var b Book
+		var indexed string
 		var path, relative, metadata sql.NullString
 		var size, modified sql.NullInt64
-		if err := rows.Scan(&b.ID, &b.LibraryID, &b.Series, &b.Pages, &b.Modified, &b.Added, &path, &relative, &size, &modified, &metadata); err != nil {
+		if err := rows.Scan(&b.ID, &indexed, &b.LibraryID, &b.Series, &b.Pages, &b.Modified, &b.Added, &path, &relative, &size, &modified, &metadata); err != nil {
 			return err
 		}
 		// Legacy shelf rows have no analysis and are refreshed or removed on the first scan.
@@ -56,6 +58,7 @@ func (lib *Library) restoreAnalysis() error {
 			b.Bytes = size.Int64
 			b.version = scan.File{Relative: b.Source, Size: b.Bytes, Modified: time.Unix(0, modified.Int64).UTC()}
 		}
+		lib.restoredSearch[b.ID] = indexed
 		lib.byID[b.ID] = b
 	}
 	return rows.Err()

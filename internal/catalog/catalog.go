@@ -35,12 +35,13 @@ type Book struct {
 }
 
 type Library struct {
-	db        *sql.DB
-	scanMu    sync.Mutex
-	mu        sync.RWMutex
-	books     []Book
-	documents map[string][]string
-	byID      map[string]Book
+	restoredSearch map[string]string // Released after the startup scan reconciles the on-disk index.
+	db             *sql.DB
+	scanMu         sync.Mutex
+	mu             sync.RWMutex
+	books          []Book
+	documents      map[string][]string
+	byID           map[string]Book
 }
 
 func Load(root string, db *sql.DB) (*Library, error) {
@@ -208,6 +209,11 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]Book) error 
 				return err
 			}
 		}
+		if indexed, restored := lib.restoredSearch[book.ID]; restored && indexed != searchText(book) {
+			if _, err := tx.Exec("UPDATE shelf SET search=? WHERE id=? AND search<>?", searchText(book), book.ID, searchText(book)); err != nil {
+				return err
+			}
+		}
 		if book.Added != 0 {
 			continue
 		}
@@ -221,7 +227,11 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]Book) error 
 		books[i] = book
 		byID[book.ID] = book
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	lib.restoredSearch = nil
+	return nil
 }
 
 func (lib *Library) DocumentBooks(hash string, canRead func(int64) bool) []Book {

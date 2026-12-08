@@ -68,3 +68,40 @@ func TestMetadataFollowsArchiveExceptLockedFields(t *testing.T) {
 		t.Fatalf("unlock: %+v %v", book, err)
 	}
 }
+
+func TestSearchFollowsWriterEditsAndUpgradesCachedBooks(t *testing.T) {
+	root := t.TempDir()
+	metadataBook(t, filepath.Join(root, "vol.cbz"), "Moon", "Élodie")
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := Tags{db: db}
+	check := func(term string, want int) {
+		t.Helper()
+		result, err := store.Shelf(ShelfFilter{Libraries: []int64{1}, Limit: 24, Search: term})
+		if err != nil || result.Total != want || len(result.Items) != want {
+			t.Fatalf("search %q: %+v %v", term, result, err)
+		}
+	}
+	check("ÉLODIE", 1)
+	writer := "林舟"
+	if _, err = lib.SetMetadata(lib.List()[0].ID, MetadataEdit{Writer: &writer}); err != nil {
+		t.Fatal(err)
+	}
+	check("élodie", 0)
+	check(writer, 1)
+	if _, err = db.Exec("UPDATE shelf SET search='moon vol'"); err != nil {
+		t.Fatal(err)
+	}
+	_, report, err := LoadWithReport(root, db)
+	if err != nil || report.Opened != 0 {
+		t.Fatal(report, err)
+	}
+	check(writer, 1)
+}
