@@ -1,7 +1,9 @@
 package httpapi
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"mangagopher/internal/access"
 	"mangagopher/internal/archive"
@@ -32,6 +34,27 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(users)
+	})
+	mux.HandleFunc("PUT /api/readers/{user}/password", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("user"), 10, 64)
+		var body struct{ Replacement string }
+		if err != nil || id < 1 || json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body) != nil {
+			http.Error(w, "无效请求", 400)
+			return
+		}
+		err = accounts.ResetReaderPassword(id, body.Replacement)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			http.NotFound(w, r)
+		case errors.Is(err, access.ErrPasswordLength):
+			http.Error(w, err.Error(), 400)
+		case errors.Is(err, access.ErrPasswordChange):
+			http.Error(w, "密码已更改，请重试", 409)
+		case err != nil:
+			http.Error(w, "无法重置密码", 500)
+		default:
+			w.WriteHeader(204)
+		}
 	})
 	mux.HandleFunc("PUT /api/readers/{user}/libraries/{library}", func(w http.ResponseWriter, r *http.Request) {
 		uid, e1 := strconv.ParseInt(r.PathValue("user"), 10, 64)

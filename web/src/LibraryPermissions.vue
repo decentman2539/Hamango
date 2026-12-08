@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import {onMounted,ref} from 'vue'
+import ChangePassword from "./ChangePassword.vue"
 import {libraries,message} from './library'
 interface Reader {id:number;email:string;permissions?:Record<number,boolean>}
 const readers=ref<Reader[]>([])
+const editing=ref<number>()
 const busy=ref(false)
 onMounted(async()=>{
  try{const res=await fetch('/api/readers');if(!res.ok)throw Error();readers.value=await res.json()}
@@ -24,4 +26,6 @@ async function toggle(reader:Reader,id:number,event:Event){
 <p v-if="!readers.length">暂无读者</p>
 <fieldset v-for="reader in readers" :key="reader.id"><legend>{{reader.email}}</legend>
 <label v-for="lib in libraries" :key="lib.id"><input type="checkbox" :disabled="busy" :checked="reader.permissions?.[lib.id] ?? (lib.id===1)" @change="toggle(reader,lib.id,$event)">{{lib.name}}</label>
+<ChangePassword v-if="editing===reader.id" :reader="reader" @cancel="editing=undefined" @done="editing=undefined;message='读者密码已重置'"/>
+<button v-else @click="editing=reader.id">重置读者密码</button>
 </fieldset></section></template>

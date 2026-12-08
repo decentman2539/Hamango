@@ -87,3 +87,61 @@ func TestChangePasswordRevokesSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestResetReaderPassword(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	accounts, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range []struct {
+		email string
+		admin bool
+	}{{"admin@example.test", true}, {"reader@example.test", false}} {
+		if err := accounts.Create(entry.email, "original password", entry.admin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	adminToken, err := accounts.Login("admin@example.test", "original password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	readerToken, err := accounts.Login("reader@example.test", "original password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	admin, err := accounts.Resolve(adminToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := accounts.Resolve(readerToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.ResetReaderPassword(admin.ID, "replacement password"); err == nil {
+		t.Fatal("reset administrator")
+	}
+	if err := accounts.ResetReaderPassword(reader.ID, "short"); err == nil {
+		t.Fatal("accepted short password")
+	}
+	if _, err := accounts.Resolve(readerToken); err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.ResetReaderPassword(reader.ID, "replacement password"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.Resolve(readerToken); err == nil {
+		t.Fatal("reader session survived")
+	}
+	if _, err := accounts.Resolve(adminToken); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := accounts.Login(reader.Email, "replacement password"); err != nil {
+		t.Fatal(err)
+	}
+}

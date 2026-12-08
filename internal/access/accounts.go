@@ -107,6 +107,23 @@ func (a *Accounts) ChangePassword(id int64, current, replacement string) error {
 	if bcrypt.CompareHashAndPassword(previous, []byte(current)) != nil {
 		return ErrPasswordChange
 	}
+	return a.replacePassword(id, previous, replacement)
+}
+
+var ErrPasswordLength = errors.New("新密码须为 8 至 72 字节")
+
+func (a *Accounts) ResetReaderPassword(id int64, replacement string) error {
+	if !validPassword(replacement) {
+		return ErrPasswordLength
+	}
+	var previous []byte
+	if err := a.db.QueryRow("SELECT password FROM users WHERE id=? AND admin=0", id).Scan(&previous); err != nil {
+		return err
+	}
+	return a.replacePassword(id, previous, replacement)
+}
+
+func (a *Accounts) replacePassword(id int64, previous []byte, replacement string) error {
 	hash, err := bcrypt.GenerateFromPassword([]byte(replacement), bcrypt.DefaultCost)
 	if err != nil {
 		return err
