@@ -852,6 +852,16 @@ with ZipFile(volume, "a") as book:
     await verifyPagedShelfReturn(admin, base, temp)
     const books = await (await admin.request.get(base + '/api/books')).json()
     const sample = books.find(b => b.title === '分页样书01')
+    const coverURL = base + '/api/books/' + sample.id + '/cover'
+    const cover = await admin.request.get(coverURL)
+    assert(cover.ok() && cover.headers().etag, '封面应提供缓存验证信息')
+    const coverHeaders = {'If-None-Match':cover.headers().etag}
+    assert.equal((await admin.request.get(coverURL, {headers:coverHeaders})).status(), 304)
+    assert((await admin.request.put(coverURL, {data:2})).ok())
+    const replacement = await admin.request.get(coverURL, {headers:coverHeaders})
+    assert.equal(replacement.status(), 200)
+    assert(!(await cover.body()).equals(await replacement.body()))
+    assert.equal((await fetch(coverURL, {headers:coverHeaders})).status, 401)
     const pageURL = base + '/api/books/' + sample.id + '/pages/1'
     const first = await admin.request.get(pageURL)
     const validator = first.headers().etag

@@ -1,9 +1,13 @@
 package httpapi
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
+	"time"
 
 	"mangagopher/internal/catalog"
 	"mangagopher/internal/reader"
@@ -37,6 +41,12 @@ func registerCovers(mux *http.ServeMux, lib *catalog.Library, covers *reader.Cov
 			return
 		}
 		w.Header().Set("Content-Type", "image/jpeg")
+		if !r.URL.Query().Has("page") {
+			w.Header().Set("Cache-Control", "private, no-cache")
+			w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(data)))
+			http.ServeContent(w, r, "cover.jpg", time.Time{}, bytes.NewReader(data))
+			return
+		}
 		w.Write(data)
 	})
 	mux.HandleFunc("PUT /api/books/{id}/cover", func(w http.ResponseWriter, r *http.Request) {
