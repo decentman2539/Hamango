@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -107,6 +108,10 @@ func (lib *Library) refresh() (scan.Report, error) {
 			books = append(books, retained...)
 			report.Errors = append(report.Errors, fmt.Sprintf("%s：扫描失败，保留 %d 卷已有书目。%v", source.Name, len(retained), err))
 			continue
+		}
+		books = slices.Grow(books, len(files))
+		if len(byID) == 0 {
+			byID = make(map[string]Book, len(files))
 		}
 		reportFileError := func(relative string, err error) {
 			report.Errors = append(report.Errors, fmt.Sprintf("[%s] %s: %v", source.Name, relative, err))
