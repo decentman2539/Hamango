@@ -1205,6 +1205,30 @@ async function verifyPagedShelfReturn(page, base, temp) {
   await page.setViewportSize({width:375, height:640})
   const books = await (await page.request.get(base + '/api/books')).json()
   const sample = books.find(book => book.title === '分页样书01')
+  const orderedVolumes = books.filter(book => book.series === sample.series && book.libraryId === sample.libraryId)
+    .sort((a, b) => a.title.localeCompare(b.title))
+  assert.equal(orderedVolumes.length, 80)
+  let feedURL = '/opds/v2/libraries/' + sample.libraryId + '/series/' + encodeURIComponent(sample.series)
+  for (let offset = 0; offset < orderedVolumes.length; offset += 24) {
+    const response = await page.request.get(new URL(feedURL, base).href)
+    assert(response.ok())
+    const feed = await response.json()
+    const expected = orderedVolumes.slice(offset, offset + 24)
+    assert.deepEqual(feed.publications.map(volume => volume.metadata.title), expected.map(book => book.title))
+    assert.equal(feed.metadata.numberOfItems, 80)
+    for (const [index, volume] of feed.publications.entries()) {
+      const download = volume.links.find(link => link.rel === 'http://opds-spec.org/acquisition')
+      assert.equal(download.href, '/api/books/' + expected[index].id + '/file')
+    }
+    if (offset === 24) {
+      const link = feed.publications[0].links.find(link => link.rel === 'http://opds-spec.org/acquisition')
+      const downloaded = await page.request.get(new URL(link.href, base).href)
+      assert(downloaded.ok())
+      assert.deepEqual(await downloaded.body(), fs.readFileSync(path.join(folder, expected[0].title + '.cbz')))
+    }
+    feedURL = feed.links.find(link => link.rel === 'next')?.href
+    assert.equal(Boolean(feedURL), offset + 24 < orderedVolumes.length)
+  }
   const requestedCovers = new Set()
   const recordCover = route => {
     requestedCovers.add(route.request().url())
