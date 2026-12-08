@@ -66,7 +66,8 @@ func BenchmarkCollectionSeriesPage(b *testing.B) {
 		members[i] = catalog.SeriesRef{LibraryID: 1, Series: "春 / 秋 " + strconv.Itoa(i)}
 	}
 	b.ReportAllocs()
-	for b.Loop() {
+	b.ResetTimer()
+	for range b.N {
 		collectionSeriesPage(members, size)
 	}
 }
