@@ -347,7 +347,7 @@ async function verifyListNavigation(page, base) {
 
 async function verify() {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'mg-reader-'))
-  const executable = path.join(temp, 'mangagopher')
+  const executable = process.env.MG_CHECK_SERVER ? path.resolve(process.env.MG_CHECK_SERVER) : path.join(temp, 'mangagopher')
   let server, browser
   async function stop() {
     if (!server || server.exitCode !== null || server.signalCode) return
@@ -371,7 +371,7 @@ with ZipFile(volume, "a") as book:
     fs.copyFileSync(path.join(root, 'internal/archive/testdata/chapters.epub'),
       path.join(temp, '.local/library/Chapter Study.epub'))
     const env = preparePdf(temp)
-    execFileSync('go', ['build', '-o', executable, './cmd/mangagopher'], {cwd: root})
+    if (!process.env.MG_CHECK_SERVER) execFileSync('go', ['build', '-o', executable, './cmd/mangagopher'], {cwd: root})
     const probe = net.createServer()
     probe.listen(0, '127.0.0.1')
     await once(probe, 'listening')

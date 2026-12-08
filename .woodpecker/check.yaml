@@ -9,6 +9,8 @@ steps:
       - apt-get install -y --no-install-recommends poppler-utils
       - go test -count=1 ./...
       - go vet ./...
+      - mkdir -p .local
+      - go build -o .local/check-server ./cmd/mangagopher
 
   - name: frontend
     image: node:22-alpine
@@ -16,3 +18,17 @@ steps:
       - cd web
       - npm ci
       - npm run build
+
+  - name: reader
+    image: node:22-bookworm-slim
+    depends_on: [backend, frontend]
+    environment:
+      MG_CHECK_SERVER: .local/check-server
+      CHROME_BIN: /usr/bin/chromium
+    commands:
+      - apt-get update
+      - apt-get install -y --no-install-recommends chromium fonts-noto-cjk poppler-utils python3-venv debianutils
+      - python3 -m venv /tmp/reader-python
+      - /tmp/reader-python/bin/pip install Pillow==12.1.1
+      - npm install --prefix /tmp/reader-js playwright@1.62.1
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs
