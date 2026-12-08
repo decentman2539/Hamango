@@ -1,3 +1,4 @@
+import {waitForLibraryProgress} from './readStatus'
 import type {Book} from './library'
 
 export type ShelfCard = Pick<Book,'id'|'libraryId'|'series'|'title'|'pages'|'modified'>
@@ -5,6 +6,10 @@ interface Page { items: ShelfCard[]; total: number }
 const pages = new Map<string,{revision:string; page:Page}>()
 
 export async function loadShelfPage(user:number, query:string, signal:AbortSignal): Promise<Page> {
+  if (new URLSearchParams(query).has('state')) {
+    await waitForLibraryProgress()
+    signal.throwIfAborted()
+  }
   const key = user + ':' + query
   const cached = pages.get(key)
   if (cached) {
