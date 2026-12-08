@@ -72,7 +72,9 @@ function record(block=0){
  if(!b||privateMode.value||!ready.value)return
  void writeProgress(b.id, {
    method:'PUT', headers:{'Content-Type':'application/json'}, keepalive:true, body:JSON.stringify({page,block})
- }, '?location=true').catch(()=>{message.value='阅读进度保存失败'})
+ }, '?location=true').catch(() => {
+   message.value = `《${b.title}》第 ${page} 页的阅读进度保存失败`
+ })
 }
 type Direction = 'ltr' | 'rtl'
 type Scale = 'screen' | 'width' | 'original'
@@ -262,7 +264,7 @@ onUnmounted(() => window.removeEventListener('keydown', key))
 .reader-options{right:12px;top:calc(100% + 4px);padding:18px;display:grid;gap:14px;border:1px solid #515151}
 .reader-options input[type=checkbox]{width:auto}
 .reader-options label{display:flex;align-items:center;justify-content:space-between;gap:18px}
-.reader-message{left:10px;bottom:70px;padding:8px}
+.reader-message{left:10px;max-width:calc(100% - 20px);overflow-wrap:anywhere;bottom:70px;padding:8px}
 .show-controls{position:absolute;left:8px;top:8px;opacity:0}
 .show-controls:focus-visible{opacity:1}
 @media (max-width:600px) {
