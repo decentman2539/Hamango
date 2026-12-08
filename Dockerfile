@@ -15,9 +15,11 @@ ARG VERSION
 ARG REVISION
 RUN test -n "$VERSION" && test -n "$REVISION" && CGO_ENABLED=1 go build -trimpath -ldflags "-X main.version=$VERSION -X main.revision=$REVISION" -o /out/mangagopher ./cmd/mangagopher
 
-FROM debian:bookworm-slim
+FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends curl poppler-utils && rm -rf /var/lib/apt/lists/* && install -d -o 65532 -g 65532 /data /books
 WORKDIR /app
+
+FROM runtime AS application
 COPY --from=frontend /src/web/dist ./web/dist
 COPY --from=backend /out/mangagopher /usr/local/bin/mangagopher
 ARG VERSION
