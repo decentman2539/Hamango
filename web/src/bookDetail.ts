@@ -12,22 +12,25 @@ interface Detail {
 export function useBookDetail() {
   const route = useRoute()
   const detail = ref<Detail>()
-  const status = ref('')
+  const error = ref('')
   const revision = ref(0)
   const refresh = () => { revision.value++ }
   watch([() => route.params.id, revision], async ([id], _, cleanup) => {
     const request = new AbortController()
     cleanup(() => request.abort())
     detail.value = undefined
-    status.value = '正在加载卷册…'
+    error.value = ''
     try {
       const response = await fetch('/api/books/' + encodeURIComponent(String(id)), {signal: request.signal})
-      if (!response.ok) throw Error(response.status === 404 ? '书籍不存在' : '无法加载卷册')
+      if (!response.ok) {
+        if (!request.signal.aborted) error.value = response.status === 404 ? '书籍不存在' : '无法加载卷册'
+        return
+      }
       const result: Detail = await response.json()
       if (!request.signal.aborted) detail.value = result
-    } catch (e) {
-      if (!request.signal.aborted) status.value = e instanceof Error ? e.message : '无法加载卷册'
+    } catch {
+      if (!request.signal.aborted) error.value = '无法加载卷册'
     }
   }, {immediate:true})
-  return {detail, book: computed(() => detail.value?.book), status, refresh}
+  return {detail, book: computed(() => detail.value?.book), error, refresh}
 }

@@ -6,9 +6,10 @@ import BookMetadata from './BookMetadata.vue'
 import ReadStatus from './ReadStatus.vue'
 import {user} from "./session"
 import {ref,watch} from 'vue'
+import BookLoadStatus from './BookLoadStatus.vue'
 import {useBookDetail} from './bookDetail'
 import {libraries,coverURL,seriesPath,message} from './library'
-const {detail,book,status,refresh}=useBookDetail()
+const {detail,book,error,refresh}=useBookDetail()
 
 const editing = ref(false)
 const saving = ref(false)
@@ -95,7 +96,7 @@ async function saveTags() {
       </details>
     </article>
   </template>
-  <p v-else>{{status}} <button v-if="status!=='正在加载卷册…'" @click="refresh">重试</button></p>
+  <BookLoadStatus v-else :error="error" @retry="refresh"/>
 </template>
 
 <style scoped>

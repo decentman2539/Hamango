@@ -3,11 +3,12 @@ import {computed,ref,watch,onMounted,onUnmounted} from 'vue'
 import {useRoute} from 'vue-router'
 import EpubPage from './EpubPage.vue'
 import EpubContents from './EpubContents.vue'
+import BookLoadStatus from './BookLoadStatus.vue'
 import {useBookDetail} from './bookDetail'
 import {waitForProgress,writeProgress} from './readStatus'
 import {pageURL,message} from './library'
 const route=useRoute(),n=ref(1)
-const {book,detail,status,refresh}=useBookDetail()
+const {book,detail,error,refresh}=useBookDetail()
 const privateMode=computed(()=>route.query.incognito==='true')
 interface ListNavigation { id:number; name:string; previous:string; next:string }
 const list=ref<ListNavigation>()
@@ -237,7 +238,7 @@ onUnmounted(() => window.removeEventListener('keydown', key))
     </template>
     <p v-if="message" role="status" class="reader-message">{{message}} <button @click="message=''">关闭</button></p>
   </section>
-  <p v-else>{{status}} <button v-if="status!=='正在加载卷册…'" @click="refresh">重试</button></p>
+  <BookLoadStatus v-else :error="error" @retry="refresh"/>
 </template>
 <style scoped>
 .reader-view{position:fixed;inset:0;background:#080808;z-index:5}
