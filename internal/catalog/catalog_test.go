@@ -323,3 +323,69 @@ func TestRefreshPreservesSubsecondModification(t *testing.T) {
 		t.Fatalf("before %s, after %s", before.Modified, modified)
 	}
 }
+
+func TestCopiedVolumeKeepsIndependentTagsAfterReload(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "Original.cbz")
+	path := filepath.Join(t.TempDir(), "catalog.db")
+	tags, err := OpenTags(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tags.Close()
+	lib, err := Load(root, tags.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	original := lib.List()[0].ID
+	if err := tags.Replace(original, []string{"favorite"}); err != nil {
+		t.Fatal(err)
+	}
+
+	content, err := os.ReadFile(filepath.Join(root, "Original.cbz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "Copy.cbz"), content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lib.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	reloaded, err := Load(root, tags.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	books := reloaded.List()
+	if len(books) != 2 || books[0].ID == books[1].ID {
+		t.Fatalf("expected two independent volumes, got %+v", books)
+	}
+	matches, err := tags.Books(reloaded, []string{"favorite"})
+	if err != nil || len(matches) != 1 || matches[0].ID != original || matches[0].Path != filepath.Join(root, "Original.cbz") {
+		t.Fatalf("favorite books after copying: %+v, %v", matches, err)
+	}
+}
+
+func TestOfflineEmptyPrimaryAllowsSecondaryScan(t *testing.T) {
+	root, secondary := t.TempDir(), t.TempDir()
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "books.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lib.AddLibrary("Second", secondary); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(root); err != nil {
+		t.Fatal(err)
+	}
+	fixture(t, secondary, "New.cbz")
+	lib, report, err := LoadWithReport(root, db)
+	if err != nil || len(report.Errors) != 1 || report.Opened != 1 || len(lib.List()) != 1 {
+		t.Fatalf("secondary scan with primary offline: %+v, %v", report, err)
+	}
+}

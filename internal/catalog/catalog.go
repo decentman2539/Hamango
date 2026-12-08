@@ -89,6 +89,8 @@ func (lib *Library) refresh() (scan.Report, error) {
 	}
 	books := []Book{}
 	byID := map[string]int{}
+	var primaryScanErr error
+	var readableSource bool
 	for _, source := range sources {
 		files, err := scan.Files(source.Path)
 		if err != nil {
@@ -101,7 +103,7 @@ func (lib *Library) refresh() (scan.Report, error) {
 				}
 			}
 			if source.ID == 1 && len(retained) == 0 {
-				return report, err
+				primaryScanErr = err
 			}
 			sort.Slice(retained, func(i, j int) bool { return retained[i].Source < retained[j].Source })
 			for _, book := range retained {
@@ -111,6 +113,7 @@ func (lib *Library) refresh() (scan.Report, error) {
 			report.Errors = append(report.Errors, fmt.Sprintf("%s：扫描失败，保留 %d 卷已有书目。%v", source.Name, len(retained), err))
 			continue
 		}
+		readableSource = true
 		books = slices.Grow(books, len(files))
 		if len(byID) == 0 {
 			byID = make(map[string]int, len(files))
@@ -158,6 +161,9 @@ func (lib *Library) refresh() (scan.Report, error) {
 			byID[id] = len(books)
 			books = append(books, book)
 		}
+	}
+	if primaryScanErr != nil && !readableSource && len(books) == 0 {
+		return report, primaryScanErr
 	}
 	if err := lib.recordDiscoveries(books, byID); err != nil {
 		return report, err
