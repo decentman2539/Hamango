@@ -2059,7 +2059,22 @@ with ZipFile(volume, "a") as book:
     await admin.locator('.reader-top a').first().click()
     await read.waitFor()
     await stop()
+    // Reproduce the durable row left when a scan process exits before recording its result.
+    execFileSync('python3', ['-c', `
+import sqlite3, sys, time
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("INSERT INTO scan_jobs(state,started) VALUES('running',?)", (int(time.time()*1000)-86400000,))
+`, path.join(temp, 'reader.sqlite')])
     await start()
+    const taskTab = await browser.newPage()
+    await taskTab.context().addCookies(await admin.context().cookies())
+    await taskTab.goto(base + '/#/tasks')
+    const interrupted = taskTab.locator('.scan-job').filter({hasText:'服务重启时中断'})
+    await interrupted.waitFor()
+    assert(!((await interrupted.innerText()).includes('耗时')), '中断任务不能把停机时间计入扫描耗时')
+    await interrupted.getByRole('button', {name:'重新扫描全部书库'}).click()
+    await taskTab.getByRole('status').filter({hasText:'扫描完成'}).waitFor()
+    await taskTab.close()
     await admin.reload()
     await read.click()
     await decode(admin, 3)

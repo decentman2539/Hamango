@@ -41,7 +41,7 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer)})
  <article v-for="task in tasks" :key="task.id" class="scan-job">
   <div class="row"><h2>书库扫描 #{{task.id}}</h2><strong>{{scanStateLabels[task.state]}}</strong></div>
   <p><time>{{new Date(task.started).toLocaleString()}}</time>
-   <span v-if="task.finished"> · 耗时 {{((task.finished-task.started)/1000).toFixed(2)}} 秒</span></p>
+   <span v-if="task.finished && task.state !== 'interrupted'"> · 耗时 {{((task.finished-task.started)/1000).toFixed(2)}} 秒</span></p>
   <p v-if="task.state==='done'||task.state==='warning'">书库共 {{task.report.books}} 本，<template v-if="task.report.directories">检查 {{task.report.directories}} 个目录，</template>打开 {{task.report.opened}} 个归档<span v-if="task.report.openReasons">（{{openReasons(task.report)}}）</span></p>
   <ul v-if="task.report.errors?.length"><li v-for="(detail,i) in task.report.errors" :key="i">{{detail}}</li></ul>
   <button v-if="['warning','failed','interrupted'].includes(task.state)" :disabled="scanActive" @click="scan(true)">重新扫描全部书库</button>
