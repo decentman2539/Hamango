@@ -4,14 +4,17 @@ import (
 	"path/filepath"
 	"strconv"
 	"testing"
+
+	"mangagopher/internal/reader"
 )
 
-func BenchmarkLongSeriesDetail(b *testing.B) {
+func longSeriesStore(b *testing.B) *Tags {
+	b.Helper()
 	store, err := OpenTags(filepath.Join(b.TempDir(), "db"))
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer store.Close()
+	b.Cleanup(func() { store.Close() })
 	if _, err := store.db.Exec(shelfSchema); err != nil {
 		b.Fatal(err)
 	}
@@ -20,6 +23,25 @@ func BenchmarkLongSeriesDetail(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
+	return store
+}
+
+func BenchmarkLongSeriesReading(b *testing.B) {
+	store := longSeriesStore(b)
+	if _, err := reader.New(store.db); err != nil {
+		b.Fatal(err)
+	}
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		entry, err := store.SeriesReading(SeriesRef{1, "Moon"}, 1)
+		if err != nil || entry.BookID != "1" || entry.Total != 10000 || entry.Completed != 0 {
+			b.Fatal(entry, err)
+		}
+	}
+}
+
+func BenchmarkLongSeriesDetail(b *testing.B) {
+	store := longSeriesStore(b)
 	for _, position := range []int{1, 5000, 10000} {
 		b.Run(strconv.Itoa(position), func(b *testing.B) {
 			book := Book{ID: strconv.Itoa(position), LibraryID: 1, Series: "Moon"}
