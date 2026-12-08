@@ -112,6 +112,25 @@ async function verifyPdf(page, base, env) {
   console.log('通过：PDF 离页和关闭预览均终止渲染，重试后保存的封面与预览一致。')
 }
 
+async function verifyEpubImage(page, base) {
+  await page.goto(base + '/#/library')
+  await page.locator('.volume-card .card').filter({hasText: 'Chapter Study'}).click()
+  await page.getByRole('link', {name: '阅读', exact: true}).click()
+  await page.getByAltText('第 1 页', {exact: true}).evaluate(img => img.decode())
+  await page.route('**/pages/2?*', async route => {
+    const response = await route.fetch()
+    const blocks = await response.json()
+    blocks.find(block => block.image).image = 'data:image/png;base64,AA=='
+    await route.fulfill({response, json: blocks})
+  }, {times: 1})
+  await page.keyboard.press('ArrowRight')
+  await page.getByText('The end.', {exact: true}).waitFor()
+  const retry = page.getByRole('button', {name: /重新加载插图/})
+  await retry.click({timeout: 2500})
+  await page.getByAltText('Blue panel', {exact: true}).evaluate(img => img.decode())
+  assert(await page.getByText('The end.', {exact: true}).isVisible())
+}
+
 async function verifyListNavigation(page, base) {
   const books = await (await page.request.get(base + '/api/books')).json()
   const ids = ['Moon Atlas', 'Fern Valley'].map(title => books.find(book => book.title === title).id)
@@ -147,6 +166,8 @@ async function verify() {
   }
   try {
     execFileSync('python3', [path.join(__dirname, 'samples.py')], {cwd: temp})
+    fs.copyFileSync(path.join(root, 'internal/archive/testdata/chapters.epub'),
+      path.join(temp, '.local/library/Chapter Study.epub'))
     const env = preparePdf(temp)
     execFileSync('go', ['build', '-o', executable, './cmd/mangagopher'], {cwd: root})
     const probe = net.createServer()
@@ -206,6 +227,7 @@ async function verify() {
     console.log('通过：重启后从第 3 页续读，另一账号独立读至第 2 页。')
     await verifyListNavigation(admin, base)
     await verifyPdf(admin, base, env)
+    await verifyEpubImage(admin, base)
   } finally {
     await browser?.close()
     await stop()
