@@ -113,7 +113,7 @@ func TestStartupOnlyOpensChangedArchives(t *testing.T) {
 	}
 	defer db.Close()
 	lib, first, err := LoadWithReport(root, db)
-	if err != nil || first.Opened != 2 {
+	if err != nil || first.Opened != 2 || first.OpenReasons["unindexed"] != 2 {
 		t.Fatal(first, err)
 	}
 	original := lib.List()[0]
@@ -134,7 +134,7 @@ func TestStartupOnlyOpensChangedArchives(t *testing.T) {
 	}
 	fixture(t, root, "Moon/03.cbz")
 	lib, third, err := LoadWithReport(root, db)
-	if err != nil || third.Opened != 1 || third.Books != 2 {
+	if err != nil || third.Opened != 1 || third.OpenReasons["unindexed"] != 1 || third.Books != 2 {
 		t.Fatal(third, err)
 	}
 	if _, ok := lib.Lookup(original.ID); ok {

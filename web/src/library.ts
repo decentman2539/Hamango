@@ -42,7 +42,7 @@ export interface ScanJob {
  state:'running'|'done'|'warning'|'failed'|'interrupted'
  started:number
  finished:number
- report:{directories?:number;books:number;opened:number;errors:string[]|null}
+ report:{openReasons?:Record<string,number>;directories?:number;books:number;opened:number;errors:string[]|null}
 }
 
 export const scanStateLabels:Record<ScanJob['state'],string>={

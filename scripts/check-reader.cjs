@@ -468,6 +468,7 @@ async function verifyScanWarning(page, base, temp) {
   const warning = page.locator('.scan-job').filter({hasText:name}).first()
   await warning.getByText('部分文件失败', {exact:true}).waitFor()
   await warning.getByText(/检查 2 个目录/).waitFor({timeout:2000})
+  await warning.getByText('（尚无索引 1）', {exact:true}).waitFor()
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   fs.copyFileSync(path.join(temp, '.local/library/Fern Valley.cbz'), file)
   await warning.getByRole('button', {name:'重新扫描'}).click()

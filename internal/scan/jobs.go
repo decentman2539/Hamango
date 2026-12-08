@@ -9,10 +9,11 @@ import (
 )
 
 type Report struct {
-	Directories int      `json:"directories,omitempty"`
-	Books       int      `json:"books"`
-	Opened      int      `json:"opened"`
-	Errors      []string `json:"errors"`
+	OpenReasons map[string]int `json:"openReasons,omitempty"`
+	Directories int            `json:"directories,omitempty"`
+	Books       int            `json:"books"`
+	Opened      int            `json:"opened"`
+	Errors      []string       `json:"errors"`
 }
 
 type Job struct {
@@ -75,6 +76,12 @@ func (j *Jobs) run(id int64, retryFailed bool) {
 		report, err = j.refresh(true)
 		report.Opened += first.Opened
 		report.Directories += first.Directories
+		for reason, count := range first.OpenReasons {
+			if report.OpenReasons == nil {
+				report.OpenReasons = make(map[string]int)
+			}
+			report.OpenReasons[reason] += count
+		}
 		j.mu.Lock()
 	}
 	defer j.mu.Unlock()

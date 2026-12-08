@@ -3,6 +3,12 @@ import {computed,onMounted,onUnmounted,ref} from 'vue'
 import {recentTasks,scan,scanning,scanStateLabels,type ScanJob} from './library'
 import {user} from './session'
 
+const reasonLabels: Record<string,string> = {
+ unindexed:'尚无索引', changed:'文件变化', analyzer:'解析器更新', retry:'重试元数据'
+}
+function openReasons(report: ScanJob['report']) {
+ return Object.entries(report.openReasons ?? {}).map(([key,count]) => reasonLabels[key] + ' ' + count).join('、')
+}
 const tasks=ref<ScanJob[]>([])
 const scanActive = computed(() => scanning.value || tasks.value.some(task => task.state === 'running'))
 const error=ref('')
@@ -36,7 +42,7 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer)})
   <div class="row"><h2>书库扫描 #{{task.id}}</h2><strong>{{scanStateLabels[task.state]}}</strong></div>
   <p><time>{{new Date(task.started).toLocaleString()}}</time>
    <span v-if="task.finished"> · 耗时 {{((task.finished-task.started)/1000).toFixed(2)}} 秒</span></p>
-  <p v-if="task.state==='done'||task.state==='warning'">书库共 {{task.report.books}} 本，<template v-if="task.report.directories">检查 {{task.report.directories}} 个目录，</template>打开 {{task.report.opened}} 个归档</p>
+  <p v-if="task.state==='done'||task.state==='warning'">书库共 {{task.report.books}} 本，<template v-if="task.report.directories">检查 {{task.report.directories}} 个目录，</template>打开 {{task.report.opened}} 个归档<span v-if="task.report.openReasons">（{{openReasons(task.report)}}）</span></p>
   <ul v-if="task.report.errors?.length"><li v-for="(detail,i) in task.report.errors" :key="i">{{detail}}</li></ul>
   <button v-if="['warning','failed','interrupted'].includes(task.state)" :disabled="scanActive" @click="scan(true)">重新扫描</button>
  </article>

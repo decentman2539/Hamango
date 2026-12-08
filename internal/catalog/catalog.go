@@ -96,7 +96,7 @@ func (lib *Library) Scan(retryFailed bool) (scan.Report, error) {
 }
 
 func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Source) (scan.Report, error) {
-	report := scan.Report{Errors: []string{}}
+	report := scan.Report{Errors: []string{}, OpenReasons: make(map[string]int)}
 	edits, err := lib.readEdits()
 	if err != nil {
 		return report, err
@@ -155,7 +155,19 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 				reportFileError(file.Relative, zip.ErrFormat)
 				continue
 			}
-			if !exists || book.analysisVersion != archive.AnalysisVersion || book.version != file || book.Path != path || (retryFailed && book.metadataWarning != "") {
+			reason := ""
+			switch {
+			case !exists:
+				reason = "unindexed"
+			case book.version != file || book.Path != path:
+				reason = "changed"
+			case book.analysisVersion != archive.AnalysisVersion:
+				reason = "analyzer"
+			case retryFailed && book.metadataWarning != "":
+				reason = "retry"
+			}
+			if reason != "" {
+				report.OpenReasons[reason]++
 				report.Opened++
 				analysis, err := archive.Analyze(path)
 				if err != nil {
