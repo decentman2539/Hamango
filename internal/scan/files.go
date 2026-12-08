@@ -16,22 +16,27 @@ type File struct {
 	Modified time.Time
 }
 
-func Files(root string) ([]File, error) {
+func Files(root string) ([]File, int, error) {
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	info, err := os.Stat(root)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if !info.IsDir() {
-		return nil, fmt.Errorf("书库路径不是目录: %s", root)
+		return nil, 0, fmt.Errorf("书库路径不是目录: %s", root)
 	}
 	var files []File
+	directories := 0
 	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if entry.IsDir() {
+			directories++
+			return nil
 		}
 		if !entry.Type().IsRegular() {
 			return nil
@@ -50,5 +55,5 @@ func Files(root string) ([]File, error) {
 		files = append(files, File{filepath.ToSlash(relative), info.Size(), info.ModTime()})
 		return nil
 	})
-	return files, err
+	return files, directories, err
 }

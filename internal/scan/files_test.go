@@ -12,15 +12,15 @@ func TestRootMustResolveToDirectory(t *testing.T) {
 	if err := os.WriteFile(book, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Files(book); err == nil {
+	if _, _, err := Files(book); err == nil {
 		t.Fatal("regular file accepted as library root")
 	}
 	link := filepath.Join(t.TempDir(), "books")
 	if err := os.Symlink(dir, link); err != nil {
 		t.Fatal(err)
 	}
-	files, err := Files(link)
-	if err != nil || len(files) != 1 || files[0].Relative != "01.cbz" {
+	files, directories, err := Files(link)
+	if err != nil || directories != 1 || len(files) != 1 || files[0].Relative != "01.cbz" {
 		t.Fatal(files, err)
 	}
 }

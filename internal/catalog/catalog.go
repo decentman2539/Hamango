@@ -112,7 +112,8 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 	var primaryScanErr error
 	var readableSource bool
 	for _, source := range sources {
-		files, err := scan.Files(source.Path)
+		files, directories, err := scan.Files(source.Path)
+		report.Directories += directories
 		if err != nil {
 			if newSource != nil {
 				return report, err

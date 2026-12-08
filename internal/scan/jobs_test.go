@@ -77,9 +77,9 @@ func TestRetryDuringScanRechecksFailedArchives(t *testing.T) {
 		if !retry {
 			close(started)
 			<-release
-			return Report{Books: 1, Opened: 1, Errors: []string{"invalid zip"}}, nil
+			return Report{Directories: 2, Books: 1, Opened: 1, Errors: []string{"invalid zip"}}, nil
 		}
-		return Report{Books: 2, Opened: 1}, nil
+		return Report{Directories: 3, Books: 2, Opened: 1}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -98,7 +98,7 @@ func TestRetryDuringScanRechecksFailedArchives(t *testing.T) {
 	close(release)
 	jobs.Wait()
 	history, err := jobs.Recent()
-	if err != nil || !reflect.DeepEqual(passes, []bool{false, true}) || len(history) != 1 || history[0].State != "done" || history[0].Report.Opened != 2 || history[0].Report.Books != 2 {
+	if err != nil || !reflect.DeepEqual(passes, []bool{false, true}) || len(history) != 1 || history[0].State != "done" || history[0].Report.Directories != 5 || history[0].Report.Opened != 2 || history[0].Report.Books != 2 {
 		t.Fatal(passes, history, err)
 	}
 }

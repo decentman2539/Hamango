@@ -9,9 +9,10 @@ import (
 )
 
 type Report struct {
-	Books  int      `json:"books"`
-	Opened int      `json:"opened"`
-	Errors []string `json:"errors"`
+	Directories int      `json:"directories,omitempty"`
+	Books       int      `json:"books"`
+	Opened      int      `json:"opened"`
+	Errors      []string `json:"errors"`
 }
 
 type Job struct {
@@ -70,9 +71,10 @@ func (j *Jobs) run(id int64, retryFailed bool) {
 	j.mu.Lock()
 	if j.retryRequested && !retryFailed {
 		j.mu.Unlock()
-		opened := report.Opened
+		first := report
 		report, err = j.refresh(true)
-		report.Opened += opened
+		report.Opened += first.Opened
+		report.Directories += first.Directories
 		j.mu.Lock()
 	}
 	defer j.mu.Unlock()
