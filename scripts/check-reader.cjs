@@ -402,15 +402,22 @@ updated.replace(p)
 }
 
 async function verifyListNavigation(page, base) {
-  const books = await (await page.request.get(base + '/api/books')).json()
-  const ids = ['Moon Atlas', 'Fern Valley'].map(title => books.find(book => book.title === title).id)
   const listName = '周末阅读'.repeat(12)
   const response = await page.request.post(base + '/api/readlists', {
-    data: {name: listName, books: ids}
+    data: {name: listName, books: []}
   })
   assert(response.ok())
   const list = await response.json()
   await page.goto(base + '/#/readlists/' + list.id)
+  const picker = page.getByLabel('卷册', {exact:true})
+  const ids = []
+  for (const [title, label] of [['Moon Atlas', '星图选集 · Moon Atlas'], ['Fern Valley', 'Fern Valley']]) {
+    const [id] = await picker.selectOption({label}, {timeout:3000})
+    ids.push(id)
+    await page.getByRole('button', {name:'添加卷册'}).click()
+    await picker.getByRole('option', {name:label, exact:true}).waitFor({state:'detached'})
+    await page.locator('ol.lists').getByRole('link', {name:title, exact:true}).waitFor()
+  }
   await page.route('**/navigation/*', route => route.fulfill({status: 503}), {times: 1})
   await page.getByRole('link', {name: '继续阅读', exact: true}).click()
   await page.getByAltText('第 3 页', {exact: true}).evaluate(img => img.decode())

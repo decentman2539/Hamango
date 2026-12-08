@@ -3,7 +3,7 @@ import {vNearbyCover} from './nearbyCover'
 import {routePage} from './pagination'
 import {computed, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
-import {message,coverURL,type Book} from './library'
+import {cardSeries,message,coverURL,type Book} from './library'
 import {user} from './session'
 import {restoreShelfScroll} from './shelfScroll'
 import {waitForBookEdits, waitForLibraryWrites} from './bookEdits'
@@ -200,7 +200,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
     <form v-if="user?.admin" class="actions" @submit.prevent="change(addition,'add')">
       <label>搜索卷册 <input type="search" v-model="search"></label>
       <div class="volume-field"><label for="readlist-volume">卷册</label> <select id="readlist-volume" v-model="addition" required><option value="" disabled>选择书籍</option>
-        <option v-for="book in candidates" :key="book.id" :value="book.id">{{book.series}} · {{book.title}}</option>
+        <option v-for="book in candidates" :key="book.id" :value="book.id">{{[cardSeries(book), book.title].filter(Boolean).join(' · ')}}</option>
       </select></div><button :disabled="busy || !addition">添加卷册</button>
       <template v-if="total>24"><button type="button" :disabled="candidatePage===1" @click="candidatePage--">上一页候选</button><span>{{candidatePage}} / {{Math.ceil(total/24)}}</span><button type="button" :disabled="candidatePage*24>=total" @click="candidatePage++">下一页候选</button></template>
     </form>
