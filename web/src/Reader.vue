@@ -180,9 +180,9 @@ onUnmounted(() => window.removeEventListener('keydown', key))
     </div>
     <button class="show-controls" v-if="!controls" @click="toggleControls">显示工具栏</button>
     <template v-if="controls">
-      <nav class="reader-top">
-        <RouterLink v-if="list" :to="'/readlists/'+list.id">← {{list.name}}</RouterLink>
-        <RouterLink v-else :to="'/book/'+book.id">← {{book.title}}</RouterLink>
+      <nav class="reader-top" aria-label="阅读工具栏">
+        <RouterLink v-if="list" :title="list.name" :to="'/readlists/'+list.id">← {{list.name}}</RouterLink>
+        <RouterLink v-else :title="book.title" :to="'/book/'+book.id">← {{book.title}}</RouterLink>
         <span v-if="privateMode">无痕阅读</span>
         <div class="actions">
           <EpubContents v-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id" :id="book.id" :page="n" :fragment="anchorTarget?.fragment" @jump="jumpToEntry"/>
@@ -190,20 +190,20 @@ onUnmounted(() => window.removeEventListener('keydown', key))
           <button :aria-expanded="settings" @click="settings=!settings">阅读设置</button>
           <button @click="toggleControls">隐藏工具栏</button>
         </div>
+        <div v-if="settings" class="reader-options">
+          <label>阅读方向
+            <select :value="preferences.direction" :disabled="saving || !preferencesReady" @change="changePreference('direction',$event)">
+              <option value="ltr">从左到右</option><option value="rtl">从右到左</option>
+            </select>
+          </label>
+          <label>缩放
+            <select :value="preferences.scale" :disabled="saving || !preferencesReady" @change="changePreference('scale',$event)">
+              <option value="screen">适应屏幕</option><option value="width">适应宽度</option><option value="original">原始尺寸</option>
+            </select>
+          </label>
+          <label>滑动翻页 <input type="checkbox" :checked="preferences.swipe" :disabled="saving || !preferencesReady" @change="changePreference('swipe',$event)"></label>
+        </div>
       </nav>
-      <div v-if="settings" class="reader-options">
-        <label>阅读方向
-          <select :value="preferences.direction" :disabled="saving || !preferencesReady" @change="changePreference('direction',$event)">
-            <option value="ltr">从左到右</option><option value="rtl">从右到左</option>
-          </select>
-        </label>
-        <label>缩放
-          <select :value="preferences.scale" :disabled="saving || !preferencesReady" @change="changePreference('scale',$event)">
-            <option value="screen">适应屏幕</option><option value="width">适应宽度</option><option value="original">原始尺寸</option>
-          </select>
-        </label>
-        <label>滑动翻页 <input type="checkbox" :checked="preferences.swipe" :disabled="saving || !preferencesReady" @change="changePreference('swipe',$event)"></label>
-      </div>
       <footer v-if="ready" class="reader-bottom">
         <button :disabled="n===1" @click="move(-1)">上一页</button>
         <label>页码 <input type="range" min="1" :max="book.pages" v-model.number="n" :dir="preferences.direction"></label>
@@ -226,14 +226,28 @@ onUnmounted(() => window.removeEventListener('keydown', key))
 .scale-original img{max-width:none}
 .reader-top,.reader-bottom,.reader-options,.reader-message{position:absolute;background:#212121f5}
 .reader-top{inset:0 0 auto;gap:8px}
+.reader-top > a {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.reader-top > span,.reader-top .actions {flex-shrink:0}
 .reader-bottom{inset:auto 0 0;flex-wrap:wrap;gap:12px}
 .reader-bottom label{display:flex;align-items:center;gap:8px}
 .reader-bottom input{width:clamp(100px,30vw,460px);padding:0}
-.reader-options{right:12px;top:68px;padding:18px;display:grid;gap:14px;border:1px solid #515151}
+.reader-options{right:12px;top:calc(100% + 4px);padding:18px;display:grid;gap:14px;border:1px solid #515151}
 .reader-options input[type=checkbox]{width:auto}
 .reader-options label{display:flex;align-items:center;justify-content:space-between;gap:18px}
 .reader-message{left:10px;bottom:70px;padding:8px}
 .show-controls{position:absolute;left:8px;top:8px;opacity:0}
 .show-controls:focus-visible{opacity:1}
-@media(max-width:600px){.reader-top{padding:0 6px}.reader-top .actions{gap:4px}.reader-top button,.reader-bottom button{padding:7px}.reader-bottom{gap:6px}}
+@media (max-width:600px) {
+  .reader-top {
+    display:grid;
+    grid-template-columns:minmax(0,1fr) auto;
+    height:auto;
+    padding:6px 10px;
+    gap:2px 8px;
+  }
+  .reader-top > a {padding:6px 0}
+  .reader-top .actions {grid-column:1 / -1;gap:4px}
+  .reader-top button,.reader-bottom button {padding:7px;min-height:40px}
+  .reader-bottom {gap:6px}
+}
 </style>
