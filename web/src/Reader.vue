@@ -170,6 +170,7 @@ function tap(event: MouseEvent) {
 
 function key(event: KeyboardEvent) {
   if (event.altKey || event.ctrlKey || event.metaKey) return
+  if (settings.value && event.key !== 'Escape') return
   if ((event.target as HTMLElement)?.matches('input, select, textarea')) return
   switch (event.key) {
     case 'ArrowRight': turnSide(1); break
