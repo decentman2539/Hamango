@@ -31,11 +31,11 @@ watch([()=>props.historyOnly,page,retry],async ([historyOnly,currentPage],_,clea
  finally{if(!controller.signal.aborted)loading.value=false}
 },{immediate:true})
 const sections=computed(()=>[
-  {name:'继续阅读',items:ongoing.value.map(e=>({book:e.book,title:e.book.title,link:'/book/'+e.book.id+'/read',note:'第 '+e.page+' 页 / '+e.book.pages+' 页'}))},
+  {name:'继续阅读',items:ongoing.value.map(e=>({book:e.book,title:e.book.title,link:'/book/'+e.book.id+'/read',progress:e.page,note:'第 '+e.page+' 页 / '+e.book.pages+' 页'}))},
   {name:'最近添加的书籍',items:newest.value.map(b=>({book:b,title:b.title,link:'/book/'+b.id,note:b.series}))},
   {name:'最近添加的系列',items:series.value.map(b=>({book:b,title:b.series,link:seriesPath(b),note:''}))},
   {name:'最近阅读的书籍',items:history.value.map(e=>({book:e.book,title:e.book.title,link:'/book/'+e.book.id,note:e.page>=e.book.pages?'已读完':'第 '+e.page+' 页'}))}
-])
+].filter(section => section.items.length > 0))
 </script>
 <template>
 <div class="wrap">
@@ -49,12 +49,36 @@ const sections=computed(()=>[
     </li></ol>
     <nav v-if="page>1 || hasNext" aria-label="历史分页"><RouterLink v-if="page>1" :to="{query:{page:String(page-1)}}">上一页</RouterLink><span>第 {{page}} 页</span><RouterLink v-if="hasNext" :to="{query:{page:String(page+1)}}">下一页</RouterLink></nav>
   </template>
-  <template v-else><section v-for="section in sections" :key="section.name" class="home-section">
+  <template v-else>
+    <p v-if="loading">正在加载书库…</p>
+    <p v-else-if="!error && !sections.length">书库中还没有书籍</p>
+    <section v-for="section in sections" :key="section.name" class="home-section">
     <h2>{{section.name}}</h2>
     <div class="carousel"><RouterLink v-for="item in section.items" :key="item.link" :to="item.link" class="card">
-      <img :src="coverURL(item.book)" alt="" loading="lazy"><strong>{{item.title}}</strong><small>{{item.note}}</small>
+      <div class="card-cover">
+        <img :src="coverURL(item.book)" alt="" loading="lazy">
+        <progress v-if="'progress' in item" :value="Number(item.progress)" :max="item.book.pages" :aria-label="item.title+' 阅读进度'"></progress>
+      </div>
+      <strong>{{item.title}}</strong><small v-if="item.note">{{item.note}}</small>
     </RouterLink></div>
-    <p v-if="!section.items.length && !loading && !error">暂无书籍</p>
   </section></template>
 </div>
 </template>
+
+<style scoped>
+.card-cover {position: relative}
+.card-cover img {display: block}
+.card-cover progress {
+  position: absolute;
+  inset: auto 0 0;
+  width: 100%;
+  height: 5px;
+  border: 0;
+  border-radius: 0 0 4px 4px;
+  overflow: hidden;
+  background: #424242;
+}
+progress::-webkit-progress-bar {background: #424242}
+progress::-webkit-progress-value {background: #efad37}
+progress::-moz-progress-bar {background: #efad37}
+</style>
