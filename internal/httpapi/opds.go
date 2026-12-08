@@ -2,11 +2,10 @@ package httpapi
 
 import (
 	"encoding/json"
+	"mangagopher/internal/archive"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"strconv"
-	"strings"
 
 	"mangagopher/internal/access"
 	"mangagopher/internal/catalog"
@@ -42,8 +41,7 @@ func opdsBook(book catalog.Book, download bool) publication {
 		pub.Metadata["description"] = book.Summary
 	}
 	if download {
-		formats := map[string]string{".cbz": "application/vnd.comicbook+zip", ".zip": "application/zip", ".cbr": "application/vnd.comicbook-rar", ".rar": "application/vnd.rar", ".pdf": "application/pdf", ".epub": "application/epub+zip"}
-		pub.Links = append(pub.Links, opdsLink{Href: base + "/file", Type: formats[strings.ToLower(filepath.Ext(book.Source))], Rel: "http://opds-spec.org/acquisition"})
+		pub.Links = append(pub.Links, opdsLink{Href: base + "/file", Type: archive.BookMediaType(book.Source), Rel: "http://opds-spec.org/acquisition"})
 	}
 	return pub
 }

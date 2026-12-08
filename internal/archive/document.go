@@ -16,14 +16,20 @@ import (
 
 func IsPDF(path string) bool { return strings.EqualFold(filepath.Ext(path), ".pdf") }
 
-func Supported(path string) bool {
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".pdf", ".cbz", ".zip", ".cbr", ".rar", ".epub":
-		return true
-	default:
-		return false
-	}
+var bookMediaTypes = map[string]string{
+	".cbz":  "application/vnd.comicbook+zip",
+	".zip":  "application/zip",
+	".cbr":  "application/vnd.comicbook-rar",
+	".rar":  "application/vnd.rar",
+	".pdf":  "application/pdf",
+	".epub": "application/epub+zip",
 }
+
+func BookMediaType(path string) string {
+	return bookMediaTypes[strings.ToLower(filepath.Ext(path))]
+}
+
+func Supported(path string) bool { return BookMediaType(path) != "" }
 
 type Analysis struct {
 	Pages         int

@@ -305,6 +305,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			http.Error(w, "没有原文件下载权限", 403)
 			return
 		}
+		w.Header().Set("Content-Type", archive.BookMediaType(book.Source))
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(book.Path)}))
 		http.ServeFile(w, r, book.Path)
 	})
