@@ -38,8 +38,6 @@ async function save(){
 
 <template>
 <section class="metadata">
-  <p v-if="book.writer">{{book.writer}}</p>
-  <p v-if="book.summary" class="summary">{{book.summary}}</p>
   <button v-if="user?.admin && !editing" @click="openEditor">编辑元数据</button>
   <form v-if="editing" class="metadata-form" @submit.prevent="save">
     <h2>卷册元数据</h2>
@@ -57,5 +55,5 @@ async function save(){
 </template>
 
 <style scoped>
-.summary{white-space:pre-line}.metadata-form{display:grid;gap:14px;max-width:480px}.metadata-form label,.metadata-form small{display:block;margin-bottom:6px}.metadata-form input[type=checkbox]{width:auto}.metadata-form input:not([type=checkbox]),.metadata-form textarea{width:100%}
+.metadata-form{display:grid;gap:14px;max-width:480px}.metadata-form label,.metadata-form small{display:block;margin-bottom:6px}.metadata-form input[type=checkbox]{width:auto}.metadata-form input:not([type=checkbox]),.metadata-form textarea{width:100%}
 </style>
