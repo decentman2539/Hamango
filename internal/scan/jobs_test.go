@@ -62,3 +62,43 @@ func TestStartupWarningInTaskHistory(t *testing.T) {
 		t.Fatal(history, err)
 	}
 }
+
+func TestRetryDuringScanRechecksFailedArchives(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	started, release := make(chan struct{}), make(chan struct{})
+	var passes []bool
+	jobs, err := NewJobs(db, func(retry bool) (Report, error) {
+		passes = append(passes, retry)
+		if !retry {
+			close(started)
+			<-release
+			return Report{Books: 1, Opened: 1, Errors: []string{"invalid zip"}}, nil
+		}
+		return Report{Books: 2, Opened: 1}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := jobs.Start(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	for i := 0; i < 2; i++ {
+		id, err := jobs.Start(true)
+		if id != first || err != nil {
+			t.Fatal(id, err)
+		}
+	}
+	close(release)
+	jobs.Wait()
+	history, err := jobs.Recent()
+	if err != nil || !reflect.DeepEqual(passes, []bool{false, true}) || len(history) != 1 || history[0].State != "done" || history[0].Report.Opened != 2 || history[0].Report.Books != 2 {
+		t.Fatal(passes, history, err)
+	}
+}

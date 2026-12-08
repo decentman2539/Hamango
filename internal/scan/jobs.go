@@ -23,11 +23,12 @@ type Job struct {
 }
 
 type Jobs struct {
-	db      *sql.DB
-	refresh func(retryFailed bool) (Report, error)
-	mu      sync.Mutex
-	active  int64
-	workers sync.WaitGroup
+	db             *sql.DB
+	refresh        func(retryFailed bool) (Report, error)
+	mu             sync.Mutex
+	active         int64
+	retryRequested bool
+	workers        sync.WaitGroup
 }
 
 func NewJobs(db *sql.DB, refresh func(retryFailed bool) (Report, error)) (*Jobs, error) {
@@ -43,6 +44,9 @@ func (j *Jobs) Start(retryFailed bool) (int64, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if j.active != 0 {
+		if retryFailed {
+			j.retryRequested = true
+		}
 		return j.active, nil
 	}
 	result, err := j.db.Exec("INSERT INTO scan_jobs(state,started) VALUES('running',?)", time.Now().UnixMilli())
@@ -54,6 +58,7 @@ func (j *Jobs) Start(retryFailed bool) (int64, error) {
 		return 0, err
 	}
 	j.active = id
+	j.retryRequested = retryFailed
 	j.workers.Add(1)
 	go j.run(id, retryFailed)
 	return id, nil
@@ -62,9 +67,16 @@ func (j *Jobs) Start(retryFailed bool) (int64, error) {
 func (j *Jobs) run(id int64, retryFailed bool) {
 	defer j.workers.Done()
 	report, err := j.refresh(retryFailed)
-	state, encoded := scanResult(report, err)
 	j.mu.Lock()
+	if j.retryRequested && !retryFailed {
+		j.mu.Unlock()
+		opened := report.Opened
+		report, err = j.refresh(true)
+		report.Opened += opened
+		j.mu.Lock()
+	}
 	defer j.mu.Unlock()
+	state, encoded := scanResult(report, err)
 	if _, err = j.db.Exec("UPDATE scan_jobs SET state=?,finished=?,report=? WHERE id=?", state, time.Now().UnixMilli(), string(encoded), id); err != nil {
 		log.Printf("cannot save scan job %d: %v", id, err)
 	}
