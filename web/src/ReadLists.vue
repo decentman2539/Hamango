@@ -86,10 +86,11 @@ watch([selected,memberPage,retryMembers],async ([list,page],[previousList,previo
   }
  }finally{if(!controller.signal.aborted)membersLoading.value=false}
 },{immediate:true})
-watch([selected,search,candidatePage,retryCandidates],async ([list,q,page],[previousList,previousQuery],cleanup)=>{
+watch([selected,search,candidatePage,retryCandidates],async ([list,q,page],[previousList,previousQuery,previousPage],cleanup)=>{
  const controller=new AbortController()
  cleanup(()=>controller.abort())
  if (list !== previousList || q !== previousQuery) total.value=undefined
+ const previousChoice = list?.id === previousList?.id && q === previousQuery && page === previousPage ? addition.value : ''
  candidates.value=[];addition.value='';candidateError.value=''
  if(!list || !user.value?.admin)return
  try{
@@ -101,6 +102,7 @@ watch([selected,search,candidatePage,retryCandidates],async ([list,q,page],[prev
   const result=await response.json()
   if(controller.signal.aborted)return
   candidates.value=result.items
+  if (previousChoice && candidates.value.some(book => book.id === previousChoice)) addition.value=previousChoice
   total.value=result.total
   candidatePage.value=Math.min(candidatePage.value,Math.max(1,Math.ceil(result.total/24)))
  }catch{if(!controller.signal.aborted)candidateError.value='无法搜索卷册'}
