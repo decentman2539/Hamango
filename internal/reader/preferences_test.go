@@ -16,19 +16,24 @@ func TestPreferencesBelongToReader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Preferences{Direction: "rtl", Scale: "width", Swipe: true}
+	want := Preferences{Direction: "rtl", Scale: "width", Swipe: true, Background: "white"}
 	if err := p.SetPreferences(1, want); err != nil {
 		t.Fatal(err)
 	}
 	if err := p.SetPreferences(1, Preferences{Direction: "rtl", Scale: "bad"}); err == nil {
 		t.Fatal("invalid scale saved")
 	}
+	bad := want
+	bad.Background = "blue"
+	if err := p.SetPreferences(1, bad); err != ErrPreferences {
+		t.Fatal("invalid background accepted", err)
+	}
 	actual, err := p.Preferences(1)
 	if err != nil || actual != want {
 		t.Fatal(actual, err)
 	}
 	other, err := p.Preferences(2)
-	if err != nil || other.Direction != "ltr" || other.Scale != "screen" || other.Swipe {
+	if err != nil || other.Direction != "ltr" || other.Scale != "screen" || other.Swipe || other.Background != "black" {
 		t.Fatal(other, err)
 	}
 }

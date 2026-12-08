@@ -52,6 +52,16 @@ func New(db *sql.DB) (*Progress, error) {
 	if !present {
 		_, err = db.Exec("ALTER TABLE reader_preferences ADD COLUMN swipe INTEGER NOT NULL DEFAULT 0")
 	}
+	if err != nil {
+		return nil, err
+	}
+	err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('reader_preferences') WHERE name='background')").Scan(&present)
+	if err != nil {
+		return nil, err
+	}
+	if !present {
+		_, err = db.Exec("ALTER TABLE reader_preferences ADD COLUMN background TEXT NOT NULL DEFAULT 'black'")
+	}
 	return &Progress{db}, err
 }
 func (p *Progress) Page(user int64, book string) (int, error) {

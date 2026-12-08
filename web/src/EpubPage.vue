@@ -55,7 +55,7 @@ onUnmounted(()=>{request.abort();if(imageURL.value)URL.revokeObjectURL(imageURL.
   </article>
 </template>
 <style scoped>
-.chapter{margin:auto;max-width:68ch;padding:clamp(20px,5vw,56px);text-align:start;color:#eee;line-height:1.7;font:1.18rem/1.7 Georgia,serif;overflow-wrap:anywhere}
+.chapter{margin:auto;max-width:68ch;padding:clamp(20px,5vw,56px);text-align:start;color:inherit;line-height:1.7;font:1.18rem/1.7 Georgia,serif;overflow-wrap:anywhere}
 .chapter>*{scroll-margin-top:72px}.chapter p{color:inherit}
 article.chapter img{width:auto;height:auto;max-width:100%}
 </style>

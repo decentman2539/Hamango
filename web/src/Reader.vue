@@ -77,8 +77,8 @@ function record(block=0){
 }
 type Direction = 'ltr' | 'rtl'
 type Scale = 'screen' | 'width' | 'original'
-interface Preferences { direction: Direction; scale: Scale; swipe: boolean }
-const preferences = ref<Preferences>({ direction: 'ltr', scale: 'screen', swipe: false })
+interface Preferences { background:'black'|'gray'|'white'; direction: Direction; scale: Scale; swipe: boolean }
+const preferences = ref<Preferences>({ direction: 'ltr', scale: 'screen', swipe: false, background:'black' })
 const settings = ref(false)
 const controls = ref(false)
 const saving = ref(false)
@@ -179,7 +179,7 @@ onUnmounted(() => window.removeEventListener('keydown', key))
 </script>
 <template>
   <section v-if="book" ref="viewport" class="reader-view">
-    <div ref="stage" class="reader-stage" :class="'scale-'+preferences.scale" @click="tap" @touchstart.passive="startSwipe" @touchcancel="touchStart=undefined" @touchend="finishSwipe" @scrollend="recordScroll">
+    <div ref="stage" class="reader-stage" :data-background="preferences.background" :class="'scale-'+preferences.scale" @click="tap" @touchstart.passive="startSwipe" @touchcancel="touchStart=undefined" @touchend="finishSwipe" @scrollend="recordScroll">
       <div v-if="resumeFailed" class="page-error" @click.stop>
         <p role="alert">无法读取阅读进度</p>
         <button @click="resumeAttempt++">重新读取进度</button>
@@ -214,6 +214,11 @@ onUnmounted(() => window.removeEventListener('keydown', key))
               <option value="screen">适应屏幕</option><option value="width">适应宽度</option><option value="original">原始尺寸</option>
             </select>
           </label>
+          <label>背景颜色
+            <select :value="preferences.background" :disabled="saving || !preferencesReady" @change="changePreference('background',$event)">
+              <option value="white">白色</option><option value="gray">深灰色</option><option value="black">黑色</option>
+            </select>
+          </label>
           <label>滑动翻页 <input type="checkbox" :checked="preferences.swipe" :disabled="saving || !preferencesReady" @change="changePreference('swipe',$event)"></label>
         </div>
       </nav>
@@ -233,6 +238,10 @@ onUnmounted(() => window.removeEventListener('keydown', key))
 <style scoped>
 .reader-view{position:fixed;inset:0;background:#080808;z-index:5}
 .reader-stage{height:100%;overflow:auto;text-align:center;overscroll-behavior:contain}
+.reader-stage{background:black;color:#eee}
+.reader-stage[data-background=gray]{background:#212121}
+.reader-stage[data-background=white]{background:white;color:#212121}
+.page-error p{color:inherit}
 .reader-stage img{vertical-align:top}
 .page-error{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);text-align:center}
 .scale-screen img{width:100%;height:100%;object-fit:contain}
