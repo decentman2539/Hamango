@@ -8,6 +8,7 @@ export const message=ref('')
 export const loading=ref(true)
 export const libraryLoadFailed = ref(false)
 export const scanning=ref(false)
+export const completedScan = ref(0)
 const coverScanRevision = ref(0)
 const coverRevisions = ref<Record<string, number>>({})
 export function coverURL(book: Pick<Book,"id"|"modified">) {
@@ -69,6 +70,7 @@ export async function scan(retryFailed = false){
    if(task.state!=='running'){
     if (task.report.opened > 0) coverScanRevision.value = task.id
     await load()
+    completedScan.value = task.id
     if(task.state==='done'){
      message.value='扫描完成，书库中有 '+task.report.books+' 本书'
     }else{

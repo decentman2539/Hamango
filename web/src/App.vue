@@ -3,7 +3,7 @@ import {onMounted,ref,watch} from 'vue'
 import {useRouter,useRoute} from 'vue-router'
 import AccountForm from "./AccountForm.vue"
 import {user,refreshSession} from "./session"
-import {libraries,libraryLoadFailed,load,loading,message,scan,scanning} from './library'
+import {completedScan,libraries,libraryLoadFailed,load,loading,message,scan,scanning} from './library'
 const router=useRouter(), menu=ref<HTMLElement>(), search=ref('')
 const startup = ref<'loading' | 'ready' | 'failed'>('loading')
 async function init() {
@@ -65,8 +65,8 @@ function submit(){const q=search.value.trim();if(q)router.push({path:'/search',q
   无法读取登录状态 <button @click="init">重试</button>
 </p>
 <AccountForm v-else-if="startup === 'ready' && !user" @done="init"/>
-<main v-else-if="startup === 'ready' && (!loading || route.meta.keepMountedDuringLibraryRefresh)">
-  <RouterView v-slot="{Component}">
+<main v-else-if="startup === 'ready'">
+  <RouterView :key="route.meta.keepMountedDuringLibraryRefresh ? 0 : completedScan" v-slot="{Component}">
     <component v-if="route.name==='change-password'" :is="Component" @cancel="closeAccountForm" @done="signedOut('密码已修改，请重新登录')"/>
     <template v-else-if="route.name==='add-reader'">
       <component v-if="user?.admin" :is="Component" create-reader @done="readerAdded" @cancel="closeAccountForm"/>
