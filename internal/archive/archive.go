@@ -11,9 +11,17 @@ import (
 	"strings"
 )
 
+type memberSource interface {
+	Open() (io.ReadCloser, error)
+}
+
+type openFunc func() (io.ReadCloser, error)
+
+func (f openFunc) Open() (io.ReadCloser, error) { return f() }
+
 type member struct {
 	Name string
-	Open func() (io.ReadCloser, error)
+	memberSource
 }
 type Volume struct {
 	bookInfo    ComicInfo
@@ -30,6 +38,7 @@ func (v *Volume) Close() error {
 	}
 	return nil
 }
+
 // MacMetadata reports whether a slash-separated path names AppleDouble data
 // or belongs to an unpacked macOS metadata directory.
 func MacMetadata(name string) bool {
@@ -37,16 +46,16 @@ func MacMetadata(name string) bool {
 		strings.Contains("/"+name, "/__MACOSX/")
 }
 
-func (v *Volume) add(name string, open func() (io.ReadCloser, error)) {
+func (v *Volume) add(name string, source memberSource) {
 	name = strings.ReplaceAll(name, `\`, "/")
 	if MacMetadata(name) {
 		return
 	}
 	if ImageType(name) != "" {
-		v.Pages = append(v.Pages, member{name, open})
+		v.Pages = append(v.Pages, member{name, source})
 	}
 	if v.metadata == nil && strings.EqualFold(path.Base(name), "ComicInfo.xml") {
-		v.metadata = &member{name, open}
+		v.metadata = &member{name, source}
 	}
 }
 
@@ -127,7 +136,7 @@ func Open(filename string) (*Volume, error) {
 		v.Pages = make([]member, 0, min(len(z.File), 1024))
 		for _, f := range z.File {
 			if !f.FileInfo().IsDir() {
-				v.add(f.Name, f.Open)
+				v.add(f.Name, f)
 			}
 		}
 	}

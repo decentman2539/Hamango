@@ -434,7 +434,7 @@ func (v *Volume) loadEPUB(files []*zip.File, page int) error {
 			if len(blocks) == 1 && blocks[0].Kind == "image" && (page == 0 || (blocks[0].Page == 0 && blocks[0].Fragment == "")) {
 				name = blocks[0].Image
 			} else {
-				v.Pages = append(v.Pages, member{name + ".chapter", func() (io.ReadCloser, error) { return chapterPage(blocks, index) }})
+				v.Pages = append(v.Pages, member{name + ".chapter", openFunc(func() (io.ReadCloser, error) { return chapterPage(blocks, index) })})
 				continue
 			}
 		}
@@ -448,13 +448,13 @@ func (v *Volume) loadEPUB(files []*zip.File, page int) error {
 				v.pageWarning = err
 			}
 			missingImages++
-			v.Pages = append(v.Pages, member{name, func() (io.ReadCloser, error) { return nil, err }})
+			v.Pages = append(v.Pages, member{name, openFunc(func() (io.ReadCloser, error) { return nil, err })})
 			continue
 		}
 		if file == nil || ImageType(name) == "" {
 			return fmt.Errorf("不支持 EPUB 页面 %q", name)
 		}
-		v.Pages = append(v.Pages, member{name, file.Open})
+		v.Pages = append(v.Pages, member{name, file})
 	}
 	if missingImages > 0 && missingImages == len(v.Pages) {
 		return v.pageWarning

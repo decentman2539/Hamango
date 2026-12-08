@@ -16,9 +16,9 @@ func (v *Volume) loadRAR(path string) error {
 		if file.IsDir {
 			continue
 		}
-		open := file.Open
+		var source memberSource = file
 		if file.Solid {
-			open = func() (io.ReadCloser, error) {
+			source = openFunc(func() (io.ReadCloser, error) {
 				stream, err := rardecode.OpenReader(path, dictionary)
 				if err != nil {
 					return nil, err
@@ -30,9 +30,9 @@ func (v *Volume) loadRAR(path string) error {
 					}
 				}
 				return stream, nil
-			}
+			})
 		}
-		v.add(file.Name, open)
+		v.add(file.Name, source)
 	}
 	return nil
 }
