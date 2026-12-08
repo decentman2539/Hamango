@@ -70,19 +70,14 @@ func Open(filename string) (*Volume, error) {
 		if err := v.loadRAR(filename); err != nil {
 			return nil, err
 		}
+	case ".epub":
+		return openEPUB(filename, 0)
 	default:
 		z, err := zip.OpenReader(filename)
 		if err != nil {
 			return nil, err
 		}
 		v.closer = z
-		if strings.EqualFold(filepath.Ext(filename), ".epub") {
-			if err := v.loadEPUB(z.File); err != nil {
-				v.Close()
-				return nil, err
-			}
-			return v, nil
-		}
 		for _, f := range z.File {
 			if !f.FileInfo().IsDir() {
 				v.add(f.Name, f.Open)

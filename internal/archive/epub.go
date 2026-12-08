@@ -291,7 +291,21 @@ func readEPUBPackage(files []*zip.File) (map[string]*zip.File, string, epubPacka
 	return index, document, book, nil
 }
 
-func (v *Volume) loadEPUB(files []*zip.File) error {
+// A zero page requests full validation and metadata during catalog analysis.
+func openEPUB(filename string, page int) (*Volume, error) {
+	z, err := zip.OpenReader(filename)
+	if err != nil {
+		return nil, err
+	}
+	v := &Volume{closer: z}
+	if err := v.loadEPUB(z.File, page); err != nil {
+		v.Close()
+		return nil, err
+	}
+	return v, nil
+}
+
+func (v *Volume) loadEPUB(files []*zip.File, page int) error {
 	index, document, book, err := readEPUBPackage(files)
 	if err != nil {
 		return err
@@ -309,8 +323,13 @@ func (v *Volume) loadEPUB(files []*zip.File) error {
 			}
 		}
 	}
+	ordinal := 0
 	for _, entry := range book.SpineInfo.Entries {
 		if entry.Linear == "no" {
+			continue
+		}
+		ordinal++
+		if page > 0 && ordinal != page {
 			continue
 		}
 		item := manifest[entry.Ref]
@@ -337,7 +356,10 @@ func (v *Volume) loadEPUB(files []*zip.File) error {
 		v.Pages = append(v.Pages, member{name, file.Open})
 	}
 	if len(v.Pages) == 0 {
-		return errors.New("EPUB 没有图像页")
+		if page > 0 {
+			return ErrPageMissing
+		}
+		return errors.New("EPUB 没有可读页面")
 	}
 	v.bookInfo = ComicInfo{Title: book.Title, Writer: strings.Join(book.Authors, ", "), Summary: book.Summary}
 	return nil

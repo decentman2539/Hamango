@@ -131,11 +131,21 @@ func OpenPage(ctx context.Context, path string, page int) (io.ReadCloser, string
 		}
 		return io.NopCloser(bytes.NewReader(data)), "image/jpeg", nil
 	}
-	volume, err := Open(path)
+	if page < 1 {
+		return nil, "", ErrPageMissing
+	}
+	var volume *Volume
+	var err error
+	if strings.EqualFold(filepath.Ext(path), ".epub") {
+		volume, err = openEPUB(path, page)
+		page = 1 // openEPUB returned just the selected spine entry.
+	} else {
+		volume, err = Open(path)
+	}
 	if err != nil {
 		return nil, "", err
 	}
-	if page < 1 || page > len(volume.Pages) {
+	if page > len(volume.Pages) {
 		volume.Close()
 		return nil, "", ErrPageMissing
 	}
