@@ -74,7 +74,8 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 		return result, ErrShelfSort
 	}
 	scope, args := libraryFilter(q.Libraries)
-	where := " FROM shelf WHERE " + scope
+	from := " FROM shelf"
+	where := " WHERE " + scope
 	if len(q.States) > 0 {
 		conditions := make([]string, 0, len(q.States))
 		for _, state := range q.States {
@@ -89,7 +90,8 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 				return result, ErrReadState
 			}
 		}
-		where = " FROM shelf LEFT JOIN progress p ON p.book_id=shelf.id AND p.user_id=? WHERE " + scope + " AND (" + strings.Join(conditions, " OR ") + ")"
+		from += " LEFT JOIN progress p ON p.book_id=shelf.id AND p.user_id=?"
+		where += " AND (" + strings.Join(conditions, " OR ") + ")"
 		args = append([]any{q.UserID}, args...)
 	}
 	if q.ExcludeList > 0 {
@@ -104,15 +106,43 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 		where += " AND instr(search,?)>0"
 		args = append(args, strings.ToLower(q.Search))
 	}
-	for _, tag := range cleanTags(q.Tags) {
-		where += " AND id IN (SELECT book_id FROM book_tags WHERE tag=?)"
-		args = append(args, tag)
-	}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return result, err
 	}
 	defer tx.Rollback()
+	tags := cleanTags(q.Tags)
+	if len(tags) > 1 {
+		// Start with the smallest posting list. Each remaining membership check
+		// uses the (book_id,tag) primary key.
+		seed := 0
+		smallest := int64(-1)
+		for i, tag := range tags {
+			var count int64
+			if err := tx.QueryRow("SELECT COUNT(*) FROM book_tags WHERE tag=?", tag).Scan(&count); err != nil {
+				return result, err
+			}
+			if count == 0 {
+				return result, nil
+			}
+			if smallest < 0 || count < smallest {
+				smallest, seed = count, i
+			}
+		}
+		from = " FROM book_tags seed CROSS JOIN" + strings.TrimPrefix(from, " FROM")
+		where += " AND seed.tag=? AND shelf.id=seed.book_id"
+		args = append(args, tags[seed])
+		for i, tag := range tags {
+			if i != seed {
+				where += " AND EXISTS (SELECT 1 FROM book_tags other WHERE other.book_id=shelf.id AND other.tag=?)"
+				args = append(args, tag)
+			}
+		}
+	} else if len(tags) == 1 {
+		where += " AND id IN (SELECT book_id FROM book_tags WHERE tag=?)"
+		args = append(args, tags[0])
+	}
+	where = from + where
 	if err := tx.QueryRow("SELECT COUNT(*)"+where, args...).Scan(&result.Total); err != nil {
 		return result, err
 	}
