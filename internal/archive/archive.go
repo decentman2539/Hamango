@@ -31,6 +31,7 @@ func (v *Volume) Close() error {
 	return nil
 }
 func (v *Volume) add(name string, open func() (io.ReadCloser, error)) {
+	name = strings.ReplaceAll(name, `\`, "/")
 	if strings.HasPrefix(path.Base(name), "._") || strings.Contains("/"+name, "/__MACOSX/") {
 		return
 	}
@@ -43,7 +44,7 @@ func (v *Volume) add(name string, open func() (io.ReadCloser, error)) {
 }
 
 // AnalysisVersion changes when a cached page count, order or archive metadata can change.
-const AnalysisVersion = 5
+const AnalysisVersion = 6
 
 func ImageType(name string) string {
 	switch strings.ToLower(path.Ext(name)) {
