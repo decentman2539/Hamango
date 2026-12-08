@@ -127,19 +127,30 @@ func Open(filename string) (*Volume, error) {
 		v.Close()
 		return nil, errors.New("archive contains no readable pages")
 	}
-	slices.SortStableFunc(v.Pages, func(left, right member) int {
-		dirA, a := path.Split(strings.ToLower(left.Name))
-		dirB, b := path.Split(strings.ToLower(right.Name))
-		if dirA != dirB {
-			return naturalCompare(dirA, dirB)
+	type sortablePage struct {
+		member
+		dir, base string
+		numbered  bool
+	}
+	pages := make([]sortablePage, len(v.Pages))
+	for i, page := range v.Pages {
+		dir, base := path.Split(strings.ToLower(page.Name))
+		pages[i] = sortablePage{page, dir, base, isPageNumber(base)}
+	}
+	slices.SortStableFunc(pages, func(left, right sortablePage) int {
+		if left.dir != right.dir {
+			return naturalCompare(left.dir, right.dir)
 		}
-		if numberA, numberB := isPageNumber(a), isPageNumber(b); numberA != numberB {
-			if numberA {
+		if left.numbered != right.numbered {
+			if left.numbered {
 				return -1
 			}
 			return 1
 		}
-		return naturalCompare(a, b)
+		return naturalCompare(left.base, right.base)
 	})
+	for i, page := range pages {
+		v.Pages[i] = page.member
+	}
 	return v, nil
 }

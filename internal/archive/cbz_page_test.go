@@ -20,7 +20,7 @@ func BenchmarkOpenCBZPage(b *testing.B) {
 	z := zip.NewWriter(f)
 	for i := range pages {
 		n := i*37%pages + 1
-		w, err := z.Create(fmt.Sprintf("chapter/%d.jpg", n))
+		w, err := z.Create(fmt.Sprintf("Chapter/Page%d.jpg", n))
 		if err != nil {
 			b.Fatal(err)
 		}
