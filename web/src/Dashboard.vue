@@ -104,7 +104,7 @@ const sections=computed(()=>[
     <h2>{{section.name}}</h2>
     <div class="carousel" :data-home-row="section.name"><RouterLink v-for="item in section.items" :key="item.link" :to="item.link" class="card">
       <div class="card-cover">
-        <img :src="coverURL(item.book)" alt="" loading="lazy">
+        <img v-nearby-cover="coverURL(item.book)" alt="">
         <progress v-if="'progress' in item" :value="Number(item.progress)" :max="item.book.pages" :aria-label="item.title+' 阅读进度'"></progress>
       </div>
       <strong :title="item.title">{{item.title}}</strong><small v-if="item.note">{{item.note}}</small>
