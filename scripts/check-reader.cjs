@@ -371,7 +371,7 @@ with ZipFile(p) as old, ZipFile(updated, "w") as new:
         if entry.filename == "OPS/nav.xhtml":
             data = data.replace(b"at night", b"at dawn").replace(b'href="p/a.xhtml"', b'href="p/a.xhtml#dawn"')
         if entry.filename == "OPS/p/b.xhtml":
-            data = data.replace(b"</body>", b'<p><a href="a.xhtml#dawn">Read the ending</a></p></body>')
+            data = data.replace(b"</body>", b'<p><a href="a.xhtml#dawn">' + b"Footnote" * 30 + b"</a></p></body>")
         if entry.filename == "OPS/p/a.xhtml":
             data = data.replace(b"<p>The end.</p>", b"<p>Night</p>" * 40 + b'<p id="dawn">A new ending.</p>' + b"<p>Morning</p>" * 40)
         new.writestr(entry, data)
@@ -395,12 +395,19 @@ updated.replace(p)
     return stage.scrollTop > 0 && Math.abs(top - stage.getBoundingClientRect().top) <= 2
   }, null, {timeout:3000})
   await page.keyboard.press('Home')
-  const jump = page.getByRole('link', {name:'Read the ending'})
+  const previousViewport = page.viewportSize()
+  await page.setViewportSize({width:320, height:568})
+  const jump = page.getByRole('link', {name:'Footnote'.repeat(30)})
+  assert(await jump.evaluate(el => {
+    const stage = el.closest('.reader-stage')
+    return stage.scrollWidth <= stage.clientWidth && el.getBoundingClientRect().right <= innerWidth
+  }), '长脚注链接应在手机阅读区域内换行')
   const jumpSaved = page.waitForResponse(response => response.url().includes('/progress?location=true') &&
     response.request().method() === 'PUT' && response.request().postDataJSON().block === 43)
   await jump.press('Enter')
   assert((await jumpSaved).ok())
   assert(await ending.evaluate(el => el === document.activeElement), '跨章跳转后焦点未到目标段落')
+  await page.setViewportSize(previousViewport)
   const firstWord = await ending.evaluate(element => {
     const range = document.createRange()
     element.scrollIntoView({block:'center'})
