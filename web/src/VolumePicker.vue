@@ -14,7 +14,15 @@ const failed = ref(false)
 const attempt = ref(0)
 const volumes = ref<Pick<Book,'id'|'title'>[]>([])
 const panel = ref<HTMLElement>()
+const rangeSelect = ref<HTMLSelectElement>()
 const pageSize = 24
+
+function turnPage(next: number) {
+  if (next === 1 || next === Math.ceil(total.value / pageSize)) {
+    rangeSelect.value?.focus({preventScroll:true})
+  }
+  page.value = next
+}
 
 function rangeLabel(range: number) {
   const first = (range - 1) * pageSize + 1
@@ -71,13 +79,13 @@ watch([opened, page, attempt, completedScan], async ([visible, currentPage], _, 
       </li>
     </ul>
     <div v-if="total > pageSize" class="paging">
-      <button :disabled="page===1" @click="page--">上一页</button>
-      <select v-model.number="page" aria-label="卷册范围">
+      <button :disabled="page===1" @click="turnPage(page - 1)">上一页</button>
+      <select ref="rangeSelect" v-model.number="page" aria-label="卷册范围">
         <option v-for="range in Math.ceil(total/pageSize)" :key="range" :value="range">
           {{ rangeLabel(range) }}
         </option>
       </select>
-      <button :disabled="page*pageSize>=total" @click="page++">下一页</button>
+      <button :disabled="page*pageSize>=total" @click="turnPage(page + 1)">下一页</button>
     </div>
   </section>
 </template>
