@@ -508,6 +508,11 @@ async function verifyScanWarning(page, base, temp) {
   assert.equal(lines, 2, '手机书卡长标题占用 ' + lines + ' 行')
   await cardTitle.click()
   await page.getByRole('heading', {name:replacement.title, exact:true}).waitFor()
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '详情页超出手机屏宽')
+  await page.getByRole('link', {name:'阅读', exact:true}).click()
+  await page.getByAltText('第 1 页', {exact:true}).evaluate(image => image.decode())
+  await page.goBack()
+  await page.getByRole('heading', {name:replacement.title, exact:true}).waitFor()
 }
 
 async function verifyPagedShelfReturn(page, base, temp) {
