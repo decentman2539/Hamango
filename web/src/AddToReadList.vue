@@ -6,7 +6,7 @@ const props=defineProps<{books:string[]; disabled:boolean}>()
 const emit=defineEmits<{saved:[string]}>()
 const dialog=ref<HTMLDialogElement>()
 const lists=ref<ListSummary[]>([])
-const destination=ref<number>(0)
+const destination=ref<number | null>(null)
 const name=ref('')
 const busy=ref(false)
 const error=ref('')
@@ -16,6 +16,7 @@ async function open(){
   error.value=''
   busy.value=true
   lists.value=[]
+  destination.value=null
   dialog.value?.showModal()
   try{
     lists.value=await getSummaries()
@@ -25,7 +26,7 @@ async function open(){
 }
 
 async function save(){
-  if(busy.value || !props.books.length)return
+  if(busy.value || destination.value===null || !props.books.length)return
   busy.value=true
   error.value=''
   try{
@@ -36,10 +37,14 @@ async function save(){
         method:'PATCH',headers:{'Content-Type':'application/json'},
         body:JSON.stringify({action:'append',books:props.books,revision:list.revision})
       })
-      if(response.status===409){
+      if(response.status===409 || response.status===404){
         lists.value=await getSummaries()
-        if(!lists.value.some(item=>item.id===destination.value))destination.value=lists.value[0]?.id ?? 0
-        error.value='书单已变更，请核对后重新添加'
+        if(lists.value.some(item=>item.id===destination.value)){
+          error.value='书单已变更，请核对后重新添加'
+        }else{
+          destination.value=null
+          error.value='目标书单已删除，请重新选择'
+        }
         return
       }
       if(!response.ok)throw Error((await response.text()).trim())
@@ -61,6 +66,7 @@ async function save(){
       <h2>加入阅读列表</h2>
       <label>目标书单
         <select v-model="destination" :disabled="busy">
+          <option v-if="destination===null" :value="null" disabled>请选择书单</option>
           <option v-for="list in lists" :key="list.id" :value="list.id">{{list.name}}</option>
           <option :value="0">新建阅读列表</option>
         </select>
@@ -68,7 +74,7 @@ async function save(){
       <label v-if="destination===0">书单名称 <input v-model="name" required :disabled="busy"></label>
       <p v-if="error" role="alert">{{error}}</p>
       <div class="actions">
-        <button :disabled="busy || (destination===0 && !name.trim())">确认添加</button>
+        <button :disabled="busy || destination===null || (destination===0 && !name.trim())">确认添加</button>
         <button type="button" :disabled="busy" @click="dialog?.close()">取消</button>
       </div>
     </form>
