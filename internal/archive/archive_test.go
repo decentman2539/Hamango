@@ -307,3 +307,22 @@ func TestEPUBEmptyNavigationUsesNCX(t *testing.T) {
 		t.Fatal(entries, err)
 	}
 }
+
+func TestChapterWithMissingIllustration(t *testing.T) {
+	blocks := parseChapter(t, "<html><body><p>Before</p><img id='panel' src='lost.png' alt='Moon'/><p>After</p></body></html>")
+	stream, err := chapterPage(blocks, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	var result []chapterBlock
+	if err := json.NewDecoder(stream).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	if len(result) != 3 || result[1].Kind != "missing-image" || result[1].Image != "" || result[1].Text != "Moon" || len(result[1].Anchors) == 0 {
+		t.Fatalf("missing illustration lost its position or description: %+v", result)
+	}
+	if _, err := chapterPage(blocks[1:2], nil); err == nil {
+		t.Fatal("chapter with no readable content should report an error")
+	}
+}

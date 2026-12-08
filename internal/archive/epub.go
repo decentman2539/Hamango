@@ -300,13 +300,20 @@ func epubBlocks(file *zip.File, svg bool, track bool, pages map[string]int) ([]c
 func chapterPage(blocks []chapterBlock, index map[string]*zip.File) (io.ReadCloser, error) {
 	result := append([]chapterBlock{}, blocks...)
 	remaining := int64(16 << 20)
+	missing := 0
 	for i, block := range result {
 		if block.Image == "" {
 			continue
 		}
 		file := index[block.Image]
-		if file == nil || file.UncompressedSize64 > uint64(remaining) {
-			return nil, errors.New("EPUB 插图缺失或章节过大")
+		if file == nil {
+			result[i].Kind = "missing-image"
+			result[i].Image = ""
+			missing++
+			continue
+		}
+		if file.UncompressedSize64 > uint64(remaining) {
+			return nil, errors.New("EPUB 章节插图过大")
 		}
 		stream, err := file.Open()
 		if err != nil {
@@ -322,6 +329,9 @@ func chapterPage(blocks []chapterBlock, index map[string]*zip.File) (io.ReadClos
 			return nil, errors.New("EPUB 章节插图过大")
 		}
 		result[i].Image = "data:" + ImageType(block.Image) + ";base64," + base64.StdEncoding.EncodeToString(data)
+	}
+	if missing > 0 && missing == len(result) {
+		return nil, errors.New("EPUB 章节插图缺失")
 	}
 	raw, err := json.Marshal(result)
 	return io.NopCloser(bytes.NewReader(raw)), err

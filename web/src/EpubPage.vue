@@ -87,7 +87,11 @@ onUnmounted(()=>{request.abort();if(imageURL.value)URL.revokeObjectURL(imageURL.
   <img v-if="imageURL" :src="imageURL" :alt="'第 '+page+' 页'" @load="emit('load')" @error="emit('error')">
   <article ref="chapterElement" v-else-if="blocks" class="chapter" :class="{'image-chapter':imageOnly}" :aria-label="'第 '+page+' 章'">
     <template v-for="(block,i) in blocks" :key="i">
-      <button v-if="failedImages.has(i)" type="button" :disabled="loadingChapter" @click.stop="loadChapter">
+      <p v-if="block.kind==='missing-image'" tabindex="-1">
+        <button v-if="isLink(block)" role="link" type="button" @click.stop="followLink(block)">{{block.text || '图片链接'}}（插图缺失）</button>
+        <template v-else>{{block.text ? block.text+'（插图缺失）' : '插图缺失'}}</template>
+      </p>
+      <button v-else-if="failedImages.has(i)" type="button" :disabled="loadingChapter" @click.stop="loadChapter">
         重新加载插图<span v-if="block.text">（{{block.text}}）</span>
       </button>
       <button v-else-if="block.image && isLink(block)" class="image-link" role="link" type="button" @click.stop="followLink(block)">
