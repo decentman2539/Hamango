@@ -48,7 +48,10 @@ function readerAdded() {
 }
 onMounted(init)
 const route=useRoute()
-watch(()=>route.fullPath,()=>{if(route.path==='/search')search.value=String(route.query.q || '')},{immediate:true})
+watch(() => route.fullPath, () => {
+  menu.value?.hidePopover()
+  if (route.path === '/search') search.value = String(route.query.q || '')
+}, {immediate:true})
 function submit(){const q=search.value.trim();if(q)router.push({path:'/search',query:{q}})}
 </script>
 <template>
