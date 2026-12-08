@@ -1157,12 +1157,18 @@ with ZipFile(volume, "a") as book:
     await admin.goto(base + '/#/manage/libraries')
     const originalName = await admin.locator('.lists li a').first().innerText()
     const longName = 'CollectedVolumes'.repeat(8)
+    const rename = admin.getByRole('button', {name:'重命名', exact:true})
+    await rename.focus()
+    await admin.keyboard.press('Enter')
+    await admin.getByLabel('新书库名称').press('Escape')
+    assert(await rename.evaluate(button => button === document.activeElement), '取消重命名后焦点丢失')
     for (const name of [longName, originalName]) {
       await admin.getByRole('button', {name:'重命名', exact:true}).click()
       await admin.getByLabel('新书库名称').fill(name)
       await admin.getByRole('button', {name:'保存', exact:true}).click()
       const libraryLink = admin.locator('.lists').getByRole('link', {name, exact:true})
       await libraryLink.waitFor()
+      assert(await rename.evaluate(button => button === document.activeElement), '保存书库名称后焦点丢失')
       assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '手机书库管理页超宽')
       if (name === longName) {
         await libraryLink.click()

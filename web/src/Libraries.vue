@@ -17,7 +17,19 @@ const renameError = ref('')
 const renaming = ref(false)
 const nameInputs = ref<HTMLInputElement[]>([])
 
-async function editName(library: {id:number; name:string}) {
+let renameButton: HTMLButtonElement | null = null
+
+async function closeRename() {
+  const button = renameButton
+  const active = document.activeElement
+  const restoreFocus = active === document.body || !!active?.closest('.rename')
+  editing.value = undefined
+  await nextTick()
+  if (restoreFocus) button?.focus()
+}
+
+async function editName(library: LibrarySource, event: MouseEvent) {
+  renameButton = event.currentTarget as HTMLButtonElement
   editing.value = library.id
   draft.value = library.name
   renameError.value = ''
@@ -38,7 +50,8 @@ async function saveName(id:number) {
     if (!response.ok) throw Error((await response.text()).trim())
     const updated = await response.json()
     libraries.value = libraries.value.map(source => source.id === id ? updated : source)
-    editing.value = undefined
+    renaming.value = false
+    await closeRename()
   } catch (e) {
     renameError.value = e instanceof Error ? e.message : '无法保存书库名称'
   } finally {
@@ -76,14 +89,13 @@ async function addLibrary() {
   <h1>管理书库</h1>
   <ul class="lists"><li v-for="library in libraries" :key="library.id">
     <form v-if="editing===library.id" class="rename" @submit.prevent="saveName(library.id)">
-      <input ref="nameInputs" v-model="draft" aria-label="新书库名称" required :disabled="renaming" @keydown.esc="editing=undefined">
+      <input ref="nameInputs" v-model="draft" aria-label="新书库名称" required :disabled="renaming" @keydown.esc="closeRename()">
       <button :disabled="renaming || !draft.trim()">保存</button>
-      <button type="button" :disabled="renaming" @click="editing=undefined">取消</button>
+      <button type="button" :disabled="renaming" @click="closeRename()">取消</button>
       <span v-if="renameError" role="alert">{{renameError}}</span>
     </form>
-    <template v-else><RouterLink :to="'/library/'+library.id">{{library.name}}</RouterLink>
-      <button v-if="user?.admin" :disabled="renaming" @click="editName(library)">重命名</button>
-    </template>
+    <RouterLink v-if="editing!==library.id" :to="'/library/'+library.id">{{library.name}}</RouterLink>
+      <button v-if="user?.admin" v-show="editing!==library.id" :disabled="renaming" @click="editName(library,$event)">重命名</button>
   </li></ul>
   <form v-if="user?.admin" class="library-form" @submit.prevent="addLibrary">
     <h2>添加书库</h2>
