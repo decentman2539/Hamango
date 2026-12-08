@@ -83,13 +83,21 @@ function recordScroll(){
  const block=epubPage.value?.visibleBlock()
  if(block!==undefined)record(block)
 }
+const failedSave = ref<{id:string; page:number; block:number}>()
+let latestRecord = 0
 function record(block=0){
  const b=book.value,page=n.value
  if(!b||privateMode.value||!ready.value)return
+ const attempt = ++latestRecord
+ failedSave.value = undefined
  recordedScrollTop = stage.value?.scrollTop
  void writeProgress(b.id, {
    method:'PUT', headers:{'Content-Type':'application/json'}, keepalive:true, body:JSON.stringify({page,block})
  }, '?location=true').catch(() => {
+   if (viewport.value && book.value?.id === b.id && n.value === page && !privateMode.value) {
+     if (attempt === latestRecord) failedSave.value = {id:b.id, page, block}
+     return
+   }
    message.value = `《${b.title}》第 ${page} 页的阅读进度保存失败`
  })
 }
@@ -292,6 +300,11 @@ onUnmounted(() => {
       </footer>
     </template>
     <BookLoadStatus v-if="error" class="reader-message" :error="error" @retry="refresh"/>
+    <p v-else-if="failedSave?.id === book.id && failedSave.page === n && !privateMode" role="alert" class="reader-message">
+      第 {{n}} 页的阅读进度保存失败
+      <button @click="record(failedSave.block)">重试保存进度</button>
+      <button @click="failedSave=undefined">关闭</button>
+    </p>
     <p v-else-if="message" role="status" class="reader-message">{{message}} <button @click="message=''">关闭</button></p>
     <p v-else-if="navigationFailed" role="alert" class="reader-message">无法加载书单导航
       <button @click="navigationAttempt++">重新加载书单导航</button>

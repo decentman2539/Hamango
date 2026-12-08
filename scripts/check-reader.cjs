@@ -541,7 +541,17 @@ with ZipFile(volume, "a") as book:
     assert.equal(await admin.evaluate(() => !!document.activeElement.closest('header, #site-menu, .notice')), false,
       '阅读时键盘焦点进入被遮住的书库导航')
     await turn(admin, 2)
-    await turn(admin, 3)
+    const storedPosition = detailEndpoint + '/progress?location=true'
+    await admin.route(storedPosition, route => route.fulfill({status:503}), {times:1})
+    await admin.keyboard.press('ArrowRight')
+    await decode(admin, 3)
+    const retrySave = admin.getByRole('button', {name:'重试保存进度'})
+    await retrySave.waitFor({timeout:2000})
+    assert.equal((await (await admin.request.get(storedPosition)).json()).page, 2)
+    const savedThird = admin.waitForResponse(r => r.url() === storedPosition && r.request().method() === 'PUT')
+    await retrySave.click()
+    assert((await savedThird).ok())
+    await retrySave.waitFor({state:'hidden'})
     await admin.keyboard.press('Escape')
     await admin.locator('.reader-top a').first().click()
     await read.waitFor()
