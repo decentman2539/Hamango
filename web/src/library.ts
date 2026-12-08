@@ -7,10 +7,11 @@ export const seriesPath=(book:Pick<Book,'libraryId'|'series'>)=>'/library/'+book
 export const message=ref('')
 export const loading=ref(true)
 export const scanning=ref(false)
+const coverScanRevision = ref(0)
 const coverRevisions = ref<Record<string, number>>({})
 export function coverURL(book: Pick<Book,"id"|"modified">) {
   const revision = coverRevisions.value[book.id] ?? 0
-  return '/api/books/'+book.id+'/cover?v='+encodeURIComponent(book.modified)+'-'+revision
+  return '/api/books/'+book.id+'/cover?v='+encodeURIComponent(book.modified)+'-'+coverScanRevision.value+'-'+revision
 }
 export function refreshCover(book: Book) {
   coverRevisions.value[book.id] = (coverRevisions.value[book.id] ?? 0) + 1
@@ -53,6 +54,7 @@ export async function scan(){
    const task=(await recentTasks()).find(item=>item.id===id)
    if(!task)throw Error()
    if(task.state!=='running'){
+    if (task.report.opened > 0) coverScanRevision.value = task.id
     await load()
     if(task.state==='done')message.value='扫描完成，书库中有 '+task.report.books+' 本书'
     else message.value='请在后台任务中查看扫描详情'
