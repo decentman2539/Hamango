@@ -52,7 +52,7 @@ function submit(){const q=search.value.trim();if(q)router.push({path:'/search',q
 </nav>
 <div role="status" v-if="message" class="notice">{{message}} <button @click="message=''">关闭</button></div>
 <AccountForm v-if="ready&&!user" @done="init"/>
-<main v-else-if="ready && (!loading || route.meta.independentOfLibrary)">
+<main v-else-if="ready && (!loading || route.meta.keepMountedDuringLibraryRefresh)">
   <RouterView v-slot="{Component}">
     <component v-if="route.name==='change-password'" :is="Component" @cancel="closeAccountForm" @done="signedOut('密码已修改，请重新登录')"/>
     <template v-else-if="route.name==='add-reader'">
