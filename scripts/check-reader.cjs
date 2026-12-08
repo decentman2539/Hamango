@@ -1410,11 +1410,29 @@ with ZipFile(volume, "a") as book:
     const excludeTag = admin.getByRole('button', {name:'排除 ' + longTag})
     await excludeTag.waitFor()
     assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '长标签超出手机书架宽度')
-    await admin.getByRole('checkbox', {name:longTag, exact:true}).check()
-    await admin.getByText('1 本书', {exact:true}).waitFor()
-    assert(await tagged.isVisible())
-    await excludeTag.click()
-    await admin.getByText('4 本书', {exact:true}).waitFor()
+    const includeRequest = url => url.pathname === '/api/shelf' && url.searchParams.get('tag') === longTag
+    let releaseInclude, markIncluded
+    const holdInclude = new Promise(resolve => { releaseInclude = resolve })
+    const included = new Promise(resolve => { markIncluded = resolve })
+    await admin.route(includeRequest, async route => {
+      const response = await route.fetch()
+      markIncluded(await response.json())
+      await holdInclude
+      await route.fulfill({response})
+    }, {times:1})
+    try {
+      await admin.getByRole('checkbox', {name:longTag, exact:true}).check()
+      const initial = await included
+      assert.deepEqual(initial.items.map(book => book.title), ['Moon Atlas'])
+      await excludeTag.click()
+      await admin.getByText('4 本书', {exact:true}).waitFor()
+    } finally {
+      releaseInclude()
+      await admin.unrouteAll({behavior:'wait'})
+    }
+    assert.equal(await excludeTag.getAttribute('aria-pressed'), 'true')
+    assert(!(await admin.getByRole('checkbox', {name:longTag, exact:true}).isChecked()))
+    assert.equal(await admin.locator('.volume-card').count(), 4)
     assert.equal(await tagged.count(), 0)
     await admin.goto(base + '/#/library?q=Moon&state=read&sort=title-desc')
     await admin.getByText('没有找到书籍', {exact:true}).waitFor()
