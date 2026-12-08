@@ -1281,12 +1281,16 @@ volume = library / "星图选集" / "007.cbz"
 volume.parent.mkdir()
 (library / "Moon Atlas.cbz").rename(volume)
 with ZipFile(volume) as original, ZipFile(volume.with_suffix(".tmp"), "w") as updated:
-    for entry in original.infolist():
-        prefix = "PAGE" if entry.filename == "9.png" else "page"
+    names = [
+        "cover.png", "Part2/1.png", "Part2/2.png", "Part2/10.png",
+        "Part2/Appendix.png", "Part10/1.png", "Part10/2.png",
+        "Part10/page2.png", "PART10/PAGE9.png", "Part10/page10.png",
+    ]
+    for entry in reversed(original.infolist()):
+        number = int(Path(entry.filename).stem)
         pixels = original.read(entry)
-        updated.writestr(prefix + entry.filename, pixels)
-        if entry.filename in ("1.png", "9.png", "10.png"):
-            Path("expected-" + entry.filename).write_bytes(pixels)
+        updated.writestr(names[number - 1], pixels)
+        Path("expected-" + entry.filename).write_bytes(pixels)
     updated.writestr("__MACOSX/cover.png", original.read("5.png"))
     updated.writestr("._page1.png", b"resource fork")
 volume.with_suffix(".tmp").replace(volume)
@@ -1364,7 +1368,7 @@ with ZipFile(volume, "a") as book:
     const tagged = admin.locator('.volume-card .card').filter({hasText:'Moon Atlas'})
     const taggedId = (await tagged.getAttribute('href')).split('/').pop()
     await tagged.getByText('· 10 页', {exact:true}).waitFor()
-    for (const pageNumber of [1, 9, 10]) {
+    for (let pageNumber = 1; pageNumber <= 10; pageNumber++) {
       const response = await admin.request.get(base + '/api/books/' + taggedId + '/pages/' + pageNumber)
       assert(response.ok())
       const expected = fs.readFileSync(path.join(temp, 'expected-' + pageNumber + '.png'))
