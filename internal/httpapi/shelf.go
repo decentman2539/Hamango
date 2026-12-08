@@ -99,7 +99,14 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 						return
 					}
 				}
-				response, err = store.Shelf(catalog.ShelfFilter{Sort: query.Get("sort"), UserID: currentUser(r).ID, States: query["state"], ExcludeList: exclude, Libraries: allowed, Search: query.Get("q"), Series: query.Get("series"), Tags: query["tag"], ExcludedTags: query["excludeTag"], Limit: 24, Offset: (page - 1) * 24})
+				var shelf catalog.ShelfPage
+				shelf, err = store.Shelf(catalog.ShelfFilter{Sort: query.Get("sort"), UserID: currentUser(r).ID, States: query["state"], ExcludeList: exclude, Libraries: allowed, Search: query.Get("q"), Series: query.Get("series"), Tags: query["tag"], ExcludedTags: query["excludeTag"], Limit: 24, Offset: (page - 1) * 24})
+				for i, item := range shelf.Items {
+					if book, found := lib.Lookup(item.ID); found && book.LibraryID == item.LibraryID {
+						shelf.Items[i].Source = book.Source
+					}
+				}
+				response = shelf
 			}
 		}
 		if errors.Is(err, catalog.ErrReadState) || errors.Is(err, catalog.ErrShelfSort) {

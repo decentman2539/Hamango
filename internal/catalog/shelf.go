@@ -46,6 +46,7 @@ type ShelfFilter struct {
 	Limit, Offset  int
 }
 type ShelfItem struct {
+	Source    string `json:"source,omitempty"`
 	ID        string `json:"id"`
 	LibraryID int64  `json:"libraryId"`
 	Title     string `json:"title"`

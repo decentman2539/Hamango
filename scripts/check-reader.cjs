@@ -1672,7 +1672,7 @@ with ZipFile(volume, "a") as book:
       assert((await admin.request.put(detail + '/cover', {data:3})).ok())
       const selectedCover = await coverBytes(detail)
       assert(!defaultCover.equals(selectedCover))
-      const moved = checkSwap ? other.source : 'Series B/Renamed.cbz'
+      const moved = checkSwap ? other.source : checkCopy ? path.join(path.dirname(book.source), 'Duplicate.cbz') : 'Series B/Renamed.cbz'
       if (checkSwap) {
         const staged = path.join(library, 'swap.tmp')
         fs.renameSync(path.join(library, moved), staged)
@@ -1694,6 +1694,12 @@ with ZipFile(volume, "a") as book:
       }
       if (checkCopy) {
         assert.notEqual(destination.id, book.id)
+        for (const [route, cards] of [['library', '.volume-card a'], ['search', '.search-card a']]) {
+          await admin.goto(base + '/#/' + route + '?q=' + encodeURIComponent(book.title))
+          const duplicate = admin.locator(cards).filter({hasText:'Duplicate.cbz'})
+          await duplicate.waitFor({timeout:2500})
+          assert.equal(await duplicate.getAttribute('href'), '#/book/' + destination.id)
+        }
         const copyDetail = base + '/api/books/' + destination.id
         assert(defaultCover.equals(await coverBytes(copyDetail)), '副本应使用默认封面')
         const copy = await (await admin.request.get(copyDetail)).json()

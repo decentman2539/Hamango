@@ -15,7 +15,7 @@ import {restoreShelfScroll} from './shelfScroll'
 import {vNearbyCover} from "./nearbyCover"
 import VolumeActions from './VolumeActions.vue'
 
-interface Card {libraryId?:number; book?:{id:string;pages:number}; title:string; path:string; image?:string; subtitle?:string}
+interface Card {source?:string; libraryId?:number; book?:{id:string;pages:number}; title:string; path:string; image?:string; subtitle?:string}
 const groups=[
   {name:'系列',endpoint:'/api/series'},
   {name:'卷册',endpoint:'/api/shelf'},
@@ -74,7 +74,7 @@ async function load(row:Row) {
       const data = await loadShelfPage(user.value.id, params.toString(), request)
       if (request.aborted) return
       for (const item of data.items) {
-        row.cards.push({libraryId:item.libraryId,book:{id:item.id,pages:item.pages},title:item.title,path:'/book/'+item.id,subtitle:cardSeries(item),image:coverURL(item)})
+        row.cards.push({source:item.source,libraryId:item.libraryId,book:{id:item.id,pages:item.pages},title:item.title,path:'/book/'+item.id,subtitle:cardSeries(item),image:coverURL(item)})
       }
       row.more = row.page * 24 < data.total
     } else {
