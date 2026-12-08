@@ -27,6 +27,7 @@ if args.samples < 1:
     parser.error("--samples must be positive")
 
 prefixes = ("奇幻", "推理", "冒険マンガ", "校园CAFÉ") if args.mixed_tags else ("t",)
+popular, frequent = ("奇幻", "冒险") if args.mixed_tags else ("A", "B")
 tag_names = [f"{prefixes[i % len(prefixes)]}{i:05}" for i in range(14_000)]
 
 with tempfile.TemporaryDirectory() as directory:
@@ -63,13 +64,13 @@ with tempfile.TemporaryDirectory() as directory:
                            (book, series, title, (title + " " + series).lower()))
                 tags = [tag_names[i % len(tag_names)]]
                 if i % 2 == 0:
-                    tags.append("A")
+                    tags.append(popular)
                 if i % 3 == 0:
-                    tags.append("B")
+                    tags.append(frequent)
                 db.executemany("INSERT INTO book_tags VALUES(?,?)", [(book, t) for t in tags])
         db.close()
         if not args.scan_sample:
-            names = sorted(["A", "B"] + tag_names)
+            names = sorted([popular, frequent] + tag_names)
             queries = [("", ""), ("", names[23]), ("139", "")]
             if args.mixed_tags:
                 queries.extend([("推理", ""), ("マンガ", ""), ("校园café", ""), ("悬疑", "")])
@@ -98,10 +99,12 @@ with tempfile.TemporaryDirectory() as directory:
                         (f"Series {i:04}", len(range(i, 50_000, 3000))) for i in expected]
                 print(f"series page={number} warm p50={statistics.median(elapsed[1:]):.2f} ms")
         cases = [
-            ((), range(50_000)),
-            (("A", "B"), range(0, 50_000, 6)),
-            (("A", tag_names[2]), range(2, 50_000, 14_000)),
-            (("B", "missing"), ()),
+            ((), (), range(50_000)),
+            ((popular, frequent), (), range(0, 50_000, 6)),
+            ((popular, tag_names[2]), (), range(2, 50_000, 14_000)),
+            ((frequent, "missing"), (), ()),
+            ((popular,), (frequent, tag_names[2]),
+             [i for i in range(0, 50_000, 2) if i % 3 and i % 14_000 != 2]),
         ]
         if args.scan_sample:
             sample = root / "sample.cbz"
@@ -114,13 +117,13 @@ with tempfile.TemporaryDirectory() as directory:
             with client.open(urllib.request.Request(base + "/library/scan", data=b"")) as response:
                 job_id = json.load(response)["id"]
         windows = []
-        for pair, matches in cases:
+        for included, excluded, matches in cases:
             total = len(matches)
             first_page = sorted(matches, key=lambda i: (i % 3000, i))[:24]
             expected = [f"{i:05}" for i in first_page]
             url = base + "/shelf"
-            if pair:
-                url += "?" + urlencode({"tag": pair}, doseq=True)
+            if included or excluded:
+                url += "?" + urlencode({"tag": included, "excludeTag": excluded}, doseq=True)
             durations = []
             for _ in range(args.samples + 1):
                 start_ms = time.time_ns() / 1e6
@@ -133,7 +136,7 @@ with tempfile.TemporaryDirectory() as directory:
                 assert page["total"] == total
                 assert [card["id"] for card in page["items"]] == expected
             warm = sorted(durations[1:])
-            print(pair, f"first={durations[0]:.2f} p50={statistics.median(warm):.2f}"
+            print(f"include={included} exclude={excluded}", f"first={durations[0]:.2f} p50={statistics.median(warm):.2f}"
                   f" p95={warm[math.ceil(len(warm)*.95)-1]:.2f} ms total={total}",
                   [card["id"] for card in page["items"]], flush=True)
         if not args.scan_sample:
@@ -142,7 +145,7 @@ with tempfile.TemporaryDirectory() as directory:
                              key=lambda i: (i % 3000, i))
             last_page = math.ceil(len(matched) / 24)
             for number in (1, 2, last_page, last_page + 1):
-                url = base + "/shelf?" + urlencode({"tag": ["A", "B"], "excludeTag": tag_names[0], "page": number}, doseq=True)
+                url = base + "/shelf?" + urlencode({"tag": [popular, frequent], "excludeTag": tag_names[0], "page": number}, doseq=True)
                 with client.open(url) as response:
                     page = json.load(response)
                 offset = (number - 1) * 24
