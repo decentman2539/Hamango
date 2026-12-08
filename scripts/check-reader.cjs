@@ -603,6 +603,24 @@ with ZipFile(volume, "a") as book:
       '阅读时键盘焦点进入被遮住的书库导航')
     await turn(admin, 2)
     const storedPosition = detailEndpoint + '/progress?location=true'
+    let failPrevious
+    const previousGate = new Promise(resolve => { failPrevious = resolve })
+    const firstSave = admin.waitForRequest(r => r.url() === storedPosition && r.method() === 'PUT')
+    await admin.route(storedPosition, async route => {
+      await previousGate
+      await route.fulfill({status:503})
+    }, {times:1})
+    await admin.keyboard.press('ArrowLeft')
+    await firstSave
+    const nextSave = admin.waitForResponse(r => r.url() === storedPosition &&
+      r.request().method() === 'PUT' && r.request().postDataJSON().page === 2)
+    try {
+      await admin.keyboard.press('ArrowRight')
+      await decode(admin, 2)
+    } finally { failPrevious() }
+    assert((await nextSave).ok())
+    assert.equal(await admin.getByRole('status').filter({hasText:'第 1 页的阅读进度保存失败'}).count(), 0,
+      '当前页进度已保存后不应提示前一页保存失败')
     await admin.route(storedPosition, route => route.fulfill({status:503}), {times:1})
     await admin.keyboard.press('ArrowRight')
     await decode(admin, 3)

@@ -94,8 +94,9 @@ function record(block=0){
  void writeProgress(b.id, {
    method:'PUT', headers:{'Content-Type':'application/json'}, keepalive:true, body:JSON.stringify({page,block})
  }, '?location=true').catch(() => {
+   if (book.value?.id === b.id && attempt !== latestRecord) return
    if (viewport.value && book.value?.id === b.id && n.value === page && !privateMode.value) {
-     if (attempt === latestRecord) failedSave.value = {id:b.id, page, block}
+     failedSave.value = {id:b.id, page, block}
      return
    }
    message.value = `《${b.title}》第 ${page} 页的阅读进度保存失败`
