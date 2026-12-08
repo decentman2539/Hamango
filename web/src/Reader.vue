@@ -194,7 +194,7 @@ onUnmounted(() => window.removeEventListener('keydown', key))
     <button class="show-controls" v-if="!controls" @click="toggleControls">显示工具栏</button>
     <template v-if="controls">
       <nav class="reader-top" aria-label="阅读工具栏">
-        <RouterLink v-if="list" :title="list.name" :to="'/readlists/'+list.id">← {{list.name}}</RouterLink>
+        <RouterLink v-if="list" :title="list.name" :to="{path:'/readlists/'+list.id,query:{page:route.query.listPage}}">← {{list.name}}</RouterLink>
         <RouterLink v-else :title="book.title" :to="'/book/'+book.id">← {{book.title}}</RouterLink>
         <span v-if="privateMode">无痕阅读</span>
         <div class="actions">

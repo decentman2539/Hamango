@@ -14,7 +14,7 @@ const newName = ref('')
 const addition = ref('')
 const selected = computed(() => lists.value.find(list => list.id === Number(route.params.id)))
 type Card = Pick<Book,'id'|'title'|'series'|'modified'>
-const search=ref(''), candidatePage=ref(1), memberPage=ref(1)
+const search=ref(''), candidatePage=ref(1)
 const total=ref(0), candidates=ref<Card[]>([]), cards=ref<Card[]>([])
 const candidateError=ref(''), memberError=ref(''), retry=ref(0)
 const byID=computed(()=>new Map(cards.value.map(book=>[book.id,book])))
@@ -22,8 +22,19 @@ const memberOffset=computed(()=>(memberPage.value-1)*24)
 const reading=ref<{bookId:string;page:number}>()
 const members=ref<string[]>([])
 const memberPages=computed(()=>Math.max(1,Math.ceil((selected.value?.count??0)/24)))
-watch(memberPages,count=>{memberPage.value=Math.min(memberPage.value,count)})
-watch(()=>route.params.id,()=>{search.value='';candidatePage.value=1;memberPage.value=1})
+const memberPage = computed({
+  get() {
+    const page = Number(route.query.page)
+    return Number.isSafeInteger(page) && page > 0 ? Math.min(page, memberPages.value) : 1
+  },
+  set(page:number) {
+    router.push({path:route.path, query:{...route.query, page:page > 1 ? String(page) : undefined}})
+  }
+})
+function readerLink(bookID:string) {
+  return {path:'/book/'+bookID+'/read', query:{list:selected.value?.id, listPage:memberPage.value > 1 ? memberPage.value : undefined}}
+}
+watch(()=>route.params.id,()=>{search.value='';candidatePage.value=1})
 watch(search,()=>{candidatePage.value=1})
 watch([selected,memberPage,retry],async ([list,page],_,cleanup)=>{
  const controller=new AbortController()
@@ -133,7 +144,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
       <button :disabled="busy" @click="editName=selected.name;editMode='rename'">重命名</button>
       <button :disabled="busy" @click="editMode='delete'">删除书单</button>
     </div></div>
-    <RouterLink v-if="reading?.bookId" class="primary" :to="{path:'/book/'+reading.bookId+'/read',query:{list:selected.id}}">
+    <RouterLink v-if="reading?.bookId" class="primary" :to="readerLink(reading.bookId)">
       {{reading.page?'继续阅读':'开始阅读'}}
     </RouterLink>
     <form v-if="editMode" class="actions" @submit.prevent="editList">
@@ -153,7 +164,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
     <ol :start="memberOffset+1" class="lists"><li v-for="(id,i) in members" :key="id">
       <div class="actions"><template v-if="byID.has(id)">
         <img :src="coverURL(byID.get(id)!)" alt="" width="48">
-        <RouterLink :to="'/book/'+id+'/read?list='+selected.id">{{byID.get(id)?.title}}</RouterLink>
+        <RouterLink :to="readerLink(id)">{{byID.get(id)?.title}}</RouterLink>
       </template><span v-else>书籍已移出书库</span>
       <div class="member-controls" v-if="user?.admin">
         <button :disabled="busy || memberOffset+i===0" @click="change(id,'up')">上移</button>
