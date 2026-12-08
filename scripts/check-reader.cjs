@@ -292,6 +292,17 @@ async function verify() {
   }
   try {
     execFileSync('python3', [path.join(__dirname, 'samples.py')], {cwd: temp})
+    // Give one volume distinct file, series and display names to test metadata import.
+    execFileSync('python3', ['-c', `
+from pathlib import Path
+from zipfile import ZipFile
+library = Path(".local/library")
+volume = library / "星图选集" / "007.cbz"
+volume.parent.mkdir()
+(library / "Moon Atlas.cbz").rename(volume)
+with ZipFile(volume, "a") as book:
+    book.writestr("ComicInfo.xml", "<ComicInfo><Title>Moon Atlas</Title><Number>7.5</Number><Writer>林星</Writer></ComicInfo>".encode())
+`], {cwd:temp})
     fs.copyFileSync(path.join(root, 'internal/archive/testdata/chapters.epub'),
       path.join(temp, '.local/library/Chapter Study.epub'))
     const env = preparePdf(temp)
@@ -337,6 +348,12 @@ async function verify() {
     await chosen.uncheck()
     assert.equal(new URL(admin.url()).hash, '#/library')
     await admin.locator('.volume-card .card').filter({hasText: 'Moon Atlas'}).click()
+    await admin.getByRole('heading', {name:'Moon Atlas', exact:true}).waitFor()
+    await admin.getByText('第 7.5 卷 · 10 页', {exact:true}).waitFor()
+    await admin.getByRole('link', {name:'星图选集', exact:true}).waitFor()
+    await admin.getByRole('link', {name:'林星', exact:true}).click()
+    const authored = admin.getByRole('region', {name:'卷册'}).locator('.search-card')
+    await authored.getByRole('link', {name:/Moon Atlas/}).click()
     const read = admin.getByRole('link', {name: '阅读', exact: true})
     await read.click()
     const decode = (page, n) => page.getByAltText('第 ' + n + ' 页', {exact:true}).evaluate(img => img.decode())
