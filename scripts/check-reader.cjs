@@ -1665,7 +1665,8 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
     await admin.locator('.volume-card .card').first().waitFor()
     const checkCopy = process.argv.includes('--volume-copy')
     const checkSwap = process.argv.includes('--volume-swap')
-    if (checkCopy || checkSwap || process.argv.includes('--volume-move')) {
+    const reusePath = process.argv.includes('--volume-move-reuse')
+    if (checkCopy || checkSwap || reusePath || process.argv.includes('--volume-move')) {
       const list = await (await admin.request.get(base + '/api/books')).json()
       const book = list.find(item => item.title === 'Moon Atlas')
       assert(book)
@@ -1703,12 +1704,27 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
         fs.mkdirSync(path.join(library, 'Series B'))
         const transfer = checkCopy ? fs.copyFileSync : fs.renameSync
         transfer(path.join(library, book.source), path.join(library, moved))
+        if (reusePath) fs.copyFileSync(path.join(library, other.source), path.join(library, book.source))
       }
       await admin.getByRole('button', {name:'扫描全部书库', exact:true}).click()
       await admin.getByRole('status').filter({hasText:'扫描完成'}).waitFor()
       const current = await (await admin.request.get(base + '/api/books')).json()
       const destination = current.find(item => item.source === moved)
       assert(destination, '新路径应已入库')
+      if (reusePath) {
+        const replacement = current.find(item => item.source === book.source)
+        assert(replacement, '原路径的新作品应已入库')
+        const replacementURL = base + '/api/books/' + replacement.id
+        const observed = {
+          independentID: ![book.id, other.id].includes(replacement.id),
+          favorite: replacement.tags.includes('favorite'),
+          adminPage: await (await admin.request.get(replacementURL + '/progress?recorded=true')).json(),
+          readerPage: await (await reader.request.get(replacementURL + '/progress?recorded=true')).json(),
+          inList: (await (await reader.request.get(membersURL)).json()).ids.includes(replacement.id)
+        }
+        assert.deepEqual(observed, {independentID:true, favorite:false, adminPage:0, readerPage:0, inList:false},
+          '占用旧路径的新作品应有独立的进度、标签和书单归属')
+      }
       if (checkSwap) {
         const counterpart = current.find(item => item.source === book.source)
         assert.deepEqual([destination.id, counterpart?.id], [book.id, other.id], '互换文件名后两个原 ID 应随各自内容移动')
