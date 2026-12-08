@@ -22,10 +22,12 @@ async function saveEdit(id: string, field: 'tags' | 'metadata', body: unknown) {
 }
 
 export function updateBookTags(id: string, add: string[], remove: string[]) {
+  if (!add.length && !remove.length) return Promise.resolve()
   return saveEdit(id, 'tags', {add, remove})
 }
 
 export function updateBookMetadata(id: string, edits: Partial<Record<keyof VolumeMetadata, string | null>>) {
+  if (!Object.keys(edits).length) return Promise.resolve()
   return saveEdit(id, 'metadata', edits)
 }
 

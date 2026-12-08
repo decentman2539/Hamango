@@ -1794,6 +1794,14 @@ with ZipFile(volume, "a") as book:
     admin.off('request', countListRequests)
     assert.deepEqual(repeatedPages, [], '返回搜索时应复用已验证的书目页')
     await admin.getByRole('button', {name:'编辑标签'}).click()
+    const unchangedWrites = []
+    const countPatch = req => { if (req.method() === 'PATCH') unchangedWrites.push(req.url()) }
+    admin.on('request', countPatch)
+    await admin.getByRole('button', {name:'保存', exact:true}).click()
+    await admin.getByRole('button', {name:'编辑标签'}).waitFor()
+    admin.off('request', countPatch)
+    assert.deepEqual(unchangedWrites, [], '未改动标签时不应提交写请求')
+    await admin.getByRole('button', {name:'编辑标签'}).click()
     await admin.getByLabel('每行一个标签').fill('我添加的')
     assert((await admin.request.patch(tagApi, {data:{add:['另一人添加的']}})).ok())
     const runVolumeScan = await startDelayedScan(admin)
