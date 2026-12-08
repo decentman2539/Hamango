@@ -65,22 +65,20 @@ watch([opened, page, attempt, completedScan], async ([visible, currentPage], _, 
   <section ref="panel" id="volume-picker" popover aria-label="系列卷册" @toggle="toggle">
     <p v-if="failed" role="alert">无法加载卷册 <button @click="attempt++">重试</button></p>
     <p v-else-if="loading" role="status">正在加载卷册…</p>
-    <template v-else>
-      <ul>
-        <li v-for="volume in volumes" :key="volume.id">
-          <RouterLink :to="'/book/'+volume.id" @click="panel?.hidePopover()">{{volume.title}}</RouterLink>
-        </li>
-      </ul>
-      <div v-if="total > pageSize" class="paging">
-        <button :disabled="page===1" @click="page--">上一页</button>
-        <select v-model.number="page" aria-label="卷册范围">
-          <option v-for="range in Math.ceil(total/pageSize)" :key="range" :value="range">
-            {{ rangeLabel(range) }}
-          </option>
-        </select>
-        <button :disabled="page*pageSize>=total" @click="page++">下一页</button>
-      </div>
-    </template>
+    <ul v-else>
+      <li v-for="volume in volumes" :key="volume.id">
+        <RouterLink :to="'/book/'+volume.id" @click="panel?.hidePopover()">{{volume.title}}</RouterLink>
+      </li>
+    </ul>
+    <div v-if="total > pageSize" class="paging">
+      <button :disabled="page===1" @click="page--">上一页</button>
+      <select v-model.number="page" aria-label="卷册范围">
+        <option v-for="range in Math.ceil(total/pageSize)" :key="range" :value="range">
+          {{ rangeLabel(range) }}
+        </option>
+      </select>
+      <button :disabled="page*pageSize>=total" @click="page++">下一页</button>
+    </div>
   </section>
 </template>
 
