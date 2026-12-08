@@ -284,3 +284,10 @@ func TestLinkedImagePage(t *testing.T) {
 		t.Fatal(kind, len(blocks))
 	}
 }
+
+func TestEPUBEmptyNavigationUsesNCX(t *testing.T) {
+	entries, err := EPUBContents("testdata/dual-contents.epub")
+	if err != nil || len(entries) != 1 || entries[0] != (ContentsEntry{"Lighthouse", 2, "scene two"}) {
+		t.Fatal(entries, err)
+	}
+}

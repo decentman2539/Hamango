@@ -43,32 +43,27 @@ func EPUBContents(filename string) ([]ContentsEntry, error) {
 		}
 	}
 	pages, count := book.spinePages(document)
-	var fallback []ContentsEntry
-	for page := 1; page <= count; page++ {
-		fallback = append(fallback, ContentsEntry{Title: fmt.Sprintf("第 %d 章", page), Page: page})
-	}
-	if nav == "" && ncx != "" {
-		raw, err := epubXML(index[ncx])
+	for _, source := range []struct {
+		path  string
+		links func([]byte, string, map[string]int) ([]ContentsEntry, error)
+	}{{nav, navigationLinks}, {ncx, ncxLinks}} {
+		if source.path == "" {
+			continue
+		}
+		raw, err := epubXML(index[source.path])
 		if err != nil {
 			return nil, err
 		}
-		entries, err := ncxLinks(raw, ncx, pages)
+		entries, err := source.links(raw, source.path, pages)
 		if err != nil || len(entries) > 0 {
 			return entries, err
 		}
 	}
-	if nav == "" {
-		return fallback, nil
+	var fallback []ContentsEntry
+	for page := 1; page <= count; page++ {
+		fallback = append(fallback, ContentsEntry{Title: fmt.Sprintf("第 %d 章", page), Page: page})
 	}
-	raw, err := epubXML(index[nav])
-	if err != nil {
-		return nil, err
-	}
-	entries, err := navigationLinks(raw, nav, pages)
-	if err == nil && len(entries) == 0 {
-		return fallback, nil
-	}
-	return entries, err
+	return fallback, nil
 }
 
 func contentsTarget(document, href string, pages map[string]int) ContentsEntry {
