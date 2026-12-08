@@ -62,7 +62,7 @@ func (lib *Library) AddLibrary(name, path string) (Source, error) {
 		if resolved, err := filepath.EvalSymlinks(root); err == nil {
 			root = resolved
 		}
-		if existing.Name == name || root == path || strings.HasPrefix(path, root+string(filepath.Separator)) || strings.HasPrefix(root, path+string(filepath.Separator)) {
+		if existing.Name == name || containsLibraryPath(root, path) || containsLibraryPath(path, root) {
 			return source, errors.New("书库名称重复或目录重叠")
 		}
 	}
@@ -73,6 +73,11 @@ func (lib *Library) AddLibrary(name, path string) (Source, error) {
 		return Source{}, err
 	}
 	return source, nil
+}
+
+func containsLibraryPath(root, path string) bool {
+	relative, err := filepath.Rel(root, path)
+	return err == nil && filepath.IsLocal(relative)
 }
 
 var ErrLibraryName = errors.New("书库名称不能为空")

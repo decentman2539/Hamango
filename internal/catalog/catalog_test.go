@@ -484,3 +484,24 @@ func TestAddLibraryIndexesOnlyNewSourceAndCanRetry(t *testing.T) {
 		t.Fatalf("full scan: %+v, %v", report, err)
 	}
 }
+
+func TestAddLibraryUnderFilesystemRoot(t *testing.T) {
+	dir := t.TempDir()
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(dir, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Register the filesystem root without walking it during setup.
+	root := filepath.VolumeName(dir) + string(filepath.Separator)
+	if _, err := db.Exec("UPDATE library_roots SET path=? WHERE id=1", root); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lib.AddLibrary("Nested", dir); err == nil {
+		t.Fatal("allowed a second library under the filesystem root")
+	}
+}
