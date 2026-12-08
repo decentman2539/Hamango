@@ -932,8 +932,16 @@ async function verifyOPDSCollectionPages(admin, reader, base, temp, primary, sec
     visible.unshift({libraryId:primary.libraryId, series})
   }
   await admin.goto(base + '/#/library')
+  let starts = 0
+  const countStarts = request => {
+    if (request.method() === 'POST' && request.url() === base + '/api/library/scan') starts++
+  }
+  admin.on('request', countStarts)
+  await admin.route('**/api/tasks', route => route.fulfill({status:503}), {times:1})
   await admin.getByRole('button', {name:'扫描书库', exact:true}).click()
-  await admin.getByRole('status').filter({hasText:'扫描完成，书库中有 ' + (before.length + visible.length + 2) + ' 本书'}).waitFor()
+  await admin.getByRole('status').filter({hasText:'扫描完成，书库中有 ' + (before.length + visible.length + 2) + ' 本书'}).waitFor({timeout:6000})
+  admin.off('request', countStarts)
+  assert.equal(starts, 1)
   const members = visible.slice()
   members.splice(23, 0, {libraryId:secondLibrary.id, series:primary.series})
   const created = await admin.request.post(base + '/api/collections', {data:{name:'设备分页', series:members}})

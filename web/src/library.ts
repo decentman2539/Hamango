@@ -52,9 +52,20 @@ export const scanStateLabels:Record<ScanJob['state'],string>={
  running:'运行中',done:'已完成',warning:'部分文件失败',failed:'失败',interrupted:'服务重启时中断'
 }
 
-export async function recentTasks():Promise<ScanJob[]> {
- const response=await fetch('/api/tasks')
- if(!response.ok)throw Error('无法读取任务')
+export async function recentTasks(retryTransient = false): Promise<ScanJob[]> {
+ let response: Response
+ try {
+  response = await fetch('/api/tasks')
+ } catch (error) {
+  if (!retryTransient || !(error instanceof TypeError)) throw error
+  await new Promise(resolve => setTimeout(resolve, 1000))
+  return recentTasks()
+ }
+ if (retryTransient && response.status >= 500) {
+  await new Promise(resolve => setTimeout(resolve, 1000))
+  return recentTasks()
+ }
+ if (!response.ok) throw Error('无法读取任务')
  return response.json()
 }
 
@@ -70,7 +81,7 @@ export async function scan(retryFailed = false){
   jobID=job.id
   message.value='正在扫描书库，可在后台任务中查看结果'
   for(;;){
-   const task=(await recentTasks()).find(item=>item.id===jobID)
+   const task=(await recentTasks(true)).find(item=>item.id===jobID)
    if(!task)throw Error()
    if(task.state!=='running'){
     const newArchives = task.report.openReasons?.unindexed ?? 0
