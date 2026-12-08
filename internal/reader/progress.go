@@ -22,7 +22,7 @@ func New(db *sql.DB) (*Progress, error) {
 			return nil, err
 		}
 	}
-	_, err = db.Exec("CREATE INDEX IF NOT EXISTS progress_history ON progress(user_id,read_at DESC,book_id)")
+	_, err = db.Exec("CREATE INDEX IF NOT EXISTS progress_history ON progress(user_id,read_at DESC,book_id); CREATE TABLE IF NOT EXISTS reader_preferences(user_id INTEGER PRIMARY KEY,direction TEXT NOT NULL,scale TEXT NOT NULL)")
 	return &Progress{db}, err
 }
 func (p *Progress) Page(user int64, book string) (int, error) {

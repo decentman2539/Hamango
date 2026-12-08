@@ -25,6 +25,7 @@ func sessionToken(r *http.Request) string {
 
 func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.Progress, lib *catalog.Library) http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/api/me/reader-preferences", readerPreferences(accounts, progress))
 	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
 		empty, err := accounts.Unclaimed()
 		if err != nil {

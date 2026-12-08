@@ -51,8 +51,144 @@ function record(){
   if(!response.ok)throw Error()
  }).catch(()=>{message.value='阅读进度保存失败'})
 }
-function key(e:KeyboardEvent){if(e.key==='ArrowRight')move(1);if(e.key==='ArrowLeft')move(-1)}
-onMounted(()=>window.addEventListener('keydown',key));onUnmounted(()=>window.removeEventListener('keydown',key))
+type Direction = 'ltr' | 'rtl'
+type Scale = 'screen' | 'width' | 'original'
+interface Preferences { direction: Direction; scale: Scale }
+const preferences = ref<Preferences>({ direction: 'ltr', scale: 'screen' })
+const settings = ref(false)
+const controls = ref(false)
+const saving = ref(false)
+const preferencesReady = ref(false)
+const stage = ref<HTMLElement>()
+const viewport = ref<HTMLElement>()
+
+async function readPreferences() {
+  try {
+    const response = await fetch('/api/me/reader-preferences')
+    if (!response.ok) throw Error()
+    preferences.value = await response.json()
+    preferencesReady.value = true
+  } catch {
+    message.value = '无法读取阅读设置'
+  }
+}
+
+async function changePreference(key: keyof Preferences, event: Event) {
+  const value = (event.target as HTMLSelectElement).value
+  const updated = {...preferences.value, [key]: value}
+  saving.value = true
+  try {
+    const response = await fetch('/api/me/reader-preferences', {
+      method: 'PUT',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify(updated)
+    })
+    if (!response.ok) throw Error()
+    preferences.value = updated
+  } catch {
+    message.value = '无法保存阅读设置'
+    ;(event.target as HTMLSelectElement).value = preferences.value[key]
+  } finally {
+    saving.value = false
+  }
+}
+
+function toggleControls() {
+  controls.value = !controls.value
+  if (!controls.value) settings.value = false
+}
+function turnSide(side: number) {
+  move(preferences.value.direction === 'rtl' ? -side : side)
+}
+function tap(event: MouseEvent) {
+  const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const x = (event.clientX - bounds.left) / bounds.width
+  if (x < 0.3) turnSide(-1)
+  else if (x > 0.7) turnSide(1)
+  else toggleControls()
+}
+
+function key(event: KeyboardEvent) {
+  if (event.altKey || event.ctrlKey || event.metaKey) return
+  if ((event.target as HTMLElement)?.matches('input, select, textarea')) return
+  switch (event.key) {
+    case 'ArrowRight': turnSide(1); break
+    case 'ArrowLeft': turnSide(-1); break
+    case 'Home': n.value = 1; break
+    case 'End': if (book.value) n.value = book.value.pages; break
+    case 'Escape': settings.value = false; controls.value = true; break
+    default: return
+  }
+  event.preventDefault()
+}
+async function fullscreen() {
+  try {
+    if (document.fullscreenElement) await document.exitFullscreen()
+    else await viewport.value?.requestFullscreen()
+  } catch { message.value = '当前浏览器无法切换全屏' }
+}
+
+watch(n, () => { stage.value?.scrollTo(0, 0) })
+onMounted(() => { readPreferences(); window.addEventListener('keydown', key) })
+onUnmounted(() => window.removeEventListener('keydown', key))
 </script>
-<template><template v-if="book"><nav><RouterLink v-if="list" :to="'/readlists/'+list.id">← {{list.name}}</RouterLink><RouterLink v-else :to="'/book/'+book.id">← {{book.title}}</RouterLink><span v-if="privateMode">无痕阅读</span></nav>
-<img v-if="ready" class="page" :key="n" :src="pageURL(book,n)" :alt="'第 '+n+' 页'" @load="record"><footer v-if="ready"><button @click="move(-1)" :disabled="n===1">上一页</button>{{n}} / {{book.pages}}<button @click="move(1)" :disabled="n===book.pages">下一页</button><RouterLink v-if="n===book.pages && nextBook" :to="{path:'/book/'+nextBook+'/read',query:route.query}">阅读下一本</RouterLink></footer></template><p v-else>书籍不存在</p></template>
+<template>
+  <section v-if="book" ref="viewport" class="reader-view">
+    <div ref="stage" class="reader-stage" :class="'scale-'+preferences.scale" @click="tap">
+      <img v-if="ready" :key="book.id+':'+n" :src="pageURL(book,n)" :alt="'第 '+n+' 页'" @load="record" @error="message='无法读取这一页'">
+    </div>
+    <button class="show-controls" v-if="!controls" @click="toggleControls">显示工具栏</button>
+    <template v-if="controls">
+      <nav class="reader-top">
+        <RouterLink v-if="list" :to="'/readlists/'+list.id">← {{list.name}}</RouterLink>
+        <RouterLink v-else :to="'/book/'+book.id">← {{book.title}}</RouterLink>
+        <span v-if="privateMode">无痕阅读</span>
+        <div class="actions">
+          <button @click="fullscreen">全屏</button>
+          <button :aria-expanded="settings" @click="settings=!settings">阅读设置</button>
+          <button @click="toggleControls">隐藏工具栏</button>
+        </div>
+      </nav>
+      <div v-if="settings" class="reader-options">
+        <label>阅读方向
+          <select :value="preferences.direction" :disabled="saving || !preferencesReady" @change="changePreference('direction',$event)">
+            <option value="ltr">从左到右</option><option value="rtl">从右到左</option>
+          </select>
+        </label>
+        <label>缩放
+          <select :value="preferences.scale" :disabled="saving || !preferencesReady" @change="changePreference('scale',$event)">
+            <option value="screen">适应屏幕</option><option value="width">适应宽度</option><option value="original">原始尺寸</option>
+          </select>
+        </label>
+      </div>
+      <footer v-if="ready" class="reader-bottom">
+        <button :disabled="n===1" @click="move(-1)">上一页</button>
+        <label>页码 <input type="range" min="1" :max="book.pages" v-model.number="n" :dir="preferences.direction"></label>
+        <output>{{n}} / {{book.pages}}</output>
+        <button :disabled="n===book.pages" @click="move(1)">下一页</button>
+        <RouterLink v-if="n===book.pages && nextBook" :to="{path:'/book/'+nextBook+'/read',query:route.query}">阅读下一本</RouterLink>
+      </footer>
+    </template>
+    <p v-if="message" role="status" class="reader-message">{{message}} <button @click="message=''">关闭</button></p>
+  </section>
+  <p v-else>书籍不存在</p>
+</template>
+<style scoped>
+.reader-view{position:fixed;inset:0;background:#080808;z-index:5}
+.reader-stage{height:100%;overflow:auto;text-align:center;overscroll-behavior:contain}
+.reader-stage img{vertical-align:top}
+.scale-screen img{width:100%;height:100%;object-fit:contain}
+.scale-width img{width:100%;height:auto}
+.scale-original img{max-width:none}
+.reader-top,.reader-bottom,.reader-options,.reader-message{position:absolute;background:#212121f5}
+.reader-top{inset:0 0 auto;gap:8px}
+.reader-bottom{inset:auto 0 0;flex-wrap:wrap;gap:12px}
+.reader-bottom label{display:flex;align-items:center;gap:8px}
+.reader-bottom input{width:clamp(100px,30vw,460px);padding:0}
+.reader-options{right:12px;top:68px;padding:18px;display:grid;gap:14px;border:1px solid #515151}
+.reader-options label{display:flex;align-items:center;justify-content:space-between;gap:18px}
+.reader-message{left:10px;bottom:70px;padding:8px}
+.show-controls{position:absolute;left:8px;top:8px;opacity:0}
+.show-controls:focus-visible{opacity:1}
+@media(max-width:600px){.reader-top{padding:0 6px}.reader-top .actions{gap:4px}.reader-top button,.reader-bottom button{padding:7px}.reader-bottom{gap:6px}}
+</style>

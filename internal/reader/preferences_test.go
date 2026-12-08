@@ -1,0 +1,34 @@
+package reader
+
+import (
+	"database/sql"
+	_ "github.com/mattn/go-sqlite3"
+	"testing"
+)
+
+func TestPreferencesBelongToReader(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Preferences{Direction: "rtl", Scale: "width"}
+	if err := p.SetPreferences(1, want); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.SetPreferences(1, Preferences{Direction: "rtl", Scale: "bad"}); err == nil {
+		t.Fatal("invalid scale saved")
+	}
+	actual, err := p.Preferences(1)
+	if err != nil || actual != want {
+		t.Fatal(actual, err)
+	}
+	other, err := p.Preferences(2)
+	if err != nil || other.Direction != "ltr" || other.Scale != "screen" {
+		t.Fatal(other, err)
+	}
+}
