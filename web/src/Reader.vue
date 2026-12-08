@@ -389,8 +389,8 @@ onUnmounted(() => {
 .reader-options input[type=checkbox]{width:auto}
 .reader-options label{display:flex;align-items:center;justify-content:space-between;gap:18px}
 .reader-message{left:10px;max-width:calc(100% - 20px);overflow-wrap:anywhere;bottom:max(8px,var(--footer-inset));margin:0;padding:8px}
-.show-controls{position:absolute;left:8px;top:8px;opacity:0}
-.show-controls:focus-visible{opacity:1}
+.show-controls{position:absolute;left:8px;top:8px;opacity:0;pointer-events:none}
+.show-controls:focus-visible{opacity:1;pointer-events:auto}
 @media (max-width:600px) {
   .reader-top {
     display:grid;
