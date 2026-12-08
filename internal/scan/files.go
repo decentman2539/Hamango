@@ -3,8 +3,8 @@ package scan
 
 import (
 	"io/fs"
+	"mangagopher/internal/archive"
 	"path/filepath"
-	"strings"
 	"time"
 )
 
@@ -23,8 +23,7 @@ func Files(root string) ([]File, error) {
 		if !entry.Type().IsRegular() {
 			return nil
 		}
-		ext := strings.ToLower(filepath.Ext(entry.Name()))
-		if ext != ".cbz" && ext != ".zip" {
+		if !archive.Supported(entry.Name()) {
 			return nil
 		}
 		relative, err := filepath.Rel(root, path)

@@ -22,3 +22,5 @@ go run ./cmd/mangagopher
 新版前端使用 Vue 3、TypeScript 和 Vite，本机验证使用 Node 24 和 npm 11。在 Go 服务运行时，可在 web 目录运行 `npm run dev` 单独启动前端开发服务器。书架支持手动扫描子目录中的 CBZ 和 ZIP。
 
 管理员从导航中的“管理书库”添加本机目录，并在“读者可访问的书库”中分配权限。原有读者默认保留第一个书库的访问权，新添加的书库需要管理员勾选授权。
+
+PDF 漫画需要 Poppler 的 `pdfinfo` 和 `pdftoppm`（Debian、Ubuntu 软件包名为 `poppler-utils`）。将 PDF 放入书库后扫描，支持按页阅读、续读、选择封面和下载原文件。

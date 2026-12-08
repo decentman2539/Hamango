@@ -224,24 +224,17 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			http.NotFound(w, r)
 			return
 		}
-		volume, err := archive.Open(book.Path)
-		if err != nil {
-			http.Error(w, "cannot open book", 500)
-			return
-		}
-		defer volume.Close()
-		if n > len(volume.Pages) {
+		stream, kind, err := archive.OpenPage(r.Context(), book.Path, n)
+		if errors.Is(err, archive.ErrPageMissing) {
 			http.NotFound(w, r)
 			return
 		}
-		page := volume.Pages[n-1]
-		stream, err := page.Open()
 		if err != nil {
 			http.Error(w, "cannot open page", 500)
 			return
 		}
 		defer stream.Close()
-		w.Header().Set("Content-Type", archive.ImageType(page.Name))
+		w.Header().Set("Content-Type", kind)
 		io.Copy(w, stream)
 	})
 	mux.HandleFunc("GET /api/books/{id}/file", func(w http.ResponseWriter, r *http.Request) {

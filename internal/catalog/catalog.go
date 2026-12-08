@@ -101,7 +101,7 @@ func (lib *Library) refresh() (scan.Report, error) {
 			file.Modified = file.Modified.UTC()
 			if !exists || book.version != file || book.Path != path {
 				report.Opened++
-				volume, err := archive.Open(path)
+				analysis, err := archive.Analyze(path)
 				if err != nil {
 					report.Errors = append(report.Errors, fmt.Sprintf("%s: %v", file.Relative, err))
 					continue
@@ -112,12 +112,11 @@ func (lib *Library) refresh() (scan.Report, error) {
 				if series == "." {
 					series = title
 				}
-				info, metadataErr := volume.Metadata()
+				info, metadataErr := analysis.Metadata, analysis.MetadataError
 				if metadataErr != nil {
 					report.Errors = append(report.Errors, fmt.Sprintf("%s: %v", file.Relative, metadataErr))
 				}
-				book = Book{ArchiveMetadata: archiveDefaults(info, title), LibraryID: source.ID, Source: file.Relative, Bytes: file.Size, Modified: file.Modified.UTC().Format("2006-01-02T15:04:05Z"), ID: id, Series: series, Path: path, Pages: len(volume.Pages), version: file}
-				volume.Close()
+				book = Book{ArchiveMetadata: archiveDefaults(info, title), LibraryID: source.ID, Source: file.Relative, Bytes: file.Size, Modified: file.Modified.UTC().Format("2006-01-02T15:04:05Z"), ID: id, Series: series, Path: path, Pages: analysis.Pages, version: file}
 			}
 			book.apply(edits[id])
 			books = append(books, book)

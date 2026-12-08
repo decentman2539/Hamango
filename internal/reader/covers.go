@@ -2,6 +2,7 @@ package reader
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"errors"
 	"image"
@@ -65,6 +66,9 @@ func (c *Covers) Image(id, path, version string, total int) ([]byte, error) {
 }
 
 func renderCover(path string, page int) ([]byte, error) {
+	if archive.IsPDF(path) {
+		return archive.RenderPDF(context.Background(), path, page, 320)
+	}
 	volume, err := archive.Open(path)
 	if err != nil {
 		return nil, err
