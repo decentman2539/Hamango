@@ -128,3 +128,39 @@ func TestMemberChangeChecksRevision(t *testing.T) {
 		t.Fatalf("%v %v", got, err)
 	}
 }
+
+func TestReadListRenameAndDelete(t *testing.T) {
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec("CREATE TABLE readlists(id INTEGER PRIMARY KEY,revision INTEGER NOT NULL,name TEXT NOT NULL,books TEXT NOT NULL); INSERT INTO readlists VALUES(7,2,'Before','[\"b\",\"a\"]')")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lists, err := NewReadLists(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lists.Rename(7, 2, " After "); err != nil {
+		t.Fatal(err)
+	}
+	got, err := lists.All()
+	if err != nil || len(got) != 1 || got[0].Name != "After" || got[0].Revision != 3 || !slices.Equal(got[0].Books, []string{"b", "a"}) {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if err := lists.Delete(7, 2); !errors.Is(err, ErrStaleList) {
+		t.Fatal(err)
+	}
+	if err := lists.Delete(7, 3); err != nil {
+		t.Fatal(err)
+	}
+	replacement := ReadList{Name: "Replacement"}
+	if err := lists.Save(&replacement); err != nil {
+		t.Fatal(err)
+	}
+	if replacement.ID <= 7 {
+		t.Fatalf("reused identity %d", replacement.ID)
+	}
+}

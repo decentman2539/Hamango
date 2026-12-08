@@ -60,13 +60,5 @@ func (s *Collections) All() ([]Collection, error) {
 	return result, nil
 }
 func (s *Collections) Delete(id, revision int64) error {
-	result, err := s.rows.db.Exec("DELETE FROM collections WHERE id=? AND revision=?", id, revision)
-	if err != nil {
-		return err
-	}
-	changes, err := result.RowsAffected()
-	if err == nil && changes == 0 {
-		return ErrStaleList
-	}
-	return err
+	return s.rows.Delete(id, revision)
 }

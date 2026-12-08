@@ -28,10 +28,35 @@ func NewReadLists(db *sql.DB) (*ReadLists, error) {
 
 // table is an internal schema constant. The books column retains the original schema.
 func newListStore(db *sql.DB, table string) (*ReadLists, error) {
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS ` + table + ` (
- id INTEGER PRIMARY KEY, revision INTEGER NOT NULL,
- name TEXT NOT NULL, books TEXT NOT NULL)`)
-	return &ReadLists{db, table}, err
+	schema := "(id INTEGER PRIMARY KEY AUTOINCREMENT, revision INTEGER NOT NULL, name TEXT NOT NULL, books TEXT NOT NULL)"
+	tx, err := db.Begin()
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("CREATE TABLE IF NOT EXISTS " + table + schema); err != nil {
+		return nil, err
+	}
+	var definition string
+	if err := tx.QueryRow("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?", table).Scan(&definition); err != nil {
+		return nil, err
+	}
+	if !strings.Contains(strings.ToUpper(definition), "AUTOINCREMENT") {
+		// Preserve existing identities while preventing a stale URL from targeting a new list.
+		if _, err := tx.Exec("ALTER TABLE " + table + " RENAME TO " + table + "_legacy"); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec("CREATE TABLE " + table + schema); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec("INSERT INTO " + table + " SELECT id,revision,name,books FROM " + table + "_legacy"); err != nil {
+			return nil, err
+		}
+		if _, err := tx.Exec("DROP TABLE " + table + "_legacy"); err != nil {
+			return nil, err
+		}
+	}
+	return &ReadLists{db, table}, tx.Commit()
 }
 
 func (l *ReadLists) All() ([]ReadList, error) {
@@ -84,15 +109,8 @@ func (l *ReadLists) Save(list *ReadList) error {
 		return err
 	}
 	result, err := l.db.Exec("UPDATE "+l.table+" SET revision=revision+1,name=?,books=? WHERE id=? AND revision=?", list.Name, string(books), list.ID, list.Revision)
-	if err != nil {
+	if err := checkListRevision(result, err); err != nil {
 		return err
-	}
-	changes, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if changes == 0 {
-		return ErrStaleList
 	}
 	list.Revision++
 	return nil
@@ -118,4 +136,25 @@ func (l *ReadLists) Navigation(listID int64, bookID string, libraries []int64) (
 	var navigation ListNavigation
 	err := l.db.QueryRow(query, append(params, bookID)...).Scan(&navigation.ID, &navigation.Name, &navigation.Next)
 	return navigation, err
+}
+
+func (l *ReadLists) Rename(id, revision int64, name string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return ErrInvalidList
+	}
+	return checkListRevision(l.db.Exec("UPDATE "+l.table+" SET name=?, revision=revision+1 WHERE id=? AND revision=?", name, id, revision))
+}
+func (l *ReadLists) Delete(id, revision int64) error {
+	return checkListRevision(l.db.Exec("DELETE FROM "+l.table+" WHERE id=? AND revision=?", id, revision))
+}
+func checkListRevision(result sql.Result, err error) error {
+	if err != nil {
+		return err
+	}
+	changes, err := result.RowsAffected()
+	if err == nil && changes == 0 {
+		return ErrStaleList
+	}
+	return err
 }

@@ -11,6 +11,40 @@ import (
 )
 
 func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalog.Library) {
+	edit := func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id < 1 {
+			http.NotFound(w, r)
+			return
+		}
+		revision, err := strconv.ParseInt(r.URL.Query().Get("revision"), 10, 64)
+		if err != nil || revision < 1 {
+			http.Error(w, "无效书单版本", 400)
+			return
+		}
+		if r.Method == http.MethodDelete {
+			err = store.Delete(id, revision)
+		} else {
+			var input struct{ Name string }
+			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&input) != nil {
+				http.Error(w, "无效书单名称", 400)
+				return
+			}
+			err = store.Rename(id, revision, input.Name)
+		}
+		switch {
+		case errors.Is(err, catalog.ErrStaleList):
+			http.Error(w, err.Error(), 409)
+		case errors.Is(err, catalog.ErrInvalidList):
+			http.Error(w, "请填写书单名称", 400)
+		case err != nil:
+			http.Error(w, "无法修改书单", 500)
+		default:
+			w.WriteHeader(204)
+		}
+	}
+	mux.HandleFunc("PATCH /api/readlists/{id}", edit)
+	mux.HandleFunc("DELETE /api/readlists/{id}", edit)
 	mux.HandleFunc("GET /api/readlists/summaries", func(w http.ResponseWriter, r *http.Request) {
 		libraries, err := visibleLibraries(lib, r, "")
 		if err != nil {

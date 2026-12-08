@@ -73,6 +73,27 @@ async function create() {
  }catch(e){message.value=e instanceof Error?e.message:'创建书单失败'}
  finally{busy.value=false}
 }
+const editMode=ref<'rename'|'delete'>()
+const editName=ref('')
+watch(selected,()=>{editMode.value=undefined})
+async function editList(){
+ const list=selected.value
+ if(!list || !editMode.value || busy.value)return
+ const remove=editMode.value==='delete'
+ busy.value=true
+ try{
+  const response=await fetch('/api/readlists/'+list.id+'?revision='+list.revision,{
+   method:remove?'DELETE':'PATCH',headers:{'Content-Type':'application/json'},
+   body:remove?undefined:JSON.stringify({name:editName.value})
+  })
+  if(!response.ok)throw Error((await response.text()).trim())
+  if(remove)await router.replace('/readlists')
+ }catch(e){message.value=e instanceof Error?e.message:'无法修改书单'}
+ finally{
+  try{await refresh()}catch{message.value='无法刷新书单，请重新加载'}
+  busy.value=false
+ }
+}
 async function change(book:string, action:'add'|'up'|'down'|'remove'){
  const list=selected.value
  if(!list || busy.value)return
@@ -106,7 +127,16 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
   </template>
   <template v-else-if="selected">
     <RouterLink to="/readlists">← 阅读列表</RouterLink>
-    <h1>{{selected.name}}</h1>
+    <div class="row"><h1>{{selected.name}}</h1><div v-if="user?.admin && !editMode" class="actions">
+      <button :disabled="busy" @click="editName=selected.name;editMode='rename'">重命名</button>
+      <button :disabled="busy" @click="editMode='delete'">删除书单</button>
+    </div></div>
+    <form v-if="editMode" class="actions" @submit.prevent="editList">
+      <label v-if="editMode==='rename'">新书单名称 <input required v-model.trim="editName"></label>
+      <span v-else>确定删除《{{selected.name}}》？书库中的卷册会保留。</span>
+      <button :disabled="busy || (editMode==='rename' && !editName)">{{editMode==='rename'?'保存名称':'确认删除'}}</button>
+      <button type="button" :disabled="busy" @click="editMode=undefined">取消</button>
+    </form>
     <form v-if="user?.admin" class="actions" @submit.prevent="change(addition,'add')">
       <label>搜索卷册 <input type="search" v-model="search"></label>
       <label>卷册 <select v-model="addition" required><option value="" disabled>选择书籍</option>
