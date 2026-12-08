@@ -269,6 +269,13 @@ onUnmounted(() => window.removeEventListener('keydown', key))
 .reader-bottom label{display:flex;align-items:center;gap:8px}
 .reader-bottom input{width:clamp(100px,30vw,460px);padding:0}
 .reader-options{right:12px;top:calc(100% + 4px);padding:18px;display:grid;gap:14px;border:1px solid #515151}
+.reader-options{
+  max-height:calc(100dvh - 100% - 8px);
+  box-sizing:border-box;
+  overflow-y:auto;
+  overscroll-behavior:contain;
+  z-index:1;
+}
 .reader-options input[type=checkbox]{width:auto}
 .reader-options label{display:flex;align-items:center;justify-content:space-between;gap:18px}
 .reader-message{left:10px;max-width:calc(100% - 20px);overflow-wrap:anywhere;bottom:70px;padding:8px}
