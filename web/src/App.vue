@@ -1,12 +1,11 @@
 <script setup lang="ts">
 import {onMounted,ref,watch} from 'vue'
 import {useRouter,useRoute} from 'vue-router'
-import ChangePassword from './ChangePassword.vue'
 import AccountForm from "./AccountForm.vue"
 import {user,refreshSession} from "./session"
 import {libraries,load,loading,message,scan,scanning} from './library'
 const router=useRouter(), menu=ref<HTMLElement>(), search=ref('')
-const ready=ref(false), adding=ref(false), changing=ref(false)
+const ready=ref(false)
 async function init(){
  try {await refreshSession();await router.isReady();if(user.value)await load();ready.value=true}
  catch{message.value='无法连接服务，请刷新重试'}
@@ -17,8 +16,16 @@ async function logout(){
  await signedOut()
 }
 async function signedOut(notice=''){
- changing.value=false;libraries.value=[];user.value=undefined;adding.value=false;message.value=notice
+ libraries.value=[];user.value=undefined;message.value=notice
  await router.replace('/')
+}
+function closeAccountForm() {
+ if (router.options.history.state.back) router.back()
+ else router.replace('/')
+}
+function readerAdded() {
+ message.value = '读者已添加'
+ closeAccountForm()
 }
 onMounted(init)
 const route=useRoute()
@@ -38,11 +45,22 @@ function submit(){const q=search.value.trim();if(q)router.push({path:'/search',q
   <RouterLink to="/collections" @click="menu?.hidePopover()">系列合集</RouterLink>
   <RouterLink to="/readlists" @click="menu?.hidePopover()">阅读列表</RouterLink>
   <button v-if="user?.admin" :disabled="scanning" @click="menu?.hidePopover();scan()">扫描书库</button>
-  <button v-if="user?.admin" @click="adding=true;menu?.hidePopover()">添加读者</button>
+  <RouterLink v-if="user?.admin" to="/manage/readers/new" @click="menu?.hidePopover()">添加读者</RouterLink>
   <RouterLink to="/account/api-keys" @click="menu?.hidePopover()">API 密钥</RouterLink>
-  <button @click="changing=true;adding=false;menu?.hidePopover()">修改密码</button>
+  <RouterLink to="/account/password" @click="menu?.hidePopover()">修改密码</RouterLink>
   <button @click="logout">退出登录</button>
 </nav>
 <div role="status" v-if="message" class="notice">{{message}} <button @click="message=''">关闭</button></div>
-<AccountForm v-if="ready&&!user" @done="init"/><ChangePassword v-else-if="changing" @cancel="changing=false" @done="signedOut('密码已修改，请重新登录')"/><section v-else-if="adding"><AccountForm create-reader @done="adding=false;message='读者已添加'"/><button @click="adding=false">取消</button></section><main v-else-if="ready&&!loading"><RouterView/></main><p v-else>正在加载书库…</p>
+<AccountForm v-if="ready&&!user" @done="init"/>
+<main v-else-if="ready&&!loading">
+  <RouterView v-slot="{Component}">
+    <component v-if="route.name==='change-password'" :is="Component" @cancel="closeAccountForm" @done="signedOut('密码已修改，请重新登录')"/>
+    <template v-else-if="route.name==='add-reader'">
+      <component v-if="user?.admin" :is="Component" create-reader @done="readerAdded" @cancel="closeAccountForm"/>
+      <p v-else>需要管理员权限</p>
+    </template>
+    <component v-else :is="Component"/>
+  </RouterView>
+</main>
+<p v-else>正在加载书库…</p>
 </template>

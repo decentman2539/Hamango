@@ -2,7 +2,7 @@
 import {ref} from 'vue'
 import {claim} from './session'
 const props=defineProps<{createReader?:boolean}>()
-const emit=defineEmits<{done:[]}>()
+const emit=defineEmits<{done:[];cancel:[]}>()
 const email=ref(''), password=ref(''), error=ref(''), busy=ref(false)
 const remember=ref(false)
 async function submit(){
@@ -28,4 +28,5 @@ async function submit(){
 <small v-if="createReader||claim">密码至少 8 个字符</small>
 <label v-if="!createReader"><input type="checkbox" v-model="remember">记住我（30 天）</label>
 <p role="alert" v-if="error">{{error}}</p><button class="primary" :disabled="busy">{{createReader?'添加读者':claim?'创建并登录':'登录'}}</button>
+<button v-if="createReader" type="button" :disabled="busy" @click="emit('cancel')">取消</button>
 </form></template>
