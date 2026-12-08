@@ -50,6 +50,33 @@ async function checkCancellation(env, start, leave) {
   assert.fail('离开页面两秒后，旧 PDF 渲染进程仍在运行')
 }
 
+async function verifySeriesMark(page, base) {
+  await page.goto(base + '/#/library')
+  await page.locator('.volume-card .card').filter({hasText:'Moon Atlas'}).click()
+  await page.getByRole('link', {name:'← 系列'}).click()
+  let release
+  const gate = new Promise(resolve => { release = resolve })
+  const pattern = '**/api/series/reading?**'
+  await page.route(pattern, async route => {
+    if (route.request().method() === 'PUT') await gate
+    await route.continue()
+  })
+  try {
+    const started = page.waitForRequest(r => r.method() === 'PUT' && r.url().includes('/api/series/reading?'))
+    await page.getByRole('button', {name:'全系列标记已读'}).click()
+    await started
+    await page.locator('.volume-card .card').first().click()
+    await page.locator('.book-detail h1').waitFor()
+    const stale = page.getByRole('button', {name:'标记已读', exact:true})
+    assert.equal(await stale.waitFor({timeout:300}).then(() => true, () => false), false)
+    release()
+    await page.getByRole('button', {name:'标记未读', exact:true}).waitFor()
+  } finally {
+    release()
+    await page.unroute(pattern)
+  }
+}
+
 async function verifyPdf(page, base, env) {
   await page.goto(base + '/#/library')
   await page.locator('.volume-card .card').filter({hasText: 'Colors'}).click()
@@ -228,6 +255,7 @@ async function verify() {
     await verifyListNavigation(admin, base)
     await verifyPdf(admin, base, env)
     await verifyEpubImage(admin, base)
+    await verifySeriesMark(admin, base)
   } finally {
     await browser?.close()
     await stop()

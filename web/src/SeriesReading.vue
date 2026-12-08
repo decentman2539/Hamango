@@ -3,7 +3,7 @@ import {onBeforeUnmount,onMounted,ref} from 'vue'
 import SeriesCoverButton from './SeriesCoverButton.vue'
 import {user} from './session'
 import {coverURL} from './library'
-import {waitForLibraryProgress} from './readStatus'
+import {setSeriesReadStatus,waitForLibraryProgress} from './readStatus'
 
 const props=defineProps<{library:string;series:string}>()
 interface Reading { coverId:string; modified:string; bookId:string; page:number; total:number; completed:number }
@@ -32,10 +32,7 @@ async function mark(completed:boolean) {
   saving.value=true
   saveError.value=false
   try {
-    const response=await fetch('/api/series/reading?'+new URLSearchParams(props), {
-      method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify(completed)
-    })
-    if(!response.ok)throw Error()
+    await setSeriesReadStatus(props.library, props.series, completed)
     emit('changed')
     await load()
   }catch{saveError.value=true}
