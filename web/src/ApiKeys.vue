@@ -5,7 +5,8 @@ const secretInput = ref<HTMLInputElement>()
 const copyState = ref<'idle' | 'copied' | 'manual'>('idle')
 async function copySecret() {
   try {
-    await navigator.clipboard.writeText(secret.value)
+    if (!secret.value) return
+    await navigator.clipboard.writeText(secret.value.key)
     copyState.value = 'copied'
   } catch {
     secretInput.value?.focus()
@@ -15,7 +16,8 @@ async function copySecret() {
 }
 interface Key { id:number; label:string }
 const keys=ref<Key[]>([])
-const label=ref(''), secret=ref(''), error=ref('')
+const label=ref(''), error=ref('')
+const secret=ref<{id:number; key:string}>()
 const ready=ref(false), busy=ref(false), confirming=ref<number>()
 const endpoint='/api/me/api-keys'
 
@@ -31,14 +33,13 @@ async function load(){
 async function create(){
   busy.value=true
   error.value=''
-  secret.value=''
   try{
     const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label:label.value})})
     if(!response.ok)throw Error((await response.text()).trim())
     const key=await response.json()
     keys.value.push({id:key.id,label:key.label})
     copyState.value='idle'
-    secret.value=key.key
+    secret.value={id:key.id,key:key.key}
     label.value=''
   }catch(e){error.value=e instanceof Error?e.message:'无法创建密钥'}
   finally{busy.value=false}
@@ -51,7 +52,7 @@ async function revoke(id:number){
     if(!response.ok && response.status!==404)throw Error()
     keys.value=keys.value.filter(key=>key.id!==id)
     confirming.value=undefined
-    secret.value=''
+    if(secret.value?.id===id) secret.value=undefined
   }catch{error.value='撤销失败，请重试'}
   finally{busy.value=false}
 }
@@ -67,10 +68,10 @@ onMounted(load)
       <button class="primary" :disabled="busy || !label">创建密钥</button>
     </form>
     <section v-if="secret" class="new-key">
-      <label>新密钥（仅显示一次）<input ref="secretInput" readonly :value="secret" @focus="($event.target as HTMLInputElement).select()"></label>
+      <label>新密钥（仅显示一次）<input ref="secretInput" readonly :value="secret.key" @focus="($event.target as HTMLInputElement).select()"></label>
       <div class="actions">
         <button @click="copySecret">{{copyState === 'copied' ? '已复制' : '复制密钥'}}</button>
-        <button @click="secret=''">已保存</button>
+        <button @click="secret=undefined">已保存</button>
         <span v-if="copyState === 'manual'" role="status">密钥已选中，请手动复制。</span>
       </div>
     </section>
