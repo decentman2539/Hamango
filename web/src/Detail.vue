@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import SeriesCoverButton from "./SeriesCoverButton.vue"
 import CoverPicker from './CoverPicker.vue'
+import VolumePicker from './VolumePicker.vue'
 import BookMetadata from './BookMetadata.vue'
 import ReadStatus from './ReadStatus.vue'
 import {user} from "./session"
@@ -39,6 +40,7 @@ async function saveTags() {
       <RouterLink :to="seriesPath(book)">← 系列</RouterLink>
       <div class="actions">
         <RouterLink v-if="detail?.previous" :to="'/book/'+detail.previous">上一卷</RouterLink>
+        <VolumePicker v-if="detail" :key="book.id" :book="book" :position="detail.position"/>
         <RouterLink v-if="detail?.next" :to="'/book/'+detail.next">下一卷</RouterLink>
       </div>
     </nav>

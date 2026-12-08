@@ -1,0 +1,79 @@
+<script setup lang="ts">
+import {ref, watch} from 'vue'
+import type {Book} from './library'
+
+const props = defineProps<{book: Book; position: number}>()
+const opened = ref(false)
+const page = ref(1)
+const total = ref(0)
+const loading = ref(false)
+const failed = ref(false)
+const attempt = ref(0)
+const volumes = ref<Pick<Book,'id'|'title'>[]>([])
+const panel = ref<HTMLElement>()
+const pageSize = 24
+
+function toggle(event: Event) {
+  opened.value = (event.target as HTMLElement).matches(':popover-open')
+  if (opened.value) page.value = Math.ceil(props.position / pageSize)
+}
+
+watch([opened, page, attempt], async ([visible, currentPage], _, cleanup) => {
+  if (!visible) return
+  const request = new AbortController()
+  cleanup(() => request.abort())
+  loading.value = true
+  failed.value = false
+  try {
+    const params = new URLSearchParams({
+      library: String(props.book.libraryId),
+      series: props.book.series,
+      page: String(currentPage)
+    })
+    const response = await fetch('/api/shelf?' + params, {signal: request.signal})
+    if (!response.ok) throw Error()
+    const result = await response.json()
+    if (request.signal.aborted) return
+    volumes.value = result.items
+    total.value = result.total
+    const last = Math.max(1, Math.ceil(result.total / pageSize))
+    if (currentPage > last) page.value = last
+  } catch {
+    if (!request.signal.aborted) failed.value = true
+  } finally {
+    if (!request.signal.aborted) loading.value = false
+  }
+})
+</script>
+
+<template>
+  <button popovertarget="volume-picker" :aria-expanded="opened">选择卷册</button>
+  <section ref="panel" id="volume-picker" popover aria-label="系列卷册" @toggle="toggle">
+    <p v-if="failed" role="alert">无法加载卷册 <button @click="attempt++">重试</button></p>
+    <p v-else-if="loading" role="status">正在加载卷册…</p>
+    <template v-else>
+      <ul>
+        <li v-for="volume in volumes" :key="volume.id">
+          <RouterLink :to="'/book/'+volume.id" @click="panel?.hidePopover()">{{volume.title}}</RouterLink>
+        </li>
+      </ul>
+      <div v-if="total > pageSize" class="paging">
+        <button :disabled="page===1" @click="page--">上一页</button>
+        <span>{{page}} / {{Math.ceil(total/pageSize)}}</span>
+        <button :disabled="page*pageSize>=total" @click="page++">下一页</button>
+      </div>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+button[popovertarget] { anchor-name: --volume-trigger; }
+#volume-picker { position: fixed; inset: 122px 12px auto auto; margin: 0; padding: 6px; width: min(250px, 90vw); max-height: 65dvh; overflow: auto; color: white; background: #303030; border: 1px solid #535353; border-radius: 4px; }
+@supports (position-anchor: --volume-trigger) {
+  #volume-picker { position-anchor: --volume-trigger; inset: anchor(bottom) anchor(right) auto auto; }
+}
+ul { list-style: none; padding: 0; margin: 0; }
+a { display: block; padding: 9px 12px; overflow-wrap: anywhere; }
+a[aria-current=page] { color: #ffc15c; background: #404040; }
+.paging { display: flex; align-items: center; justify-content: space-between; padding: 4px; }
+</style>
