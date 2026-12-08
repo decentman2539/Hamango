@@ -18,9 +18,9 @@ import Reader from './Reader.vue'
 import './style.css'
 const router=createRouter({history:createWebHashHistory(),routes:[
  {path:'/search',component:Search},
- {path:'/account/password',name:'change-password',component:ChangePassword},
- {path:'/manage/readers/new',name:'add-reader',component:AccountForm},
- {path:'/account/api-keys',component:ApiKeys},
+ {path:'/account/password',name:'change-password',component:ChangePassword,meta:{independentOfLibrary:true}},
+ {path:'/manage/readers/new',name:'add-reader',component:AccountForm,meta:{independentOfLibrary:true}},
+ {path:'/account/api-keys',component:ApiKeys,meta:{independentOfLibrary:true}},
  {path:'/browse-series/:library?',component:SeriesBrowser},
  {path:'/collections/:id?',component:Collections},{path:'/readlists/:id?',component:ReadLists},{path:'/',component:Dashboard},{path:'/history',component:Dashboard,props:{historyOnly:true}},{path:'/manage/libraries',component:Libraries},{path:'/tasks',component:Tasks},{path:'/library/:library?',component:Shelf},{path:'/library/:library/series/:series',component:Shelf},{path:'/series/:series',component:Shelf},
  {path:'/book/:id',component:Detail},{path:'/book/:id/read',component:Reader}
