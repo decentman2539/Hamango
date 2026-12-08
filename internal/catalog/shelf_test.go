@@ -103,8 +103,12 @@ func TestSeriesPageGroupsByLibraryBeforePaging(t *testing.T) {
 		t.Fatal(err)
 	}
 	page, err := store.SeriesPage([]int64{1, 2}, "moon", 1, 1)
-	if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0] != (SeriesRef{2, "Moon"}) {
+	if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0].SeriesRef != (SeriesRef{2, "Moon"}) {
 		t.Fatalf("%+v %v", page, err)
+	}
+	first, err := store.SeriesPage([]int64{1}, "moon", 1, 0)
+	if err != nil || len(first.Items) != 1 || first.Items[0].Volumes != 2 || first.Items[0].CoverID != lib.List()[0].ID {
+		t.Fatalf("%+v %v", first, err)
 	}
 	page, err = store.SeriesPage([]int64{1}, "moon", 1, 1)
 	if err != nil || page.Total != 1 || len(page.Items) != 0 {

@@ -92,7 +92,7 @@ function toggle(key:'tag'|'state',value:string){
  router.push({query:{...route.query,page:undefined,[key]:values}})
 }
 </script>
-<template><div class="wrap"><div class="row"><h1>{{route.params.series || (route.query.q ? '搜索结果' : current?.name || '全部书库')}}</h1><div class="actions"><button @click="panel=!panel" :aria-expanded="panel">筛选{{filterCount ? " · "+filterCount : ""}}</button><button v-if="user?.admin" @click="scan" :disabled="scanning">扫描书库</button></div></div>
+<template><div class="wrap"><div class="row"><h1>{{route.params.series || (route.query.q ? '搜索结果' : current?.name || '全部书库')}}</h1><div class="actions"><RouterLink v-if="!route.params.series" :to="{path:route.params.library?'/browse-series/'+route.params.library:'/browse-series',query:{q:route.query.q}}">按系列浏览</RouterLink><button @click="panel=!panel" :aria-expanded="panel">筛选{{filterCount ? " · "+filterCount : ""}}</button><button v-if="user?.admin" @click="scan" :disabled="scanning">扫描书库</button></div></div>
 <SeriesReading v-if="route.params.library && route.params.series" :key="route.path" :library="String(route.params.library)" :series="String(route.params.series)"/>
 <SeriesMetadata v-if="route.params.library && route.params.series" :key="route.path" :library="String(route.params.library)" :series="String(route.params.series)"/>
 <fieldset v-if="panel"><legend>阅读状态</legend><label v-for="option in stateOptions" :key="option.value"><input type="checkbox" :checked="states.includes(option.value)" @change="toggle('state',option.value)">{{option.label}}</label></fieldset>
