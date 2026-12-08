@@ -16,7 +16,7 @@ func TestPreferencesBelongToReader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Preferences{Direction: "rtl", Scale: "width"}
+	want := Preferences{Direction: "rtl", Scale: "width", Swipe: true}
 	if err := p.SetPreferences(1, want); err != nil {
 		t.Fatal(err)
 	}
@@ -28,7 +28,7 @@ func TestPreferencesBelongToReader(t *testing.T) {
 		t.Fatal(actual, err)
 	}
 	other, err := p.Preferences(2)
-	if err != nil || other.Direction != "ltr" || other.Scale != "screen" {
+	if err != nil || other.Direction != "ltr" || other.Scale != "screen" || other.Swipe {
 		t.Fatal(other, err)
 	}
 }

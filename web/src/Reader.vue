@@ -72,8 +72,8 @@ function record(block=0){
 }
 type Direction = 'ltr' | 'rtl'
 type Scale = 'screen' | 'width' | 'original'
-interface Preferences { direction: Direction; scale: Scale }
-const preferences = ref<Preferences>({ direction: 'ltr', scale: 'screen' })
+interface Preferences { direction: Direction; scale: Scale; swipe: boolean }
+const preferences = ref<Preferences>({ direction: 'ltr', scale: 'screen', swipe: false })
 const settings = ref(false)
 const controls = ref(false)
 const saving = ref(false)
@@ -93,7 +93,8 @@ async function readPreferences() {
 }
 
 async function changePreference(key: keyof Preferences, event: Event) {
-  const value = (event.target as HTMLSelectElement).value
+  const input = event.target as HTMLInputElement | HTMLSelectElement
+  const value = input instanceof HTMLInputElement ? input.checked : input.value
   const updated = {...preferences.value, [key]: value}
   saving.value = true
   try {
@@ -106,7 +107,8 @@ async function changePreference(key: keyof Preferences, event: Event) {
     preferences.value = updated
   } catch {
     message.value = '无法保存阅读设置'
-    ;(event.target as HTMLSelectElement).value = preferences.value[key]
+    if (input instanceof HTMLInputElement) input.checked = preferences.value.swipe
+    else input.value = String(preferences.value[key])
   } finally {
     saving.value = false
   }
@@ -118,6 +120,25 @@ function toggleControls() {
 }
 function turnSide(side: number) {
   move(preferences.value.direction === 'rtl' ? -side : side)
+}
+let touchStart: {x: number; y: number} | undefined
+function startSwipe(event: TouchEvent) {
+  touchStart = undefined
+  const el = event.currentTarget as HTMLElement
+  if (!preferences.value.swipe || event.touches.length !== 1 || el.scrollWidth > el.clientWidth || (window.visualViewport?.scale ?? 1) > 1) return
+  const touch = event.touches[0]
+  touchStart = {x: touch.clientX, y: touch.clientY}
+}
+function finishSwipe(event: TouchEvent) {
+  const start = touchStart
+  touchStart = undefined
+  if (!start || event.touches.length) return
+  const touch = event.changedTouches[0]
+  const dx = touch.clientX - start.x
+  const dy = touch.clientY - start.y
+  if (Math.abs(dx) < Math.max(48, Math.abs(dy) * 2)) return
+  if (event.cancelable) event.preventDefault()
+  turnSide(dx < 0 ? 1 : -1)
 }
 function tap(event: MouseEvent) {
   const bounds = (event.currentTarget as HTMLElement).getBoundingClientRect()
@@ -153,7 +174,7 @@ onUnmounted(() => window.removeEventListener('keydown', key))
 </script>
 <template>
   <section v-if="book" ref="viewport" class="reader-view">
-    <div ref="stage" class="reader-stage" :class="'scale-'+preferences.scale" @click="tap" @scrollend="recordScroll">
+    <div ref="stage" class="reader-stage" :class="'scale-'+preferences.scale" @click="tap" @touchstart.passive="startSwipe" @touchcancel="touchStart=undefined" @touchend="finishSwipe" @scrollend="recordScroll">
       <EpubPage ref="epubPage" v-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id+':'+n" :src="pageURL(book,n)" :page="n" :target="anchorTarget" @load="record(anchorTarget?.block ?? 0)" @error="message='无法读取这一页'"/>
       <img v-else-if="ready" :key="book.id+':'+n" :src="pageURL(book,n)" :alt="'第 '+n+' 页'" @load="record(anchorTarget?.block ?? 0)" @error="message='无法读取这一页'">
     </div>
@@ -181,6 +202,7 @@ onUnmounted(() => window.removeEventListener('keydown', key))
             <option value="screen">适应屏幕</option><option value="width">适应宽度</option><option value="original">原始尺寸</option>
           </select>
         </label>
+        <label>滑动翻页 <input type="checkbox" :checked="preferences.swipe" :disabled="saving || !preferencesReady" @change="changePreference('swipe',$event)"></label>
       </div>
       <footer v-if="ready" class="reader-bottom">
         <button :disabled="n===1" @click="move(-1)">上一页</button>
@@ -208,6 +230,7 @@ onUnmounted(() => window.removeEventListener('keydown', key))
 .reader-bottom label{display:flex;align-items:center;gap:8px}
 .reader-bottom input{width:clamp(100px,30vw,460px);padding:0}
 .reader-options{right:12px;top:68px;padding:18px;display:grid;gap:14px;border:1px solid #515151}
+.reader-options input[type=checkbox]{width:auto}
 .reader-options label{display:flex;align-items:center;justify-content:space-between;gap:18px}
 .reader-message{left:10px;bottom:70px;padding:8px}
 .show-controls{position:absolute;left:8px;top:8px;opacity:0}
