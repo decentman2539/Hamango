@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 func main() {
@@ -53,6 +54,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	started := time.Now()
 	lib, report, err := catalog.LoadWithReport(*dir, db)
 	if err != nil {
 		log.Fatal(err)
@@ -63,6 +65,12 @@ func main() {
 	jobs, err := scan.NewJobs(db, lib.Refresh)
 	if err != nil {
 		log.Fatal(err)
+	}
+	if err := jobs.RecordStartup(started, report); err != nil {
+		log.Fatal(err)
+	}
+	for _, warning := range report.Errors {
+		log.Printf("scan: %s", warning)
 	}
 	log.Printf("%d books, opened %d archives, http://%s", report.Books, report.Opened, *addr)
 	app := httpapi.Handler(lib, tags, accounts, progress, lists, collections, jobs, covers)

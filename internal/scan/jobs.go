@@ -62,6 +62,16 @@ func (j *Jobs) Start() (int64, error) {
 func (j *Jobs) run(id int64) {
 	defer j.workers.Done()
 	report, err := j.refresh()
+	state, encoded := scanResult(report, err)
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if _, err = j.db.Exec("UPDATE scan_jobs SET state=?,finished=?,report=? WHERE id=?", state, time.Now().UnixMilli(), string(encoded), id); err != nil {
+		log.Printf("cannot save scan job %d: %v", id, err)
+	}
+	j.active = 0
+}
+
+func scanResult(report Report, err error) (string, []byte) {
 	state := "done"
 	if err != nil {
 		state = "failed"
@@ -70,12 +80,13 @@ func (j *Jobs) run(id int64) {
 		state = "warning"
 	}
 	encoded, _ := json.Marshal(report)
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if _, err = j.db.Exec("UPDATE scan_jobs SET state=?,finished=?,report=? WHERE id=?", state, time.Now().UnixMilli(), string(encoded), id); err != nil {
-		log.Printf("cannot save scan job %d: %v", id, err)
-	}
-	j.active = 0
+	return state, encoded
+}
+
+func (j *Jobs) RecordStartup(started time.Time, report Report) error {
+	state, encoded := scanResult(report, nil)
+	_, err := j.db.Exec("INSERT INTO scan_jobs(state,started,finished,report) VALUES(?,?,?,?)", state, started.UnixMilli(), time.Now().UnixMilli(), string(encoded))
+	return err
 }
 
 func (j *Jobs) Wait() { j.workers.Wait() }
