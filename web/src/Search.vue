@@ -143,6 +143,7 @@ watch(()=>route.fullPath,async (_,__,cleanup)=>{
 </template>
 
 <style scoped>
+h1 { overflow-wrap: anywhere; }
 .search-card { position:relative }
 .search-card a { display:grid; gap:6px }
 .search-card input { position:absolute; top:4px; left:4px; width:22px; height:22px; margin:0; accent-color:#efad37 }
