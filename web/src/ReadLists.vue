@@ -33,6 +33,13 @@ const memberPage = computed({
     router.push({path:route.path, query:{...route.query, page:page > 1 ? String(page) : undefined}})
   }
 })
+watch([selected, memberPage, () => route.query.page], ([list, page, requested]) => {
+  if (!list) return
+  const canonical = page > 1 ? String(page) : undefined
+  if (requested !== canonical) {
+    router.replace({path: route.path, query: {...route.query, page: canonical}, hash: route.hash})
+  }
+})
 function readerLink(bookID:string) {
   return {path:'/book/'+bookID+'/read', query:{list:selected.value?.id, listPage:memberPage.value > 1 ? memberPage.value : undefined}}
 }
