@@ -71,7 +71,7 @@ func (lib *Library) AddLibrary(name, path string) (Source, error) {
 		return source, err
 	}
 	source.Name, source.Path = name, path
-	_, err = lib.refresh()
+	_, err = lib.refresh(false)
 	return source, err
 }
 

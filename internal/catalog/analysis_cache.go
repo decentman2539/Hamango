@@ -16,13 +16,14 @@ const analysisSchema = `CREATE TABLE IF NOT EXISTS archive_analysis (
  ) WITHOUT ROWID;`
 
 type cachedMetadata struct {
+	Warning    string `json:",omitempty"`
 	DocumentID string
 	Version    int
 	Info       archive.ComicInfo
 }
 
 func cacheAnalysis(tx *sql.Tx, b Book) error {
-	metadata, err := json.Marshal(cachedMetadata{DocumentID: b.documentID, Version: archive.AnalysisVersion, Info: b.ArchiveMetadata})
+	metadata, err := json.Marshal(cachedMetadata{Warning: b.metadataWarning, DocumentID: b.documentID, Version: archive.AnalysisVersion, Info: b.ArchiveMetadata})
 	if err != nil {
 		return err
 	}
@@ -57,6 +58,7 @@ func (lib *Library) restoreAnalysis() error {
 		var cached cachedMetadata
 		if metadata.Valid && json.Unmarshal([]byte(metadata.String), &cached) == nil && cached.Version == archive.AnalysisVersion {
 			b.ArchiveMetadata = cached.Info
+			b.metadataWarning = cached.Warning
 			b.documentID = cached.DocumentID
 			b.Path = filepath.Clean(path.String)
 			b.Source = relative.String

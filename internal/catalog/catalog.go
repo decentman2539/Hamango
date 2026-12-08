@@ -33,6 +33,7 @@ type Book struct {
 	Series          string            `json:"series"`
 	Pages           int               `json:"pages"`
 	Path            string            `json:"-"`
+	metadataWarning string
 	documentID      string
 	version         scan.File
 }
@@ -84,10 +85,10 @@ func (lib *Library) Scan(retryFailed bool) (scan.Report, error) {
 	if retryFailed {
 		lib.invalidZIP = nil
 	}
-	return lib.refresh()
+	return lib.refresh(retryFailed)
 }
 
-func (lib *Library) refresh() (scan.Report, error) {
+func (lib *Library) refresh(retryFailed bool) (scan.Report, error) {
 	report := scan.Report{Errors: []string{}}
 	sources, err := lib.Sources()
 	if err != nil {
@@ -142,7 +143,7 @@ func (lib *Library) refresh() (scan.Report, error) {
 				reportFileError(file.Relative, zip.ErrFormat)
 				continue
 			}
-			if !exists || book.version != file || book.Path != path {
+			if !exists || book.version != file || book.Path != path || (retryFailed && book.metadataWarning != "") {
 				report.Opened++
 				analysis, err := archive.Analyze(path)
 				if err != nil {
@@ -159,10 +160,14 @@ func (lib *Library) refresh() (scan.Report, error) {
 					series = title
 				}
 				info, metadataErr := analysis.Metadata, analysis.MetadataError
-				if metadataErr != nil {
-					reportFileError(file.Relative, metadataErr)
-				}
+
 				book = Book{ArchiveMetadata: archiveDefaults(info, title), LibraryID: source.ID, Source: file.Relative, Bytes: file.Size, Modified: file.Modified.Format(time.RFC3339Nano), ID: id, Series: series, Path: path, Pages: analysis.Pages, version: file}
+				if metadataErr != nil {
+					book.metadataWarning = metadataErr.Error()
+				}
+			}
+			if book.metadataWarning != "" {
+				reportFileError(file.Relative, errors.New(book.metadataWarning))
 			}
 			if book.documentID == "" {
 				hash, err := archive.KOReaderDocumentID(path)
@@ -261,7 +266,7 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int) error {
 		}
 	}
 	for i, book := range books {
-		if old, exists := lib.lookup(book.ID); !exists || old.version != book.version || old.Path != book.Path || old.documentID != book.documentID {
+		if old, exists := lib.lookup(book.ID); !exists || old.version != book.version || old.Path != book.Path || old.documentID != book.documentID || old.metadataWarning != book.metadataWarning || old.ArchiveMetadata != book.ArchiveMetadata {
 			if err := cacheAnalysis(tx, book); err != nil {
 				return err
 			}

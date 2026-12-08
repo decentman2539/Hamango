@@ -105,3 +105,25 @@ func TestSearchFollowsWriterEditsAndUpgradesCachedBooks(t *testing.T) {
 	}
 	check(writer, 1)
 }
+
+func TestMetadataWarningSurvivesReload(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "vol.cbz")
+	metadataBook(t, file, "<", "Author")
+	db, err := OpenDatabase(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for _, opened := range []int{1, 0} {
+		_, report, err := LoadWithReport(root, db)
+		if err != nil || report.Books != 1 || report.Opened != opened || len(report.Errors) != 1 {
+			t.Fatal(report, err)
+		}
+	}
+	metadataBook(t, file, "Fixed title", "Author")
+	lib, report, err := LoadWithReport(root, db)
+	if err != nil || report.Opened != 1 || len(report.Errors) != 0 || lib.List()[0].Title != "Fixed title" {
+		t.Fatal(report, err)
+	}
+}
