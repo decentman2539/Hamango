@@ -21,18 +21,23 @@ func listMemberScope(admin bool, libraries []int64) (string, []any) {
 }
 
 func (l *ReadLists) Summaries(id int64, admin bool, libraries []int64) ([]ListSummary, error) {
-	scope, args := listMemberScope(admin, libraries)
-	count := "(SELECT count(*) FROM json_each(list.books) member" + scope + ")"
-	query := "SELECT * FROM (SELECT id,name,revision," + count + " AS total FROM readlists list"
+	var args []any
+	query := "SELECT list.id,list.name,list.revision,json_array_length(list.books) FROM readlists list"
+	if !admin {
+		var scope string
+		scope, args = libraryFilter(libraries)
+		// Look up each member by its book ID before testing its library.
+		query = "SELECT list.id,list.name,list.revision,count(*) FROM readlists list " +
+			"CROSS JOIN json_each(list.books) member CROSS JOIN shelf ON shelf.id=member.value AND " + scope
+	}
 	if id != 0 {
 		query += " WHERE list.id=?"
 		args = append(args, id)
 	}
-	query += ")"
 	if !admin {
-		query += " WHERE total>0"
+		query += " GROUP BY list.id"
 	}
-	rows, err := l.db.Query(query+" ORDER BY name,id", args...)
+	rows, err := l.db.Query(query+" ORDER BY list.name,list.id", args...)
 	if err != nil {
 		return nil, err
 	}
