@@ -804,7 +804,7 @@ async function verifyReaderConnection(page, base, email, temp) {
   assert.equal(await name.inputValue(), deviceName + 'C')
   assert(await page.getByText('暂无密钥', {exact:true}).isVisible())
   await name.fill(deviceName)
-  await page.getByRole('button', {name:'创建密钥'}).click()
+  await name.press('Enter')
   const field = page.getByLabel('新密钥（仅显示一次）')
   await field.waitFor()
   assert(await field.evaluate(input => document.activeElement === input &&

@@ -43,6 +43,7 @@ async function load(){
 async function create(){
   if (busy.value || secret.value) return
   const submittedLabel = label.value
+  const submittedFromName = document.activeElement === nameInput.value
   busy.value=true
   error.value=''
   try{
@@ -52,9 +53,13 @@ async function create(){
     keys.value.push({id:key.id,label:key.label})
     copyState.value='idle'
     secret.value={id:key.id,key:key.key}
-    if (label.value === submittedLabel) label.value = ''
+    const nameUnchanged = label.value === submittedLabel
+    if (nameUnchanged) label.value = ''
     await nextTick()
-    if (document.activeElement === document.body) secretInput.value?.focus()
+    if (document.activeElement === document.body ||
+        (submittedFromName && nameUnchanged && document.activeElement === nameInput.value)) {
+      secretInput.value?.focus()
+    }
   }catch(e){error.value=e instanceof Error?e.message:'无法创建密钥'}
   finally{busy.value=false}
 }
