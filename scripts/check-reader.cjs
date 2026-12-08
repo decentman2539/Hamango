@@ -420,7 +420,7 @@ async function verifyFinishFromDashboard(page, base) {
   assert.equal(await ongoing.count(), 0)
 }
 
-async function verifyReaderConnection(page, base, email) {
+async function verifyReaderConnection(page, base, email, temp) {
   await page.setViewportSize({width:320, height:568})
   await page.goto(base + '/#/account/api-keys')
   await page.getByText('连接阅读器', {exact:true}).click()
@@ -446,7 +446,17 @@ async function verifyReaderConnection(page, base, email) {
   const headers = {Authorization:'Basic ' + Buffer.from(email + ':' + selected).toString('base64')}
   const catalog = await fetch(feed, {headers})
   assert.equal(catalog.status, 200)
-  assert((await catalog.json()).metadata.title)
+  const library = (await catalog.json()).navigation.find(link => /^\/opds\/v2\/libraries\/\d+$/.test(link.href))
+  const publications = await (await fetch(new URL(library.href, feed), {headers})).json()
+  const sample = publications.publications.find(book => book.metadata.title === 'Amber Coast')
+  const acquisition = sample.links.find(link => link.rel === 'http://opds-spec.org/acquisition')
+  const downloadURL = new URL(acquisition.href, feed)
+  const download = await fetch(downloadURL, {headers})
+  assert.equal(download.status, 200)
+  assert(Buffer.from(await download.arrayBuffer()).equals(fs.readFileSync(path.join(temp, '.local/library/Amber Coast.cbz'))))
+  const syncAuth = new URL('/koreader/users/auth', base)
+  const deviceHeaders = {'X-Auth-User':selected}
+  assert.deepEqual(await (await fetch(syncAuth, {headers:deviceHeaders})).json(), {authorized:'OK'})
   await page.getByRole('button', {name:'已保存'}).click()
   await page.reload()
   await page.getByText(deviceName, {exact:true}).waitFor()
@@ -455,6 +465,8 @@ async function verifyReaderConnection(page, base, email) {
   await page.getByRole('button', {name:'确认撤销'}).click()
   await page.getByText('暂无密钥', {exact:true}).waitFor()
   assert.equal((await fetch(feed, {headers})).status, 401)
+  assert.equal((await fetch(downloadURL, {headers})).status, 401)
+  assert.equal((await fetch(syncAuth, {headers:deviceHeaders})).status, 401)
   await page.setViewportSize({width:1280, height:720})
 }
 
@@ -875,7 +887,20 @@ with ZipFile(volume, "a") as book:
     await verifyBatchFilters(reader, base)
     await verifySkippedPage(reader, base)
     await verifyFinishFromDashboard(reader, base)
-    await verifyReaderConnection(reader, base, credentials.email)
+    // Exercise the connection URLs shown when Vue and Go run on different ports.
+    const {createServer} = await import(require.resolve('vite', {paths:[path.join(root, 'web')]}))
+    const previousBackend = process.env.MANGAGOPHER_BACKEND
+    process.env.MANGAGOPHER_BACKEND = base
+    let frontend
+    try {
+      frontend = await createServer({root:path.join(root, 'web'), server:{port:0}, logLevel:'error'})
+      await frontend.listen()
+      await verifyReaderConnection(reader, frontend.resolvedUrls.local[0].replace(/\/$/, ''), credentials.email, temp)
+    } finally {
+      await frontend?.close()
+      if (previousBackend === undefined) delete process.env.MANGAGOPHER_BACKEND
+      else process.env.MANGAGOPHER_BACKEND = previousBackend
+    }
     await verifyDashboardRename(admin, base)
     await verifyScanWarning(admin, base, temp)
     await verifyPagedShelfReturn(admin, base, temp)
