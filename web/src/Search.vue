@@ -12,6 +12,7 @@ import {completedScan, cardSeries,coverURL, libraries, seriesPath} from './libra
 import {loadShelfPage, loadSeriesPage} from './shelfPages'
 import {user} from './session'
 import {restoreShelfScroll} from './shelfScroll'
+import {vNearbyCover} from "./nearbyCover"
 import VolumeActions from './VolumeActions.vue'
 
 interface Card {libraryId?:number; book?:{id:string;pages:number}; title:string; path:string; image?:string; subtitle?:string}
@@ -157,7 +158,7 @@ watch([()=>route.fullPath, scanRevision],async ([path], [previousPath], cleanup)
             <input v-if="card.book" type="checkbox" v-model="selected" :value="card.book.id"
               :disabled="saving" :aria-label="'选择 '+card.title">
             <RouterLink :to="card.path">
-            <img v-if="card.image" :src="card.image" alt="" loading="lazy">
+            <img v-if="card.image" v-nearby-cover="card.image" alt="">
             <strong class="card-title" :title="card.title">{{card.title}}</strong><small v-if="card.subtitle"><template v-if="seriesLibrary(card)">{{seriesLibrary(card)}} · </template>{{card.subtitle}}</small>
           </RouterLink>
           </div>
