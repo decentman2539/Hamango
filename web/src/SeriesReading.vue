@@ -33,6 +33,7 @@ async function mark(completed:boolean) {
   saveError.value=false
   try {
     await setSeriesReadStatus(props.library, props.series, completed)
+    reading.value = undefined
     emit('changed')
     await load()
   }catch{saveError.value=true}

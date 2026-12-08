@@ -174,6 +174,17 @@ async function verifySeriesMark(page, base) {
     release()
     await page.unroute(pattern)
   }
+  await page.getByRole('link', {name:'← 系列'}).click()
+  await page.getByText('全系列已读完', {exact:true}).waitFor()
+  await page.route(pattern, route => route.request().method() === 'GET'
+    ? route.fulfill({status:503}) : route.continue())
+  await page.getByRole('button', {name:'全系列标记未读'}).click()
+  const error = page.getByRole('alert').filter({hasText:'无法加载系列进度'})
+  await error.waitFor()
+  assert.equal(await page.getByText('全系列已读完', {exact:true}).count(), 0)
+  await page.unroute(pattern)
+  await error.getByRole('button', {name:'重试'}).click()
+  await page.getByRole('link', {name:'开始阅读', exact:true}).waitFor()
 }
 
 async function verifyPdf(page, base, env) {
