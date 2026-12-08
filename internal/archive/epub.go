@@ -22,6 +22,10 @@ type epubItem struct {
 	Media      string `xml:"media-type,attr"`
 }
 type epubPackage struct {
+	Meta []struct {
+		Name    string `xml:"name,attr"`
+		Content string `xml:"content,attr"`
+	} `xml:"metadata>meta"`
 	Title     string     `xml:"metadata>title"`
 	Authors   []string   `xml:"metadata>creator"`
 	Summary   string     `xml:"metadata>description"`
@@ -311,15 +315,24 @@ func (v *Volume) loadEPUB(files []*zip.File, page int) error {
 		return err
 	}
 	manifest := make(map[string]epubItem, len(book.Manifest))
+	setCover := func(item epubItem) {
+		name, err := epubPath(document, item.Href)
+		if err == nil && index[name] != nil && ImageType(name) != "" {
+			v.EPUBCover = index[name].Open
+		}
+	}
 	for _, item := range book.Manifest {
 		manifest[item.ID] = item
 		for _, property := range strings.Fields(item.Properties) {
-			if property != "cover-image" {
-				continue
+			if property == "cover-image" {
+				setCover(item)
 			}
-			name, err := epubPath(document, item.Href)
-			if err == nil && index[name] != nil && ImageType(name) != "" {
-				v.EPUBCover = index[name].Open
+		}
+	}
+	if v.EPUBCover == nil {
+		for _, meta := range book.Meta {
+			if meta.Name == "cover" {
+				setCover(manifest[meta.Content])
 			}
 		}
 	}

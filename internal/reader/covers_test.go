@@ -81,3 +81,18 @@ func TestCoverSelectionAndCache(t *testing.T) {
 		t.Fatal("stale image on new file version")
 	}
 }
+
+func TestEPUBUsesDeclaredLegacyCover(t *testing.T) {
+	data, err := renderCover("../archive/testdata/legacy-cover.epub", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	img, err := jpeg.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _, b, _ := img.At(0, 0).RGBA()
+	if b < 2*r {
+		t.Fatalf("expected blue publisher cover, got red=%d blue=%d", r, b)
+	}
+}

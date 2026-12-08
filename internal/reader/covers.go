@@ -11,6 +11,7 @@ import (
 	_ "image/gif"
 	"image/jpeg"
 	_ "image/png"
+	"path/filepath"
 	"strings"
 	"sync"
 
@@ -41,6 +42,9 @@ func (c *Covers) Select(id string, page, total int) error {
 }
 
 func (c *Covers) Image(id, path, version string, total int) ([]byte, error) {
+	if strings.EqualFold(filepath.Ext(path), ".epub") {
+		version = "epub-cover-2:" + version
+	}
 	c.generate.Lock()
 	defer c.generate.Unlock()
 	var selected int
