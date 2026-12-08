@@ -26,13 +26,24 @@ func New(db *sql.DB) (*Progress, error) {
 	return &Progress{db}, err
 }
 func (p *Progress) Page(user int64, book string) (int, error) {
+	page, err := p.RecordedPage(user, book)
+	return max(1, page), err
+}
+
+// RecordedPage returns zero when this account has not read the book.
+func (p *Progress) RecordedPage(user int64, book string) (int, error) {
 	var page int
 	err := p.db.QueryRow("SELECT page FROM progress WHERE user_id=? AND book_id=?", user, book).Scan(&page)
 	if err == sql.ErrNoRows {
-		return 1, nil
+		return 0, nil
 	}
 	return page, err
 }
+func (p *Progress) Reset(user int64, book string) error {
+	_, err := p.db.Exec("DELETE FROM progress WHERE user_id=? AND book_id=?", user, book)
+	return err
+}
+
 func (p *Progress) Save(user int64, book string, page int) error {
 	_, err := p.db.Exec("INSERT INTO progress(user_id,book_id,page,read_at) VALUES(?,?,?,?) ON CONFLICT(user_id,book_id) DO UPDATE SET page=excluded.page,read_at=excluded.read_at", user, book, page, time.Now().UnixMilli())
 	return err

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import CoverPicker from './CoverPicker.vue'
 import BookMetadata from './BookMetadata.vue'
+import ReadStatus from './ReadStatus.vue'
 import {user} from "./session"
 import {ref,watch} from 'vue'
 import {useBookDetail} from './bookDetail'
@@ -37,6 +38,7 @@ async function saveTags() {
 <div class="detail"><div><img class="cover" :src="coverURL(book)" alt="封面"><CoverPicker v-if="user?.admin" :key="book.id" :book="book"/></div><article><RouterLink :to="seriesPath(book)">{{book.series}}</RouterLink> · <RouterLink :to="'/library/'+book.libraryId">在 {{libraries.find(lib=>lib.id===book?.libraryId)?.name}} 中</RouterLink>
 <h1>{{book.title}}</h1><p>第 {{book.number || detail?.position}} 卷 · {{book.pages}} 页</p><div class="actions"><RouterLink class="primary" :to="'/book/'+book.id+'/read'">阅读</RouterLink>
 <RouterLink :to="'/book/'+book.id+'/read?incognito=true'">无痕阅读</RouterLink><a :href="'/api/books/'+book.id+'/file'" download>下载</a></div>
+<ReadStatus :key="book.id" :id="book.id" :pages="book.pages"/>
 <BookMetadata @saved="refresh" :key="book.id" :book="book"/>
 <section class="metadata"><h2>标签</h2>
 <form v-if="editing" @submit.prevent="saveTags">

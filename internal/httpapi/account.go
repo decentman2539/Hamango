@@ -133,7 +133,11 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 		}
 		switch r.Method {
 		case "GET":
-			page, err := progress.Page(u.ID, b.ID)
+			readPage := progress.Page
+			if r.URL.Query().Get("recorded") == "true" {
+				readPage = progress.RecordedPage
+			}
+			page, err := readPage(u.ID, b.ID)
 			if err != nil {
 				http.Error(w, "无法读取进度", 500)
 				return
@@ -151,8 +155,14 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 				return
 			}
 			w.WriteHeader(204)
+		case "DELETE":
+			if err := progress.Reset(u.ID, b.ID); err != nil {
+				http.Error(w, "无法清除进度", 500)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
 		default:
-			w.Header().Set("Allow", "GET, PUT")
+			w.Header().Set("Allow", "GET, PUT, DELETE")
 			w.WriteHeader(405)
 		}
 	})

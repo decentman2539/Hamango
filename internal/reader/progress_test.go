@@ -36,3 +36,32 @@ func TestHistoryMigratesAndSeparatesReaders(t *testing.T) {
 		t.Fatalf("history %+v, %v", h, err)
 	}
 }
+
+func TestResetProgressOnlyForCurrentReader(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, user := range []int64{1, 2} {
+		if err := p.Save(user, "book", 1); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := p.Reset(1, "book"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		user int64
+		want int
+	}{{1, 0}, {2, 1}} {
+		got, err := p.RecordedPage(tc.user, "book")
+		if err != nil || got != tc.want {
+			t.Fatalf("user %d: %d %v", tc.user, got, err)
+		}
+	}
+}
