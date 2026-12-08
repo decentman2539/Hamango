@@ -23,13 +23,15 @@ async function saveTags() {
   if (!current) return
   saving.value = true
   try {
-    const tags = [...new Set(draft.value.split('\n').map(tag => tag.trim()).filter(Boolean))].sort()
+    const tags = new Set(draft.value.split('\n').map(tag => tag.trim()).filter(Boolean))
+    const original = new Set(current.tags)
+    const add = [...tags].filter(tag => !original.has(tag))
+    const remove = [...original].filter(tag => !tags.has(tag))
     const response = await fetch('/api/books/' + current.id + '/tags', {
-      method: 'PUT', headers: {'Content-Type':'application/json'}, body: JSON.stringify(tags)
+      method: 'PATCH', headers: {'Content-Type':'application/json'}, body: JSON.stringify({add, remove})
     })
     if (!response.ok) throw Error()
-    current.tags = tags
-    editing.value = false
+    if (book.value?.id === current.id) refresh()
   } catch { message.value = '标签保存失败，请重试' }
   finally { saving.value = false }
 }

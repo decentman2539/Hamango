@@ -181,6 +181,23 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(book)
 	})
+	mux.HandleFunc("PATCH /api/books/{id}/tags", func(w http.ResponseWriter, r *http.Request) {
+		id := r.PathValue("id")
+		if _, ok := lib.Lookup(id); !ok {
+			http.NotFound(w, r)
+			return
+		}
+		var changes catalog.TagChanges
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536)).Decode(&changes); err != nil || (changes.Add == nil && changes.Remove == nil) {
+			http.Error(w, "无效的标签修改", 400)
+			return
+		}
+		if err := tags.ApplyChanges(id, changes); err != nil {
+			http.Error(w, "无法保存标签", 500)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
 	mux.HandleFunc("PUT /api/books/{id}/tags", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if _, ok := lib.Lookup(id); !ok {

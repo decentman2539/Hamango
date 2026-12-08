@@ -42,16 +42,37 @@ func cleanTags(input []string) []string {
 }
 
 func (s *Tags) Replace(id string, input []string) error {
+	return s.writeTags(id, input, nil, true)
+}
+
+type TagChanges struct {
+	Add    []string `json:"add"`
+	Remove []string `json:"remove"`
+}
+
+func (s *Tags) ApplyChanges(id string, changes TagChanges) error {
+	return s.writeTags(id, changes.Add, changes.Remove, false)
+}
+
+func (s *Tags) writeTags(id string, add, remove []string, replace bool) error {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec("DELETE FROM book_tags WHERE book_id=?", id); err != nil {
-		return err
+	if replace {
+		if _, err = tx.Exec("DELETE FROM book_tags WHERE book_id=?", id); err != nil {
+			return err
+		}
+	} else {
+		for _, tag := range cleanTags(remove) {
+			if _, err = tx.Exec("DELETE FROM book_tags WHERE book_id=? AND tag=?", id, tag); err != nil {
+				return err
+			}
+		}
 	}
-	for _, tag := range cleanTags(input) {
-		if _, err = tx.Exec("INSERT INTO book_tags(book_id,tag) VALUES(?,?)", id, tag); err != nil {
+	for _, tag := range cleanTags(add) {
+		if _, err = tx.Exec("INSERT OR IGNORE INTO book_tags(book_id,tag) VALUES(?,?)", id, tag); err != nil {
 			return err
 		}
 	}
