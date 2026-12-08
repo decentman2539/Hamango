@@ -38,11 +38,14 @@ def scan(work, library, stage):
             os.killpg(process.pid, signal.SIGTERM)
         process.wait()
     size = 0
+    calls = 0
     for log in work.glob(stage + ".*"):
         for line in log.read_text().splitlines():
             match = re.match(r"(?:read|pread64)\(\d+<(.+?\.cbz)>.* = (\d+)$", line)
             if match and Path(match[1]).is_relative_to(library):
                 size += int(match[2])
+                calls += 1
+    print(f"CBZ read calls {calls}")
     return size
 
 

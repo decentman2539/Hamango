@@ -15,10 +15,13 @@ func KOReaderDocumentID(path string) (string, error) {
 	}
 	defer file.Close()
 	digest := md5.New()
-	var sample [1024]byte
-	for _, offset := range [...]int64{0, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216, 67108864, 268435456, 1073741824} {
-		n, err := file.ReadAt(sample[:], offset)
-		digest.Write(sample[:n])
+	// The first two KOReader samples are adjacent. Read them together.
+	var sample [2048]byte
+	window := sample[:]
+	for _, offset := range [...]int64{0, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216, 67108864, 268435456, 1073741824} {
+		n, err := file.ReadAt(window, offset)
+		digest.Write(window[:n])
+		window = sample[:1024]
 		if err == io.EOF {
 			break
 		}

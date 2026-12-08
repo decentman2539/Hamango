@@ -4,7 +4,9 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/md5"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -130,6 +132,28 @@ func TestKOReaderDocumentID(t *testing.T) {
 	got, err := KOReaderDocumentID("testdata/chapters.epub")
 	if err != nil || got != "ef01237629bced6d06246efbbb755b07" {
 		t.Fatal(got, err)
+	}
+}
+
+func TestKOReaderSamplingBoundaries(t *testing.T) {
+	data := make([]byte, 5121)
+	for i := range data {
+		data[i] = byte(i/1024 + i%127)
+	}
+	file := filepath.Join(t.TempDir(), "sample")
+	for _, size := range []int{0, 1023, 1024, 1025, 2047, 2048, 2049, 4096, 4097, 5120, 5121} {
+		if err := os.WriteFile(file, data[:size], 0600); err != nil {
+			t.Fatal(err)
+		}
+		digest := md5.New()
+		digest.Write(data[:min(size, 2048)])
+		if size > 4096 {
+			digest.Write(data[4096:min(size, 5120)])
+		}
+		got, err := KOReaderDocumentID(file)
+		if err != nil || got != fmt.Sprintf("%x", digest.Sum(nil)) {
+			t.Fatalf("size %d: %s, %v", size, got, err)
+		}
 	}
 }
 
