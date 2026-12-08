@@ -3,7 +3,7 @@ import {nextTick,ref} from 'vue'
 import LibraryPermissions from './LibraryPermissions.vue'
 import {useRouter} from 'vue-router'
 import {user} from './session'
-import {libraries,load} from './library'
+import {libraries, type LibrarySource} from './library'
 
 const name=ref('')
 const path=ref('')
@@ -47,6 +47,7 @@ async function saveName(id:number) {
 }
 
 async function addLibrary() {
+  if (saving.value) return
   error.value=''
   saving.value=true
   try {
@@ -56,8 +57,8 @@ async function addLibrary() {
       body:JSON.stringify({name:name.value,path:path.value})
     })
     if(!response.ok) throw Error((await response.text()).trim())
-    const library=await response.json()
-    await load()
+    const library: LibrarySource = await response.json()
+    libraries.value = [...libraries.value.filter(source => source.id !== library.id), library]
     await router.push('/library/'+library.id)
   } catch(e) {
     error.value=e instanceof Error?e.message:'无法添加书库'
