@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ref} from 'vue'
+import {nextTick,ref} from 'vue'
 import LibraryPermissions from './LibraryPermissions.vue'
 import {useRouter} from 'vue-router'
 import {user} from './session'
@@ -10,6 +10,41 @@ const path=ref('')
 const error=ref('')
 const saving=ref(false)
 const router=useRouter()
+
+const editing = ref<number>()
+const draft = ref('')
+const renameError = ref('')
+const renaming = ref(false)
+const nameInputs = ref<HTMLInputElement[]>([])
+
+async function editName(library: {id:number; name:string}) {
+  editing.value = library.id
+  draft.value = library.name
+  renameError.value = ''
+  await nextTick()
+  nameInputs.value[0]?.select()
+}
+
+async function saveName(id:number) {
+  if (renaming.value) return
+  renaming.value = true
+  renameError.value = ''
+  try {
+    const response = await fetch('/api/libraries/'+id, {
+      method:'PATCH',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({name:draft.value})
+    })
+    if (!response.ok) throw Error((await response.text()).trim())
+    const updated = await response.json()
+    libraries.value = libraries.value.map(source => source.id === id ? updated : source)
+    editing.value = undefined
+  } catch (e) {
+    renameError.value = e instanceof Error ? e.message : '无法保存书库名称'
+  } finally {
+    renaming.value = false
+  }
+}
 
 async function addLibrary() {
   error.value=''
@@ -36,7 +71,15 @@ async function addLibrary() {
 <section class="wrap">
   <h1>管理书库</h1>
   <ul class="lists"><li v-for="library in libraries" :key="library.id">
-    <RouterLink :to="'/library/'+library.id">{{library.name}}</RouterLink>
+    <form v-if="editing===library.id" class="rename" @submit.prevent="saveName(library.id)">
+      <input ref="nameInputs" v-model="draft" aria-label="新书库名称" required :disabled="renaming" @keydown.esc="editing=undefined">
+      <button :disabled="renaming || !draft.trim()">保存</button>
+      <button type="button" :disabled="renaming" @click="editing=undefined">取消</button>
+      <span v-if="renameError" role="alert">{{renameError}}</span>
+    </form>
+    <template v-else><RouterLink :to="'/library/'+library.id">{{library.name}}</RouterLink>
+      <button v-if="user?.admin" :disabled="renaming" @click="editName(library)">重命名</button>
+    </template>
   </li></ul>
   <form v-if="user?.admin" class="library-form" @submit.prevent="addLibrary">
     <h2>添加书库</h2>
@@ -47,3 +90,8 @@ async function addLibrary() {
   </form><LibraryPermissions v-if="user?.admin"/>
 </section>
 </template>
+
+<style scoped>
+.lists li,.rename { display:flex;align-items:center;gap:.6rem;flex-wrap:wrap }
+.rename input { min-width:0;max-width:100% }
+</style>

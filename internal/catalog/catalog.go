@@ -35,7 +35,6 @@ type Book struct {
 
 type Library struct {
 	db        *sql.DB
-	root      string
 	scanMu    sync.Mutex
 	mu        sync.RWMutex
 	books     []Book
@@ -57,7 +56,11 @@ func LoadWithReport(root string, db *sql.DB) (*Library, scan.Report, error) {
 	if err != nil {
 		return nil, scan.Report{}, err
 	}
-	lib := &Library{root: root, db: db}
+	_, err = db.Exec("INSERT INTO library_roots(id,name,path) VALUES(1,'我的书库',?) ON CONFLICT(id) DO UPDATE SET path=excluded.path WHERE path<>excluded.path", root)
+	if err != nil {
+		return nil, scan.Report{}, err
+	}
+	lib := &Library{db: db}
 	if err := lib.restoreAnalysis(); err != nil {
 		return nil, scan.Report{}, err
 	}

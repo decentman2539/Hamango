@@ -119,6 +119,28 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		}
 		json.NewEncoder(w).Encode(visible)
 	})
+	mux.HandleFunc("PATCH /api/libraries/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		var input struct{ Name string }
+		if err != nil || json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil {
+			http.Error(w, "无效书库", 400)
+			return
+		}
+		source, err := lib.RenameLibrary(id, input.Name)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			http.NotFound(w, r)
+		case errors.Is(err, catalog.ErrLibraryName):
+			http.Error(w, err.Error(), 400)
+		case errors.Is(err, catalog.ErrDuplicateLibraryName):
+			http.Error(w, err.Error(), 409)
+		case err != nil:
+			http.Error(w, "无法保存书库名称", 500)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(source)
+		}
+	})
 	mux.HandleFunc("POST /api/libraries", func(w http.ResponseWriter, r *http.Request) {
 		var input struct{ Name, Path string }
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil {

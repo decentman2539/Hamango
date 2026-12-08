@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"errors"
+	"github.com/mattn/go-sqlite3"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,7 +15,7 @@ type Source struct {
 }
 
 func (lib *Library) Sources() ([]Source, error) {
-	sources := []Source{{ID: 1, Name: "我的书库", Path: lib.root}}
+	sources := []Source{}
 	rows, err := lib.db.Query("SELECT id,name,path FROM library_roots ORDER BY id")
 	if err != nil {
 		return nil, err
@@ -71,5 +72,22 @@ func (lib *Library) AddLibrary(name, path string) (Source, error) {
 	}
 	source.Name, source.Path = name, path
 	_, err = lib.refresh()
+	return source, err
+}
+
+var ErrLibraryName = errors.New("书库名称不能为空")
+var ErrDuplicateLibraryName = errors.New("书库名称已存在")
+
+func (lib *Library) RenameLibrary(id int64, name string) (Source, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return Source{}, ErrLibraryName
+	}
+	var source Source
+	err := lib.db.QueryRow("UPDATE library_roots SET name=? WHERE id=? RETURNING id,name,path", name, id).Scan(&source.ID, &source.Name, &source.Path)
+	var constraint sqlite3.Error
+	if errors.As(err, &constraint) && constraint.ExtendedCode == sqlite3.ErrConstraintUnique {
+		return Source{}, ErrDuplicateLibraryName
+	}
 	return source, err
 }

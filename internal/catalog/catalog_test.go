@@ -129,3 +129,41 @@ func TestStartupOnlyOpensChangedArchives(t *testing.T) {
 		t.Fatal("removed book restored")
 	}
 }
+
+func TestRenameLibraries(t *testing.T) {
+	dir := t.TempDir()
+	fixture(t, dir, "A/01.cbz")
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(dir, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := lib.List()[0]
+	second, err := lib.AddLibrary("Second", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id   int64
+		name string
+		ok   bool
+	}{
+		{1, " First ", true}, {second.ID, "First", false}, {1, " ", false}, {99, "Unknown", false}, {second.ID, "Other", true},
+	} {
+		if _, err := lib.RenameLibrary(tc.id, tc.name); (err == nil) != tc.ok {
+			t.Fatalf("%+v: %v", tc, err)
+		}
+	}
+	lib, err = Load(dir, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources, err := lib.Sources()
+	if err != nil || len(sources) != 2 || sources[0].Name != "First" || sources[1].Name != "Other" || sources[1].ID != second.ID || lib.List()[0].ID != book.ID {
+		t.Fatalf("sources %+v, err %v", sources, err)
+	}
+}
