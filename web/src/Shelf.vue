@@ -90,16 +90,26 @@ watch([query,retry],async ([params],_,onCleanup)=>{
   if(!controller.signal.aborted){
    loading.value=false
    await nextTick()
-   if(!controller.signal.aborted && !error.value)restoreShelfScroll(route.fullPath)
+   if(!controller.signal.aborted)restoreWhenReady()
   }
  }
 },{immediate:true})
 const tagRetry = ref(0)
 const afterTag=ref(''), hasMoreTags=ref(false), tagsLoading=ref(false)
+const layoutReady=computed(()=>!loading.value && !error.value && (!panel.value || (!tagsLoading.value && !tagError.value)))
+function restoreWhenReady() {
+ if (layoutReady.value) {
+  restoreShelfScroll(route.fullPath)
+ }
+}
 const shownTags=computed(()=>[...new Set([...selected.value,...excluded.value,...candidates.value])])
 watch([tagSearch, scope, panel],()=>{afterTag.value='';candidates.value=[]})
 watch([panel,scope,tagSearch,afterTag,tagRetry],async ([open,scopeParams,term,after],_,onCleanup)=>{
- if(!open)return
+ if(!open){
+  await nextTick()
+  restoreWhenReady()
+  return
+ }
  const controller=new AbortController()
  onCleanup(()=>controller.abort())
  tagError.value=false
@@ -110,15 +120,33 @@ watch([panel,scope,tagSearch,afterTag,tagRetry],async ([open,scopeParams,term,af
   controller.signal.throwIfAborted()
   const params=new URLSearchParams(scopeParams)
   if(term)params.set('q',term)
-  if(after)params.set('after',after)
-  const response=await fetch('/api/shelf/tags?'+params,{signal:controller.signal})
-  if(!response.ok)throw Error()
-  const result=await response.json()
-  if(controller.signal.aborted)return
-  candidates.value=after?[...candidates.value,...result.items]:result.items
-  hasMoreTags.value=result.hasMore
+  const key=JSON.stringify([user.value?.id,scopeParams,term])
+  const saved=window.history.state?.shelfTags
+  const target=saved?.key===key ? saved.count : 0
+  const items=after ? [...candidates.value] : []
+  let cursor=after
+  let more=false
+  do {
+   if(cursor)params.set('after',cursor)
+   const response=await fetch('/api/shelf/tags?'+params,{signal:controller.signal})
+   if(!response.ok)throw Error()
+   const result=await response.json()
+   if(controller.signal.aborted)return
+   items.push(...result.items)
+   more=result.hasMore && result.items.length>0
+   cursor=items[items.length-1]
+  } while(more && items.length<target)
+  candidates.value=items
+  hasMoreTags.value=more
+  window.history.replaceState({...window.history.state,shelfTags:{key,count:items.length}},'')
  }catch{if(!controller.signal.aborted)tagError.value=true}
- finally{if(!controller.signal.aborted)tagsLoading.value=false}
+ finally{
+  if(!controller.signal.aborted){
+   tagsLoading.value=false
+   await nextTick()
+   if(!controller.signal.aborted)restoreWhenReady()
+  }
+ }
 },{immediate:true})
 function clearFilters() {
  const {tag, excludeTag, state, page, tagSearch, ...query} = route.query
@@ -151,7 +179,7 @@ function toggle(key: 'tag' | 'excludeTag' | 'state', value: string) {
 <VolumeActions select-all-label="全选本页" :key="query" v-model="selectedBooks" v-model:saving="savingSelection" :books="results" @changed="afterVolumeProgressChange"/>
 <p v-if="error" role="alert">{{error}} <button @click="retry++">重试</button></p>
 <p v-else-if="loading">正在加载书架…</p>
-<template v-else><p>{{total}} 本书</p><div class="grid shelf-ready"><div class="volume-card" v-for="b in results" :key="b.id">
+<template v-else><p>{{total}} 本书</p><div class="grid" :class="{'shelf-ready':layoutReady}"><div class="volume-card" v-for="b in results" :key="b.id">
 <input type="checkbox" v-model="selectedBooks" :value="b.id" :aria-label="'选择 '+b.title" :disabled="savingSelection">
 <RouterLink class="card" :to="'/book/'+b.id"><img :src="coverURL(b)" alt="" loading="lazy"><strong>{{b.title}}</strong><small>{{b.series}} · {{b.pages}} 页</small></RouterLink></div></div>
 <p v-if="!results.length">没有找到书籍</p>
