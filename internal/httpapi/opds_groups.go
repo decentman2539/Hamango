@@ -68,7 +68,7 @@ func registerOPDSGroups(mux *http.ServeMux, lib *catalog.Library, lists *catalog
 					http.Error(w, "无法读取书库", 500)
 					return
 				}
-				rows, err := lists.Summaries(false, scope)
+				rows, err := lists.Summaries(groupID, false, scope)
 				if err != nil {
 					http.Error(w, "无法读取书单", 500)
 					return
@@ -76,9 +76,6 @@ func registerOPDSGroups(mux *http.ServeMux, lib *catalog.Library, lists *catalog
 				for _, row := range rows {
 					if groupID == 0 {
 						addGroup(row.ID, row.Name)
-						continue
-					}
-					if row.ID != groupID {
 						continue
 					}
 					found = true

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {computed, onMounted, ref, watch} from 'vue'
+import {computed, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {message,coverURL,type Book} from './library'
 import {user} from './session'
@@ -88,16 +88,27 @@ watch([selected,search,candidatePage,retry],async ([list,q,page],_,cleanup)=>{
  }catch{if(!controller.signal.aborted)candidateError.value='无法搜索卷册'}
 },{immediate:true})
 
+let pending: AbortController | undefined
 async function refresh() {
+  pending?.abort()
+  const controller = new AbortController()
+  pending = controller
   if (loadState.value !== 'ready') loadState.value = 'loading'
   try {
-    lists.value = await getSummaries()
+    const result = await getSummaries(route.params.id as string | undefined, controller.signal)
+    if (controller.signal.aborted) return
+    lists.value = result
     loadState.value = 'ready'
   } catch {
-    loadState.value = 'error'
+    if (!controller.signal.aborted) loadState.value = 'error'
   }
 }
-onMounted(refresh)
+watch(() => route.params.id, (_, __, cleanup) => {
+  lists.value = []
+  loadState.value = 'loading'
+  refresh()
+  cleanup(() => pending?.abort())
+}, {immediate: true})
 
 async function create() {
  busy.value=true
@@ -105,7 +116,6 @@ async function create() {
   const list=await saveReadList({id:0,revision:0,name:newName.value,books:[]})
   newName.value=''
   await router.push('/readlists/'+list.id)
-  await refresh()
  }catch(e){message.value=e instanceof Error?e.message:'创建书单失败'}
  finally{busy.value=false}
 }
@@ -126,7 +136,7 @@ async function editList(){
   if(remove)await router.replace('/readlists')
  }catch(e){message.value=e instanceof Error?e.message:'无法修改书单'}
  finally{
-  await refresh()
+  if (selected.value?.id === list.id) await refresh()
   busy.value=false
  }
 }
@@ -142,7 +152,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
   if(!response.ok)throw Error((await response.text()).trim())
  }catch(e){message.value=e instanceof Error?e.message:'保存书单失败'}
  finally{
-  await refresh()
+  if (selected.value?.id === list.id) await refresh()
   busy.value=false
  }
 }

@@ -63,7 +63,7 @@ func TestCollectionsKeepSameNamedSeriesInDifferentLibraries(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].ID != c.ID {
 		t.Fatalf("targeted lookup: %+v %v", got, err)
 	}
-	got, err = store.Matching(other.ID+1)
+	got, err = store.Matching(other.ID + 1)
 	if err != nil || len(got) != 0 {
 		t.Fatalf("missing collection: %+v %v", got, err)
 	}
@@ -264,6 +264,34 @@ func TestReadListResumeFollowsPersonalProgressAndVisibleOrder(t *testing.T) {
 		got, err := lists.Reading(list.ID, tc.user, tc.libs)
 		if err != nil || got.BookID != tc.id || got.Page != tc.page {
 			t.Fatal(tc, got, err)
+		}
+	}
+}
+
+func TestSummaryLooksUpOneListWithinScope(t *testing.T) {
+	db, err := OpenDatabase(filepath.Join(t.TempDir(), "catalog"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lists, err := NewReadLists(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(shelfSchema + "INSERT INTO shelf VALUES ('a',1,'M','A','a',1,''); INSERT INTO readlists(id,name,revision,books) VALUES (1,'target',1,'[\"a\",\"missing\"]'),(2,'other',1,'invalid')"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		admin   bool
+		library int64
+		count   int
+	}{{true, 1, 2}, {false, 1, 1}, {false, 2, 0}} {
+		rows, err := lists.Summaries(1, tc.admin, []int64{tc.library})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tc.count == 0 && len(rows) != 0 || tc.count > 0 && (len(rows) != 1 || rows[0].Count != tc.count || rows[0].ID != 1) {
+			t.Fatal(tc, rows)
 		}
 	}
 }

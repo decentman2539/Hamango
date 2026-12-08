@@ -20,10 +20,15 @@ func listMemberScope(admin bool, libraries []int64) (string, []any) {
 	return " JOIN shelf ON shelf.id=member.value AND " + where, args
 }
 
-func (l *ReadLists) Summaries(admin bool, libraries []int64) ([]ListSummary, error) {
+func (l *ReadLists) Summaries(id int64, admin bool, libraries []int64) ([]ListSummary, error) {
 	scope, args := listMemberScope(admin, libraries)
 	count := "(SELECT count(*) FROM json_each(list.books) member" + scope + ")"
-	query := "SELECT * FROM (SELECT id,name,revision," + count + " AS total FROM readlists list)"
+	query := "SELECT * FROM (SELECT id,name,revision," + count + " AS total FROM readlists list"
+	if id != 0 {
+		query += " WHERE list.id=?"
+		args = append(args, id)
+	}
+	query += ")"
 	if !admin {
 		query += " WHERE total>0"
 	}

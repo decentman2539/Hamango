@@ -6,8 +6,8 @@ export interface ReadList {
 }
 
 export interface ListSummary {id:number; revision:number; name:string; count:number}
-export async function getSummaries(): Promise<ListSummary[]> {
-  const response = await fetch('/api/readlists/summaries')
+export async function getSummaries(id?: string, signal?: AbortSignal): Promise<ListSummary[]> {
+  const response = await fetch('/api/readlists/summaries' + (id ? '?' + new URLSearchParams({id}) : ''), {signal})
   if (!response.ok) throw Error('无法加载阅读列表')
   return response.json()
 }

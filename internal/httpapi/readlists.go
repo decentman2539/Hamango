@@ -51,7 +51,15 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 			http.Error(w, "无法读取书库", 500)
 			return
 		}
-		lists, err := store.Summaries(currentUser(r).Admin, libraries)
+		var id int64
+		if r.URL.Query().Has("id") {
+			id, err = strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
+			if err != nil || id < 1 {
+				http.Error(w, "无效书单编号", 400)
+				return
+			}
+		}
+		lists, err := store.Summaries(id, currentUser(r).Admin, libraries)
 		if err != nil {
 			http.Error(w, "无法读取书单", 500)
 			return
