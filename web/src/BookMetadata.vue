@@ -2,6 +2,7 @@
 import {ref} from 'vue'
 import {message,type Book,type VolumeMetadata} from './library'
 import {user} from './session'
+import {updateBookMetadata} from './bookDetail'
 
 const emit=defineEmits<{saved:[]}>()
 const props=defineProps<{book:Book}>()
@@ -25,10 +26,7 @@ function toggle(key:Field, event:Event){
 async function save(){
   saving.value=true
   try{
-    const response=await fetch('/api/books/'+props.book.id+'/metadata',{
-      method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(draft.value)
-    })
-    if(!response.ok) throw Error((await response.text()).trim())
+    await updateBookMetadata(props.book.id, draft.value)
     emit('saved')
     editing.value=false
   } catch(e){message.value=e instanceof Error?e.message:'无法保存元数据'}

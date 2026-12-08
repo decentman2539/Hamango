@@ -1,22 +1,33 @@
 import {computed, ref, watch} from 'vue'
 import {useRoute} from 'vue-router'
-import type {Book} from './library'
+import type {Book, VolumeMetadata} from './library'
 
-const pendingTagWrites = new Map<string, Promise<Response>>()
+const pendingEdits = new Map<string, Set<Promise<Response>>>()
 
-export async function updateBookTags(id: string, add: string[], remove: string[]) {
-  const write = fetch('/api/books/' + encodeURIComponent(id) + '/tags', {
-    method: 'PATCH',
+async function saveEdit(id: string, field: string, method: string, body: unknown) {
+  const writes = pendingEdits.get(id) ?? new Set<Promise<Response>>()
+  const write = fetch('/api/books/' + encodeURIComponent(id) + '/' + field, {
+    method,
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({add, remove})
+    body: JSON.stringify(body)
   })
-  pendingTagWrites.set(id, write)
+  writes.add(write)
+  pendingEdits.set(id, writes)
   try {
     const response = await write
-    if (!response.ok) throw Error('标签保存失败')
+    if (!response.ok) throw Error((await response.text()).trim() || '卷册保存失败')
   } finally {
-    if (pendingTagWrites.get(id) === write) pendingTagWrites.delete(id)
+    writes.delete(write)
+    if (!writes.size) pendingEdits.delete(id)
   }
+}
+
+export function updateBookTags(id: string, add: string[], remove: string[]) {
+  return saveEdit(id, 'tags', 'PATCH', {add, remove})
+}
+
+export function updateBookMetadata(id: string, edits: Partial<VolumeMetadata>) {
+  return saveEdit(id, 'metadata', 'PUT', edits)
 }
 
 interface Detail {
@@ -38,9 +49,9 @@ export function useBookDetail() {
     detail.value = undefined
     error.value = ''
     try {
-      const pending = pendingTagWrites.get(String(id))
+      const pending = pendingEdits.get(String(id))
       if (pending) {
-        await pending.catch(() => {})
+        await Promise.allSettled(pending)
         if (request.signal.aborted) return
       }
       const response = await fetch('/api/books/' + encodeURIComponent(String(id)), {signal: request.signal})
