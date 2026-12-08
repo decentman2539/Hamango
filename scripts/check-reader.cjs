@@ -352,6 +352,28 @@ async function verifyListNavigation(page, base) {
     const box = await control.boundingBox()
     assert(box.width > 0 && box.x >= 0 && box.x + box.width <= 320)
   }
+  async function setDirection(direction) {
+    await settings.click()
+    const saved = page.waitForResponse(r => r.url().endsWith('/api/me/reader-preferences') &&
+      r.request().method() === 'PUT')
+    await page.getByLabel('阅读方向').selectOption(direction)
+    assert((await saved).ok())
+    await page.keyboard.press('Escape')
+  }
+  await setDirection('rtl')
+  const advance = page.waitForResponse(r => r.url().includes('/progress') &&
+    r.request().method() === 'PUT' && r.request().postDataJSON()?.page === 2)
+  await page.keyboard.press('ArrowLeft')
+  await page.getByAltText('第 2 页', {exact:true}).evaluate(image => image.decode())
+  assert((await advance).ok())
+  const preferences = page.waitForResponse(r => r.url().endsWith('/api/me/reader-preferences'))
+  await page.reload()
+  await preferences
+  await page.getByAltText('第 2 页', {exact:true}).evaluate(image => image.decode())
+  await page.keyboard.press('ArrowRight')
+  await page.getByAltText('第 1 页', {exact:true}).evaluate(image => image.decode())
+  await page.keyboard.press('Escape')
+  await setDirection('ltr')
   await back.click()
   await page.setViewportSize({width:1280, height:720})
   assert(page.url().endsWith('/readlists/' + list.id))
