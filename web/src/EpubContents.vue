@@ -26,7 +26,7 @@ onUnmounted(()=>controller.abort())
 </script>
 <template>
   <button popovertarget="epub-contents">目录</button>
-  <section ref="panel" id="epub-contents" popover aria-label="章节目录" @toggle="load">
+  <section ref="panel" id="epub-contents" popover tabindex="-1" autofocus aria-label="章节目录" @keydown.stop @toggle="load">
     <p v-if="failed">无法读取章节目录 <button @click="load">重试</button></p>
     <p v-else-if="!entries">正在读取目录…</p>
     <ol v-else><li v-for="(entry,index) in entries" :key="index">
