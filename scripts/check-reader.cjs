@@ -462,6 +462,19 @@ async function verifyListNavigation(page, base) {
     assert((await saved).ok())
     const persisted = await (await page.request.get(base + '/api/me/reader-preferences')).json()
     assert.equal(persisted[field], value)
+    if (value === 'original') {
+      const edges = await page.locator('.reader-stage.scale-original').evaluate(stage => {
+        const image = stage.querySelector('img')
+        stage.scrollLeft = 0
+        const left = image.getBoundingClientRect().left - stage.getBoundingClientRect().left
+        stage.scrollLeft = stage.scrollWidth
+        const right = image.getBoundingClientRect().right - stage.getBoundingClientRect().left
+        return {left, right, viewport:stage.clientWidth, width:image.getBoundingClientRect().width}
+      })
+      assert.equal(edges.width, 480)
+      assert.equal(edges.left, 0)
+      assert.equal(edges.right, edges.viewport)
+    }
     await preferenceError.waitFor({state:'hidden', timeout:2000})
   }
   const advance = page.waitForResponse(r => r.url().includes('/progress') &&
