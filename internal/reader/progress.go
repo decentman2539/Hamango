@@ -92,15 +92,16 @@ type Device struct {
 	Percentage float64 `json:",omitempty"`
 }
 
-func (p *Progress) DeviceLocation(user int64, book string) (Location, Device, error) {
+func (p *Progress) DeviceLocation(user int64, book string) (Location, Device, time.Time, error) {
 	var pos Location
+	var readAt int64
 	var raw string
 	var device Device
-	err := p.db.QueryRow("SELECT page,block,device FROM progress WHERE user_id=? AND book_id=?", user, book).Scan(&pos.Page, &pos.Block, &raw)
+	err := p.db.QueryRow("SELECT page,block,device,read_at FROM progress WHERE user_id=? AND book_id=?", user, book).Scan(&pos.Page, &pos.Block, &raw, &readAt)
 	if err == nil {
 		err = json.Unmarshal([]byte(raw), &device)
 	}
-	return pos, device, err
+	return pos, device, time.UnixMilli(readAt), err
 }
 
 func (p *Progress) SaveDeviceLocation(user int64, book string, pos Location, device Device) error {

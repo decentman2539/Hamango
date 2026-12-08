@@ -135,3 +135,25 @@ func TestMarkSeriesScopedToReaderAndLibrary(t *testing.T) {
 		t.Fatal(got, err)
 	}
 }
+
+func TestDeviceLocationUsesStoredReadingTime(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	p, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = p.Save(1, "book", 2); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("UPDATE progress SET read_at=1700000000123 WHERE user_id=1"); err != nil {
+		t.Fatal(err)
+	}
+	pos, _, readAt, err := p.DeviceLocation(1, "book")
+	if err != nil || pos.Page != 2 || readAt.Unix() != 1700000000 {
+		t.Fatal(pos, readAt, err)
+	}
+}

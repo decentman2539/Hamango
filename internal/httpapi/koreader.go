@@ -16,6 +16,7 @@ import (
 )
 
 type syncDocument struct {
+	Timestamp  int64   `json:"timestamp,omitempty"`
 	Document   string  `json:"document"`
 	Position   string  `json:"progress"`
 	Percentage float64 `json:"percentage"`
@@ -73,7 +74,7 @@ func registerKOReader(mux *http.ServeMux, accounts *access.Accounts, lib *catalo
 				return
 			}
 		}
-		pos, device, err := progress.DeviceLocation(user.ID, book.ID)
+		pos, device, readAt, err := progress.DeviceLocation(user.ID, book.ID)
 		if errors.Is(err, sql.ErrNoRows) {
 			json.NewEncoder(w).Encode(map[string]string{})
 			return
@@ -82,6 +83,7 @@ func registerKOReader(mux *http.ServeMux, accounts *access.Accounts, lib *catalo
 			http.Error(w, "无法读取进度", 500)
 			return
 		}
+		doc.Timestamp = readAt.Unix()
 		page := min(pos.Page, book.Pages)
 		doc.Position = strconv.Itoa(page)
 		doc.Percentage = float64(page) / float64(book.Pages)
