@@ -448,11 +448,24 @@ async function verifyListNavigation(page, base) {
   await page.getByRole('link', {name:'稍后查看 · 0 本书'}).waitFor()
   const listName = '周末阅读'.repeat(12)
   const response = await page.request.post(base + '/api/readlists', {
-    data: {name: listName, books: []}
+    data: {name: '待改名书单', books: []}
   })
   assert(response.ok())
   const list = await response.json()
   await page.goto(base + '/#/readlists/' + list.id)
+  await page.getByRole('button', {name:'重命名'}).click()
+  const renameField = page.getByLabel('新书单名称')
+  await renameField.fill(listName)
+  const saveName = page.getByRole('button', {name:'保存名称'})
+  await page.route('**/api/readlists/' + list.id + '?revision=*',
+    route => route.fulfill({status:503, body:'书单保存暂时不可用'}), {times:1})
+  await saveName.click()
+  await page.getByRole('status').filter({hasText:'书单保存暂时不可用'}).waitFor()
+  await page.waitForLoadState('networkidle')
+  assert(await renameField.isVisible(), '改名失败后应保留输入框')
+  assert.equal(await renameField.inputValue(), listName)
+  await saveName.click()
+  await page.getByRole('heading', {name:listName, exact:true}).waitFor()
   const picker = page.getByLabel('卷册', {exact:true})
   const ids = []
   for (const [title, label] of [['Moon Atlas', '星图选集 · Moon Atlas'], ['Fern Valley', 'Fern Valley']]) {

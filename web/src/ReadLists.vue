@@ -145,21 +145,30 @@ async function create() {
 }
 const editMode=ref<'rename'|'delete'>()
 const editName=ref('')
-watch(selected,()=>{editMode.value=undefined})
+watch(() => selected.value?.id, () => { editMode.value = undefined })
 async function editList(){
  const revision = viewRevision
  const list=selected.value
  if(!list || !editMode.value || busy.value)return
  const remove=editMode.value==='delete'
+ const submittedName = editName.value
+ message.value = ''
  busy.value=true
  try{
   const response=await fetch('/api/readlists/'+list.id+'?revision='+list.revision,{
    method:remove?'DELETE':'PATCH',headers:{'Content-Type':'application/json'},
-   body:remove?undefined:JSON.stringify({name:editName.value})
+   body:remove?undefined:JSON.stringify({name:submittedName})
   })
   if(!response.ok)throw Error((await response.text()).trim())
-  if(remove && revision === viewRevision)await router.replace('/readlists')
- }catch(e){if (revision === viewRevision) message.value=e instanceof Error?e.message:'无法修改书单'}
+  if (revision !== viewRevision) return
+  if (remove) await router.replace('/readlists')
+  else if (editName.value === submittedName) editMode.value = undefined
+ }catch(e){
+  if (revision === viewRevision) {
+   if (remove) editMode.value = undefined
+   message.value = e instanceof Error && e.message ? e.message : '无法修改书单'
+  }
+ }
  finally{
   if (revision === viewRevision) await refresh()
   if (revision === viewRevision) busy.value=false
