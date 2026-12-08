@@ -1,0 +1,18 @@
+when:
+  - event: [push, pull_request, tag, manual]
+
+steps:
+  - name: backend
+    image: golang:1.26-bookworm
+    commands:
+      - apt-get update
+      - apt-get install -y --no-install-recommends poppler-utils
+      - go test -count=1 ./...
+      - go vet ./...
+
+  - name: frontend
+    image: node:22-alpine
+    commands:
+      - cd web
+      - npm ci
+      - npm run build
