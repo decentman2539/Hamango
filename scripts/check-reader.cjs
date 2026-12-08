@@ -50,6 +50,36 @@ async function checkCancellation(env, start, leave) {
   assert.fail('离开页面两秒后，旧 PDF 渲染进程仍在运行')
 }
 
+async function verifyBatchFilters(page, base) {
+  await page.goto(base + '/#/library?filters=open&state=unread')
+  const cards = page.locator('.volume-card')
+  await cards.first().waitFor()
+  const chosen = []
+  for (const card of (await cards.all()).slice(0, 2)) {
+    chosen.push(await card.locator('.card').getAttribute('href'))
+    await card.getByRole('checkbox').check()
+  }
+  assert.equal(chosen.length, 2)
+  const failedId = chosen[1].split('/').pop()
+  await page.route('**/api/books/' + failedId + '/progress', route => route.fulfill({status:503}), {times:1})
+  const mark = page.getByRole('button', {name:'标记已读', exact:true})
+  await mark.click()
+  await page.getByText('已保存 1 卷，剩余 1 卷可重试', {exact:true}).waitFor()
+  const remaining = cards.filter({has:page.locator('a[href="' + chosen[1] + '"]')})
+  await remaining.waitFor()
+  assert(await remaining.getByRole('checkbox').isChecked())
+  await cards.locator('a[href="' + chosen[0] + '"]').waitFor({state:'detached'})
+  await mark.click()
+  await page.getByText('已将 1 卷标记为已读', {exact:true}).waitFor()
+  await remaining.waitFor({state:'detached'})
+  await page.getByRole('checkbox', {name:'已读', exact:true}).check()
+  await page.getByRole('checkbox', {name:'未读', exact:true}).uncheck()
+  await page.waitForURL(url => url.hash.includes('state=read') && !url.hash.includes('state=unread'))
+  await page.locator('.grid.shelf-ready').waitFor()
+  for (const href of chosen) await cards.locator('a[href="' + href + '"]').waitFor()
+  console.log('通过：未读书架批量保存部分失败后保留失败卷，重试后两卷均出现在已读筛选。')
+}
+
 async function verifySeriesMark(page, base) {
   await page.goto(base + '/#/library')
   await page.locator('.volume-card .card').filter({hasText:'Moon Atlas'}).click()
@@ -256,6 +286,7 @@ async function verify() {
     await verifyPdf(admin, base, env)
     await verifyEpubImage(admin, base)
     await verifySeriesMark(admin, base)
+    await verifyBatchFilters(reader, base)
   } finally {
     await browser?.close()
     await stop()
