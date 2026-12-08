@@ -78,7 +78,7 @@ async function load(row:Row) {
       const data = await loadShelfPage(user.value.id, params.toString(), request)
       if (request.aborted) return
       for (const item of data.items) {
-        row.cards.push({book:{id:item.id,pages:item.pages},title:item.title,path:'/book/'+item.id,subtitle:item.series,image:coverURL(item)})
+        row.cards.push({book:{id:item.id,pages:item.pages},title:item.title,path:'/book/'+item.id,subtitle:item.series === item.title ? undefined : item.series,image:coverURL(item)})
       }
       row.more = row.page * 24 < data.total
     } else {
