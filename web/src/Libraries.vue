@@ -50,6 +50,8 @@ async function addLibrary() {
   if (saving.value) return
   error.value=''
   saving.value=true
+  const origin = router.currentRoute.value
+  const creator = user.value
   try {
     const response=await fetch('/api/libraries',{
       method:'POST',
@@ -58,8 +60,9 @@ async function addLibrary() {
     })
     if(!response.ok) throw Error((await response.text()).trim())
     const library: LibrarySource = await response.json()
+    if (user.value !== creator) return
     libraries.value = [...libraries.value.filter(source => source.id !== library.id), library]
-    await router.push('/library/'+library.id)
+    if (router.currentRoute.value === origin) await router.push('/library/'+library.id)
   } catch(e) {
     error.value=e instanceof Error?e.message:'无法添加书库'
   } finally {
