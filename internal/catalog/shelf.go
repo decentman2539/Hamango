@@ -105,3 +105,16 @@ func (s *Tags) ShelfTags(libraries []int64) ([]string, error) {
 	}
 	return tags, rows.Err()
 }
+
+func (lib *Library) BookCards(ids []string, canRead func(int64) bool) []ShelfItem {
+	lib.mu.RLock()
+	defer lib.mu.RUnlock()
+	cards := make([]ShelfItem, 0, len(ids))
+	for _, id := range ids {
+		book, ok := lib.byID[id]
+		if ok && canRead(book.LibraryID) {
+			cards = append(cards, ShelfItem{ID: id, LibraryID: book.LibraryID, Title: book.Title, Series: book.Series, Pages: book.Pages, Modified: book.Modified})
+		}
+	}
+	return cards
+}

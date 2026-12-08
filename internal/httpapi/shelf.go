@@ -78,6 +78,15 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(response)
 	}
+	mux.HandleFunc("GET /api/shelf/cards", func(w http.ResponseWriter, r *http.Request) {
+		ids := r.URL.Query()["id"]
+		if len(ids) > 24 {
+			http.Error(w, "每次最多读取 24 本书", 400)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(lib.BookCards(ids, currentUser(r).CanRead))
+	})
 	mux.HandleFunc("GET /api/dashboard", handler)
 	mux.HandleFunc("GET /api/history", handler)
 	mux.HandleFunc("GET /api/series", handler)

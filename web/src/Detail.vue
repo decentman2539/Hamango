@@ -4,7 +4,7 @@ import BookMetadata from './BookMetadata.vue'
 import {user} from "./session"
 import {ref,watch} from 'vue'
 import {useBookDetail} from './bookDetail'
-import {catalogLoaded,libraries,coverURL,seriesPath,message} from './library'
+import {libraries,coverURL,seriesPath,message} from './library'
 const {detail,book,status,refresh}=useBookDetail()
 
 const editing = ref(false)
@@ -26,7 +26,6 @@ async function saveTags() {
     })
     if (!response.ok) throw Error()
     current.tags = tags
-    catalogLoaded.value=false
     editing.value = false
   } catch { message.value = '标签保存失败，请重试' }
   finally { saving.value = false }

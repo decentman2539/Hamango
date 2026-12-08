@@ -111,3 +111,13 @@ func TestSeriesPageGroupsByLibraryBeforePaging(t *testing.T) {
 		t.Fatalf("%+v %v", page, err)
 	}
 }
+
+func TestBookCardsPreserveVisibleOrder(t *testing.T) {
+	lib := Library{byID: map[string]Book{
+		"a": {ID: "a", LibraryID: 1}, "b": {ID: "b", LibraryID: 1}, "c": {ID: "c", LibraryID: 2},
+	}}
+	cards := lib.BookCards([]string{"b", "missing", "c", "a"}, func(id int64) bool { return id == 1 })
+	if len(cards) != 2 || cards[0].ID != "b" || cards[1].ID != "a" {
+		t.Fatalf("%+v", cards)
+	}
+}

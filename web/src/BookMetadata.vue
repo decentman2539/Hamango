@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {ref} from 'vue'
-import {catalogLoaded,message,type Book,type VolumeMetadata} from './library'
+import {message,type Book,type VolumeMetadata} from './library'
 import {user} from './session'
 
 const emit=defineEmits<{saved:[]}>()
@@ -29,7 +29,6 @@ async function save(){
       method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(draft.value)
     })
     if(!response.ok) throw Error((await response.text()).trim())
-    catalogLoaded.value=false
     emit('saved')
     editing.value=false
   } catch(e){message.value=e instanceof Error?e.message:'无法保存元数据'}
