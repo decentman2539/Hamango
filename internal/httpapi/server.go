@@ -100,6 +100,25 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		}
 		json.NewEncoder(w).Encode(visible)
 	})
+	mux.HandleFunc("PUT /api/books/{id}/metadata", func(w http.ResponseWriter, r *http.Request) {
+		var edit catalog.MetadataEdit
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256<<10)).Decode(&edit); err != nil {
+			http.Error(w, "无效元数据", 400)
+			return
+		}
+		id := r.PathValue("id")
+		if _, ok := lib.Lookup(id); !ok {
+			http.NotFound(w, r)
+			return
+		}
+		book, err := lib.SetMetadata(id, edit)
+		if err != nil {
+			http.Error(w, "无法保存元数据，请检查书名", 400)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(book)
+	})
 	mux.HandleFunc("PUT /api/books/{id}/tags", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if _, ok := lib.Lookup(id); !ok {

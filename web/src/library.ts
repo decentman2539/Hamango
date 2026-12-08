@@ -1,5 +1,6 @@
 import {ref} from 'vue'
-export interface Book {id:string; libraryId:number; added:number; title:string; series:string; pages:number; source:string; modified:string; bytes:number; tags:string[]}
+export interface VolumeMetadata { title:string; number:string; writer:string; summary:string }
+export interface Book extends VolumeMetadata { archiveMetadata:VolumeMetadata; edits:Partial<VolumeMetadata>;id:string; libraryId:number; added:number; title:string; series:string; pages:number; source:string; modified:string; bytes:number; tags:string[]}
 export interface LibrarySource { id:number; name:string }
 export const libraries=ref<LibrarySource[]>([])
 export const seriesPath=(book:Book)=>'/library/'+book.libraryId+'/series/'+encodeURIComponent(book.series)

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import BookMetadata from './BookMetadata.vue'
 import {user} from "./session"
 import {computed,ref,watch} from 'vue'
 import {useRoute} from 'vue-router'
@@ -36,8 +37,9 @@ async function saveTags() {
 <RouterLink v-if="siblings[index-1]" :to="'/book/'+siblings[index-1].id">上一卷</RouterLink>
 <RouterLink v-if="siblings[index+1]" :to="'/book/'+siblings[index+1].id">下一卷</RouterLink></div></nav>
 <div class="detail"><img class="cover" :src="pageURL(book)" alt="封面"><article><RouterLink :to="seriesPath(book)">{{book.series}}</RouterLink> · <RouterLink :to="'/library/'+book.libraryId">在 {{libraries.find(lib=>lib.id===book?.libraryId)?.name}} 中</RouterLink>
-<h1>{{book.title}}</h1><p>第 {{index+1}} 卷 · {{book.pages}} 页</p><div class="actions"><RouterLink class="primary" :to="'/book/'+book.id+'/read'">阅读</RouterLink>
+<h1>{{book.title}}</h1><p>第 {{book.number || index+1}} 卷 · {{book.pages}} 页</p><div class="actions"><RouterLink class="primary" :to="'/book/'+book.id+'/read'">阅读</RouterLink>
 <RouterLink :to="'/book/'+book.id+'/read?incognito=true'">无痕阅读</RouterLink><a :href="'/api/books/'+book.id+'/file'" download>下载</a></div>
+<BookMetadata :key="book.id" :book="book"/>
 <section class="metadata"><h2>标签</h2>
 <form v-if="editing" @submit.prevent="saveTags">
 <label>每行一个标签<textarea rows="5" v-model="draft"></textarea></label>

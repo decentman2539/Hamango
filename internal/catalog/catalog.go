@@ -22,12 +22,14 @@ type Book struct {
 	Bytes     int64    `json:"bytes"`
 	Modified  string   `json:"modified"`
 
-	ID      string `json:"id"`
-	Title   string `json:"title"`
-	Series  string `json:"series"`
-	Pages   int    `json:"pages"`
-	Path    string `json:"-"`
-	version scan.File
+	ID string `json:"id"`
+	archive.ComicInfo
+	ArchiveMetadata archive.ComicInfo `json:"archiveMetadata"`
+	Edits           MetadataEdit      `json:"edits"`
+	Series          string            `json:"series"`
+	Pages           int               `json:"pages"`
+	Path            string            `json:"-"`
+	version         scan.File
 }
 
 type Library struct {
@@ -40,7 +42,7 @@ type Library struct {
 }
 
 func Load(root string, db *sql.DB) (*Library, error) {
-	_, err := db.Exec("CREATE TABLE IF NOT EXISTS discovery(book_id TEXT PRIMARY KEY, added INTEGER NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS library_roots(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,path TEXT NOT NULL UNIQUE)")
+	_, err := db.Exec("CREATE TABLE IF NOT EXISTS discovery(book_id TEXT PRIMARY KEY, added INTEGER NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS library_roots(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,path TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS metadata_edits(book_id TEXT PRIMARY KEY,fields TEXT NOT NULL) WITHOUT ROWID")
 	if err != nil {
 		return nil, err
 	}
@@ -58,6 +60,10 @@ func (lib *Library) Refresh() (scan.Report, error) {
 func (lib *Library) refresh() (scan.Report, error) {
 	report := scan.Report{Errors: []string{}}
 	sources, err := lib.Sources()
+	if err != nil {
+		return report, err
+	}
+	edits, err := lib.readEdits()
 	if err != nil {
 		return report, err
 	}
@@ -93,7 +99,12 @@ func (lib *Library) refresh() (scan.Report, error) {
 				if series == "." {
 					series = title
 				}
-				book = Book{LibraryID: source.ID, Source: file.Relative, Bytes: file.Size, Modified: file.Modified.UTC().Format("2006-01-02T15:04:05Z"), ID: id, Title: title, Series: series, Path: path, Pages: len(volume.Pages), version: file}
+				info, metadataErr := volume.Metadata()
+				if metadataErr != nil {
+					report.Errors = append(report.Errors, fmt.Sprintf("%s: %v", file.Relative, metadataErr))
+				}
+				book = Book{ArchiveMetadata: archiveDefaults(info, title), LibraryID: source.ID, Source: file.Relative, Bytes: file.Size, Modified: file.Modified.UTC().Format("2006-01-02T15:04:05Z"), ID: id, Series: series, Path: path, Pages: len(volume.Pages), version: file}
+				book.apply(edits[id])
 				volume.Close()
 			}
 			books = append(books, book)
