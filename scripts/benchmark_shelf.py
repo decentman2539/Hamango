@@ -58,15 +58,28 @@ with tempfile.TemporaryDirectory() as directory:
                     tags.append("B")
                 db.executemany("INSERT INTO book_tags VALUES(?,?)", [(book, t) for t in tags])
         db.close()
-        for pair, total in [(("A", "B"), 8334), (("A", "t00002"), 4), (("B", "missing"), 0)]:
+        cases = [
+            ((), range(50_000)),
+            (("A", "B"), range(0, 50_000, 6)),
+            (("A", "t00002"), range(2, 50_000, 14_000)),
+            (("B", "missing"), ()),
+        ]
+        for pair, matches in cases:
+            total = len(matches)
+            first_page = sorted(matches, key=lambda i: (i % 3000, i))[:24]
+            expected = [f"{i:05}" for i in first_page]
+            url = base + "/shelf"
+            if pair:
+                url += "?tag=" + "&tag=".join(pair)
             durations = []
             for _ in range(args.samples + 1):
                 start = time.perf_counter_ns()
-                with client.open(base + "/shelf?tag=" + "&tag=".join(pair)) as response:
+                with client.open(url) as response:
                     raw = response.read()
                 durations.append((time.perf_counter_ns() - start) / 1e6)
                 page = json.loads(raw)
-                assert page["total"] == total and len(page["items"]) == min(total, 24)
+                assert page["total"] == total
+                assert [card["id"] for card in page["items"]] == expected
             warm = sorted(durations[1:])
             print(pair, f"first={durations[0]:.2f} p50={statistics.median(warm):.2f}"
                   f" p95={warm[math.ceil(len(warm)*.95)-1]:.2f} ms total={total}",
