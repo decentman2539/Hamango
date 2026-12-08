@@ -1,0 +1,30 @@
+FROM node:22-alpine AS frontend
+WORKDIR /src/web
+COPY web/package*.json ./
+RUN npm ci
+COPY web/ ./
+RUN npm run build
+
+FROM golang:1.26-bookworm AS backend
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY internal ./internal
+COPY cmd ./cmd
+ARG VERSION
+ARG REVISION
+RUN test -n "$VERSION" && test -n "$REVISION" && CGO_ENABLED=1 go build -trimpath -ldflags "-X main.version=$VERSION -X main.revision=$REVISION" -o /out/mangagopher ./cmd/mangagopher
+
+FROM debian:bookworm-slim
+RUN apt-get update && apt-get install -y --no-install-recommends curl poppler-utils && rm -rf /var/lib/apt/lists/* && install -d -o 65532 -g 65532 /data /books
+WORKDIR /app
+COPY --from=frontend /src/web/dist ./web/dist
+COPY --from=backend /out/mangagopher /usr/local/bin/mangagopher
+ARG VERSION
+ARG REVISION
+LABEL org.opencontainers.image.version=$VERSION org.opencontainers.image.revision=$REVISION
+USER 65532:65532
+EXPOSE 8080
+HEALTHCHECK --interval=30s --timeout=4s CMD curl -fsS http://127.0.0.1:8080/healthz || exit 1
+ENTRYPOINT ["mangagopher"]
+CMD ["-listen", ":8080", "-library", "/books", "-database", "/data/catalog.sqlite"]

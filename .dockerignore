@@ -1,0 +1,14 @@
+**
+!go.mod
+!go.sum
+!cmd/
+!cmd/**
+!internal/
+!internal/**
+!web/
+!web/index.html
+!web/package*.json
+!web/tsconfig*.json
+!web/vite.config.*
+!web/src/
+!web/src/**

@@ -65,5 +65,6 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Printf("%d books, opened %d archives, http://%s", report.Books, report.Opened, *addr)
-	log.Fatal(http.ListenAndServe(*addr, httpapi.Handler(lib, tags, accounts, progress, lists, collections, jobs, covers)))
+	app := httpapi.Handler(lib, tags, accounts, progress, lists, collections, jobs, covers)
+	log.Fatal(http.ListenAndServe(*addr, withStatus(app, db)))
 }
