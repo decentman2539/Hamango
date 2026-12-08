@@ -117,6 +117,7 @@ func Open(filename string) (*Volume, error) {
 			return nil, err
 		}
 		v.closer = z
+		v.Pages = make([]member, 0, min(len(z.File), 1024))
 		for _, f := range z.File {
 			if !f.FileInfo().IsDir() {
 				v.add(f.Name, f.Open)
@@ -137,7 +138,12 @@ func Open(filename string) (*Volume, error) {
 		dir, base := path.Split(strings.ToLower(page.Name))
 		pages[i] = sortablePage{page, dir, base, isPageNumber(base)}
 	}
-	slices.SortStableFunc(pages, func(left, right sortablePage) int {
+	order := make([]int, len(pages))
+	for i := range order {
+		order[i] = i
+	}
+	slices.SortStableFunc(order, func(i, j int) int {
+		left, right := &pages[i], &pages[j]
 		if left.dir != right.dir {
 			return naturalCompare(left.dir, right.dir)
 		}
@@ -149,8 +155,8 @@ func Open(filename string) (*Volume, error) {
 		}
 		return naturalCompare(left.base, right.base)
 	})
-	for i, page := range pages {
-		v.Pages[i] = page.member
+	for i, index := range order {
+		v.Pages[i] = pages[index].member
 	}
 	return v, nil
 }
