@@ -20,7 +20,8 @@ const selected = computed(() => lists.value.find(list => list.id === Number(rout
 type Card = Pick<Book,'id'|'title'|'series'|'modified'>
 const search=ref(''), candidatePage=ref(1)
 const total=ref<number>(), candidates=ref<Card[]>([]), cards=ref<Card[]>([])
-const candidateError=ref(''), memberError=ref(''), retry=ref(0)
+const candidateError=ref(''), memberError=ref('')
+const retryCandidates = ref(0), retryMembers = ref(0)
 const candidatePrompt = computed(() => {
   if (candidateError.value) return '搜索失败'
   if (total.value === 0) return search.value.trim() ? '未找到卷册' : '暂无可添加的卷册'
@@ -57,7 +58,7 @@ function readerLink(bookID:string) {
 }
 watch(()=>route.params.id,()=>{search.value='';candidatePage.value=1})
 watch(search,()=>{candidatePage.value=1})
-watch([selected,memberPage,retry],async ([list,page],[previousList,previousPage],cleanup)=>{
+watch([selected,memberPage,retryMembers],async ([list,page],[previousList,previousPage],cleanup)=>{
  const controller=new AbortController()
  cleanup(()=>controller.abort())
  if (!list || list.id !== previousList?.id || page !== previousPage) {
@@ -83,7 +84,7 @@ watch([selected,memberPage,retry],async ([list,page],[previousList,previousPage]
   }
  }finally{if(!controller.signal.aborted)membersLoading.value=false}
 },{immediate:true})
-watch([selected,search,candidatePage,retry],async ([list,q,page],[previousList,previousQuery],cleanup)=>{
+watch([selected,search,candidatePage,retryCandidates],async ([list,q,page],[previousList,previousQuery],cleanup)=>{
  const controller=new AbortController()
  cleanup(()=>controller.abort())
  if (list !== previousList || q !== previousQuery) total.value=undefined
@@ -220,7 +221,8 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
       </select></div><button :disabled="busy || !addition">添加卷册</button>
       <template v-if="total !== undefined && total>24"><button type="button" :disabled="candidatePage===1" @click="candidatePage--">上一页候选</button><span>{{candidatePage}} / {{Math.ceil(total/24)}}</span><button type="button" :disabled="candidatePage*24>=total" @click="candidatePage++">下一页候选</button></template>
     </form>
-    <p v-if="candidateError || memberError">{{candidateError || memberError}} <button @click="retry++">重试</button></p>
+    <p v-if="candidateError" role="alert">{{candidateError}} <button @click="retryCandidates++">重试</button></p>
+    <p v-if="memberError" role="alert">{{memberError}} <button @click="retryMembers++">重试</button></p>
     <ol :start="memberOffset+1" class="lists"><li v-for="(id,i) in members" :key="id">
       <div class="actions"><template v-if="byID.has(id)">
         <img v-nearby-cover="coverURL(byID.get(id)!)" alt="" width="48" height="68">
