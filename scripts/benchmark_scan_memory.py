@@ -14,6 +14,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("binary", type=Path)
 parser.add_argument("--books", type=int, default=50000)
 parser.add_argument("--idle", type=int, default=30, help="idle seconds after rescanning")
+parser.add_argument("--add-one", action="store_true", help="also measure adding one volume to an indexed directory")
 args = parser.parse_args()
 if args.books < 1 or args.idle < 0:
     parser.error("expected positive book count and nonnegative idle time")
@@ -63,16 +64,29 @@ with tempfile.TemporaryDirectory() as temp:
                     for line in fields if line.startswith(("VmRSS:", "VmHWM:"))}
 
         print("before (MiB)", memory(), flush=True)
-        for expected in [args.books, 0]:
+        scans = [(args.books, args.books), (args.books, 0)]
+        if args.add_one:
+            scans.append((args.books + 1, 1))
+        for total, expected in scans:
+            if total > args.books:
+                with zipfile.ZipFile(root / "0" / "incremental.cbz", "w") as archive:
+                    archive.writestr("1.png", image)
+                started = time.monotonic()
             task_id = json.loads(request("/api/library/scan", {}))["id"]
             while True:
                 job = next(j for j in json.loads(request("/api/tasks")) if j["id"] == task_id)
                 if job["state"] != "running":
                     break
                 time.sleep(.2)
-            if (job["state"], job["report"]["books"], job["report"]["opened"]) != ("done", args.books, expected):
+            if (job["state"], job["report"]["books"], job["report"]["opened"]) != ("done", total, expected):
                 raise RuntimeError(job)
             print(job["report"], job["finished"] - job["started"], "ms", memory(), flush=True)
+            if total > args.books:
+                shelf = json.loads(request("/api/shelf?q=incremental"))
+                assert shelf["total"] == 1
+                book_id = shelf["items"][0]["id"]
+                assert request(f"/api/books/{book_id}/pages/1") == image
+                print(f"added volume readable after {time.monotonic() - started:.3f} s", flush=True)
         time.sleep(args.idle)
         print("idle (MiB)", memory())
     finally:
