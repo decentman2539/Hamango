@@ -72,7 +72,8 @@ async function loadChapter(){
   try {
     const response=await fetch(props.src,{signal:request.signal,cache:failedImages.value.size ? 'reload' : 'default'})
     if(!response.ok) throw Error()
-    if(response.headers.get('Content-Type')==='application/json'){
+    const mediaType = response.headers.get('Content-Type')?.split(';', 1)[0].trim().toLowerCase()
+    if (mediaType === 'application/json') {
       const chapter=await response.json()
       if(request.signal.aborted)return
       blocks.value=chapter

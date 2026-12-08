@@ -339,7 +339,7 @@ async function verifyEpubImage(page, base, temp) {
     const response = await route.fetch()
     const blocks = await response.json()
     blocks.find(block => block.image).image = 'data:image/png;base64,AA=='
-    await route.fulfill({response, json: blocks})
+    await route.fulfill({response, contentType: 'application/json; charset=utf-8', json: blocks})
   }, {times: 1})
   const releaseScan = await startDelayedScan(page)
   await page.getByRole('link', {name: '阅读', exact: true}).click()
