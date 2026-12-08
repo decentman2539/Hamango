@@ -6,10 +6,19 @@ interface Reader {id:number;email:string;download:boolean;permissions?:Record<nu
 const readers=ref<Reader[]>([])
 const editing=ref<number>()
 const busy=ref(false)
-onMounted(async()=>{
- try{const res=await fetch('/api/readers');if(!res.ok)throw Error();readers.value=await res.json()}
- catch{message.value='无法读取读者名单'}
-})
+const listState=ref<'loading'|'ready'|'failed'>('loading')
+async function loadReaders(){
+ listState.value='loading'
+ try{
+  const response=await fetch('/api/readers')
+  if(!response.ok)throw Error()
+  readers.value=await response.json()
+  listState.value='ready'
+ }catch{
+  listState.value='failed'
+ }
+}
+onMounted(loadReaders)
 async function toggle(reader:Reader,id:number | 'download',event:Event){
  const input=event.target as HTMLInputElement
  const allowed=input.checked
@@ -24,7 +33,9 @@ async function toggle(reader:Reader,id:number | 'download',event:Event){
 }
 </script>
 <template><section><h2>读者可访问的书库</h2>
-<p v-if="!readers.length">暂无读者</p>
+<p v-if="listState==='failed'" role="alert"><span>无法读取读者名单</span> <button @click="loadReaders">重试</button></p>
+<p v-else-if="listState==='loading'" role="status">正在读取读者名单…</p>
+<p v-else-if="!readers.length">暂无读者</p>
 <fieldset v-for="reader in readers" :key="reader.id"><legend>{{reader.email}}</legend>
 <label v-for="lib in libraries" :key="lib.id"><input type="checkbox" :disabled="busy" :checked="reader.permissions?.[lib.id] ?? (lib.id===1)" @change="toggle(reader,lib.id,$event)">{{lib.name}}</label>
 <label><input type="checkbox" :disabled="busy" :checked="reader.download" @change="toggle(reader,'download',$event)">允许下载原文件</label>
