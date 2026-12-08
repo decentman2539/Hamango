@@ -398,6 +398,7 @@ updated.replace(p)
   const previousViewport = page.viewportSize()
   await page.setViewportSize({width:320, height:568})
   const jump = page.getByRole('link').filter({hasText:'Footnote'})
+  await jump.first().waitFor({state:'visible'})
   assert.equal(await jump.count(), 1, '同一脚注应只有一个键盘焦点')
   assert(await jump.evaluate(el => {
     const stage = el.closest('.reader-stage')
@@ -1702,6 +1703,14 @@ with ZipFile(volume, "a") as book:
           assert(await duplicate.getByText('Duplicate.cbz', {exact:true}).isVisible(), '同目录副本只需显示文件名')
           assert.equal(await duplicate.getAttribute('href'), '#/book/' + destination.id)
         }
+        const pickerList = await admin.request.post(base + '/api/readlists', {data:{name:'副本选择验收', books:[]}})
+        assert(pickerList.ok())
+        const pickerListID = (await pickerList.json()).id
+        await admin.goto(base + '/#/readlists/' + pickerListID)
+        const picker = admin.getByLabel('卷册', {exact:true})
+        await picker.selectOption({label:'Duplicate.cbz · ' + book.title}, {timeout:2500})
+        await admin.getByRole('button', {name:'添加卷册'}).click()
+        await admin.locator('ol.lists a[href^="#/book/' + destination.id + '/read?"]').waitFor()
         const copyDetail = base + '/api/books/' + destination.id
         assert(defaultCover.equals(await coverBytes(copyDetail)), '副本应使用默认封面')
         const copy = await (await admin.request.get(copyDetail)).json()

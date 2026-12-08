@@ -3,7 +3,7 @@ import {vNearbyCover} from './nearbyCover'
 import {routePage} from './pagination'
 import {computed, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
-import {cardSeries,message,coverURL,type Book} from './library'
+import {cardSeries,cardSubtitles,message,coverURL,type Book} from './library'
 import {user} from './session'
 import {restoreShelfScroll} from './shelfScroll'
 import {waitForBookEdits, waitForLibraryWrites} from './bookEdits'
@@ -17,9 +17,10 @@ const busy = ref(false)
 const newName = ref('')
 const addition = ref('')
 const selected = computed(() => lists.value.find(list => list.id === Number(route.params.id)))
-type Card = Pick<Book,'id'|'title'|'series'|'modified'>
+type Card = Pick<Book,'id'|'title'|'series'|'modified'|'libraryId'> & {source?:string}
 const search=ref(''), candidatePage=ref(1)
 const total=ref<number>(), candidates=ref<Card[]>([]), cards=ref<Card[]>([])
+const candidateSubtitles = computed(() => cardSubtitles(candidates.value, cardSeries))
 const candidateError=ref(''), memberError=ref('')
 const retryCandidates = ref(0), retryMembers = ref(0)
 const candidatePrompt = computed(() => {
@@ -226,7 +227,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
     <form v-if="user?.admin" class="actions" @submit.prevent="change(addition,'add')">
       <label>搜索卷册 <input type="search" v-model="search"></label>
       <div class="volume-field"><label for="readlist-volume">卷册</label> <select id="readlist-volume" v-model="addition" :disabled="!candidates.length" required><option value="" disabled>{{candidatePrompt}}</option>
-        <option v-for="book in candidates" :key="book.id" :value="book.id">{{[cardSeries(book), book.title].filter(Boolean).join(' · ')}}</option>
+        <option v-for="book in candidates" :key="book.id" :value="book.id">{{[candidateSubtitles.get(book), book.title].filter(Boolean).join(' · ')}}</option>
       </select></div><button :disabled="busy || !addition">添加卷册</button>
       <template v-if="total !== undefined && total>24"><button type="button" :disabled="candidatePage===1" @click="candidatePage--">上一页候选</button><span>{{candidatePage}} / {{Math.ceil(total/24)}}</span><button type="button" :disabled="candidatePage*24>=total" @click="candidatePage++">下一页候选</button></template>
     </form>
