@@ -127,3 +127,61 @@ func TestMetadataWarningSurvivesReload(t *testing.T) {
 		t.Fatal(report, err)
 	}
 }
+
+func TestConcurrentScanAndFieldEdits(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "vol.cbz")
+	metadataBook(t, file, "Original", "Original writer")
+	db, err := OpenDatabase(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := lib.List()[0].ID
+	metadataBook(t, file, "Updated archive title", "New archive writer")
+	title, writer := "Manual title", "Manual writer"
+	start := make(chan struct{})
+	done := make(chan error, 3)
+	for field, value := range map[string]*string{"title": &title, "writer": &writer} {
+		go func() {
+			<-start
+			_, err := lib.PatchMetadata(id, map[string]*string{field: value})
+			done <- err
+		}()
+	}
+	go func() {
+		<-start
+		_, err := lib.Refresh()
+		done <- err
+	}()
+	close(start)
+	for range 3 {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	check := func() {
+		t.Helper()
+		book, ok := lib.Lookup(id)
+		if !ok || book.Title != title || book.Writer != writer || book.ArchiveMetadata.Title != "Updated archive title" {
+			t.Fatalf("unexpected metadata after scan and patches: %+v", book)
+		}
+		store := Tags{db: db}
+		for _, term := range []string{title, writer} {
+			result, err := store.Shelf(ShelfFilter{Libraries: []int64{1}, Limit: 24, Search: term})
+			if err != nil || result.Total != 1 || len(result.Items) != 1 || result.Items[0].ID != id || result.Items[0].Title != title {
+				t.Fatalf("shelf search %q: %+v %v", term, result, err)
+			}
+		}
+	}
+	check()
+	lib, err = Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check()
+}
