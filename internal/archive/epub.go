@@ -2,6 +2,9 @@ package archive
 
 import (
 	"archive/zip"
+	"bytes"
+	"encoding/base64"
+	"encoding/json"
 	"encoding/xml"
 	"errors"
 	"fmt"
@@ -12,9 +15,10 @@ import (
 )
 
 type epubItem struct {
-	ID    string `xml:"id,attr"`
-	Href  string `xml:"href,attr"`
-	Media string `xml:"media-type,attr"`
+	Properties string `xml:"properties,attr"`
+	ID         string `xml:"id,attr"`
+	Href       string `xml:"href,attr"`
+	Media      string `xml:"media-type,attr"`
 }
 type epubPackage struct {
 	Title    string     `xml:"metadata>title"`
@@ -55,48 +59,117 @@ func epubPath(document, href string) (string, error) {
 	return name, nil
 }
 
-func epubImageRef(file *zip.File) (string, error) {
+type chapterBlock struct {
+	Kind  string `json:"kind"`
+	Text  string `json:"text,omitempty"`
+	Image string `json:"image,omitempty"`
+}
+
+func epubBlocks(file *zip.File, svg bool) ([]chapterBlock, error) {
 	raw, err := epubXML(file)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	dec := xml.NewDecoder(strings.NewReader(string(raw)))
-	var ref string
-	body := false
+	dec := xml.NewDecoder(bytes.NewReader(raw))
+	var blocks []chapterBlock
+	var content strings.Builder
+	kind := "p"
+	flush := func() {
+		if text := strings.TrimSpace(content.String()); text != "" {
+			blocks = append(blocks, chapterBlock{Kind: kind, Text: text})
+		}
+		content.Reset()
+	}
+	body := svg
 	for {
 		token, err := dec.Token()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		switch t := token.(type) {
 		case xml.StartElement:
 			if t.Name.Local == "body" {
 				body = true
 			}
-			if t.Name.Local == "img" || t.Name.Local == "image" {
+			if !body {
+				continue
+			}
+			switch t.Name.Local {
+			case "script", "style", "iframe", "object":
+				if err := dec.Skip(); err != nil {
+					return nil, err
+				}
+			case "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "li", "br", "blockquote":
+				flush()
+				kind = t.Name.Local
+			case "img", "image":
+				flush()
+				block := chapterBlock{Kind: "image"}
 				for _, a := range t.Attr {
-					if a.Name.Local == "src" || a.Name.Local == "href" {
-						if ref != "" {
-							return "", errors.New("暂不支持多图排版的 EPUB 页面")
-						}
-						ref = a.Value
+					switch a.Name.Local {
+					case "src", "href":
+						block.Image, err = epubPath(file.Name, a.Value)
+					case "alt":
+						block.Text = a.Value
 					}
+				}
+				if err == nil && ImageType(block.Image) != "" {
+					blocks = append(blocks, block)
+				} else if block.Text != "" {
+					blocks = append(blocks, chapterBlock{Kind: "p", Text: block.Text})
 				}
 			}
 		case xml.EndElement:
-			if t.Name.Local == "body" {
+			switch t.Name.Local {
+			case "body":
+				flush()
 				body = false
+			case "h1", "h2", "h3", "h4", "h5", "h6", "p", "div", "li", "blockquote":
+				flush()
+				kind = "p"
 			}
 		case xml.CharData:
-			if body && strings.TrimSpace(string(t)) != "" {
-				return "", errors.New("暂不支持含正文的 EPUB 页面")
+			if body {
+				content.Write(t)
 			}
 		}
 	}
-	return epubPath(file.Name, ref)
+	flush()
+	return blocks, nil
+}
+
+// Encode only the requested chapter, with raster illustrations from this archive.
+func chapterPage(blocks []chapterBlock, index map[string]*zip.File) (io.ReadCloser, error) {
+	result := append([]chapterBlock{}, blocks...)
+	remaining := int64(16 << 20)
+	for i, block := range result {
+		if block.Image == "" {
+			continue
+		}
+		file := index[block.Image]
+		if file == nil || file.UncompressedSize64 > uint64(remaining) {
+			return nil, errors.New("EPUB 插图缺失或章节过大")
+		}
+		stream, err := file.Open()
+		if err != nil {
+			return nil, err
+		}
+		data, err := io.ReadAll(io.LimitReader(stream, remaining+1))
+		stream.Close()
+		if err != nil {
+			return nil, err
+		}
+		remaining -= int64(len(data))
+		if remaining < 0 {
+			return nil, errors.New("EPUB 章节插图过大")
+		}
+		result[i].Image = "data:" + ImageType(block.Image) + ";base64," + base64.StdEncoding.EncodeToString(data)
+	}
+	raw, err := json.Marshal(result)
+	return io.NopCloser(bytes.NewReader(raw)), err
 }
 
 func (v *Volume) loadEPUB(files []*zip.File) error {
@@ -131,6 +204,15 @@ func (v *Volume) loadEPUB(files []*zip.File) error {
 	manifest := make(map[string]epubItem, len(book.Manifest))
 	for _, item := range book.Manifest {
 		manifest[item.ID] = item
+		for _, property := range strings.Fields(item.Properties) {
+			if property != "cover-image" {
+				continue
+			}
+			name, err := epubPath(document, item.Href)
+			if err == nil && index[name] != nil && ImageType(name) != "" {
+				v.EPUBCover = index[name].Open
+			}
+		}
 	}
 	for _, entry := range book.Spine {
 		if entry.Linear == "no" {
@@ -142,9 +224,15 @@ func (v *Volume) loadEPUB(files []*zip.File) error {
 			return err
 		}
 		if item.Media == "application/xhtml+xml" || item.Media == "image/svg+xml" {
-			name, err = epubImageRef(index[name])
+			blocks, err := epubBlocks(index[name], item.Media == "image/svg+xml")
 			if err != nil {
 				return err
+			}
+			if len(blocks) == 1 && blocks[0].Kind == "image" {
+				name = blocks[0].Image
+			} else {
+				v.Pages = append(v.Pages, member{name + ".chapter", func() (io.ReadCloser, error) { return chapterPage(blocks, index) }})
+				continue
 			}
 		}
 		file := index[name]

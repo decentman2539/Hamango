@@ -6,9 +6,12 @@ import (
 	"database/sql"
 	"errors"
 	"image"
+	"image/color"
+	"image/draw"
 	_ "image/gif"
 	"image/jpeg"
 	_ "image/png"
+	"strings"
 	"sync"
 
 	_ "golang.org/x/image/webp"
@@ -78,7 +81,24 @@ func renderCover(path string, page int) ([]byte, error) {
 		return nil, errors.New("封面页不存在")
 	}
 	file := volume.Pages[page-1]
-	stream, err := file.Open()
+	open := file.Open
+	if strings.HasSuffix(file.Name, ".chapter") {
+		if volume.EPUBCover != nil {
+			open = volume.EPUBCover
+		} else {
+			// Use a book silhouette when the publication supplies only text.
+			cover := image.NewRGBA(image.Rect(0, 0, 212, 300))
+			draw.Draw(cover, cover.Bounds(), image.NewUniform(color.RGBA{53, 67, 81, 255}), image.Point{}, draw.Src)
+			ink := image.NewUniform(color.RGBA{223, 220, 204, 255})
+			for _, rect := range []image.Rectangle{image.Rect(49, 91, 101, 169), image.Rect(106, 91, 158, 169)} {
+				draw.Draw(cover, rect, ink, image.Point{}, draw.Src)
+			}
+			var result bytes.Buffer
+			err := jpeg.Encode(&result, cover, nil)
+			return result.Bytes(), err
+		}
+	}
+	stream, err := open()
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +110,7 @@ func renderCover(path string, page int) ([]byte, error) {
 	if config.Width < 1 || config.Height < 1 || int64(config.Width) > 32000000/int64(config.Height) {
 		return nil, errors.New("封面图像尺寸过大")
 	}
-	stream, err = file.Open()
+	stream, err = open()
 	if err != nil {
 		return nil, err
 	}

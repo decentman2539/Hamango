@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed,ref,watch,onMounted,onUnmounted} from 'vue'
 import {useRoute} from 'vue-router'
+import EpubPage from './EpubPage.vue'
 import {useBookDetail} from './bookDetail'
 import {pageURL,message} from './library'
 const route=useRoute(),n=ref(1)
@@ -137,7 +138,8 @@ onUnmounted(() => window.removeEventListener('keydown', key))
 <template>
   <section v-if="book" ref="viewport" class="reader-view">
     <div ref="stage" class="reader-stage" :class="'scale-'+preferences.scale" @click="tap">
-      <img v-if="ready" :key="book.id+':'+n" :src="pageURL(book,n)" :alt="'第 '+n+' 页'" @load="record" @error="message='无法读取这一页'">
+      <EpubPage v-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id+':'+n" :src="pageURL(book,n)" :page="n" @load="record" @error="message='无法读取这一页'"/>
+      <img v-else-if="ready" :key="book.id+':'+n" :src="pageURL(book,n)" :alt="'第 '+n+' 页'" @load="record" @error="message='无法读取这一页'">
     </div>
     <button class="show-controls" v-if="!controls" @click="toggleControls">显示工具栏</button>
     <template v-if="controls">

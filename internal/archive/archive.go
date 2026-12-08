@@ -17,10 +17,11 @@ type member struct {
 	Open func() (io.ReadCloser, error)
 }
 type Volume struct {
-	bookInfo ComicInfo
-	closer   io.Closer
-	metadata *member
-	Pages    []member
+	bookInfo  ComicInfo
+	EPUBCover func() (io.ReadCloser, error)
+	closer    io.Closer
+	metadata  *member
+	Pages     []member
 }
 
 func (v *Volume) Close() error {
@@ -40,7 +41,7 @@ func (v *Volume) add(name string, open func() (io.ReadCloser, error)) {
 }
 
 // AnalysisVersion changes when a cached page count, order or archive metadata can change.
-const AnalysisVersion = 2
+const AnalysisVersion = 3
 
 func ImageType(name string) string {
 	switch strings.ToLower(path.Ext(name)) {

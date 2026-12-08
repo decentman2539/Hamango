@@ -145,5 +145,9 @@ func OpenPage(ctx context.Context, path string, page int) (io.ReadCloser, string
 		volume.Close()
 		return nil, "", err
 	}
-	return pageStream{stream, volume}, ImageType(file.Name), nil
+	kind := ImageType(file.Name)
+	if strings.HasSuffix(file.Name, ".chapter") {
+		kind = "application/json"
+	}
+	return pageStream{stream, volume}, kind, nil
 }

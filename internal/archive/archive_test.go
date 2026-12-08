@@ -2,9 +2,11 @@ package archive
 
 import (
 	"archive/zip"
+	"context"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -68,5 +70,17 @@ func TestEPUBSpineAndMetadata(t *testing.T) {
 	info, err := volume.Metadata()
 	if err != nil || info.Title != "Panel Study" || info.Writer != "Fixture" {
 		t.Fatal(info, err)
+	}
+}
+
+func TestEPUBTextChapter(t *testing.T) {
+	stream, kind, err := OpenPage(context.Background(), "testdata/chapters.epub", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	raw, err := io.ReadAll(stream)
+	if err != nil || kind != "application/json" || !strings.Contains(string(raw), "Beyond the moon the sky cleared.") || !strings.Contains(string(raw), "data:image/png;base64,") {
+		t.Fatal(kind, err)
 	}
 }
