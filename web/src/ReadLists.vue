@@ -155,11 +155,11 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
         <img :src="coverURL(byID.get(id)!)" alt="" width="48">
         <RouterLink :to="'/book/'+id+'/read?list='+selected.id">{{byID.get(id)?.title}}</RouterLink>
       </template><span v-else>书籍已移出书库</span>
-      <template v-if="user?.admin">
+      <div class="member-controls" v-if="user?.admin">
         <button :disabled="busy || memberOffset+i===0" @click="change(id,'up')">上移</button>
         <button :disabled="busy || memberOffset+i===selected.count-1" @click="change(id,'down')">下移</button>
         <button :disabled="busy" @click="change(id,'remove')">移出</button>
-      </template></div>
+      </div></div>
     </li></ol>
     <nav v-if="memberPages>1"><button :disabled="memberPage===1" @click="memberPage--">上一页成员</button><span>{{memberPage}} / {{memberPages}}</span><button :disabled="memberPage===memberPages" @click="memberPage++">下一页成员</button></nav>
     <p v-if="!selected.count">列表中暂无卷册</p>
@@ -167,3 +167,20 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
   <p v-else-if="loaded">阅读列表不存在</p>
 </div>
 </template>
+
+<style scoped>
+.wrap { overflow-wrap: anywhere; }
+.row { flex-wrap: wrap; gap: 8px 18px; }
+.row h1 { min-width: 0; }
+.primary { display: inline-block; margin: 8px 0 16px; }
+@media (max-width: 600px) {
+  .actions, nav { gap: 8px; }
+  form.actions label { display: grid; gap: 4px; width: 100%; }
+  form.actions :is(select, input) { width: 100%; max-width: 100%; }
+  ol { padding-inline-start: 28px; }
+  ol .actions { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+  .member-controls { grid-column: 1 / -1; }
+  nav { height: auto; flex-wrap: wrap; padding: 8px; }
+}
+.member-controls { display: flex; flex-wrap: wrap; gap: 6px; }
+</style>
