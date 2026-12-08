@@ -26,19 +26,25 @@ func (p *measuredPage) Read(buf []byte) (int, error) {
 }
 
 func BenchmarkCBZPageDimensions(b *testing.B) {
-	benchmarkPageHeaders(b, "png", func(w io.Writer, img image.Image) error {
+	benchmarkPageHeaders(b, zip.Store, "png", func(w io.Writer, img image.Image) error {
+		return png.Encode(w, img)
+	}, png.DecodeConfig)
+}
+
+func BenchmarkCBZDeflatedPageDimensions(b *testing.B) {
+	benchmarkPageHeaders(b, zip.Deflate, "png", func(w io.Writer, img image.Image) error {
 		return png.Encode(w, img)
 	}, png.DecodeConfig)
 }
 
 // The JPEG decoder reports the encoded dimensions, including when EXIF requests rotation.
 func BenchmarkCBZJPEGHeaders(b *testing.B) {
-	benchmarkPageHeaders(b, "jpg", func(w io.Writer, img image.Image) error {
+	benchmarkPageHeaders(b, zip.Store, "jpg", func(w io.Writer, img image.Image) error {
 		return jpeg.Encode(w, img, nil)
 	}, jpeg.DecodeConfig)
 }
 
-func benchmarkPageHeaders(b *testing.B, ext string, encode func(io.Writer, image.Image) error, decode func(io.Reader) (image.Config, error)) {
+func benchmarkPageHeaders(b *testing.B, method uint16, ext string, encode func(io.Writer, image.Image) error, decode func(io.Reader) (image.Config, error)) {
 	path := filepath.Join(b.TempDir(), "mixed.cbz")
 	file, err := os.Create(path)
 	if err != nil {
@@ -56,7 +62,7 @@ func benchmarkPageHeaders(b *testing.B, ext string, encode func(io.Writer, image
 				img.SetRGBA(x, y, color.RGBA{uint8(x * y), uint8(x + page), uint8(y), 255})
 			}
 		}
-		entry, err := book.CreateHeader(&zip.FileHeader{Name: fmt.Sprintf("%d.%s", page, ext), Method: zip.Store})
+		entry, err := book.CreateHeader(&zip.FileHeader{Name: fmt.Sprintf("%d.%s", page, ext), Method: method})
 		if err != nil {
 			b.Fatal(err)
 		}
