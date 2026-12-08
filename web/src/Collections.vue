@@ -7,7 +7,7 @@ import {user} from './session'
 interface Series { libraryId:number; series:string }
 interface Collection { id:number; revision:number; name:string; series:Series[] }
 const route=useRoute(), router=useRouter()
-const rows=ref<Collection[]>([]), loaded=ref(false), busy=ref(false)
+const rows=ref<Collection[]>([]), loadState=ref<'loading'|'ready'|'error'>('loading'), busy=ref(false)
 const draft=ref<Collection>()
 const current=computed(()=>rows.value.find(c=>c.id===Number(route.params.id)))
 const candidates=ref<Series[]>([])
@@ -50,17 +50,21 @@ async function refresh(){
  pending=controller
  const id=route.params.id
  const query=id ? '?'+new URLSearchParams({id:String(id)}) : ''
- const response=await fetch('/api/collections'+query,{signal:controller.signal})
- if(!response.ok)throw Error('无法读取系列合集')
- const result=await response.json()
- if(controller.signal.aborted)return
- rows.value=result
- loaded.value=true
+ loadState.value='loading'
+ try{
+  const response=await fetch('/api/collections'+query,{signal:controller.signal})
+  if(!response.ok)throw Error()
+  const result=await response.json()
+  if(controller.signal.aborted)return
+  rows.value=result
+  loadState.value='ready'
+ }catch{
+  if(!controller.signal.aborted)loadState.value='error'
+ }
 }
 watch(()=>route.params.id, (_,__,cleanup)=>{
- loaded.value=false
  draft.value=undefined
- refresh().catch(e=>{if(e.name!=='AbortError')message.value='无法读取系列合集'})
+ refresh()
  cleanup(()=>pending?.abort())
 },{immediate:true})
 function edit(c:Collection={id:0,revision:0,name:'',series:[]}){
@@ -107,7 +111,8 @@ async function submit(remove=false){
    <button v-if="draft.id" type="button" :disabled="busy" @click="submit(true)">删除合集</button>
   </form>
  </template>
- <p v-else-if="!loaded">正在加载合集…</p>
+ <p v-else-if="loadState==='error'" role="alert">无法读取系列合集 <button @click="refresh">重试</button></p>
+ <p v-else-if="loadState==='loading'">正在加载合集…</p>
  <template v-else-if="!route.params.id"><div class="row"><h1>系列合集</h1><button v-if="user?.admin" @click="edit()">创建合集</button></div>
  <p v-if="!rows.length">暂无合集</p><p v-for="c in rows" :key="c.id"><RouterLink :to="'/collections/'+c.id">{{c.name}} · {{c.series.length}} 个系列</RouterLink></p></template>
  <template v-else><RouterLink to="/collections">← 系列合集</RouterLink><template v-if="current"><div class="row"><h1>{{current.name}}</h1><button v-if="user?.admin" @click="edit(current)">编辑合集</button></div>
