@@ -123,7 +123,10 @@ const footer = ref<HTMLElement>()
 function measuredInset(elementRef: typeof toolbar, initial = 0) {
   const inset = ref(initial)
   watch(elementRef, (element, _, cleanup) => {
-    if (!element) return
+    if (!element) {
+      inset.value = initial
+      return
+    }
     const measure = () => {
       inset.value = Math.ceil(element.getBoundingClientRect().height) + 8
     }
@@ -243,7 +246,7 @@ onUnmounted(() => {
 })
 </script>
 <template>
-  <section v-if="book" ref="viewport" class="reader-view">
+  <section v-if="book" ref="viewport" class="reader-view" :style="{'--footer-inset': bottomInset + 'px'}">
     <div ref="stage" class="reader-stage" :data-background="preferences.background" :class="['scale-'+preferences.scale, {'with-controls':controls}]" @click="tap" @touchstart.passive="startSwipe" @touchcancel="touchStart=undefined" @touchend="finishSwipe" @scrollend="recordScroll">
       <div v-if="resumeFailed" class="page-error" @click.stop>
         <p role="alert">无法读取阅读进度</p>
@@ -344,7 +347,7 @@ onUnmounted(() => {
 }
 .reader-options input[type=checkbox]{width:auto}
 .reader-options label{display:flex;align-items:center;justify-content:space-between;gap:18px}
-.reader-message{left:10px;max-width:calc(100% - 20px);overflow-wrap:anywhere;bottom:70px;padding:8px}
+.reader-message{left:10px;max-width:calc(100% - 20px);overflow-wrap:anywhere;bottom:max(8px,var(--footer-inset));margin:0;padding:8px}
 .show-controls{position:absolute;left:8px;top:8px;opacity:0}
 .show-controls:focus-visible{opacity:1}
 @media (max-width:600px) {
