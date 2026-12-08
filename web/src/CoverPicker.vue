@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ref} from 'vue'
+import {computed, ref, watch} from 'vue'
 import {coverURL,refreshCover,type Book} from './library'
 
 const props = defineProps<{book:Book}>()
@@ -8,7 +8,16 @@ const page = ref<number>(1)
 const saving = ref(false)
 const error = ref('')
 
+const attempt = ref(0)
+const preview = computed(() => {
+  if (!editing.value || !Number.isInteger(page.value) || page.value < 1 || page.value > props.book.pages) return ''
+  return coverURL(props.book) + '&page=' + page.value + '&attempt=' + attempt.value
+})
+const previewState = ref<'loading' | 'ready' | 'failed'>('loading')
+watch(preview, () => { previewState.value = 'loading' }, {flush: 'sync'})
+
 async function save() {
+  if (saving.value || !preview.value || previewState.value !== 'ready') return
   saving.value = true
   error.value = ''
   try {
@@ -30,9 +39,11 @@ async function save() {
 <template>
   <button v-if="!editing" @click="editing=true">选择封面</button>
   <form v-else class="cover-picker" @submit.prevent="save">
-    <label>封面页码 <input type="number" min="1" :max="book.pages" required v-model.number="page"></label>
-    <img v-if="page>=1 && page<=book.pages" :src="coverURL(book)+'&page='+page" alt="所选页面预览">
-    <div class="actions"><button :disabled="saving">保存封面</button><button type="button" @click="editing=false">取消</button></div>
+    <label>封面页码 <input type="number" min="1" :max="book.pages" required :disabled="saving" v-model.number="page"></label>
+    <p v-if="preview && previewState === 'failed'" role="alert">无法加载预览 <button type="button" @click="attempt++">重试</button></p>
+    <img v-else-if="preview" :key="preview" :src="preview" alt="所选页面预览"
+      @load="previewState='ready'" @error="previewState='failed'">
+    <div class="actions"><button :disabled="saving || !preview || previewState !== 'ready'">保存封面</button><button type="button" :disabled="saving" @click="editing=false">取消</button></div>
     <p v-if="error" role="alert">{{error}}</p>
   </form>
 </template>
