@@ -25,9 +25,9 @@ func TestRootMustResolveToDirectory(t *testing.T) {
 	}
 }
 
-func TestFilesSkipMacMetadata(t *testing.T) {
+func TestFilesSkipFilesystemMetadata(t *testing.T) {
 	root := t.TempDir()
-	for _, name := range []string{"Series/01.cbz", "Series/._01.cbz", "Series/__MACOSX/sub/02.cbz", ".collection/03.pdf"} {
+	for _, name := range []string{"Series/01.cbz", "Series/._01.cbz", "Series/@eaDir/03.cbz", "Series/__MACOSX/sub/02.cbz", ".collection/03.pdf"} {
 		p := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(p), 0755); err != nil {
 			t.Fatal(err)

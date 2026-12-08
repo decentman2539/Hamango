@@ -39,16 +39,24 @@ func (v *Volume) Close() error {
 	return nil
 }
 
-// MacMetadata reports whether a slash-separated path names AppleDouble data
-// or belongs to an unpacked macOS metadata directory.
-func MacMetadata(name string) bool {
-	return strings.HasPrefix(path.Base(name), "._") || name == "__MACOSX" ||
-		strings.Contains("/"+name, "/__MACOSX/")
+// FilesystemMetadata identifies macOS and Synology sidecars in slash-separated paths.
+func FilesystemMetadata(name string) bool {
+	if strings.HasPrefix(path.Base(name), "._") {
+		return true
+	}
+	for name != "" {
+		var component string
+		component, name, _ = strings.Cut(name, "/")
+		if component == "__MACOSX" || component == "@eaDir" {
+			return true
+		}
+	}
+	return false
 }
 
 func (v *Volume) add(name string, source memberSource) {
 	name = strings.ReplaceAll(name, `\`, "/")
-	if MacMetadata(name) {
+	if FilesystemMetadata(name) {
 		return
 	}
 	if ImageType(name) != "" {
@@ -60,7 +68,7 @@ func (v *Volume) add(name string, source memberSource) {
 }
 
 // AnalysisVersion changes when a cached page count, order or archive metadata can change.
-const AnalysisVersion = 8
+const AnalysisVersion = 9
 
 func ImageType(name string) string {
 	switch strings.ToLower(path.Ext(name)) {

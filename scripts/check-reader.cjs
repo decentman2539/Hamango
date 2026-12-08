@@ -1560,6 +1560,7 @@ with ZipFile(volume) as original, ZipFile(volume.with_suffix(".tmp"), "w") as up
         pixels = original.read(entry)
         updated.writestr(names[number - 1], pixels)
         Path("expected-" + entry.filename).write_bytes(pixels)
+    updated.writestr("Part2/@eaDir/2.png/SYNOPHOTO_THUMB_M.jpg", original.read("5.png"))
     updated.writestr("__MACOSX/cover.png", original.read("5.png"))
     updated.writestr("._page1.png", b"resource fork")
 volume.with_suffix(".tmp").replace(volume)

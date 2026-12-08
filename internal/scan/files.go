@@ -34,7 +34,7 @@ func Files(root string) ([]File, int, error) {
 		if err != nil {
 			return err
 		}
-		if path != root && archive.MacMetadata(entry.Name()) {
+		if path != root && archive.FilesystemMetadata(entry.Name()) {
 			if entry.IsDir() {
 				return filepath.SkipDir
 			}
