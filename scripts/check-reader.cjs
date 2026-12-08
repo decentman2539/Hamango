@@ -641,6 +641,8 @@ async function verifyReaderConnection(page, base, email, temp) {
   await page.getByRole('button', {name:'创建密钥'}).click()
   const field = page.getByLabel('新密钥（仅显示一次）')
   await field.waitFor()
+  await name.fill('备用阅读器')
+  assert(await page.getByRole('button', {name:'创建密钥'}).isDisabled(), '待保存的密钥不能被下一次创建覆盖')
   // A NAS accessed over plain HTTP may have no Clipboard API.
   await page.evaluate(() => Object.defineProperty(navigator, 'clipboard', {value:undefined, configurable:true}))
   await page.getByRole('button', {name:'复制密钥'}).click()

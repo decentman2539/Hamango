@@ -36,6 +36,7 @@ async function load(){
   }catch{error.value='无法加载密钥'}
 }
 async function create(){
+  if (busy.value || secret.value) return
   const submittedLabel = label.value
   busy.value=true
   error.value=''
@@ -84,7 +85,7 @@ onMounted(load)
   <template v-if="ready">
     <form class="key-form" @submit.prevent="create">
       <label>密钥名称 <input ref="nameInput" v-model.trim="label" required placeholder="例如：平板阅读器"></label>
-      <button class="primary" :disabled="busy || !label">创建密钥</button>
+      <button class="primary" :disabled="busy || !!secret || !label">创建密钥</button>
     </form>
     <section v-if="secret" class="new-key">
       <label>新密钥（仅显示一次）<input ref="secretInput" readonly :value="secret.key" @focus="($event.target as HTMLInputElement).select()"></label>
