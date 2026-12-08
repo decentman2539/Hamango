@@ -10,6 +10,85 @@ const { chromium } = require('playwright')
 
 const root = path.resolve(__dirname, '..')
 
+// Delay one real render long enough to observe whether leaving the view stops it.
+function preparePdf(temp) {
+  const real = execFileSync('which', ['pdftoppm'], {encoding: 'utf8'}).trim()
+  const bin = path.join(temp, 'bin')
+  fs.mkdirSync(bin)
+  fs.copyFileSync(path.join(root, 'internal/archive/testdata/colors.pdf'),
+    path.join(temp, '.local/library/Colors.pdf'))
+  fs.writeFileSync(path.join(bin, 'pdftoppm'), `#!/bin/sh
+if [ "$2" = 2 ] && [ -f "$MG_DELAY_RENDER" ]; then
+  echo $$ > "$MG_RENDER_PID"
+  exec sleep 30
+fi
+exec "$MG_PDFTOPPM" "$@"
+`, {mode: 0o755})
+  return {...process.env, PATH: bin + path.delimiter + process.env.PATH,
+    MG_PDFTOPPM: real, MG_DELAY_RENDER: path.join(temp, 'delay'), MG_RENDER_PID: path.join(temp, 'pid')}
+}
+
+async function checkCancellation(env, start, leave) {
+  fs.rmSync(env.MG_RENDER_PID, {force: true})
+  fs.writeFileSync(env.MG_DELAY_RENDER, '')
+  await start()
+  let pid
+  for (let attempt = 0; attempt < 200 && !pid; attempt++) {
+    await delay(25)
+    if (fs.existsSync(env.MG_RENDER_PID)) pid = Number(fs.readFileSync(env.MG_RENDER_PID, 'utf8'))
+  }
+  assert(pid > 0, 'PDF 第 2 页未开始渲染')
+  fs.unlinkSync(env.MG_DELAY_RENDER)
+  await leave()
+  for (let attempt = 0; attempt < 80; attempt++) {
+    try { process.kill(pid, 0) } catch (error) {
+      if (error.code === 'ESRCH') return
+      throw error
+    }
+    await delay(25)
+  }
+  assert.fail('离开页面两秒后，旧 PDF 渲染进程仍在运行')
+}
+
+async function verifyPdf(page, base, env) {
+  await page.goto(base + '/#/library')
+  await page.locator('.volume-card .card').filter({hasText: 'Colors'}).click()
+  const detail = page.url()
+  await page.getByRole('link', {name: '阅读', exact: true}).click()
+  const first = page.getByAltText('第 1 页', {exact: true})
+  await first.evaluate(img => img.decode())
+  await checkCancellation(env, () => page.keyboard.press('ArrowRight'), async () => {
+    await page.keyboard.press('ArrowLeft')
+    await first.evaluate(img => img.decode())
+  })
+  await page.goto(detail)
+  await page.getByText('管理卷册', {exact: true}).click()
+  const choose = page.getByRole('button', {name: '选择封面'})
+  const preview = page.getByAltText('所选页面预览')
+  const number = page.getByLabel('封面页码')
+  const save = page.getByRole('button', {name: '保存封面'})
+  await choose.click()
+  await preview.evaluate(img => img.decode())
+  await checkCancellation(env, () => number.fill('2'),
+    () => page.getByRole('button', {name: '取消', exact: true}).click())
+  await page.route(url => url.pathname.endsWith('/cover') && url.searchParams.get('page') === '2',
+    route => route.fulfill({status: 503}), {times: 1})
+  await choose.click()
+  const retry = page.getByRole('button', {name: '重试'})
+  await retry.waitFor()
+  assert(await save.isDisabled())
+  await retry.click()
+  await preview.evaluate(img => img.decode())
+  const bytes = await preview.evaluate(async img =>
+    Array.from(new Uint8Array(await (await fetch(img.src)).arrayBuffer())))
+  await save.click()
+  await choose.waitFor()
+  const cover = await page.request.get(new URL(await page.locator('.book-cover').getAttribute('src'), base).href)
+  assert(cover.ok())
+  assert.deepEqual(await cover.body(), Buffer.from(bytes))
+  console.log('通过：PDF 离页和关闭预览均终止渲染，重试后保存的封面与预览一致。')
+}
+
 async function verify() {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'mg-reader-'))
   const executable = path.join(temp, 'mangagopher')
@@ -22,6 +101,7 @@ async function verify() {
   }
   try {
     execFileSync('python3', [path.join(__dirname, 'samples.py')], {cwd: temp})
+    const env = preparePdf(temp)
     execFileSync('go', ['build', '-o', executable, './cmd/mangagopher'], {cwd: root})
     const probe = net.createServer()
     probe.listen(0, '127.0.0.1')
@@ -31,7 +111,7 @@ async function verify() {
     const base = 'http://' + address
     async function start() {
       server = spawn(executable, ['-library', path.join(temp, '.local/library'),
-        '-database', path.join(temp, 'reader.sqlite'), '-listen', address], {cwd: root, stdio: 'inherit'})
+        '-database', path.join(temp, 'reader.sqlite'), '-listen', address], {cwd: root, env, stdio: 'inherit'})
       for (let attempt = 0; attempt < 100; attempt++) {
         if (server.exitCode !== null) throw Error('Go 服务启动失败')
         if (await fetch(base + '/healthz').then(r => r.ok, () => false)) return
@@ -78,6 +158,7 @@ async function verify() {
     await admin.reload()
     await decode(admin, 3)
     console.log('通过：重启后从第 3 页续读，另一账号独立读至第 2 页。')
+    await verifyPdf(admin, base, env)
   } finally {
     await browser?.close()
     await stop()
