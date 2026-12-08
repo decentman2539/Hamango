@@ -46,7 +46,7 @@ onMounted(load)
 <template>
   <section v-if="reading" class="series-reading" aria-label="系列阅读进度">
     <img :src="coverURL({id:reading.coverId,modified:reading.modified})" alt="系列封面">
-    <div><p>已读 {{reading.completed}} / {{reading.total}} 卷</p>
+    <div class="series-controls"><p>已读 {{reading.completed}} / {{reading.total}} 卷</p>
       <RouterLink v-if="reading.bookId" class="primary" :to="'/book/'+reading.bookId+'/read'">{{reading.page ? '继续阅读' : '开始阅读'}}</RouterLink>
       <span v-else>全系列已读完</span>
       <div class="actions">
@@ -62,4 +62,6 @@ onMounted(load)
 <style scoped>
 .series-reading {display:flex; align-items:center; gap:1.5rem; margin:1rem 0}
 .series-reading img {width:clamp(96px,18vw,160px); aspect-ratio:2/3; object-fit:cover}
+.series-controls {display:grid; justify-items:start; gap:10px; min-width:0}
+.series-controls p {margin:0}
 </style>
