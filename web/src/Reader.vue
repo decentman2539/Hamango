@@ -291,7 +291,8 @@ onUnmounted(() => {
         <RouterLink v-if="siblings?.next" :to="{path:'/book/'+siblings.next+'/read',query:route.query}">阅读下一本</RouterLink>
       </footer>
     </template>
-    <p v-if="message" role="status" class="reader-message">{{message}} <button @click="message=''">关闭</button></p>
+    <BookLoadStatus v-if="error" class="reader-message" :error="error" @retry="refresh"/>
+    <p v-else-if="message" role="status" class="reader-message">{{message}} <button @click="message=''">关闭</button></p>
     <p v-else-if="navigationFailed" role="alert" class="reader-message">无法加载书单导航
       <button @click="navigationAttempt++">重新加载书单导航</button>
       <button @click="navigationFailed=false">关闭</button>
