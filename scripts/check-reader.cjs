@@ -1563,6 +1563,10 @@ async function verify() {
   }
   try {
     execFileSync('python3', [path.join(__dirname, 'samples.py')], {cwd: temp})
+    // A named pipe can have a book extension on a NAS. Opening it as a ZIP would stall startup.
+    if (process.platform === 'linux') {
+      execFileSync('mkfifo', [path.join(temp, '.local/library/Feed.cbz')])
+    }
     // Give one volume distinct file, series and display names to test metadata import.
     execFileSync('python3', ['-c', `
 from pathlib import Path
