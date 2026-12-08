@@ -4,15 +4,38 @@ package archive
 import (
 	"archive/zip"
 	"errors"
+	"io"
 	"path"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 )
 
+type member struct {
+	Name string
+	Open func() (io.ReadCloser, error)
+}
 type Volume struct {
-	*zip.ReadCloser
-	Pages []*zip.File
+	closer   io.Closer
+	metadata *member
+	Pages    []member
+}
+
+func (v *Volume) Close() error {
+	if v.closer != nil {
+		return v.closer.Close()
+	}
+	return nil
+}
+func (v *Volume) add(name string, open func() (io.ReadCloser, error)) {
+	file := member{name, open}
+	if ImageType(name) != "" {
+		v.Pages = append(v.Pages, file)
+	}
+	if v.metadata == nil && strings.EqualFold(path.Base(name), "ComicInfo.xml") {
+		v.metadata = &file
+	}
 }
 
 // AnalysisVersion changes when a cached page count, order or archive metadata can change.
@@ -39,18 +62,26 @@ func pageNumber(name string) (uint64, error) {
 }
 
 func Open(filename string) (*Volume, error) {
-	z, err := zip.OpenReader(filename)
-	if err != nil {
-		return nil, err
-	}
-	v := &Volume{ReadCloser: z}
-	for _, f := range z.File {
-		if !f.FileInfo().IsDir() && ImageType(f.Name) != "" {
-			v.Pages = append(v.Pages, f)
+	v := new(Volume)
+	switch strings.ToLower(filepath.Ext(filename)) {
+	case ".cbr", ".rar":
+		if err := v.loadRAR(filename); err != nil {
+			return nil, err
+		}
+	default:
+		z, err := zip.OpenReader(filename)
+		if err != nil {
+			return nil, err
+		}
+		v.closer = z
+		for _, f := range z.File {
+			if !f.FileInfo().IsDir() {
+				v.add(f.Name, f.Open)
+			}
 		}
 	}
 	if len(v.Pages) == 0 {
-		z.Close()
+		v.Close()
 		return nil, errors.New("archive contains no readable pages")
 	}
 	sort.SliceStable(v.Pages, func(i, j int) bool {

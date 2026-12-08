@@ -40,3 +40,18 @@ func TestNumericPages(t *testing.T) {
 		}
 	}
 }
+
+func TestRARVolume(t *testing.T) {
+	volume, err := Open("testdata/colors.cbr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer volume.Close()
+	if len(volume.Pages) != 2 || volume.Pages[0].Name != "2.png" {
+		t.Fatal(volume.Pages)
+	}
+	info, err := volume.Metadata()
+	if err != nil || info.Title != "Ink Study" {
+		t.Fatal(info, err)
+	}
+}
