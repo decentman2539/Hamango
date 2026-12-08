@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"mangagopher/internal/access"
 	"mangagopher/internal/catalog"
 )
 
@@ -47,7 +48,7 @@ func opdsBook(book catalog.Book, download bool) publication {
 	return pub
 }
 
-var opdsSearchLink = opdsLink{Href: "/opds/v2/search{?query}", Type: opdsType, Rel: "search", Title: "搜索", Templated: true}
+var opdsSearchLink = opdsLink{Href: "/opds/v2/search/groups{?query}", Type: opdsType, Rel: "search", Title: "搜索", Templated: true}
 
 func opdsPageLink(path, term string, number int, rel string) opdsLink {
 	params := url.Values{"page": {strconv.Itoa(number)}}
@@ -147,13 +148,7 @@ func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags)
 					return
 				}
 				total = shelf.Total
-				books := make([]publication, 0, len(shelf.Items))
-				for _, item := range shelf.Items {
-					if book, ok := lib.Lookup(item.ID); ok && book.LibraryID == item.LibraryID && user.CanRead(book.LibraryID) {
-						books = append(books, opdsBook(book, user.Download))
-					}
-				}
-				feed["publications"] = books
+				feed["publications"] = shelfPublications(lib, shelf, user)
 			}
 			var extra []opdsLink
 			if !browse && r.PathValue("series") == "" && r.PathValue("id") != "" {
@@ -167,4 +162,14 @@ func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags)
 	mux.HandleFunc("GET /opds/v2/libraries/{id}/series/{series}", publications)
 	mux.HandleFunc("GET /opds/v2/libraries/{id}", publications)
 	mux.HandleFunc("GET /opds/v2/search", publications)
+}
+
+func shelfPublications(lib *catalog.Library, shelf catalog.ShelfPage, user access.User) []publication {
+	books := make([]publication, 0, len(shelf.Items))
+	for _, item := range shelf.Items {
+		if book, ok := lib.Lookup(item.ID); ok && book.LibraryID == item.LibraryID && user.CanRead(book.LibraryID) {
+			books = append(books, opdsBook(book, user.Download))
+		}
+	}
+	return books
 }

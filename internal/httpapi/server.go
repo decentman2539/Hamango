@@ -22,6 +22,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 	registerShelf(mux, lib, tags)
 	registerOPDS(mux, lib, tags)
 	registerOPDSGroups(mux, lib, lists, collections)
+	registerOPDSSearch(mux, lib, tags, lists, collections)
 	registerGroupSearch(mux, lib, lists, collections)
 	registerReadLists(mux, lists, lib)
 	registerCollections(mux, collections, lib)
