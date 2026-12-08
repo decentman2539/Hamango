@@ -114,6 +114,9 @@ async function saveTags() {
 .cover-actions { margin-top: 16px; }
 summary { cursor: pointer; }
 @media (max-width: 599px) {
+  .book-toolbar { height: auto; min-height: 56px; padding: 6px 10px; gap: 8px; }
+  .book-toolbar > a { flex-shrink: 0; }
+  .book-toolbar .actions { justify-content: flex-end; gap: 8px; }
   .book-detail { padding: 16px; }
   .book-intro { grid-template-columns: minmax(0,1fr) minmax(0,2fr); gap: 16px; }
   .book-cover { grid-row: auto; }
