@@ -34,6 +34,8 @@ function jumpToEntry(page:number,fragment:string){
 }
 watch(book,()=>{anchorTarget.value=undefined})
 watch(n,page=>{if(anchorTarget.value?.page!==page)anchorTarget.value=undefined})
+const pageFailed = ref(false)
+watch([book, n], () => { pageFailed.value = false })
 const ready=ref(false)
 let pending=Promise.resolve()
 watch([book,privateMode],async ([b,incognito],_,cleanup)=>{
@@ -175,8 +177,12 @@ onUnmounted(() => window.removeEventListener('keydown', key))
 <template>
   <section v-if="book" ref="viewport" class="reader-view">
     <div ref="stage" class="reader-stage" :class="'scale-'+preferences.scale" @click="tap" @touchstart.passive="startSwipe" @touchcancel="touchStart=undefined" @touchend="finishSwipe" @scrollend="recordScroll">
-      <EpubPage ref="epubPage" v-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id+':'+n" :src="pageURL(book,n)" :page="n" :target="anchorTarget" @load="record(anchorTarget?.block ?? 0)" @error="message='无法读取这一页'"/>
-      <img v-else-if="ready" :key="book.id+':'+n" :src="pageURL(book,n)" :alt="'第 '+n+' 页'" @load="record(anchorTarget?.block ?? 0)" @error="message='无法读取这一页'">
+      <div v-if="ready && pageFailed" class="page-error" @click.stop>
+        <p role="alert">无法读取第 {{n}} 页</p>
+        <button @click="pageFailed=false">重新加载本页</button>
+      </div>
+      <EpubPage ref="epubPage" v-else-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id+':'+n" :src="pageURL(book,n)" :page="n" :target="anchorTarget" @load="record(anchorTarget?.block ?? 0)" @error="pageFailed=true"/>
+      <img v-else-if="ready" :key="book.id+':'+n" :src="pageURL(book,n)" :alt="'第 '+n+' 页'" @load="record(anchorTarget?.block ?? 0)" @error="pageFailed=true">
     </div>
     <button class="show-controls" v-if="!controls" @click="toggleControls">显示工具栏</button>
     <template v-if="controls">
@@ -221,6 +227,7 @@ onUnmounted(() => window.removeEventListener('keydown', key))
 .reader-view{position:fixed;inset:0;background:#080808;z-index:5}
 .reader-stage{height:100%;overflow:auto;text-align:center;overscroll-behavior:contain}
 .reader-stage img{vertical-align:top}
+.page-error{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);text-align:center}
 .scale-screen img{width:100%;height:100%;object-fit:contain}
 .scale-width img{width:100%;height:auto}
 .scale-original img{max-width:none}
