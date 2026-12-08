@@ -30,6 +30,12 @@ export function updateBookMetadata(id: string, edits: Partial<VolumeMetadata>) {
   return saveEdit(id, 'metadata', 'PUT', edits)
 }
 
+export function waitForBookEdits(id?: string) {
+  if (id !== undefined) return Promise.allSettled(pendingEdits.get(id) ?? [])
+  const writes = Array.from(pendingEdits.values()).flatMap(group => [...group])
+  return Promise.allSettled(writes)
+}
+
 interface Detail {
   book: Book
   previous: string
@@ -49,11 +55,8 @@ export function useBookDetail() {
     detail.value = undefined
     error.value = ''
     try {
-      const pending = pendingEdits.get(String(id))
-      if (pending) {
-        await Promise.allSettled(pending)
-        if (request.signal.aborted) return
-      }
+      await waitForBookEdits(String(id))
+      if (request.signal.aborted) return
       const response = await fetch('/api/books/' + encodeURIComponent(String(id)), {signal: request.signal})
       if (!response.ok) {
         if (!request.signal.aborted) error.value = response.status === 404 ? '书籍不存在' : '无法加载卷册'

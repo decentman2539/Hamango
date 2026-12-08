@@ -1,4 +1,5 @@
 import {waitForLibraryProgress} from './readStatus'
+import {waitForBookEdits} from './bookDetail'
 import type {Book} from './library'
 
 export type ShelfCard = Pick<Book,'id'|'libraryId'|'series'|'title'|'pages'|'modified'>
@@ -10,6 +11,8 @@ export class ShelfFilterError extends Error {}
 function pageLoader<T>(endpoint:string) {
   const pages = new Map<string,{revision:string; page:Page<T>}>()
   return async (user:number, query:string, signal:AbortSignal):Promise<Page<T>> => {
+    await waitForBookEdits()
+    signal.throwIfAborted()
     const key = user + ':' + query
     const cached = pages.get(key)
     if (cached) {

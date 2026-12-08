@@ -7,6 +7,7 @@ import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {libraries,coverURL,scan,scanning} from './library'
 import {loadShelfPage,ShelfFilterError,type ShelfCard} from './shelfPages'
+import {waitForBookEdits} from './bookDetail'
 import {restoreShelfScroll} from './shelfScroll'
 const route=useRoute()
 const router=useRouter()
@@ -105,6 +106,8 @@ watch([panel,scope,tagSearch,afterTag,tagRetry],async ([open,scopeParams,term,af
  tagsLoading.value=true
  if(!after)candidates.value=[]
  try{
+  await waitForBookEdits()
+  controller.signal.throwIfAborted()
   const params=new URLSearchParams(scopeParams)
   if(term)params.set('q',term)
   if(after)params.set('after',after)
