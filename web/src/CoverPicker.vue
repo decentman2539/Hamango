@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import RenderedImage from './RenderedImage.vue'
 import {computed, ref, watch} from 'vue'
 import {coverURL,refreshCover,type Book} from './library'
 
@@ -41,8 +42,8 @@ async function save() {
   <form v-else class="cover-picker" @submit.prevent="save">
     <label>封面页码 <input type="number" min="1" :max="book.pages" required :disabled="saving" v-model.number="page"></label>
     <p v-if="preview && previewState === 'failed'" role="alert">无法加载预览 <button type="button" @click="attempt++">重试</button></p>
-    <img v-else-if="preview" :key="preview" :src="preview" alt="所选页面预览"
-      @load="previewState='ready'" @error="previewState='failed'">
+    <RenderedImage v-else-if="preview" :key="preview" :src="preview" alt="所选页面预览"
+      @load="previewState='ready'" @error="previewState='failed'"/>
     <div class="actions"><button :disabled="saving || !preview || previewState !== 'ready'">保存封面</button><button type="button" :disabled="saving" @click="editing=false">取消</button></div>
     <p v-if="error" role="alert">{{error}}</p>
   </form>

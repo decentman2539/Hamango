@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {ref, watch} from 'vue'
 
-const props = defineProps<{src: string; page: number}>()
+const props = defineProps<{src: string; alt: string}>()
 const emit = defineEmits<{load: []; error: []}>()
 const imageURL = ref('')
 
@@ -27,5 +27,5 @@ watch(() => props.src, async (src, _, cleanup) => {
 </script>
 
 <template>
-  <img v-if="imageURL" :src="imageURL" :alt="'第 '+page+' 页'" @load="emit('load')" @error="emit('error')">
+  <img v-if="imageURL" :src="imageURL" :alt="alt" @load="emit('load')" @error="emit('error')">
 </template>

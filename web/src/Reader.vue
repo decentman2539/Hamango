@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,ref,watch,onMounted,onUnmounted} from 'vue'
 import {onBeforeRouteLeave,onBeforeRouteUpdate,useRoute} from 'vue-router'
-import PdfPage from './PdfPage.vue'
+import RenderedImage from './RenderedImage.vue'
 import EpubPage from './EpubPage.vue'
 import EpubContents from './EpubContents.vue'
 import BookLoadStatus from './BookLoadStatus.vue'
@@ -236,8 +236,8 @@ onUnmounted(() => {
         <button @click="pageFailed=false">重新加载本页</button>
       </div>
       <EpubPage :bottom-inset="bottomInset" :inset="controls ? chapterInset : 0" ref="epubPage" v-else-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id+':'+n" :src="pageURL(book,n)" :page="n" :target="anchorTarget" @jump="jumpToEntry" @load="record" @error="pageFailed=true"/>
-      <PdfPage v-else-if="ready && book.source.toLowerCase().endsWith('.pdf')" :key="book.id+':'+n"
-        :src="pageURL(book,n)" :page="n" @load="record()" @error="pageFailed=true"/>
+      <RenderedImage v-else-if="ready && book.source.toLowerCase().endsWith('.pdf')" :key="book.id+':'+n"
+        :src="pageURL(book,n)" :alt="'第 '+n+' 页'" @load="record()" @error="pageFailed=true"/>
       <img v-else-if="ready" :key="book.id+':'+n" :src="pageURL(book,n)" :alt="'第 '+n+' 页'" @load="record(anchorTarget?.block ?? 0)" @error="pageFailed=true">
     </div>
     <button class="show-controls" v-if="!controls" @click="toggleControls">显示工具栏</button>
