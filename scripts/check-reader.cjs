@@ -1083,6 +1083,28 @@ async function verifyAddedLibrary(page, reader, base, temp) {
   await reader.goto(base + '/' + collectionPath)
   await readerLinks.nth(1).waitFor()
   const countBefore = (await (await page.request.get(base + '/api/books')).json()).length
+  const secondBooks = await (await reader.request.get(base + '/api/books')).json()
+  const offlineBook = secondBooks.find(book => book.libraryId === secondLibrary.id)
+  const savedPosition = base + '/api/books/' + offlineBook.id + '/progress?location=true'
+  assert((await reader.request.put(savedPosition, {data:{page:2,block:0}})).ok())
+  const offlineDirectory = path.join(temp, 'offline-library')
+  fs.renameSync(directory, offlineDirectory)
+  try {
+    await page.goto(base + '/#/tasks')
+    await page.getByRole('button', {name:'扫描书库', exact:true}).click()
+    const warning = page.locator('.scan-job').filter({hasText:'第二书库：扫描失败，保留 1 卷已有书目'})
+    await warning.getByText('部分文件失败', {exact:true}).waitFor()
+    assert((await reader.request.get(base + '/api/books/' + offlineBook.id)).ok())
+    assert.equal((await (await reader.request.get(savedPosition)).json()).page, 2)
+  } finally {
+    fs.renameSync(offlineDirectory, directory)
+  }
+  const retry = page.locator('.scan-job').filter({hasText:'第二书库：扫描失败'}).getByRole('button', {name:'重新扫描'})
+  await retry.click()
+  await page.getByRole('status').filter({hasText:'扫描完成，书库中有 ' + countBefore + ' 本书'}).waitFor()
+  await reader.goto(base + '/#/book/' + offlineBook.id + '/read')
+  await reader.getByAltText('第 2 页', {exact:true}).evaluate(image => image.decode())
+  await reader.goto(base + '/' + collectionPath)
   fs.renameSync(seriesFolder, path.join(temp, 'removed-series'))
   await page.goto(base + '/#/library')
   await page.getByRole('button', {name:'扫描书库', exact:true}).click()
