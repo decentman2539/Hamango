@@ -17,12 +17,8 @@ func registerOPDSGroups(mux *http.ServeMux, lib *catalog.Library, lists *catalog
 	for _, category := range groupLinks() {
 		kind := category.Href[len("/opds/v2/libraries/"):]
 		handler := func(w http.ResponseWriter, r *http.Request) {
-			page := 1
-			var err error
-			if r.URL.Query().Has("page") {
-				page, err = strconv.Atoi(r.URL.Query().Get("page"))
-			}
-			if err != nil || page < 1 || page > 100000000 {
+			page, valid := catalogPage(r.URL.Query())
+			if !valid {
 				http.Error(w, "无效页码", 400)
 				return
 			}
@@ -33,6 +29,7 @@ func registerOPDSGroups(mux *http.ServeMux, lib *catalog.Library, lists *catalog
 			feed := map[string]any{}
 			var groupID int64
 			if raw := r.PathValue("group"); raw != "" {
+				var err error
 				groupID, err = strconv.ParseInt(raw, 10, 64)
 				if err != nil || groupID <= 0 {
 					http.NotFound(w, r)

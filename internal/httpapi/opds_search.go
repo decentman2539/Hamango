@@ -17,15 +17,11 @@ type searchGroup struct {
 
 func registerOPDSSearch(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags, lists *catalog.ReadLists, collections *catalog.Collections) {
 	mux.HandleFunc("GET /opds/v2/search/groups", func(w http.ResponseWriter, r *http.Request) {
-		page := 1
 		query := r.URL.Query()
-		if query.Has("page") {
-			var err error
-			page, err = strconv.Atoi(query.Get("page"))
-			if err != nil || page < 1 || page > 100000000 {
-				http.Error(w, "无效页码", 400)
-				return
-			}
+		page, valid := catalogPage(query)
+		if !valid {
+			http.Error(w, "无效页码", 400)
+			return
 		}
 		term := query.Get("query")
 		offset := (page - 1) * size

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"mangagopher/internal/catalog"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 )
@@ -73,16 +74,13 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 		case "/api/shelf/tags":
 			response, err = store.ShelfTags(allowed, query.Get("q"), query.Get("after"), 24)
 		default:
-			page := 1
-			if query.Has("page") {
-				page, err = strconv.Atoi(query.Get("page"))
-			}
+			page, valid := catalogPage(query)
 			const maxTagFilters = 64
 			if len(query["tag"])+len(query["excludeTag"]) > maxTagFilters {
 				http.Error(w, fmt.Sprintf("包含和排除合计最多可选 %d 个标签", maxTagFilters), http.StatusBadRequest)
 				return
 			}
-			if err != nil || page < 1 || page > 100000000 || len(query["state"]) > 3 {
+			if !valid || len(query["state"]) > 3 {
 				http.Error(w, "无效筛选或页码", 400)
 				return
 			}
@@ -145,4 +143,12 @@ func visibleLibraries(lib *catalog.Library, r *http.Request, filter string) ([]i
 		}
 	}
 	return allowed, nil
+}
+
+func catalogPage(query url.Values) (int, bool) {
+	if !query.Has("page") {
+		return 1, true
+	}
+	page, err := strconv.Atoi(query.Get("page"))
+	return page, err == nil && page >= 1 && page <= 100000000
 }

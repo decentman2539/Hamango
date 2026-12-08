@@ -996,6 +996,11 @@ async function verifyOPDSCollectionPages(admin, reader, base, temp, primary, sec
     assert.equal(response.headers()['content-type'], 'application/opds+json')
     return response.json()
   }
+  for (const path of ['/opds/v2/libraries/' + primary.libraryId, '/opds/v2/search/groups', '/opds/v2/collections/' + collection.id]) {
+    for (const invalidPage of ['', '0', '100000001']) {
+      assert.equal((await reader.request.get(base + path + '?page=' + invalidPage)).status(), 400)
+    }
+  }
   const first = await load('/opds/v2/collections/' + collection.id)
   const next = first.links.find(link => link.rel === 'next')
   assert(next)

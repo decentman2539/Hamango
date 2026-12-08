@@ -110,11 +110,8 @@ func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags)
 				http.NotFound(w, r)
 				return
 			}
-			page := 1
-			if r.URL.Query().Has("page") {
-				page, err = strconv.Atoi(r.URL.Query().Get("page"))
-			}
-			if err != nil || page < 1 || page > 100000000 {
+			page, valid := catalogPage(r.URL.Query())
+			if !valid {
 				http.Error(w, "无效页码", 400)
 				return
 			}
