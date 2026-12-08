@@ -1822,6 +1822,13 @@ with ZipFile(volume, "a") as book:
     await admin.getByRole('button', {name:'扫描书库'}).click()
     const read = admin.getByRole('link', {name: '阅读', exact: true})
     await read.waitFor()
+    const regularPosition = detailEndpoint + '/progress?location=true'
+    assert((await admin.request.put(regularPosition, {data:{page:5, block:0}})).ok())
+    const privateWrites = []
+    const watchPrivateWrites = request => {
+      if (request.url() === regularPosition && request.method() === 'PUT') privateWrites.push(request.postData())
+    }
+    admin.on('request', watchPrivateWrites)
     // Refresh a different volume while this one is being read privately.
     const changedFile = path.join(temp, '.local/library/Colors.pdf')
     const changedTime = new Date(fs.statSync(changedFile).mtimeMs + 2000)
@@ -1850,9 +1857,16 @@ with ZipFile(volume, "a") as book:
     await readerRefreshError.waitFor({state:'hidden'})
     assert(await privatePage.isVisible())
     const privateProgress = await admin.request.get(detailEndpoint + '/progress?recorded=true')
-    assert.equal(await privateProgress.json(), 0)
+    assert.equal(await privateProgress.json(), 5)
     await admin.keyboard.press('Escape')
     await admin.locator('.reader-top a').first().click()
+    admin.off('request', watchPrivateWrites)
+    assert.deepEqual(privateWrites, [])
+    await read.click()
+    await admin.getByAltText('第 5 页', {exact:true}).evaluate(img => img.decode())
+    await admin.keyboard.press('Escape')
+    await admin.locator('.reader-top a').first().click()
+    assert((await admin.request.delete(detailEndpoint + '/progress')).ok())
     let releaseScan
     const pendingScan = new Promise(resolve => { releaseScan = resolve })
     await admin.route('**/api/library/scan', async route => {
