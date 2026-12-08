@@ -72,6 +72,12 @@ func (c *Covers) Image(id, path, version string, total int) ([]byte, error) {
 	return data, err
 }
 
+func (c *Covers) Preview(path string, page int) ([]byte, error) {
+	c.generate.Lock()
+	defer c.generate.Unlock()
+	return renderCover(path, page)
+}
+
 func renderCover(path string, page int) ([]byte, error) {
 	if archive.IsPDF(path) {
 		return archive.RenderPDF(context.Background(), path, page, 320)

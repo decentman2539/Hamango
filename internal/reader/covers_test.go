@@ -62,6 +62,14 @@ func TestCoverSelectionAndCache(t *testing.T) {
 	if err != nil || bytes.Equal(first, second) {
 		t.Fatal("cover did not change", err)
 	}
+	shortened, err := store.Image("demo", path, "shortened", 1)
+	if err != nil || !bytes.Equal(shortened, first) {
+		t.Fatal("missing selected page should fall back to the first page", err)
+	}
+	second, err = store.Image("demo", path, "1", 2)
+	if err != nil || bytes.Equal(second, first) {
+		t.Fatal("restored page should use the original selection", err)
+	}
 	img, err := jpeg.Decode(bytes.NewReader(second))
 	if err != nil {
 		t.Fatal(err)

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {ref} from 'vue'
-import {pageURL,refreshCover,type Book} from './library'
+import {coverURL,refreshCover,type Book} from './library'
 
 const props = defineProps<{book:Book}>()
 const editing = ref(false)
@@ -31,7 +31,7 @@ async function save() {
   <button v-if="!editing" @click="editing=true">选择封面</button>
   <form v-else class="cover-picker" @submit.prevent="save">
     <label>封面页码 <input type="number" min="1" :max="book.pages" required v-model.number="page"></label>
-    <img v-if="page>=1 && page<=book.pages" :src="pageURL(book,page)" alt="所选页面预览">
+    <img v-if="page>=1 && page<=book.pages" :src="coverURL(book)+'&page='+page" alt="所选页面预览">
     <div class="actions"><button :disabled="saving">保存封面</button><button type="button" @click="editing=false">取消</button></div>
     <p v-if="error" role="alert">{{error}}</p>
   </form>

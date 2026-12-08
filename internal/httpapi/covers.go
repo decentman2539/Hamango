@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 
 	"mangagopher/internal/catalog"
 	"mangagopher/internal/reader"
@@ -15,7 +16,22 @@ func registerCovers(mux *http.ServeMux, lib *catalog.Library, covers *reader.Cov
 			http.NotFound(w, r)
 			return
 		}
-		data, err := covers.Image(book.ID, book.Path, book.FileVersion(), book.Pages)
+		var data []byte
+		var err error
+		if r.URL.Query().Has("page") {
+			if !currentUser(r).Admin {
+				http.Error(w, "需要管理员权限", http.StatusForbidden)
+				return
+			}
+			page, parseErr := strconv.Atoi(r.URL.Query().Get("page"))
+			if parseErr != nil || page < 1 || page > book.Pages {
+				http.Error(w, "无效页码", http.StatusBadRequest)
+				return
+			}
+			data, err = covers.Preview(book.Path, page)
+		} else {
+			data, err = covers.Image(book.ID, book.Path, book.FileVersion(), book.Pages)
+		}
 		if err != nil {
 			http.Error(w, "无法生成封面", 500)
 			return
