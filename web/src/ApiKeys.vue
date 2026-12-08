@@ -53,6 +53,8 @@ async function create(){
     copyState.value='idle'
     secret.value={id:key.id,key:key.key}
     if (label.value === submittedLabel) label.value = ''
+    await nextTick()
+    if (document.activeElement === document.body) secretInput.value?.focus()
   }catch(e){error.value=e instanceof Error?e.message:'无法创建密钥'}
   finally{busy.value=false}
 }
