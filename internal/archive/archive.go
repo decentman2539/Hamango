@@ -153,23 +153,33 @@ func Open(filename string) (*Volume, error) {
 		return nil, errors.New("archive contains no readable pages")
 	}
 	if !pagesOrdered(v.Pages) {
-		type sortablePage struct {
-			member
-			key pageSortKey
-		}
-		pages := make([]sortablePage, len(v.Pages))
+		keys := make([]pageSortKey, len(v.Pages))
+		order := make([]int, len(v.Pages))
 		for i, page := range v.Pages {
-			pages[i] = sortablePage{page, pageKey(page.Name)}
-		}
-		order := make([]int, len(pages))
-		for i := range order {
+			keys[i] = pageKey(page.Name)
 			order[i] = i
 		}
-		slices.SortStableFunc(order, func(i, j int) int {
-			return comparePageKeys(pages[i].key, pages[j].key)
+		slices.SortFunc(order, func(i, j int) int {
+			if result := comparePageKeys(keys[i], keys[j]); result != 0 {
+				return result
+			}
+			return i - j // Preserve archive order for equivalent names.
 		})
-		for i, index := range order {
-			v.Pages[i] = pages[index].member
+		// Apply each permutation cycle in place, marking finished slots as fixed.
+		for start := range order {
+			if order[start] == start {
+				continue
+			}
+			first := v.Pages[start]
+			i := start
+			for order[i] != start {
+				next := order[i]
+				v.Pages[i] = v.Pages[next]
+				order[i] = i
+				i = next
+			}
+			v.Pages[i] = first
+			order[i] = i
 		}
 	}
 	return v, nil
