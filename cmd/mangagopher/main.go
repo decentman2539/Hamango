@@ -49,6 +49,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	collections, err := catalog.NewCollections(db)
+	if err != nil {
+		log.Fatal(err)
+	}
 	lib, err := catalog.Load(*dir, db)
 	if err != nil {
 		log.Fatal(err)
@@ -58,5 +62,5 @@ func main() {
 		log.Fatal(err)
 	}
 	log.Printf("%d books, http://%s", len(lib.List()), *addr)
-	log.Fatal(http.ListenAndServe(*addr, httpapi.Handler(lib, tags, accounts, progress, lists, jobs, covers)))
+	log.Fatal(http.ListenAndServe(*addr, httpapi.Handler(lib, tags, accounts, progress, lists, collections, jobs, covers)))
 }

@@ -14,20 +14,28 @@ type ReadList struct {
 	Books    []string `json:"books"`
 }
 
-type ReadLists struct{ db *sql.DB }
+type ReadLists struct {
+	db    *sql.DB
+	table string
+}
 
-var ErrStaleList = errors.New("阅读列表已变更，请重新加载")
-var ErrInvalidList = errors.New("请填写列表名称，并确保卷册不重复")
+var ErrStaleList = errors.New("列表已变更，请重新加载")
+var ErrInvalidList = errors.New("请填写列表名称，并确保成员不重复")
 
 func NewReadLists(db *sql.DB) (*ReadLists, error) {
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS readlists (
+	return newListStore(db, "readlists")
+}
+
+// table is an internal schema constant. The books column retains the original schema.
+func newListStore(db *sql.DB, table string) (*ReadLists, error) {
+	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS ` + table + ` (
  id INTEGER PRIMARY KEY, revision INTEGER NOT NULL,
  name TEXT NOT NULL, books TEXT NOT NULL)`)
-	return &ReadLists{db}, err
+	return &ReadLists{db, table}, err
 }
 
 func (l *ReadLists) All() ([]ReadList, error) {
-	rows, err := l.db.Query("SELECT id, revision, name, books FROM readlists ORDER BY name,id")
+	rows, err := l.db.Query("SELECT id, revision, name, books FROM " + l.table + " ORDER BY name,id")
 	if err != nil {
 		return nil, err
 	}
@@ -67,7 +75,7 @@ func (l *ReadLists) Save(list *ReadList) error {
 		return err
 	}
 	if list.ID == 0 {
-		result, err := l.db.Exec("INSERT INTO readlists(revision,name,books) VALUES(1,?,?)", list.Name, string(books))
+		result, err := l.db.Exec("INSERT INTO "+l.table+"(revision,name,books) VALUES(1,?,?)", list.Name, string(books))
 		if err != nil {
 			return err
 		}
@@ -75,7 +83,7 @@ func (l *ReadLists) Save(list *ReadList) error {
 		list.Revision = 1
 		return err
 	}
-	result, err := l.db.Exec("UPDATE readlists SET revision=revision+1,name=?,books=? WHERE id=? AND revision=?", list.Name, string(books), list.ID, list.Revision)
+	result, err := l.db.Exec("UPDATE "+l.table+" SET revision=revision+1,name=?,books=? WHERE id=? AND revision=?", list.Name, string(books), list.ID, list.Revision)
 	if err != nil {
 		return err
 	}
