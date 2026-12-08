@@ -100,17 +100,23 @@ const preferencesState = ref<'loading' | 'ready' | 'failed'>('loading')
 const stage = ref<HTMLElement>()
 const viewport = ref<HTMLElement>()
 const toolbar = ref<HTMLElement>()
-const chapterInset = ref(72)
-watch(toolbar, (element, _, cleanup) => {
-  if (!element) return
-  function measure() {
-    chapterInset.value = Math.ceil(element!.getBoundingClientRect().height) + 8
-  }
-  measure()
-  const observer = new ResizeObserver(measure)
-  observer.observe(element)
-  cleanup(() => observer.disconnect())
-}, {flush:'post'})
+const footer = ref<HTMLElement>()
+function measuredInset(elementRef: typeof toolbar, initial = 0) {
+  const inset = ref(initial)
+  watch(elementRef, (element, _, cleanup) => {
+    if (!element) return
+    const measure = () => {
+      inset.value = Math.ceil(element.getBoundingClientRect().height) + 8
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(element)
+    cleanup(() => observer.disconnect())
+  }, {flush:'post'})
+  return inset
+}
+const chapterInset = measuredInset(toolbar, 72)
+const bottomInset = measuredInset(footer)
 
 async function readPreferences() {
   preferencesState.value = 'loading'
@@ -216,7 +222,7 @@ onUnmounted(() => window.removeEventListener('keydown', key))
         <p role="alert">无法读取第 {{n}} 页</p>
         <button @click="pageFailed=false">重新加载本页</button>
       </div>
-      <EpubPage :inset="chapterInset" ref="epubPage" v-else-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id+':'+n" :src="pageURL(book,n)" :page="n" :target="anchorTarget" @jump="jumpToEntry" @load="record" @error="pageFailed=true"/>
+      <EpubPage :bottom-inset="bottomInset" :inset="chapterInset" ref="epubPage" v-else-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id+':'+n" :src="pageURL(book,n)" :page="n" :target="anchorTarget" @jump="jumpToEntry" @load="record" @error="pageFailed=true"/>
       <img v-else-if="ready" :key="book.id+':'+n" :src="pageURL(book,n)" :alt="'第 '+n+' 页'" @load="record(anchorTarget?.block ?? 0)" @error="pageFailed=true">
     </div>
     <button class="show-controls" v-if="!controls" @click="toggleControls">显示工具栏</button>
@@ -251,7 +257,7 @@ onUnmounted(() => window.removeEventListener('keydown', key))
           <label>滑动翻页 <input type="checkbox" :checked="preferences.swipe" :disabled="saving || preferencesState !== 'ready'" @change="changePreference('swipe',$event)"></label>
         </div>
       </nav>
-      <footer v-if="ready" class="reader-bottom">
+      <footer ref="footer" v-if="ready" class="reader-bottom">
         <button :disabled="n===1" @click="move(-1)">上一页</button>
         <label>页码 <input type="range" min="1" :max="book.pages" v-model.number="n" :dir="preferences.direction"></label>
         <output>{{n}} / {{book.pages}}</output>

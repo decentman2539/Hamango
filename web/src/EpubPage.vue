@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
-const props=defineProps<{src:string; page:number; inset:number; target?:{fragment:string;block?:number}}>()
+const props=defineProps<{src:string; page:number; inset:number; bottomInset:number; target?:{fragment:string;block?:number}}>()
 const emit=defineEmits<{load:[block?:number];error:[];jump:[page:number,fragment:string]}>()
 interface LinkTarget {page?:number; fragment?:string}
 interface TextRun extends LinkTarget { text?:string; break?:boolean; bold?:boolean; italic?:boolean}
@@ -95,6 +95,7 @@ onUnmounted(()=>{request.abort();if(imageURL.value)URL.revokeObjectURL(imageURL.
 <style scoped>
 .chapter{margin:auto;max-width:68ch;padding:clamp(20px,5vw,56px);text-align:start;color:inherit;line-height:1.7;font:1.18rem/1.7 Georgia,serif;overflow-wrap:anywhere}
 .with-controls .chapter:not(.image-chapter) {
+  padding-bottom: max(clamp(20px,5vw,56px), v-bind('props.bottomInset + "px"'));
   padding-top: max(clamp(20px,5vw,56px), v-bind('props.inset + "px"'));
 }
 .chapter button{display:inline;padding:0;background:none;color:inherit;font:inherit;text-decoration:underline}
