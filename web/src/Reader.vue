@@ -37,10 +37,13 @@ watch(n,page=>{if(anchorTarget.value?.page!==page)anchorTarget.value=undefined})
 const pageFailed = ref(false)
 watch([book, n], () => { pageFailed.value = false })
 const ready=ref(false)
+const resumeFailed = ref(false)
+const resumeAttempt = ref(0)
 let pending=Promise.resolve()
-watch([book,privateMode],async ([b,incognito],_,cleanup)=>{
+watch([book,privateMode,resumeAttempt],async ([b,incognito],_,cleanup)=>{
  let active=true
  cleanup(()=>{active=false})
+ resumeFailed.value=false
  ready.value=false
  anchorTarget.value=undefined
  if(!b)return
@@ -55,7 +58,7 @@ watch([book,privateMode],async ([b,incognito],_,cleanup)=>{
    if(active && position.block>0)anchorTarget.value={page,fragment:'',block:position.block}
   }
   if(active){n.value=page;ready.value=true}
- }catch{if(active)message.value='无法读取阅读进度'}
+ }catch{if(active)resumeFailed.value=true}
 },{immediate:true})
 function move(delta:number){if(book.value)n.value=Math.min(book.value.pages,Math.max(1,n.value+delta))}
 function recordScroll(){
@@ -177,7 +180,11 @@ onUnmounted(() => window.removeEventListener('keydown', key))
 <template>
   <section v-if="book" ref="viewport" class="reader-view">
     <div ref="stage" class="reader-stage" :class="'scale-'+preferences.scale" @click="tap" @touchstart.passive="startSwipe" @touchcancel="touchStart=undefined" @touchend="finishSwipe" @scrollend="recordScroll">
-      <div v-if="ready && pageFailed" class="page-error" @click.stop>
+      <div v-if="resumeFailed" class="page-error" @click.stop>
+        <p role="alert">无法读取阅读进度</p>
+        <button @click="resumeAttempt++">重新读取进度</button>
+      </div>
+      <div v-else-if="ready && pageFailed" class="page-error" @click.stop>
         <p role="alert">无法读取第 {{n}} 页</p>
         <button @click="pageFailed=false">重新加载本页</button>
       </div>
