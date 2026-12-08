@@ -22,7 +22,7 @@ const router=createRouter({history:createWebHashHistory(),routes:[
  {path:'/manage/readers/new',name:'add-reader',component:AccountForm,meta:{keepMountedDuringLibraryRefresh:true}},
  {path:'/account/api-keys',component:ApiKeys,meta:{keepMountedDuringLibraryRefresh:true}},
  {path:'/browse-series/:library?',component:SeriesBrowser},
- {path:'/collections/:id?',component:Collections},{path:'/readlists/:id?',component:ReadLists},{path:'/',component:Dashboard},{path:'/history',component:Dashboard,props:{historyOnly:true}},{path:'/manage/libraries',component:Libraries,meta:{keepMountedDuringLibraryRefresh:true}},{path:'/tasks',component:Tasks},{path:'/library/:library?',component:Shelf},{path:'/library/:library/series/:series',component:Shelf},{path:'/series/:series',component:Shelf},
+ {path:'/collections/:id?',component:Collections},{path:'/readlists/:id?',component:ReadLists},{path:'/',component:Dashboard},{path:'/history',component:Dashboard,props:{historyOnly:true}},{path:'/manage/libraries',component:Libraries,meta:{keepMountedDuringLibraryRefresh:true}},{path:'/tasks',component:Tasks},{path:'/library/:library?',component:Shelf,meta:{keepMountedDuringLibraryRefresh:true}},{path:'/library/:library/series/:series',component:Shelf,meta:{keepMountedDuringLibraryRefresh:true}},{path:'/series/:series',component:Shelf,meta:{keepMountedDuringLibraryRefresh:true}},
  {path:'/book/:id',component:Detail,meta:{keepMountedDuringLibraryRefresh:true}},{path:'/book/:id/read',component:Reader,meta:{keepMountedDuringLibraryRefresh:true}}
 ],scrollBehavior(to,from,saved){
  if (!saved && to.path === from.path && to.matched.some(record => record.components?.default === Shelf)) {

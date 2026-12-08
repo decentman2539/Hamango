@@ -975,6 +975,15 @@ async function verifyPagedShelfReturn(page, base, temp) {
   await matches.getByRole('link', {name:/分页样书00/}).waitFor({timeout:5000})
   await cards.nth(47).waitFor({timeout:3000})
   assert(await matches.getByLabel('选择 分页样书01', {exact:true}).isChecked())
+  await page.goto(base + '/#/library?q=分页样书')
+  const retained = page.getByLabel('选择 分页样书01', {exact:true})
+  await retained.check()
+  await page.getByLabel('选择 分页样书00', {exact:true}).check()
+  fs.unlinkSync(path.join(folder,'分页样书00.cbz'))
+  await page.getByRole('button', {name:'扫描书库', exact:true}).click()
+  await page.getByText('80 本书', {exact:true}).waitFor({timeout:5000})
+  assert(await retained.isChecked(), '扫描后应保留当前页仍存在卷册的勾选')
+  assert(await page.getByText('已选择 1 卷', {exact:true}).isVisible())
   await page.unroute('**/cover?*')
 }
 

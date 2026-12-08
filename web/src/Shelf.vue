@@ -6,7 +6,7 @@ import VolumeActions from "./VolumeActions.vue"
 import SeriesReading from "./SeriesReading.vue"
 import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {libraries,coverURL,scan,scanning} from './library'
+import {completedScan,libraries,coverURL,scan,scanning} from './library'
 import {loadShelfPage,ShelfFilterError,type ShelfCard} from './shelfPages'
 import {waitForBookEdits} from './bookEdits'
 import {restoreShelfScroll} from './shelfScroll'
@@ -69,7 +69,11 @@ watch(query, () => {
   selectedBooks.value = []
   savingSelection.value = false
 })
-watch([query,retry],async ([params],_,onCleanup)=>{
+const scanRevision = ref(completedScan.value)
+watch([completedScan, savingSelection], ([revision, saving]) => {
+  if (!saving) scanRevision.value = revision
+})
+watch([query,retry,scanRevision],async ([params],_,onCleanup)=>{
  const controller=new AbortController()
  onCleanup(()=>controller.abort())
  loading.value=true
@@ -79,6 +83,8 @@ watch([query,retry],async ([params],_,onCleanup)=>{
   const data=await loadShelfPage(user.value.id, params, controller.signal)
   if(controller.signal.aborted)return
   results.value=data.items
+  const visible = new Set(data.items.map(book => book.id))
+  selectedBooks.value = selectedBooks.value.filter(id => visible.has(id))
   total.value=data.total
   if(page.value>pages.value)await router.replace({query:{...route.query,page:String(pages.value)}})
  }catch(cause){
@@ -111,8 +117,8 @@ watch(() => route.fullPath, () => {
   rememberTagCount(tagKey.value, candidates.value.length)
  }
 }, {flush:'post'})
-watch([tagSearch, scope, panel],()=>{afterTag.value='';candidates.value=[]})
-watch([panel,scope,tagSearch,afterTag,tagRetry],async ([open,scopeParams,term,after],_,onCleanup)=>{
+watch([tagSearch, scope, panel, scanRevision],()=>{afterTag.value='';candidates.value=[]})
+watch([panel,scope,tagSearch,afterTag,tagRetry,scanRevision],async ([open,scopeParams,term,after],_,onCleanup)=>{
  if(!open){
   await nextTick()
   restoreWhenReady()
@@ -172,8 +178,10 @@ function toggle(key: 'tag' | 'excludeTag' | 'state', value: string) {
 }
 </script>
 <template><div class="wrap"><div class="row"><h1>{{route.params.series || (route.query.q ? '搜索结果' : current?.name || '全部书库')}}</h1><div class="actions"><RouterLink v-if="!route.params.series" :to="{path:route.params.library?'/browse-series/'+route.params.library:'/browse-series',query:{q:route.query.q}}">按系列浏览</RouterLink><button @click="panel=!panel" :aria-expanded="panel">筛选{{filterCount ? " · "+filterCount : ""}}</button><button v-if="user?.admin" @click="scan()" :disabled="scanning">扫描书库</button></div></div>
-<SeriesReading ref="seriesReading" @changed="afterSeriesProgressChange" v-if="route.params.library && route.params.series" :key="route.path" :library="String(route.params.library)" :series="String(route.params.series)"/>
-<SeriesMetadata v-if="route.params.library && route.params.series" :key="route.path" :library="String(route.params.library)" :series="String(route.params.series)"/>
+<template v-if="route.params.library && route.params.series" :key="JSON.stringify([route.path, scanRevision])">
+  <SeriesReading ref="seriesReading" @changed="afterSeriesProgressChange" :library="String(route.params.library)" :series="String(route.params.series)"/>
+  <SeriesMetadata :library="String(route.params.library)" :series="String(route.params.series)"/>
+</template>
 <fieldset v-if="panel"><legend>阅读状态</legend><label v-for="option in stateOptions" :key="option.value"><input type="checkbox" :checked="states.includes(option.value)" @change="toggle('state',option.value)">{{option.label}}</label></fieldset>
 <fieldset v-if="panel"><legend>标签</legend><label class="tag-search">搜索标签 <input type="search" v-model="tagSearch"></label><span class="tag-option" v-for="tag in shownTags" :key="tag"><label><input type="checkbox" :checked="selected.includes(tag)" @change="toggle('tag',tag)">{{tag}}</label><button type="button" :aria-label="'排除 '+tag" :aria-pressed="excluded.includes(tag)" @click="toggle('excludeTag',tag)">排除</button></span><button v-if="tagError" @click="tagRetry++">重新加载标签</button><span v-else-if="tagsLoading">正在查找标签…</span><button v-else-if="hasMoreTags" @click="afterTag=candidates[candidates.length-1]">更多标签</button><span v-else-if="!candidates.length">{{tagSearch?'没有匹配的标签':'尚无标签'}}</span></fieldset>
 <button v-if="panel && filterCount" @click="clearFilters">清除筛选</button>
