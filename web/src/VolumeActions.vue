@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {onBeforeUnmount, ref} from 'vue'
 import AddToReadList from './AddToReadList.vue'
-import {setReadStatus} from './readStatus'
+import {setVolumeReadStatuses} from './readStatus'
 import {user} from './session'
 
 const props = defineProps<{books: {id:string; pages:number}[]; selectAllLabel:string}>()
@@ -16,13 +16,9 @@ async function mark(completed:boolean) {
   if (saving.value) return
   const ids = new Set(selected.value)
   const books = props.books.filter(book => ids.has(book.id))
-  const failed:string[] = []
   saving.value = true
   notice.value = ''
-  for (const book of books) {
-    try { await setReadStatus(book.id, book.pages, completed) }
-    catch { failed.push(book.id) }
-  }
+  const failed = await setVolumeReadStatuses(books, completed)
   if (!mounted) return
   selected.value = failed
   saving.value = false
