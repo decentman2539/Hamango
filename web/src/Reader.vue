@@ -96,18 +96,19 @@ function dismissSettings() {
 }
 const controls = ref(false)
 const saving = ref(false)
-const preferencesReady = ref(false)
+const preferencesState = ref<'loading' | 'ready' | 'failed'>('loading')
 const stage = ref<HTMLElement>()
 const viewport = ref<HTMLElement>()
 
 async function readPreferences() {
+  preferencesState.value = 'loading'
   try {
     const response = await fetch('/api/me/reader-preferences')
     if (!response.ok) throw Error()
     preferences.value = await response.json()
-    preferencesReady.value = true
+    preferencesState.value = 'ready'
   } catch {
-    message.value = '无法读取阅读设置'
+    preferencesState.value = 'failed'
   }
 }
 
@@ -218,22 +219,23 @@ onUnmounted(() => window.removeEventListener('keydown', key))
           <button @click="toggleControls">隐藏工具栏</button>
         </div>
         <div v-if="settings" class="reader-options" @keydown.esc.stop="dismissSettings">
+          <p v-if="preferencesState === 'failed'" role="alert">无法读取阅读设置 <button @click="readPreferences">重新读取设置</button></p>
           <label>阅读方向
-            <select :value="preferences.direction" :disabled="saving || !preferencesReady" @change="changePreference('direction',$event)">
+            <select :value="preferences.direction" :disabled="saving || preferencesState !== 'ready'" @change="changePreference('direction',$event)">
               <option value="ltr">从左到右</option><option value="rtl">从右到左</option>
             </select>
           </label>
           <label>缩放
-            <select :value="preferences.scale" :disabled="saving || !preferencesReady" @change="changePreference('scale',$event)">
+            <select :value="preferences.scale" :disabled="saving || preferencesState !== 'ready'" @change="changePreference('scale',$event)">
               <option value="screen">适应屏幕</option><option value="width">适应宽度</option><option value="original">原始尺寸</option>
             </select>
           </label>
           <label>背景颜色
-            <select :value="preferences.background" :disabled="saving || !preferencesReady" @change="changePreference('background',$event)">
+            <select :value="preferences.background" :disabled="saving || preferencesState !== 'ready'" @change="changePreference('background',$event)">
               <option value="white">白色</option><option value="gray">深灰色</option><option value="black">黑色</option>
             </select>
           </label>
-          <label>滑动翻页 <input type="checkbox" :checked="preferences.swipe" :disabled="saving || !preferencesReady" @change="changePreference('swipe',$event)"></label>
+          <label>滑动翻页 <input type="checkbox" :checked="preferences.swipe" :disabled="saving || preferencesState !== 'ready'" @change="changePreference('swipe',$event)"></label>
         </div>
       </nav>
       <footer v-if="ready" class="reader-bottom">
