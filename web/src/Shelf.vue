@@ -159,6 +159,6 @@ function toggle(key: 'tag' | 'excludeTag' | 'state', value: string) {
 .volume-card input { position:absolute; z-index:1; left:4px; top:4px; width:22px; height:22px; margin:0; accent-color:#efad37 }
 .tag-option { display: inline-flex; align-items: center; gap: 6px; margin: 4px; padding: 3px 4px 3px 8px; border: 1px solid #555; border-radius: 6px; }
 .tag-option label { margin: 0; overflow-wrap: anywhere; }
-.tag-option button { font-size: .85rem; }
+.tag-option button { font-size: .85rem; white-space: nowrap; flex-shrink: 0; }
 .tag-option button[aria-pressed="true"] { background: #ffd38b; color: #251d12; }
 </style>
