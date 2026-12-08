@@ -173,7 +173,7 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 				reason = "unindexed"
 			case book.version != file || book.Path != path:
 				reason = "changed"
-			case book.analysisVersion != archive.AnalysisVersion:
+			case book.analysisVersion != archive.AnalysisVersion(path):
 				reason = "analyzer"
 			case retryFailed && book.metadataWarning != "":
 				reason = "retry"
@@ -203,7 +203,7 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 				}
 				info, metadataErr := analysis.Metadata, analysis.MetadataError
 
-				book = Book{ArchiveMetadata: archiveDefaults(info, title), LibraryID: source.ID, Source: file.Relative, Bytes: file.Size, Modified: file.Modified.Format(time.RFC3339Nano), ID: id, Series: series, Path: path, Pages: analysis.Pages, analysisVersion: archive.AnalysisVersion, version: file}
+				book = Book{ArchiveMetadata: archiveDefaults(info, title), LibraryID: source.ID, Source: file.Relative, Bytes: file.Size, Modified: file.Modified.Format(time.RFC3339Nano), ID: id, Series: series, Path: path, Pages: analysis.Pages, analysisVersion: archive.AnalysisVersion(path), version: file}
 				if metadataErr != nil {
 					book.metadataWarning = metadataErr.Error()
 				}

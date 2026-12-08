@@ -68,7 +68,14 @@ func (v *Volume) add(name string, source memberSource) {
 }
 
 // AnalysisVersion changes when a cached page count, order or archive metadata can change.
-const AnalysisVersion = 10
+func AnalysisVersion(name string) int {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".rar", ".cbr":
+		return 11
+	default:
+		return 10
+	}
+}
 
 func ImageType(name string) string {
 	switch strings.ToLower(path.Ext(name)) {

@@ -13,7 +13,7 @@ func (v *Volume) loadRAR(path string) error {
 		return err
 	}
 	for index, file := range files {
-		if file.IsDir {
+		if !file.Mode().IsRegular() {
 			continue
 		}
 		var source memberSource = file

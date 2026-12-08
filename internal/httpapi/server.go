@@ -301,7 +301,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		var validator string
 		if ext := strings.ToLower(filepath.Ext(book.Path)); ext == ".cbz" || ext == ".zip" {
 			if info, err := os.Stat(book.Path); err == nil && info.Mode().IsRegular() {
-				validator = fmt.Sprintf(`W/"%s-%d-%d-%x-%x"`, book.ID, archive.AnalysisVersion, n, info.ModTime().UnixNano(), info.Size())
+				validator = fmt.Sprintf(`W/"%s-%d-%d-%x-%x"`, book.ID, archive.AnalysisVersion(book.Path), n, info.ModTime().UnixNano(), info.Size())
 				if r.Header.Get("If-None-Match") == validator {
 					w.Header().Set("ETag", validator)
 					w.Header().Set("Cache-Control", "private, no-cache")
