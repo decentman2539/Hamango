@@ -28,3 +28,18 @@ export function historyPositions<T>() {
     }
   }
 }
+
+export function rememberKeyboardLink(event: MouseEvent) {
+  if (event.detail || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
+  const link = event.currentTarget as HTMLAnchorElement
+  history.replaceState({...history.state, shelfFocus: link.hash}, '')
+}
+
+export function restoreKeyboardLink(container?: HTMLElement) {
+  const hash = history.state?.shelfFocus
+  if (typeof hash !== 'string') return
+  history.replaceState({...history.state, shelfFocus: null}, '')
+  if (document.activeElement === document.body) {
+    container?.querySelector<HTMLAnchorElement>(`a[href="${CSS.escape(hash)}"]`)?.focus({preventScroll:true})
+  }
+}

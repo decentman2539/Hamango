@@ -10,7 +10,7 @@ import {useRoute,useRouter} from 'vue-router'
 import {completedScan,libraries,cardSeries,cardSubtitles,coverURL,scan,scanning} from './library'
 import {loadShelfPage,ShelfFilterError,type ShelfCard} from './shelfPages'
 import {waitForBookEdits} from './bookEdits'
-import {restoreShelfScroll} from './shelfScroll'
+import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
 const route=useRoute()
 const router=useRouter()
 const current=computed(()=>libraries.value.find(lib=>lib.id===Number(route.params.library)))
@@ -104,21 +104,10 @@ const tagRetry = ref(0)
 const afterTag=ref(''), hasMoreTags=ref(false), tagsLoading=ref(false)
 const layoutReady=computed(()=>!loading.value && !error.value && (!panel.value || (!tagsLoading.value && !tagError.value)))
 const shelfGrid = ref<HTMLElement>()
-function rememberKeyboardLink(event: MouseEvent) {
- if (event.detail || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return
- const link = event.currentTarget as HTMLAnchorElement
- history.replaceState({...history.state, shelfFocus: link.hash}, '')
-}
 function restoreWhenReady() {
  if (layoutReady.value) {
   restoreShelfScroll(route.fullPath)
-  const hash = history.state?.shelfFocus
-  if (typeof hash === 'string') {
-   history.replaceState({...history.state, shelfFocus: null}, '')
-   if (document.activeElement === document.body) {
-    shelfGrid.value?.querySelector<HTMLAnchorElement>(`a[href="${CSS.escape(hash)}"]`)?.focus({preventScroll:true})
-   }
-  }
+  restoreKeyboardLink(shelfGrid.value)
  }
 }
 const shownTags=computed(()=>[...new Set([...selected.value,...excluded.value,...candidates.value])])

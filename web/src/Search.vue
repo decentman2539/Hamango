@@ -11,7 +11,7 @@ import {completedScan, cardSeries,coverURL, cardSubtitles, seriesPath} from './l
 
 import {loadShelfPage, loadSeriesPage} from './shelfPages'
 import {user} from './session'
-import {restoreShelfScroll} from './shelfScroll'
+import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
 import {vNearbyCover} from "./nearbyCover"
 import VolumeActions from './VolumeActions.vue'
 
@@ -133,7 +133,10 @@ watch([()=>route.fullPath, scanRevision],async ([path], [previousPath], cleanup)
   if(controller.signal.aborted) return
   ready.value=true
   await nextTick()
-  if(!controller.signal.aborted) restoreShelfScroll(route.fullPath)
+  if (!controller.signal.aborted) {
+    restoreShelfScroll(route.fullPath)
+    restoreKeyboardLink(results.value)
+  }
 },{immediate:true})
 </script>
 
@@ -152,7 +155,7 @@ watch([()=>route.fullPath, scanRevision],async ([path], [previousPath], cleanup)
           <div v-for="card in row.cards" :key="card.path" class="card search-card">
             <label v-if="card.book" class="cover-select"><input type="checkbox" v-model="selected" :value="card.book.id"
               :disabled="saving" :aria-label="'选择 '+card.title"></label>
-            <RouterLink :to="card.path">
+            <RouterLink :to="card.path" @click.capture="rememberKeyboardLink">
             <img v-if="card.image" v-nearby-cover="card.image" alt="">
             <strong class="card-title" :title="card.title">{{card.title}}</strong><small v-if="subtitles.get(card.path)">{{subtitles.get(card.path)}}</small>
           </RouterLink>
