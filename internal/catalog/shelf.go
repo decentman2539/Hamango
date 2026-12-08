@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+	"unicode"
 )
 
 // Bare volume numbers and 第N卷 titles share the numeric series order.
@@ -193,9 +194,15 @@ func (s *Tags) ShelfTags(libraries []int64, search, after string, limit int) (Ta
 	query := "SELECT tag FROM (SELECT DISTINCT tag FROM book_tags WHERE tag>? ORDER BY tag LIMIT -1) names WHERE "
 	args := []any{after}
 	if search != "" {
-		// In UTF-8, a tag with one byte per character is ASCII. Use SQLite's
-		// built-in lower for it and keep Unicode case conversion for other tags.
-		query += "instr(CASE WHEN length(CAST(tag AS BLOB))=length(tag) THEN lower(tag) ELSE unicode_lower(tag) END,?)>0 AND "
+		// Case conversion cannot change a match consisting only of Han or kana.
+		if strings.IndexFunc(search, func(r rune) bool {
+			return !unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana)
+		}) == -1 {
+			query += "instr(tag,?)>0 AND "
+		} else {
+			// One byte per character means the UTF-8 tag is ASCII.
+			query += "instr(CASE WHEN length(CAST(tag AS BLOB))=length(tag) THEN lower(tag) ELSE unicode_lower(tag) END,?)>0 AND "
+		}
 		args = append(args, strings.ToLower(search))
 	}
 	query += "EXISTS (SELECT 1 FROM book_tags member CROSS JOIN shelf ON id=member.book_id WHERE member.tag=names.tag AND " + scope + ")"

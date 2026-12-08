@@ -13,15 +13,21 @@ import subprocess
 import tempfile
 import time
 import urllib.request
+from urllib.parse import urlencode
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("binary", type=Path)
 parser.add_argument("--samples", type=int, default=50)
+parser.add_argument("--mixed-tags", action="store_true",
+                    help="use Chinese and Japanese tags with mixed-case Latin text")
 parser.add_argument("--scan-sample", type=Path,
                     help="scan 50000 links to this synthetic CBZ while querying the popular tag pair")
 args = parser.parse_args()
 if args.samples < 1:
     parser.error("--samples must be positive")
+
+prefixes = ("奇幻", "推理", "冒険マンガ", "校园CAFÉ") if args.mixed_tags else ("t",)
+tag_names = [f"{prefixes[i % len(prefixes)]}{i:05}" for i in range(14_000)]
 
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
@@ -55,7 +61,7 @@ with tempfile.TemporaryDirectory() as directory:
                 title = "Volume " + book
                 db.execute("INSERT INTO shelf VALUES(?,1,?,?,?,8,'')",
                            (book, series, title, (title + " " + series).lower()))
-                tags = [f"t{i % 14000:05}"]
+                tags = [tag_names[i % len(tag_names)]]
                 if i % 2 == 0:
                     tags.append("A")
                 if i % 3 == 0:
@@ -63,13 +69,16 @@ with tempfile.TemporaryDirectory() as directory:
                 db.executemany("INSERT INTO book_tags VALUES(?,?)", [(book, t) for t in tags])
         db.close()
         if not args.scan_sample:
-            names = ["A", "B"] + [f"t{i:05}" for i in range(14_000)]
-            for term, after in (("", ""), ("", "t00021"), ("139", "")):
-                expected = [tag for tag in names if tag > after and term in tag]
+            names = sorted(["A", "B"] + tag_names)
+            queries = [("", ""), ("", names[23]), ("139", "")]
+            if args.mixed_tags:
+                queries.extend([("推理", ""), ("マンガ", ""), ("校园café", ""), ("悬疑", "")])
+            for term, after in queries:
+                expected = [tag for tag in names if tag > after and term.lower() in tag.lower()]
                 elapsed = []
                 for _ in range(args.samples + 1):
                     start = time.perf_counter_ns()
-                    with client.open(base + f"/shelf/tags?q={term}&after={after}") as response:
+                    with client.open(base + "/shelf/tags?" + urlencode({"q": term, "after": after})) as response:
                         result = json.load(response)
                     elapsed.append((time.perf_counter_ns() - start) / 1e6)
                     assert result == {"items": expected[:24], "hasMore": len(expected) > 24}
@@ -91,7 +100,7 @@ with tempfile.TemporaryDirectory() as directory:
         cases = [
             ((), range(50_000)),
             (("A", "B"), range(0, 50_000, 6)),
-            (("A", "t00002"), range(2, 50_000, 14_000)),
+            (("A", tag_names[2]), range(2, 50_000, 14_000)),
             (("B", "missing"), ()),
         ]
         if args.scan_sample:
@@ -111,7 +120,7 @@ with tempfile.TemporaryDirectory() as directory:
             expected = [f"{i:05}" for i in first_page]
             url = base + "/shelf"
             if pair:
-                url += "?tag=" + "&tag=".join(pair)
+                url += "?" + urlencode({"tag": pair}, doseq=True)
             durations = []
             for _ in range(args.samples + 1):
                 start_ms = time.time_ns() / 1e6
@@ -133,7 +142,7 @@ with tempfile.TemporaryDirectory() as directory:
                              key=lambda i: (i % 3000, i))
             last_page = math.ceil(len(matched) / 24)
             for number in (1, 2, last_page, last_page + 1):
-                url = base + f"/shelf?tag=A&tag=B&excludeTag=t00000&page={number}"
+                url = base + "/shelf?" + urlencode({"tag": ["A", "B"], "excludeTag": tag_names[0], "page": number}, doseq=True)
                 with client.open(url) as response:
                     page = json.load(response)
                 offset = (number - 1) * 24
