@@ -65,7 +65,11 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 				http.Error(w, "无效筛选或页码", 400)
 				return
 			}
-			response, err = store.Shelf(catalog.ShelfFilter{Libraries: allowed, Search: query.Get("q"), Series: query.Get("series"), Tags: query["tag"], Limit: 24, Offset: (page - 1) * 24})
+			if r.URL.Path == "/api/series" {
+				response, err = store.SeriesPage(allowed, query.Get("q"), 24, (page-1)*24)
+			} else {
+				response, err = store.Shelf(catalog.ShelfFilter{Libraries: allowed, Search: query.Get("q"), Series: query.Get("series"), Tags: query["tag"], Limit: 24, Offset: (page - 1) * 24})
+			}
 		}
 		if err != nil {
 			http.Error(w, "书架查询失败", 500)
@@ -76,6 +80,7 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 	}
 	mux.HandleFunc("GET /api/dashboard", handler)
 	mux.HandleFunc("GET /api/history", handler)
+	mux.HandleFunc("GET /api/series", handler)
 	mux.HandleFunc("GET /api/shelf", handler)
 	mux.HandleFunc("GET /api/shelf/tags", handler)
 }

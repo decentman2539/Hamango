@@ -79,3 +79,35 @@ func TestBookDetailHasScopedNeighboursAndTags(t *testing.T) {
 		t.Fatalf("%+v %v", detail, err)
 	}
 }
+
+func TestSeriesPageGroupsByLibraryBeforePaging(t *testing.T) {
+	store, err := OpenTags(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	root := t.TempDir()
+	fixture(t, root, "Moon/01.cbz")
+	fixture(t, root, "Moon/02.cbz")
+	fixture(t, root, "Other/01.cbz")
+	lib, err := Load(root, store.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := t.TempDir()
+	fixture(t, second, "Moon/03.cbz")
+	if _, err = lib.AddLibrary("Second", second); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = lib.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	page, err := store.SeriesPage([]int64{1, 2}, "moon", 1, 1)
+	if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0] != (SeriesRef{2, "Moon"}) {
+		t.Fatalf("%+v %v", page, err)
+	}
+	page, err = store.SeriesPage([]int64{1}, "moon", 1, 1)
+	if err != nil || page.Total != 1 || len(page.Items) != 0 {
+		t.Fatalf("%+v %v", page, err)
+	}
+}

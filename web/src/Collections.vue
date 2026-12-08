@@ -1,16 +1,46 @@
 <script setup lang="ts">
-import {computed,onMounted,ref} from 'vue'
+import {computed,onMounted,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {books,libraries,seriesPath,message} from './library'
+import {libraries,seriesPath,message} from './library'
 import {user} from './session'
 
 interface Series { libraryId:number; series:string }
 interface Collection { id:number; revision:number; name:string; series:Series[] }
 const route=useRoute(), router=useRouter()
 const rows=ref<Collection[]>([]), loaded=ref(false), busy=ref(false)
-const draft=ref<Collection>(), selected=ref<string[]>([])
+const draft=ref<Collection>()
 const current=computed(()=>rows.value.find(c=>c.id===Number(route.params.id)))
-const candidates=computed(()=>new Map(books.value.map(b=>[seriesPath(b),b])))
+const candidates=ref<Series[]>([])
+const search=ref(''), page=ref(1), total=ref(0), retry=ref(0)
+const loading=ref(false), error=ref('')
+const editing=computed(()=>Boolean(draft.value))
+const selectedKeys=computed(()=>new Set(draft.value?.series.map(seriesPath)))
+watch(search,()=>{page.value=1})
+watch([editing,search,page,retry],async ([open,term,currentPage],_,cleanup)=>{
+ if(!open)return
+ const controller=new AbortController()
+ cleanup(()=>controller.abort())
+ loading.value=true
+ error.value=''
+ candidates.value=[]
+ try{
+  const params=new URLSearchParams({q:term,page:String(currentPage)})
+  const response=await fetch('/api/series?'+params,{signal:controller.signal})
+  if(!response.ok)throw Error()
+  const result=await response.json()
+  if(controller.signal.aborted)return
+  candidates.value=result.items
+  total.value=result.total
+ }catch{if(!controller.signal.aborted)error.value='无法读取系列'}
+ finally{if(!controller.signal.aborted)loading.value=false}
+})
+function toggle(series:Series){
+ if(!draft.value)return
+ const key=seriesPath(series)
+ draft.value.series=selectedKeys.value.has(key)
+  ?draft.value.series.filter(member=>seriesPath(member)!==key)
+  :[...draft.value.series,series]
+}
 const label=(s:Series)=>s.series+' · '+(libraries.value.find(l=>l.id===s.libraryId)?.name??'已移出的书库')
 
 async function refresh(){
@@ -21,21 +51,18 @@ async function refresh(){
 }
 onMounted(()=>refresh().catch(e=>message.value=e.message))
 function edit(c:Collection={id:0,revision:0,name:'',series:[]}){
- draft.value={...c}
- selected.value=c.series.map(seriesPath)
+ search.value=''
+ page.value=1
+ draft.value={...c,series:[...c.series]}
 }
 async function submit(remove=false){
  const c=draft.value
  if(!c||busy.value)return
  busy.value=true
  try{
-  const series=selected.value.flatMap(key=>{
-   const b=candidates.value.get(key)
-   return b?[{libraryId:b.libraryId,series:b.series}]:[]
-  })
   const response=remove
    ?await fetch('/api/collections/'+c.id+'?revision='+c.revision,{method:'DELETE'})
-   :await fetch('/api/collections',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...c,series})})
+   :await fetch('/api/collections',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(c)})
   if(!response.ok){
    if(response.status===409){await refresh();draft.value=undefined}
    throw Error((await response.text()).trim())
@@ -52,7 +79,17 @@ async function submit(remove=false){
  <template v-if="draft && user?.admin">
   <h1>{{draft.id?'编辑合集':'创建合集'}}</h1>
   <form @submit.prevent="submit()"><label>合集名称 <input required v-model.trim="draft.name"></label>
-   <fieldset><legend>系列</legend><label v-for="[key,b] in candidates" :key="key"><input type="checkbox" :value="key" v-model="selected">{{label(b)}}</label></fieldset>
+   <fieldset><legend>系列（已选 {{draft.series.length}}）</legend>
+    <label>搜索系列 <input type="search" v-model="search"></label>
+    <p v-if="loading">正在加载系列…</p>
+    <p v-else-if="error">{{error}} <button type="button" @click="retry++">重试</button></p>
+    <template v-else>
+     <label v-for="b in candidates" :key="seriesPath(b)"><input type="checkbox" :checked="selectedKeys.has(seriesPath(b))" @change="toggle(b)">{{label(b)}}</label>
+     <p v-if="!total">没有匹配的系列</p>
+     <div v-if="total>24" class="actions"><button type="button" :disabled="page===1" @click="page--">上一页</button><span>第 {{page}} / {{Math.ceil(total/24)}} 页</span><button type="button" :disabled="page*24>=total" @click="page++">下一页</button></div>
+    </template>
+   </fieldset>
+   <details v-if="draft.series.length"><summary>已选系列</summary><p v-for="member in draft.series" :key="seriesPath(member)">{{label(member)}} <button type="button" @click="toggle(member)">移出</button></p></details>
    <button :disabled="busy">保存合集</button> <button type="button" :disabled="busy" @click="draft=undefined">取消</button>
    <button v-if="draft.id" type="button" :disabled="busy" @click="submit(true)">删除合集</button>
   </form>
