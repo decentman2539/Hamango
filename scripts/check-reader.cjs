@@ -1023,6 +1023,19 @@ async function verifyAddedLibrary(page, reader, base, temp) {
   const seriesFolder = path.join(directory, primary.series)
   fs.mkdirSync(seriesFolder)
   fs.copyFileSync(path.join(temp, '.local/library', primary.source), path.join(seriesFolder, filename))
+  // A valid ZIP can contain a page whose bytes no image decoder can read.
+  execFileSync('python3', ['-c', `
+from pathlib import Path
+from zipfile import ZipFile
+import sys
+volume = Path(sys.argv[1])
+updated = volume.with_suffix(".tmp")
+with ZipFile(volume) as source, ZipFile(updated, "w") as target:
+    assert "3.png" in source.namelist()
+    for entry in source.infolist():
+        target.writestr(entry, b"invalid PNG" if entry.filename == "3.png" else source.read(entry))
+updated.replace(volume)
+`, path.join(seriesFolder, filename)])
   const metadataDir = path.join(directory, '__MACOSX')
   fs.mkdirSync(metadataDir)
   fs.copyFileSync(path.join(seriesFolder, filename), path.join(metadataDir, filename))
@@ -1121,6 +1134,14 @@ async function verifyAddedLibrary(page, reader, base, temp) {
   await page.getByRole('status').filter({hasText:'扫描完成，书库中有 ' + countBefore + ' 本书'}).waitFor()
   await reader.getByRole('button', {name:'重新加载本页'}).click()
   await reader.getByAltText('第 2 页', {exact:true}).evaluate(image => image.decode())
+  await reader.keyboard.press('ArrowRight')
+  await reader.getByRole('alert').filter({hasText:'无法读取第 3 页'}).waitFor()
+  assert.equal((await (await reader.request.get(savedPosition)).json()).page, 2)
+  const savedFourth = reader.waitForResponse(r => r.url() === savedPosition &&
+    r.request().method() === 'PUT' && r.request().postDataJSON().page === 4)
+  await reader.keyboard.press('ArrowRight')
+  await reader.getByAltText('第 4 页', {exact:true}).evaluate(image => image.decode())
+  assert((await savedFourth).ok())
   await reader.goto(base + '/' + collectionPath)
   fs.renameSync(seriesFolder, path.join(temp, 'removed-series'))
   await page.goto(base + '/#/library')
