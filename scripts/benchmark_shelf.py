@@ -104,6 +104,8 @@ with tempfile.TemporaryDirectory() as directory:
             ((tag_names[2],), (), range(2, 50_000, 14_000)),
             ((popular, tag_names[2]), (), range(2, 50_000, 14_000)),
             ((frequent, "missing"), (), ()),
+            ((), (popular, frequent), [i for i in range(50_000) if i % 2 and i % 3]),
+            ((), (tag_names[2],), [i for i in range(50_000) if i % 14_000 != 2]),
             ((popular,), (frequent, tag_names[2]),
              [i for i in range(0, 50_000, 2) if i % 3 and i % 14_000 != 2]),
         ]

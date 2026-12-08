@@ -125,6 +125,11 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 		return result, err
 	}
 	defer tx.Rollback()
+	spansPage := func(tag string) (bool, error) {
+		var more bool
+		err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM book_tags WHERE tag=? LIMIT 1 OFFSET ?)", tag, q.Limit).Scan(&more)
+		return more, err
+	}
 	tags := cleanTags(q.Tags)
 	if len(tags) > 1 {
 		// Start with the smallest posting list. Each remaining membership check
@@ -155,8 +160,8 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 	} else if len(tags) == 1 {
 		// A tag that fits on one page is cheaper to read from the tag index.
 		// For common tags SQLite can walk the shelf in the requested order.
-		var more bool
-		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM book_tags WHERE tag=? LIMIT 1 OFFSET ?)", tags[0], q.Limit).Scan(&more); err != nil {
+		more, err := spansPage(tags[0])
+		if err != nil {
 			return result, err
 		}
 		if more {
@@ -168,7 +173,15 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 		args = append(args, tags[0])
 	}
 	for _, tag := range cleanTags(q.ExcludedTags) {
-		where += " AND NOT EXISTS (SELECT 1 FROM book_tags excluded WHERE excluded.book_id=shelf.id AND excluded.tag=?)"
+		more, err := spansPage(tag)
+		if err != nil {
+			return result, err
+		}
+		if more {
+			where += " AND NOT EXISTS (SELECT 1 FROM book_tags excluded WHERE excluded.book_id=shelf.id AND excluded.tag=?)"
+		} else {
+			where += " AND shelf.id NOT IN (SELECT book_id FROM book_tags WHERE tag=?)"
+		}
 		args = append(args, tag)
 	}
 	where = from + where
