@@ -41,7 +41,7 @@ onMounted(load)
     <button :disabled="busy">保存系列资料</button> <button type="button" :disabled="busy" @click="draft=undefined;error=''">取消</button>
   </form>
   <template v-else-if="stored">
-    <p v-if="stored.summary" style="white-space:pre-line">{{stored.summary}}</p>
+    <p v-if="stored.summary" class="series-summary">{{stored.summary}}</p>
     <dl><template v-if="stored.publisher"><dt>出版社</dt><dd>{{stored.publisher}}</dd></template>
     <template v-if="stored.language"><dt>语言</dt><dd>{{stored.language}}</dd></template>
     <template v-if="stored.status"><dt>出版状态</dt><dd>{{statuses[stored.status]}}</dd></template></dl>
@@ -50,3 +50,10 @@ onMounted(load)
   <p v-if="error" role="alert">{{error}} <button v-if="!stored" @click="load">重试</button></p>
 </section>
 </template>
+
+<style scoped>
+.series-summary {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+</style>
