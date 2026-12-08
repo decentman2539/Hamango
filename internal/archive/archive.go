@@ -44,7 +44,7 @@ func (v *Volume) add(name string, open func() (io.ReadCloser, error)) {
 }
 
 // AnalysisVersion changes when a cached page count, order or archive metadata can change.
-const AnalysisVersion = 7
+const AnalysisVersion = 8
 
 func ImageType(name string) string {
 	switch strings.ToLower(path.Ext(name)) {
@@ -128,8 +128,8 @@ func Open(filename string) (*Volume, error) {
 		return nil, errors.New("archive contains no readable pages")
 	}
 	slices.SortStableFunc(v.Pages, func(left, right member) int {
-		dirA, a := path.Split(left.Name)
-		dirB, b := path.Split(right.Name)
+		dirA, a := path.Split(strings.ToLower(left.Name))
+		dirB, b := path.Split(strings.ToLower(right.Name))
 		if dirA != dirB {
 			return naturalCompare(dirA, dirB)
 		}

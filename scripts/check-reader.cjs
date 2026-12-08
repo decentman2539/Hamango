@@ -814,6 +814,11 @@ library = Path(".local/library")
 volume = library / "星图选集" / "007.cbz"
 volume.parent.mkdir()
 (library / "Moon Atlas.cbz").rename(volume)
+with ZipFile(volume) as original, ZipFile(volume.with_suffix(".tmp"), "w") as updated:
+    for entry in original.infolist():
+        prefix = "PAGE" if entry.filename == "9.png" else "page"
+        updated.writestr(prefix + entry.filename, original.read(entry))
+volume.with_suffix(".tmp").replace(volume)
 with ZipFile(volume, "a") as book:
     book.writestr("ComicInfo.xml", "<ComicInfo><Title>Moon Atlas</Title><Number>7.5</Number><Writer>林星</Writer></ComicInfo>".encode())
 `], {cwd:temp})
