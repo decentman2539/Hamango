@@ -291,6 +291,7 @@ onUnmounted(() => {
 .reader-stage{background:black;color:#eee}
 .reader-stage[data-background=gray]{background:#212121}
 .reader-stage[data-background=white]{background:white;color:#212121}
+.reader-stage :deep(.render-status){display:grid;height:100%;place-items:center}
 .page-error p{color:inherit}
 .reader-stage img{vertical-align:top}
 .page-error{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);text-align:center}

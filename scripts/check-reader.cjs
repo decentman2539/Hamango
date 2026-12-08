@@ -58,8 +58,11 @@ async function verifyPdf(page, base, env) {
   const first = page.getByAltText('第 1 页', {exact: true})
   await first.evaluate(img => img.decode())
   await checkCancellation(env, () => page.keyboard.press('ArrowRight'), async () => {
+    const loading = page.getByRole('status').filter({hasText: '正在加载第 2 页'})
+    await loading.waitFor({timeout: 2000})
     await page.keyboard.press('ArrowLeft')
     await first.evaluate(img => img.decode())
+    assert.equal(await loading.count(), 0)
   })
   await page.goto(detail)
   await page.getByText('管理卷册', {exact: true}).click()
