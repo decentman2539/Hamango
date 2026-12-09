@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import EmptyShelfStatus from './EmptyShelfStatus.vue'
 import ShelfFilters from './ShelfFilters.vue'
 import {appendShelfFilters, shelfFilters} from './shelfFilters'
 import CatalogPagination from './CatalogPagination.vue'
@@ -114,7 +115,8 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
   <p v-if="error" role="alert">{{error.message}} <button v-if="!(error instanceof ShelfFilterError)" @click="retrySeries">重试</button></p>
   <p v-else-if="loading">正在加载系列…</p>
   <template v-else>
-    <p>{{total ? total+' 个系列' : '没有找到系列'}}</p>
+    <p v-if="total">{{total}} 个系列</p>
+    <EmptyShelfStatus v-else :active="!!user?.admin && !library && !query && !filterParams && page === 1" fallback="没有找到系列"/>
     <div ref="seriesGrid" class="grid" :class="{'shelf-ready': filtersReady}"><RouterLink class="card" v-for="s in items" :key="seriesPath(s)" @click.capture="rememberKeyboardLink" :to="{path:seriesPath(s), query:{...filters,q:query || undefined,filters:route.query.filters,tagSearch:route.query.tagSearch}}">
       <img v-nearby-cover="seriesCoverURL(s.libraryId,s.series)" alt=""><strong class="card-title" :title="s.series">{{s.series}}</strong>
       <small>{{s.volumes}} 卷 <template v-if="!library">· {{libraries.find(l=>l.id===s.libraryId)?.name}}</template></small>

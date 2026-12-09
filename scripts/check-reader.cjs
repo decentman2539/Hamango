@@ -1923,9 +1923,12 @@ with ZipFile(sys.argv[1], 'a') as book:
       await admin.route('**/api/tasks', route => route.fulfill({json:[{state:'running', id:1}]}))
       await admin.reload()
       await admin.getByRole('link', {name:'查看扫描进度', exact:true}).waitFor({timeout:4000})
+      await admin.route(/\/api\/series\?/, route => route.fulfill({json:{items:[], total:0}}))
+      await admin.getByRole('link', {name:'按系列浏览'}).click()
+      await admin.getByRole('link', {name:'查看扫描进度', exact:true}).waitFor({timeout:4000})
       await admin.unroute('**/api/tasks')
       await admin.route('**/api/tasks', route => route.fulfill({json:[{state:'done', id:1}]}))
-      await admin.getByText('没有找到书籍', {exact:true}).waitFor({timeout:6000})
+      await admin.getByText('没有找到系列', {exact:true}).waitFor({timeout:6000})
       return
     }
     if (process.argv.includes('--mihon-browser-links')) {
