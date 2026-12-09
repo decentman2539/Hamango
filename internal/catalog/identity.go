@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 
 	"mangagopher/internal/scan"
 )
@@ -18,6 +19,8 @@ const identitySchema = `CREATE TABLE IF NOT EXISTS volume_identity (
  CREATE INDEX IF NOT EXISTS volume_identity_digest ON volume_identity(digest);`
 
 func fileDigest(path string) (string, error) { return digestFile(context.Background(), path) }
+
+var digestBuffers = sync.Pool{New: func() any { return new([32 * 1024]byte) }}
 
 type digestReader struct {
 	ctx  context.Context
@@ -38,7 +41,9 @@ func digestFile(ctx context.Context, path string) (string, error) {
 	}
 	defer f.Close()
 	h := sha256.New()
-	if _, err = io.Copy(h, digestReader{ctx, f}); err != nil {
+	buffer := digestBuffers.Get().(*[32 * 1024]byte)
+	defer digestBuffers.Put(buffer)
+	if _, err = io.CopyBuffer(h, digestReader{ctx, f}, buffer[:]); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
