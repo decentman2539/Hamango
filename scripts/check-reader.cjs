@@ -1760,6 +1760,33 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
       assert((await device.request.post(base + '/api/login', {data:{email,password:'updated-password'}})).ok())
       return
     }
+    if (process.argv.includes('--reader-switch-pending-resume')) {
+      const books = await (await admin.request.get(base + '/api/books')).json()
+      const first = books.find(book => book.title === 'Moon Atlas')
+      const next = books.find(book => book.title === 'Amber Coast')
+      const resumeURL = base + '/api/books/' + first.id + '/progress?location=true'
+      let release
+      const gate = new Promise(resolve => { release = resolve })
+      await admin.route(resumeURL, async route => {
+        await gate
+        await route.fulfill({json:{page:3, block:0}})
+      }, {times:1})
+      try {
+        const requested = admin.waitForRequest(request => request.url() === resumeURL)
+        await admin.evaluate(id => { location.hash = '/book/' + id + '/read' }, first.id)
+        await requested
+        const aborted = admin.waitForEvent('requestfailed', {predicate:request => request.url() === resumeURL})
+        await admin.evaluate(id => { location.hash = '/book/' + id + '/read' }, next.id)
+        await aborted
+        const image = admin.getByAltText('第 1 页', {exact:true})
+        await image.evaluate(element => element.decode())
+        assert((await image.getAttribute('src')).includes('/api/books/' + next.id + '/pages/1'))
+      } finally {
+        release()
+        await admin.unrouteAll({behavior:'ignoreErrors'})
+      }
+      return
+    }
     if (process.argv.includes('--reader-spreads')) {
       const books = await (await admin.request.get(base + '/api/books')).json()
       const book = books.find(item => item.title === 'Amber Coast')
