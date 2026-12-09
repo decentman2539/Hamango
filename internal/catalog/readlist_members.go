@@ -86,7 +86,44 @@ func (l *ReadLists) editableList(id, revision int64) (ReadList, error) {
 	return list, nil
 }
 
+// appendOne avoids decoding the whole list into Go strings for a single selection.
+func (l *ReadLists) appendOne(id, revision int64, book string) (int, error) {
+	tx, err := l.db.Begin()
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec(`UPDATE readlists SET books=json_insert(books,'$[#]',?), revision=revision+1
+ WHERE id=? AND revision=? AND ?<>'' AND NOT EXISTS (SELECT 1 FROM json_each(books) WHERE value=?)`, book, id, revision, book, book)
+	if err != nil {
+		return 0, err
+	}
+	rows, err := result.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if rows == 0 {
+		var storedRevision int64
+		if err := tx.QueryRow("SELECT revision FROM readlists WHERE id=?", id).Scan(&storedRevision); err != nil {
+			return 0, err
+		}
+		if storedRevision != revision {
+			return 0, ErrStaleList
+		}
+		if book == "" {
+			return 0, ErrInvalidList
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	return int(rows), nil
+}
+
 func (l *ReadLists) AppendBooks(id, revision int64, books []string) (int, error) {
+	if len(books) == 1 {
+		return l.appendOne(id, revision, books[0])
+	}
 	list, err := l.editableList(id, revision)
 	if err != nil {
 		return 0, err

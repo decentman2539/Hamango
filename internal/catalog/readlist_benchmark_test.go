@@ -154,3 +154,30 @@ func BenchmarkLongReadListMove(b *testing.B) {
 		}
 	}
 }
+
+func BenchmarkRepeatAppendToLongReadList(b *testing.B) {
+	db, err := OpenDatabase(filepath.Join(b.TempDir(), "catalog"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer db.Close()
+	lists, err := NewReadLists(db)
+	if err != nil {
+		b.Fatal(err)
+	}
+	list := ReadList{Name: "Repeated selection"}
+	for i := range 10000 {
+		list.Books = append(list.Books, fmt.Sprintf("%064x", i))
+	}
+	if err := lists.Save(&list); err != nil {
+		b.Fatal(err)
+	}
+	selection := list.Books[5000:5001]
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if added, err := lists.AppendBooks(list.ID, list.Revision, selection); err != nil || added != 0 {
+			b.Fatal(added, err)
+		}
+	}
+}

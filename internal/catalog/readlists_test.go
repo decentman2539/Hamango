@@ -231,6 +231,14 @@ func TestAppendBooksKeepsSelectionOrder(t *testing.T) {
 	if err != nil || added != 0 {
 		t.Fatal(added, err)
 	}
+	added, err = lists.AppendBooks(initial.ID, all[0].Revision, []string{"new"})
+	if err != nil || added != 1 {
+		t.Fatal(added, err)
+	}
+	stored, err := lists.All()
+	if err != nil || stored[0].Revision != all[0].Revision+1 || !slices.Equal(stored[0].Books, []string{"middle", "last", "first", "new"}) {
+		t.Fatal(stored, err)
+	}
 }
 
 func TestReadListResumeFollowsPersonalProgressAndVisibleOrder(t *testing.T) {
