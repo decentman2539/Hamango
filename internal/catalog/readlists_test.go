@@ -161,7 +161,7 @@ func TestReadListRenameAndDelete(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := lists.All()
-	if err != nil || len(got) != 1 || got[0].Name != "After" || got[0].Revision != 3 || !slices.Equal(got[0].Books, []string{"b", "a"}) {
+	if err != nil || len(got) != 1 || got[0].Name != "After" || got[0].Revision != 3 || got[0].CreatedAt != 0 || got[0].ModifiedAt <= 0 || !slices.Equal(got[0].Books, []string{"b", "a"}) {
 		t.Fatalf("%+v %v", got, err)
 	}
 	if err := lists.Delete(7, 2); !errors.Is(err, ErrStaleList) {

@@ -452,7 +452,7 @@ func mihonListFilter(w http.ResponseWriter, r *http.Request, lib *catalog.Librar
 	if query.FullTextSearch != nil {
 		query.Search = *query.FullTextSearch
 	}
-	filter := catalog.ShelfFilter{AnyWriters: writers, Libraries: allowed, UserID: currentUser(r).ID, SeriesStatuses: statuses, AnyTags: tags, AnyPublishers: publishers, CollectionID: collectionID, Search: query.Search, Sort: sort, Limit: mihonPageSize, Offset: page * mihonPageSize, PageImagesOnly: books}
+	filter := catalog.ShelfFilter{AnyWriters: writers, Libraries: allowed, UserID: currentUser(r).ID, SeriesStatuses: statuses, AnyTags: tags, AnyPublishers: publishers, CollectionID: collectionID, Search: mihonSearchEscapes.Replace(query.Search), Sort: sort, Limit: mihonPageSize, Offset: page * mihonPageSize, PageImagesOnly: books}
 	if books {
 		filter.States = states
 	} else {
@@ -460,6 +460,16 @@ func mihonListFilter(w http.ResponseWriter, r *http.Request, lib *catalog.Librar
 	}
 	return filter, true
 }
+
+// Mihon escapes Lucene punctuation before sending its search term.
+var mihonSearchEscapes = func() *strings.Replacer {
+	const punctuation = `-+&|!(){}[]^"~*?:\/`
+	pairs := make([]string, 0, 2*len(punctuation))
+	for _, char := range punctuation {
+		pairs = append(pairs, `\`+string(char), string(char))
+	}
+	return strings.NewReplacer(pairs...)
+}()
 
 func mihonPagination[T any](content []T, total, offset, size int) map[string]any {
 	number, pages := 0, 0

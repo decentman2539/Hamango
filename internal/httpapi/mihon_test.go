@@ -352,6 +352,56 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 		}
 	}
 
+	newer := catalog.ReadList{Name: "Alphabetical (first)", Books: []string{shelf.Items[0].ID}}
+	if err := lists.Save(&newer); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ sort, first string }{
+		{"createdDate,asc", "Weekend"}, {"createdDate,desc", newer.Name},
+		{"lastModifiedDate,desc", "Weekend"},
+	} {
+		if tc.sort == "lastModifiedDate,desc" {
+			if err := lists.Rename(list.ID, list.Revision, list.Name); err != nil {
+				t.Fatal(err)
+			}
+		}
+		req := httptest.NewRequest("GET", "/api/v1/readlists?sort="+tc.sort, nil)
+		req.Header.Set("X-API-Key", key.Secret)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		var result struct{ Content []mihonReadList }
+		if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil || len(result.Content) != 2 || result.Content[0].Name != tc.first || result.Content[0].CreatedDate == "" || result.Content[0].LastModifiedDate == "" {
+			t.Fatalf("%s: %d %s", tc.sort, response.Code, response.Body.String())
+		}
+	}
+
+	for _, tc := range []struct {
+		query              string
+		count, total, page int
+		first              string
+	}{
+		{"size=1&page=0", 1, 2, 0, newer.Name},
+		{"size=1&page=1", 1, 2, 1, "Weekend"},
+		{"size=1&page=2", 0, 2, 2, ""},
+		{"size=1&page=2&unpaged=true", 2, 2, 0, newer.Name},
+		{"size=1&library_id=2&library_id=1", 1, 2, 0, newer.Name},
+	} {
+		req := httptest.NewRequest("GET", "/api/v1/readlists?"+tc.query, nil)
+		req.Header.Set("X-API-Key", key.Secret)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		var result struct {
+			Content               []mihonReadList
+			TotalElements, Number int
+		}
+		if err := json.Unmarshal(response.Body.Bytes(), &result); response.Code != 200 || err != nil || len(result.Content) != tc.count || result.TotalElements != tc.total || result.Number != tc.page {
+			t.Fatalf("%s: %d %s", tc.query, response.Code, response.Body.String())
+		}
+		if tc.count > 0 && result.Content[0].Name != tc.first {
+			t.Fatalf("%s: first list %q", tc.query, result.Content[0].Name)
+		}
+	}
+
 	listPath := fmt.Sprintf("/api/v1/readlists/%d", list.ID)
 	for _, tc := range []struct {
 		path   string
@@ -360,6 +410,7 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 	}{
 		{"/api/v1/readlists?search=week&library_id=1&page=0", 200, `"name":"Weekend"`},
 		{"/api/v1/readlists?search=week&library_id=2", 200, `"content":[]`},
+		{"/api/v1/readlists?search=%5C%28first%5C%29", 200, `"name":"Alphabetical (first)"`},
 		{listPath, 200, `"filtered":true`},
 		{listPath + "/books?unpaged=true", 200, `"tags":["visible-tag"]`},
 		{listPath + "/thumbnail", 307, ""},

@@ -3,6 +3,7 @@ package catalog
 import (
 	"encoding/json"
 	"slices"
+	"time"
 )
 
 type ListSummary struct {
@@ -105,8 +106,8 @@ func (l *ReadLists) appendOne(id, revision int64, book string) (int, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
-	result, err := tx.Exec(`UPDATE readlists SET books=json_insert(books,'$[#]',?), revision=revision+1
- WHERE id=? AND revision=? AND ?<>'' AND NOT EXISTS (SELECT 1 FROM json_each(books) WHERE value=?)`, book, id, revision, book, book)
+	result, err := tx.Exec(`UPDATE readlists SET books=json_insert(books,'$[#]',?), revision=revision+1, modified_at=?
+ WHERE id=? AND revision=? AND ?<>'' AND NOT EXISTS (SELECT 1 FROM json_each(books) WHERE value=?)`, book, time.Now().UnixNano(), id, revision, book, book)
 	if err != nil {
 		return 0, err
 	}

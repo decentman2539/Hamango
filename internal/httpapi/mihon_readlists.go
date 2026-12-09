@@ -1,12 +1,14 @@
 package httpapi
 
 import (
+	"cmp"
 	"encoding/json"
 	"net/http"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"mangagopher/internal/catalog"
 )
@@ -23,6 +25,13 @@ type mihonReadList struct {
 	Filtered         bool     `json:"filtered"`
 }
 
+func mihonReadListDate(timestamp int64) string {
+	if timestamp == 0 {
+		return ""
+	}
+	return time.Unix(0, timestamp).UTC().Format(time.RFC3339Nano)
+}
+
 func registerMihonReadLists(mux *http.ServeMux, lib *catalog.Library, tags *catalog.Tags, lists *catalog.ReadLists) {
 	if lists == nil {
 		return
@@ -34,18 +43,30 @@ func registerMihonReadLists(mux *http.ServeMux, lib *catalog.Library, tags *cata
 				result.BookIDs = append(result.BookIDs, id)
 			}
 		}
+		result.CreatedDate = mihonReadListDate(row.CreatedAt)
+		result.LastModifiedDate = mihonReadListDate(row.ModifiedAt)
 		result.Filtered = len(result.BookIDs) != len(row.Books)
 		return result
 	}
 	mux.HandleFunc("GET "+mihonReadListsPath, func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
-		page := 0
-		if raw := query.Get("page"); raw != "" {
+		page, size := 0, mihonPageSize
+		unpaged := query.Get("unpaged") == "true"
+		if !unpaged {
 			var err error
-			page, err = strconv.Atoi(raw)
-			if err != nil || page < 0 || page >= maxCatalogPage {
-				http.Error(w, "无效页码", 400)
-				return
+			if raw := query.Get("page"); raw != "" {
+				page, err = strconv.Atoi(raw)
+				if err != nil || page < 0 || page >= maxCatalogPage {
+					http.Error(w, "无效页码", 400)
+					return
+				}
+			}
+			if raw := query.Get("size"); raw != "" {
+				size, err = strconv.Atoi(raw)
+				if err != nil || size < 1 || size > 2000 {
+					http.Error(w, "无效分页大小", 400)
+					return
+				}
 			}
 		}
 		scope, err := visibleLibraries(lib, r, "")
@@ -53,8 +74,8 @@ func registerMihonReadLists(mux *http.ServeMux, lib *catalog.Library, tags *cata
 			http.Error(w, "无法读取书库", 500)
 			return
 		}
-		if raw := query.Get("library_id"); raw != "" {
-			requested := strings.Split(raw, ",")
+		if values := query["library_id"]; len(values) > 0 {
+			requested := strings.Split(strings.Join(values, ","), ",")
 			scope = slices.DeleteFunc(scope, func(id int64) bool { return !slices.Contains(requested, strconv.FormatInt(id, 10)) })
 		}
 		rows, err := lists.All()
@@ -62,12 +83,35 @@ func registerMihonReadLists(mux *http.ServeMux, lib *catalog.Library, tags *cata
 			http.Error(w, "无法读取书单", 500)
 			return
 		}
-		term := strings.ToLower(strings.TrimSpace(query.Get("search")))
-		if query.Get("sort") == "name,desc" {
-			slices.Reverse(rows)
+		term := strings.ToLower(mihonSearchEscapes.Replace(strings.TrimSpace(query.Get("search"))))
+		sortField, direction, _ := strings.Cut(query.Get("sort"), ",")
+		switch sortField {
+		case "name":
+			if direction == "desc" {
+				slices.Reverse(rows)
+			}
+		case "createdDate", "lastModifiedDate":
+			slices.SortFunc(rows, func(a, b catalog.ReadList) int {
+				left, right := a.CreatedAt, b.CreatedAt
+				if sortField == "lastModifiedDate" {
+					left, right = a.ModifiedAt, b.ModifiedAt
+				}
+				switch {
+				case left == right:
+					return cmp.Compare(a.ID, b.ID)
+				case left == 0:
+					return 1
+				case right == 0:
+					return -1
+				case direction == "desc":
+					return cmp.Compare(right, left)
+				default:
+					return cmp.Compare(left, right)
+				}
+			})
 		}
 		content := make([]mihonReadList, 0, mihonPageSize)
-		offset, total := page*mihonPageSize, 0
+		offset, total := page*size, 0
 		for _, row := range rows {
 			if !strings.Contains(strings.ToLower(row.Name), term) {
 				continue
@@ -76,13 +120,16 @@ func registerMihonReadLists(mux *http.ServeMux, lib *catalog.Library, tags *cata
 			if len(dto.BookIDs) == 0 {
 				continue
 			}
-			if total >= offset && len(content) < mihonPageSize {
+			if unpaged || (total >= offset && len(content) < size) {
 				content = append(content, dto)
 			}
 			total++
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(mihonPagination(content, total, offset, mihonPageSize))
+		if unpaged {
+			size = total
+		}
+		json.NewEncoder(w).Encode(mihonPagination(content, total, offset, size))
 	})
 	for _, suffix := range []string{"", "/books", "/thumbnail"} {
 		mux.HandleFunc("GET "+mihonReadListsPath+"/{id}"+suffix, func(w http.ResponseWriter, r *http.Request) {

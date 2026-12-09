@@ -5,13 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"time"
 )
 
 type ReadList struct {
-	ID       int64    `json:"id"`
-	Revision int64    `json:"revision"`
-	Name     string   `json:"name"`
-	Books    []string `json:"books"`
+	CreatedAt  int64    `json:"-"`
+	ModifiedAt int64    `json:"-"`
+	ID         int64    `json:"id"`
+	Revision   int64    `json:"revision"`
+	Name       string   `json:"name"`
+	Books      []string `json:"books"`
 }
 
 type ReadLists struct {
@@ -56,6 +59,14 @@ func newListStore(db *sql.DB, table string) (*ReadLists, error) {
 			return nil, err
 		}
 	}
+	for _, column := range []string{"created_at", "modified_at"} {
+		if !strings.Contains(definition, column) {
+			if _, err := tx.Exec("ALTER TABLE " + table + " ADD COLUMN " + column + " INTEGER NOT NULL DEFAULT 0"); err != nil {
+				return nil, err
+			}
+		}
+	}
+
 	if _, err := tx.Exec("CREATE INDEX IF NOT EXISTS " + table + "_name ON " + table + "(name)"); err != nil {
 		return nil, err
 	}
@@ -78,7 +89,7 @@ func (l *ReadLists) Find(id int64) (ReadList, bool, error) {
 }
 
 func (l *ReadLists) matching(id int64) ([]ReadList, error) {
-	query := "SELECT id, revision, name, books FROM " + l.table
+	query := "SELECT id, revision, name, books, created_at, modified_at FROM " + l.table
 	var args []any
 	if id != 0 {
 		query += " WHERE id=?"
@@ -93,7 +104,7 @@ func (l *ReadLists) matching(id int64) ([]ReadList, error) {
 	for rows.Next() {
 		var list ReadList
 		var books []byte
-		if err := rows.Scan(&list.ID, &list.Revision, &list.Name, &books); err != nil {
+		if err := rows.Scan(&list.ID, &list.Revision, &list.Name, &books, &list.CreatedAt, &list.ModifiedAt); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(books, &list.Books); err != nil {
@@ -127,20 +138,23 @@ func (l *ReadLists) saveValidated(list *ReadList) error {
 	if err != nil {
 		return err
 	}
+	now := time.Now().UnixNano()
 	if list.ID == 0 {
-		result, err := l.db.Exec("INSERT INTO "+l.table+"(revision,name,books) VALUES(1,?,?)", list.Name, string(books))
+		result, err := l.db.Exec("INSERT INTO "+l.table+"(revision,name,books,created_at,modified_at) VALUES(1,?,?,?,?)", list.Name, string(books), now, now)
 		if err != nil {
 			return err
 		}
 		list.ID, err = result.LastInsertId()
 		list.Revision = 1
+		list.CreatedAt, list.ModifiedAt = now, now
 		return err
 	}
-	result, err := l.db.Exec("UPDATE "+l.table+" SET revision=revision+1,name=?,books=? WHERE id=? AND revision=?", list.Name, string(books), list.ID, list.Revision)
+	result, err := l.db.Exec("UPDATE "+l.table+" SET revision=revision+1,name=?,books=?,modified_at=? WHERE id=? AND revision=?", list.Name, string(books), now, list.ID, list.Revision)
 	if err := checkListRevision(result, err); err != nil {
 		return err
 	}
 	list.Revision++
+	list.ModifiedAt = now
 	return nil
 }
 
@@ -173,7 +187,7 @@ func (l *ReadLists) Rename(id, revision int64, name string) error {
 	if name == "" {
 		return ErrInvalidList
 	}
-	return checkListRevision(l.db.Exec("UPDATE "+l.table+" SET name=?, revision=revision+1 WHERE id=? AND revision=?", name, id, revision))
+	return checkListRevision(l.db.Exec("UPDATE "+l.table+" SET name=?, revision=revision+1, modified_at=? WHERE id=? AND revision=?", name, time.Now().UnixNano(), id, revision))
 }
 func (l *ReadLists) Delete(id, revision int64) error {
 	return checkListRevision(l.db.Exec("DELETE FROM "+l.table+" WHERE id=? AND revision=?", id, revision))
@@ -210,17 +224,17 @@ func (l *ReadLists) Reading(listID, user int64, libraries []int64) (ListReading,
 }
 
 func (l *ReadLists) RemoveLibraryMembers(tx *sql.Tx, id int64) error {
-	_, err := tx.Exec(`UPDATE `+l.table+` SET revision=revision+1, books=(
+	_, err := tx.Exec(`UPDATE `+l.table+` SET revision=revision+1, modified_at=?, books=(
  SELECT json_group_array(value) FROM (
  SELECT value FROM json_each(books) WHERE value NOT IN (SELECT id FROM volume_identity WHERE library_id=?) ORDER BY key
- )) WHERE EXISTS (SELECT 1 FROM json_each(books) WHERE value IN (SELECT id FROM volume_identity WHERE library_id=?))`, id, id)
+ )) WHERE EXISTS (SELECT 1 FROM json_each(books) WHERE value IN (SELECT id FROM volume_identity WHERE library_id=?))`, time.Now().UnixNano(), id, id)
 	return err
 }
 
 func (l *ReadLists) RemoveOfflineMembers(tx *sql.Tx, ids string) error {
-	_, err := tx.Exec(`UPDATE `+l.table+` SET revision=revision+1, books=(
+	_, err := tx.Exec(`UPDATE `+l.table+` SET revision=revision+1, modified_at=?, books=(
  SELECT json_group_array(value) FROM (
  SELECT value FROM json_each(books) WHERE value NOT IN (SELECT value FROM json_each(?)) ORDER BY key
- )) WHERE EXISTS (SELECT 1 FROM json_each(books) WHERE value IN (SELECT value FROM json_each(?)))`, ids, ids)
+ )) WHERE EXISTS (SELECT 1 FROM json_each(books) WHERE value IN (SELECT value FROM json_each(?)))`, time.Now().UnixNano(), ids, ids)
 	return err
 }

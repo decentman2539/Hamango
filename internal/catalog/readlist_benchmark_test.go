@@ -40,7 +40,7 @@ func BenchmarkReadListSummaries(b *testing.B) {
 			}
 			defer tx.Rollback()
 			for i := 1; i <= listCount; i++ {
-				if _, err := tx.Exec("INSERT INTO readlists VALUES (?,1,?,?)", i, fmt.Sprintf("List %04d", i), string(raw)); err != nil {
+				if _, err := tx.Exec("INSERT INTO readlists(id,revision,name,books) VALUES (?,1,?,?)", i, fmt.Sprintf("List %04d", i), string(raw)); err != nil {
 					b.Fatal(err)
 				}
 			}
