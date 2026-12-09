@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"time"
 )
 
 type epubItem struct {
@@ -28,6 +29,7 @@ type epubPackage struct {
 	Title     string     `xml:"metadata>title"`
 	Authors   []string   `xml:"metadata>creator"`
 	Summary   string     `xml:"metadata>description"`
+	Date      string     `xml:"metadata>date"`
 	Manifest  []epubItem `xml:"manifest>item"`
 	SpineInfo struct {
 		TOC     string `xml:"toc,attr"`
@@ -476,6 +478,16 @@ func (v *Volume) loadEPUB(files []*zip.File, page int) error {
 		}
 		return errors.New("EPUB 没有可读页面")
 	}
-	v.bookInfo = ComicInfo{Title: book.Title, Writer: strings.Join(book.Authors, ", "), Summary: book.Summary}
+	v.bookInfo = ComicInfo{Title: book.Title, Writer: strings.Join(book.Authors, ", "), Summary: book.Summary, ReleaseDate: epubReleaseDate(book.Date)}
 	return nil
+}
+
+func epubReleaseDate(raw string) string {
+	raw = strings.TrimSpace(raw)
+	for _, layout := range []string{time.DateOnly, time.RFC3339, "2006-01-02T15:04:05"} {
+		if date, err := time.Parse(layout, raw); err == nil && date.Year() >= 1 {
+			return date.Format(time.DateOnly)
+		}
+	}
+	return ""
 }

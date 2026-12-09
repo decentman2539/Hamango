@@ -14,6 +14,7 @@ import tempfile
 import time
 import urllib.request
 from urllib.parse import urlencode
+from zipfile import ZipFile
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("binary", type=Path)
@@ -22,7 +23,11 @@ parser.add_argument("--mixed-tags", action="store_true",
                     help="use Chinese and Japanese tags with mixed-case Latin text")
 parser.add_argument("--scan-sample", type=Path,
                     help="scan 50000 links to this synthetic CBZ while querying the popular tag pair")
+parser.add_argument("--independent-archives", action="store_true",
+                    help="copy the scan sample into separate CBZ files with unique ZIP comments")
 args = parser.parse_args()
+if args.independent_archives and not args.scan_sample:
+    parser.error("--independent-archives requires --scan-sample")
 if args.samples < 1:
     parser.error("--samples must be positive")
 
@@ -60,7 +65,7 @@ with tempfile.TemporaryDirectory() as directory:
                 book = f"{i:05}"
                 series = f"Series {i % 3000:04}"
                 title = "Volume " + book
-                db.execute("INSERT INTO shelf VALUES(?,1,?,?,?,8,'')",
+                db.execute("INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES(?,1,?,?,?,8,'')",
                            (book, series, title, (title + " " + series).lower()))
                 tags = [tag_names[i % len(tag_names)]]
                 if i % 2 == 0:
@@ -115,7 +120,13 @@ with tempfile.TemporaryDirectory() as directory:
             for i in range(50_000):
                 folder = library / f"series-{i // 20:04}"
                 folder.mkdir(exist_ok=True)
-                os.link(sample, folder / f"{i:05}.cbz")
+                destination = folder / f"{i:05}.cbz"
+                if args.independent_archives:
+                    shutil.copyfile(sample, destination)
+                    with ZipFile(destination, "a") as archive:
+                        archive.comment = f"Benchmark volume {i:05}".encode("ascii")
+                else:
+                    os.link(sample, destination)
             cases = [cases[1]]
             with client.open(urllib.request.Request(base + "/library/scan", data=b"")) as response:
                 job_id = json.load(response)["id"]
@@ -166,7 +177,9 @@ with tempfile.TemporaryDirectory() as directory:
                 if time.monotonic() > deadline:
                     raise RuntimeError("scan did not finish within 120 seconds")
                 time.sleep(0.1)
-            assert job["state"] == "done" and job["report"]["opened"] == 50_000, job
+            assert job["state"] == "done", job
+            assert job["report"]["opened"] == job["report"]["books"] == 50_000, job
+            assert not job["report"]["errors"], job
             # After publication, the SQL shelf and the in-memory detail lookup must
             # agree on the same newly scanned books (the synthetic seed has no such series).
             with client.open(base + "/shelf?" + urlencode({"series": "series-2499"})) as response:

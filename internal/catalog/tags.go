@@ -1,8 +1,12 @@
 package catalog
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"net/url"
+	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/mattn/go-sqlite3"
@@ -10,7 +14,18 @@ import (
 
 func init() {
 	sql.Register("catalog-sqlite3", &sqlite3.SQLiteDriver{ConnectHook: func(conn *sqlite3.SQLiteConn) error {
-		return conn.RegisterFunc("unicode_lower", strings.ToLower, true)
+		if err := conn.RegisterFunc("unicode_lower", strings.ToLower, true); err != nil {
+			return err
+		}
+		if err := conn.RegisterFunc("file_name_key", func(relative string) string {
+			return strings.ToLower(filepath.Base(relative))
+		}, true); err != nil {
+			return err
+		}
+		return conn.RegisterFunc("series_shuffle", func(seed string, library int64, series string) []byte {
+			key := sha256.Sum256([]byte(seed + "/" + strconv.FormatInt(library, 10) + "/" + series))
+			return key[:]
+		}, true)
 	}})
 }
 
@@ -18,7 +33,21 @@ type Tags struct{ db *sql.DB }
 
 // OpenDatabase opens SQLite with the Unicode functions used by catalog queries.
 func OpenDatabase(path string) (*sql.DB, error) {
-	return sql.Open("catalog-sqlite3", path)
+	return openDatabase(path, "")
+}
+
+// OpenReadOnlyDatabase opens the same catalog file without write access.
+func OpenReadOnlyDatabase(path string) (*sql.DB, error) {
+	return openDatabase(path, "mode=ro")
+}
+
+func openDatabase(path, options string) (*sql.DB, error) {
+	absolute, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	uri := url.URL{Scheme: "file", Path: absolute, RawQuery: options}
+	return sql.Open("catalog-sqlite3", uri.String())
 }
 
 func OpenTags(path string) (*Tags, error) {
@@ -32,6 +61,22 @@ func OpenTags(path string) (*Tags, error) {
  PRIMARY KEY(book_id,tag)
  ) WITHOUT ROWID;
  CREATE INDEX IF NOT EXISTS tags_by_name ON book_tags(tag,book_id);` + seriesMetadataSchema)
+	for _, column := range []struct{ name, definition string }{
+		{"links", "TEXT NOT NULL DEFAULT '[]'"},
+		{"alternate_titles", "TEXT NOT NULL DEFAULT '[]'"},
+		{"reading_direction", "TEXT NOT NULL DEFAULT ''"},
+		{"age_rating", "INTEGER CHECK(age_rating>=0)"},
+		{"total_book_count", "INTEGER CHECK(total_book_count>0)"},
+	} {
+		if err != nil {
+			break
+		}
+		var missing bool
+		err = db.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM pragma_table_info('series_metadata') WHERE name=?)", column.name).Scan(&missing)
+		if err == nil && missing {
+			_, err = db.Exec("ALTER TABLE series_metadata ADD COLUMN " + column.name + " " + column.definition)
+		}
+	}
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -148,4 +193,19 @@ func (s *Tags) Books(lib *Library, filter []string) ([]Book, error) {
 		}
 	}
 	return selected, rows.Err()
+}
+
+func (s *Tags) RemoveLibraryData(tx *sql.Tx, id int64) error {
+	for _, query := range []string{
+		"DELETE FROM book_tags WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?)",
+		"DELETE FROM series_metadata WHERE library_id=?",
+		"DELETE FROM series_covers WHERE library_id=?",
+		"DELETE FROM series_artwork_candidates WHERE library_id=?",
+		"DELETE FROM series_artwork WHERE library_id=?",
+	} {
+		if _, err := tx.Exec(query, id); err != nil {
+			return err
+		}
+	}
+	return nil
 }

@@ -13,7 +13,7 @@ type SeriesReading struct {
 func (s *Tags) SeriesReading(ref SeriesRef, user int64) (SeriesReading, error) {
 	var entry SeriesReading
 	err := s.db.QueryRow(`WITH visible(library_id,series) AS (VALUES(?,?)), recorded AS (
- SELECT s.id,s.title,s.pages,p.page,p.read_at FROM visible
+ SELECT s.id,s.title,s.volume_key,s.pages,p.page,p.read_at FROM visible
  JOIN shelf s USING(library_id,series) JOIN progress p ON p.book_id=s.id AND p.user_id=?3
  ), cover AS (SELECT id,modified FROM visible JOIN shelf ON id=`+seriesCoverID+`),
  ongoing AS (SELECT id,page FROM recorded WHERE page<pages

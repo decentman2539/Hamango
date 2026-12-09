@@ -49,6 +49,9 @@ func registerSeriesMetadata(mux *http.ServeMux, store *catalog.Tags) {
 			}
 			if r.URL.Path == "/api/series/metadata" {
 				err = store.SaveSeriesMetadata(ref, metadata)
+				if err == nil {
+					metadata, err = store.SeriesMetadata(ref)
+				}
 			}
 		} else if r.URL.Path == "/api/series/reading" {
 			response, err = store.SeriesReading(ref, account.ID)
@@ -58,7 +61,7 @@ func registerSeriesMetadata(mux *http.ServeMux, store *catalog.Tags) {
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			http.NotFound(w, r)
-		case errors.Is(err, catalog.ErrSeriesStatus):
+		case errors.Is(err, catalog.ErrSeriesLink), errors.Is(err, catalog.ErrSeriesDirection), errors.Is(err, catalog.ErrSeriesStatus), errors.Is(err, catalog.ErrSeriesAgeRating), errors.Is(err, catalog.ErrSeriesTotalBookCount):
 			http.Error(w, err.Error(), 400)
 		case err != nil:
 			http.Error(w, "无法访问系列资料", 500)

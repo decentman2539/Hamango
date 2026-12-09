@@ -3,6 +3,7 @@ package catalog
 
 import (
 	"archive/zip"
+	"cmp"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -45,15 +47,17 @@ type Book struct {
 }
 
 type Library struct {
-	invalidZIP     map[string]scan.File // Previous scan, guarded by scanMu.
-	restoredSearch map[string]string    // Released after the startup scan reconciles the on-disk index.
-	db             *sql.DB
-	scanMu         sync.Mutex
-	mu             sync.RWMutex
-	books          []Book
-	documents      map[string][]string
-	series         map[SeriesRef]bool
-	byID           map[string]int
+	invalidZIP    map[string]scan.File          // Previous scan, guarded by scanMu.
+	restoredIndex map[string]restoredShelfEntry // Released after the startup scan reconciles the on-disk index.
+	db            *sql.DB
+	scanMu        sync.Mutex
+	mu            sync.RWMutex
+	books         []Book
+	duplicates    []DuplicateGroup
+	documents     map[string][]string
+	series        map[SeriesRef]bool
+	byID          map[string]int
+	version       string
 }
 
 func Load(root string, db *sql.DB) (*Library, error) {
@@ -66,12 +70,45 @@ func LoadWithReport(root string, db *sql.DB) (*Library, scan.Report, error) {
 	if err != nil {
 		return nil, scan.Report{}, err
 	}
+	var needsVolumeKey bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('shelf')) AND NOT EXISTS(SELECT 1 FROM pragma_table_info('shelf') WHERE name='volume_key')").Scan(&needsVolumeKey); err != nil {
+		return nil, scan.Report{}, err
+	}
+	if needsVolumeKey {
+		if _, err := db.Exec("ALTER TABLE shelf ADD COLUMN volume_key TEXT"); err != nil {
+			return nil, scan.Report{}, err
+		}
+	}
+	var needsWriterKey bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('shelf')) AND NOT EXISTS(SELECT 1 FROM pragma_table_info('shelf') WHERE name='writer_key')").Scan(&needsWriterKey); err != nil {
+		return nil, scan.Report{}, err
+	}
+	if needsWriterKey {
+		if _, err := db.Exec("ALTER TABLE shelf ADD COLUMN writer_key TEXT NOT NULL DEFAULT ''"); err != nil {
+			return nil, scan.Report{}, err
+		}
+	}
 	_, err = db.Exec(identitySchema + shelfSchema + analysisSchema + "CREATE TABLE IF NOT EXISTS discovery(book_id TEXT PRIMARY KEY, added INTEGER NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS library_roots(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,path TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS metadata_edits(book_id TEXT PRIMARY KEY,fields TEXT NOT NULL) WITHOUT ROWID")
 	if err != nil {
 		return nil, scan.Report{}, err
 	}
+	var hasReleaseDate bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('shelf') WHERE name='release_date')").Scan(&hasReleaseDate); err != nil {
+		return nil, scan.Report{}, err
+	}
+	if !hasReleaseDate {
+		if _, err := db.Exec("ALTER TABLE shelf ADD COLUMN release_date TEXT NOT NULL DEFAULT ''"); err != nil {
+			return nil, scan.Report{}, err
+		}
+	}
+
 	_, err = db.Exec("INSERT INTO library_roots(id,name,path) VALUES(1,'我的书库',?) ON CONFLICT(id) DO UPDATE SET path=excluded.path WHERE path<>excluded.path", root)
 	if err != nil {
+		return nil, scan.Report{}, err
+	}
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS library_id_sequence(singleton INTEGER PRIMARY KEY CHECK(singleton=1), last_id INTEGER NOT NULL);
+ INSERT INTO library_id_sequence(singleton,last_id) SELECT 1,MAX(id) FROM library_roots WHERE true
+ ON CONFLICT(singleton) DO UPDATE SET last_id=MAX(last_id,excluded.last_id)`); err != nil {
 		return nil, scan.Report{}, err
 	}
 	lib := &Library{db: db}
@@ -82,21 +119,48 @@ func LoadWithReport(root string, db *sql.DB) (*Library, scan.Report, error) {
 	return lib, report, err
 }
 
+// Version identifies the published scan snapshot, including across restarts.
+func (lib *Library) Version() string {
+	lib.mu.RLock()
+	defer lib.mu.RUnlock()
+	return lib.version
+}
+
 func (lib *Library) Refresh() (scan.Report, error) {
 	return lib.Scan(false)
 }
 
 func (lib *Library) Scan(retryFailed bool) (scan.Report, error) {
+	return lib.ScanLibrary(0, retryFailed)
+}
+
+func (lib *Library) ScanLibrary(libraryID int64, retryFailed bool) (scan.Report, error) {
+	return lib.scanLibrary(libraryID, retryFailed, false)
+}
+
+func (lib *Library) DeepScanLibrary(libraryID int64) (scan.Report, error) {
+	return lib.scanLibrary(libraryID, true, true)
+}
+
+func (lib *Library) scanLibrary(libraryID int64, retryFailed, force bool) (scan.Report, error) {
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
 	sources, err := lib.Sources()
 	if err != nil {
 		return scan.Report{}, err
 	}
-	return lib.refresh(sources, retryFailed, nil)
+	if libraryID != 0 {
+		for _, source := range sources {
+			if source.ID == libraryID {
+				return lib.refresh([]Source{source}, retryFailed, force, nil, true, nil)
+			}
+		}
+		return scan.Report{}, sql.ErrNoRows
+	}
+	return lib.refresh(sources, retryFailed, force, nil, false, nil)
 }
 
-func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Source) (scan.Report, error) {
+func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource *Source, scoped bool, validate func([]Book) error) (scan.Report, error) {
 	report := scan.Report{Errors: []string{}, OpenReasons: make(map[string]int)}
 	var edits map[string]MetadataEdit
 	if newSource == nil {
@@ -111,6 +175,13 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 	if newSource != nil {
 		// Stage new volumes separately until the database transaction commits.
 		maps.Copy(invalidZIP, lib.invalidZIP)
+	}
+	if scoped {
+		for path, version := range lib.invalidZIP {
+			if !slices.ContainsFunc(sources, func(source Source) bool { return containsLibraryPath(source.Path, path) }) {
+				invalidZIP[path] = version
+			}
+		}
 	}
 	var primaryScanErr error
 	var readableSource bool
@@ -153,7 +224,7 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 		readableSource = true
 		// A completed single-library snapshot can be kept intact when every
 		// discovered file still has its published analysis and no edits to apply.
-		if newSource == nil && len(sources) == 1 && lib.documents != nil && lib.restoredSearch == nil &&
+		if !force && newSource == nil && !scoped && len(sources) == 1 && lib.documents != nil && lib.restoredIndex == nil &&
 			len(lib.invalidZIP) == 0 && lib.matchesScan(source, files, edits) {
 			report.Books = len(files)
 			return report, nil
@@ -195,6 +266,8 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 				reason = "changed"
 			case book.analysisVersion != archive.AnalysisVersion(path):
 				reason = "analyzer"
+			case force:
+				reason = "forced"
 			case retryFailed && book.metadataWarning != "":
 				reason = "retry"
 			}
@@ -272,6 +345,15 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 	if err := lib.assignIdentities(books, edits, newSource); err != nil {
 		return report, err
 	}
+	bookCount := len(books)
+	if scoped {
+		for _, book := range lib.books {
+			if !slices.ContainsFunc(sources, func(source Source) bool { return book.LibraryID == source.ID }) {
+				books = append(books, book)
+			}
+		}
+		slices.SortStableFunc(books, func(a, b Book) int { return cmp.Compare(a.LibraryID, b.LibraryID) })
+	}
 	byID := make(map[string]int, len(books))
 	offset := 0
 	if newSource != nil {
@@ -281,6 +363,11 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 	for i, b := range books {
 		byID[b.ID] = i + offset
 	}
+	if validate != nil {
+		if err := validate(books); err != nil {
+			return report, err
+		}
+	}
 	if err := lib.recordDiscoveries(books, byID, newSource); err != nil {
 		return report, err
 	}
@@ -288,6 +375,16 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 		books = append(lib.books, books...)
 	}
 	lib.invalidZIP = invalidZIP
+	lib.publishBooks(books, byID, newSource != nil)
+	report.Books = len(books)
+	if scoped {
+		report.Books = bookCount
+	}
+	return report, nil
+}
+
+// publishBooks requires scanMu.
+func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChanged bool) {
 	documents, series := lib.documents, lib.series
 	if documents == nil || !sameIndexEntries(lib.books, books) {
 		documents = make(map[string][]string)
@@ -300,13 +397,16 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 			}
 		}
 	}
+	changed := lib.version == "" || sourcesChanged || !reflect.DeepEqual(lib.books, books)
 	lib.mu.Lock()
+	if changed {
+		lib.duplicates = nil
+		lib.version = strconv.FormatInt(time.Now().UnixNano(), 36)
+	}
 	lib.series = series
 	lib.documents = documents
 	lib.books, lib.byID = books, byID
 	lib.mu.Unlock()
-	report.Books = len(books)
-	return report, nil
 }
 
 func (lib *Library) matchesScan(source Source, files []scan.File, edits map[string]MetadataEdit) bool {
@@ -390,6 +490,17 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 		if _, err := tx.Exec("INSERT INTO library_roots(id,name,path) VALUES(?,?,?)", newSource.ID, newSource.Name, newSource.Path); err != nil {
 			return err
 		}
+		result, err := tx.Exec("UPDATE library_id_sequence SET last_id=? WHERE singleton=1 AND last_id=?", newSource.ID, newSource.ID-1)
+		if err != nil {
+			return err
+		}
+		updated, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if updated != 1 {
+			return errors.New("library ID allocation changed")
+		}
 		previousIDs = nil
 	}
 	added := time.Now().UnixMilli()
@@ -417,9 +528,12 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 				return err
 			}
 		}
-		if indexed, restored := lib.restoredSearch[book.ID]; restored && indexed != searchText(book) {
-			if _, err := tx.Exec("UPDATE shelf SET search=? WHERE id=? AND search<>?", searchText(book), book.ID, searchText(book)); err != nil {
-				return err
+		if indexed, restored := lib.restoredIndex[book.ID]; restored {
+			search, key, writer := searchText(book), volumeKey(book.Number), writerKey(book.Writer)
+			if indexed.search != search || indexed.volumeKey != key || indexed.writerKey != writer || indexed.releaseDate != book.ReleaseDate {
+				if _, err := tx.Exec("UPDATE shelf SET search=?,volume_key=?,writer_key=?,release_date=? WHERE id=? AND (search<>? OR volume_key IS NOT ? OR writer_key<>? OR release_date<>?)", search, key, writer, book.ReleaseDate, book.ID, search, key, writer, book.ReleaseDate); err != nil {
+					return err
+				}
 			}
 		}
 		if book.Added != 0 {
@@ -437,7 +551,7 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 	if err := tx.Commit(); err != nil {
 		return err
 	}
-	lib.restoredSearch = nil
+	lib.restoredIndex = nil
 	return nil
 }
 

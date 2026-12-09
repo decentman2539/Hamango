@@ -7,9 +7,9 @@ const positions = historyPositions<Record<string, number>>()
 import {vNearbyCover} from './nearbyCover'
 import {routePage} from './pagination'
 import {computed,nextTick,watch,ref} from 'vue'
-import {cardSeries,coverURL,seriesPath,type Book} from './library'
+import {completedScan,cardSeries,seriesCoverURL,coverURL,seriesPath,type Book} from './library'
 
-import {restoreShelfScroll} from './shelfScroll'
+import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
 import {waitForLibraryWrites} from './bookEdits'
 import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter} from 'vue-router'
 const route=useRoute()
@@ -22,6 +22,7 @@ const newest=ref<Card[]>([]),series=ref<Card[]>([])
 const error=ref(''), loading=ref(true), retry=ref(0), hasNext=ref(false)
 const page=computed(()=>routePage(route.query.page, 10_000_000))
 const dashboard = ref<HTMLElement>()
+const heading = ref<HTMLHeadingElement>()
 let entry = ''
 function rememberRows() {
   if (props.historyOnly || loading.value || error.value) return
@@ -33,9 +34,14 @@ function rememberRows() {
 }
 onBeforeRouteLeave(rememberRows)
 onBeforeRouteUpdate(rememberRows)
-function refresh(){retry.value++}
-watch([()=>props.historyOnly,page,retry],async ([historyOnly,currentPage],_,cleanup)=>{
- entry = positions.key(route.fullPath)
+function refresh(event: MouseEvent) {
+  if (event.detail === 0) heading.value?.focus({preventScroll: true})
+  retry.value++
+}
+watch([()=>props.historyOnly,page,retry,completedScan],async ([historyOnly,currentPage],_,cleanup)=>{
+ const nextEntry = positions.key(route.fullPath)
+ if (entry === nextEntry) rememberRows()
+ entry = nextEntry
  const controller=new AbortController()
  cleanup(()=>controller.abort())
  error.value=''
@@ -73,12 +79,13 @@ watch([()=>props.historyOnly,page,retry],async ([historyOnly,currentPage],_,clea
       })
     }
     restoreShelfScroll(route.fullPath)
+    restoreKeyboardLink(dashboard.value)
    }
   }
  }
 },{immediate:true})
 const sections=computed(()=>[
-  {name:'继续阅读',items:ongoing.value.map(e=>({book:e.book,title:e.book.title,link:'/book/'+e.book.id+'/read',progress:e.page,note:'第 '+e.page+' 页 / '+e.book.pages+' 页'}))},
+  {name:'继续阅读',items:ongoing.value.map(e=>({book:e.book,title:e.book.title,link:'/book/'+e.book.id+'/read?from=home',progress:e.page,note:'第 '+e.page+' 页 / '+e.book.pages+' 页'}))},
   {name:'最近添加的书籍',items:newest.value.map(b=>({book:b,title:b.title,link:'/book/'+b.id,note:cardSeries(b)}))},
   {name:'最近添加的系列',items:series.value.map(b=>({book:b,title:b.series,link:seriesPath(b),note:''}))},
   {name:'最近阅读的书籍',items:history.value.map(e=>({book:e.book,title:e.book.title,link:'/book/'+e.book.id,note:e.page>=e.book.pages?'已读完':'第 '+e.page+' 页'}))}
@@ -86,13 +93,13 @@ const sections=computed(()=>[
 </script>
 <template>
 <div ref="dashboard" class="wrap" :class="{'shelf-ready':!loading && !error}">
-  <div class="row"><h1>{{props.historyOnly?'历史记录':'主页'}}</h1><RouterLink to="/library">我的书库 →</RouterLink></div>
+  <div class="row"><h1 ref="heading" tabindex="-1">{{props.historyOnly?'历史记录':'主页'}}</h1><RouterLink to="/library">我的书库 →</RouterLink></div>
   <p v-if="error" role="alert">{{error}} <button @click="refresh">重试</button></p>
   <template v-if="historyOnly">
     <p v-if="loading" role="status">正在加载阅读记录…</p>
     <p v-else-if="!error && !history.length">暂无阅读记录</p>
     <ol class="history"><li v-for="entry in history" :key="entry.book.id">
-      <RouterLink :to="'/book/'+entry.book.id+'/read'"><img v-nearby-cover="coverURL(entry.book)" alt="" width="54" height="81"><span><strong class="card-title" :title="entry.book.title">{{entry.book.title}}</strong><small>{{entry.page>=entry.book.pages?'已读完':'第 '+entry.page+' 页'}} · {{entry.book.pages}} 页</small></span></RouterLink>
+      <RouterLink :to="{path:'/book/'+entry.book.id+'/read', query:{from:'history', historyPage:page > 1 ? page : undefined}}" @click="rememberKeyboardLink"><img v-nearby-cover="coverURL(entry.book)" alt="" width="54" height="81"><span><strong class="card-title" :title="entry.book.title">{{entry.book.title}}</strong><small>{{entry.page>=entry.book.pages?'已读完':'第 '+entry.page+' 页'}} · {{entry.book.pages}} 页</small></span></RouterLink>
       <time v-if="entry.readAt">{{new Date(entry.readAt).toLocaleString()}}</time>
     </li></ol>
     <nav v-if="page>1 || hasNext" aria-label="历史分页"><RouterLink v-if="page>1" :to="{query:{page:String(page-1)}}">上一页</RouterLink><span>第 {{page}} 页</span><RouterLink v-if="hasNext" :to="{query:{page:String(page+1)}}">下一页</RouterLink></nav>
@@ -102,9 +109,9 @@ const sections=computed(()=>[
     <p v-else-if="!error && !sections.length">书库中还没有书籍</p>
     <section v-for="section in sections" :key="section.name" class="home-section">
     <h2>{{section.name}}</h2>
-    <div class="carousel" :data-home-row="section.name"><RouterLink v-for="item in section.items" :key="item.link" :to="item.link" class="card">
+    <div class="carousel" :data-home-row="section.name"><RouterLink v-for="item in section.items" :key="item.link" :to="item.link" class="card" @click="rememberKeyboardLink">
       <div class="card-cover">
-        <img v-nearby-cover="coverURL(item.book)" alt="">
+        <img v-nearby-cover="item.link.startsWith('/library/') ? seriesCoverURL(item.book.libraryId,item.book.series) : coverURL(item.book)" alt="">
         <progress v-if="'progress' in item" :value="Number(item.progress)" :max="item.book.pages" :aria-label="item.title+' 阅读进度'"></progress>
       </div>
       <strong :title="item.title">{{item.title}}</strong><small v-if="item.note">{{item.note}}</small>

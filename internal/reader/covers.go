@@ -30,7 +30,9 @@ type Covers struct {
 func NewCovers(db *sql.DB) (*Covers, error) {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS covers (
  book_id TEXT PRIMARY KEY, page INTEGER NOT NULL DEFAULT 1,
- version TEXT NOT NULL DEFAULT '', thumbnail BLOB) WITHOUT ROWID`)
+ version TEXT NOT NULL DEFAULT '', thumbnail BLOB) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS cover_candidates(id INTEGER PRIMARY KEY AUTOINCREMENT, book_id TEXT NOT NULL, thumbnail BLOB NOT NULL, UNIQUE(book_id,thumbnail));
+ INSERT OR IGNORE INTO cover_candidates(book_id,thumbnail) SELECT book_id,thumbnail FROM covers WHERE version='uploaded';`)
 	return &Covers{db: db, generate: make(chan struct{}, 1)}, err
 }
 
@@ -39,7 +41,7 @@ func (c *Covers) Select(id string, page, total int) error {
 		return errors.New("封面页码超出范围")
 	}
 	_, err := c.db.Exec(`INSERT INTO covers(book_id,page) VALUES(?,?) ON CONFLICT(book_id)
- DO UPDATE SET page=excluded.page,thumbnail=NULL,version='' WHERE covers.page<>excluded.page`, id, page)
+ DO UPDATE SET page=excluded.page,thumbnail=NULL,version='' WHERE covers.page<>excluded.page OR covers.version='uploaded'`, id, page)
 	return err
 }
 
@@ -70,14 +72,14 @@ func (c *Covers) Image(ctx context.Context, id, path, version string, total int)
 		return nil, err
 	}
 	_, err = c.db.ExecContext(ctx, `INSERT INTO covers(book_id,page,version,thumbnail) VALUES(?,?,?,?)
- ON CONFLICT(book_id) DO UPDATE SET version=excluded.version,thumbnail=excluded.thumbnail WHERE covers.page=excluded.page`, id, selected, version, data)
+ ON CONFLICT(book_id) DO UPDATE SET version=excluded.version,thumbnail=excluded.thumbnail WHERE covers.page=excluded.page AND covers.version<>'uploaded'`, id, selected, version, data)
 	return data, err
 }
 
 func (c *Covers) cached(ctx context.Context, id, version string) (int, []byte, error) {
 	var page int
 	var thumbnail []byte
-	err := c.db.QueryRowContext(ctx, "SELECT page, CASE WHEN version=? THEN thumbnail END FROM covers WHERE book_id=?", version, id).Scan(&page, &thumbnail)
+	err := c.db.QueryRowContext(ctx, "SELECT page, CASE WHEN version=? OR version='uploaded' THEN thumbnail END FROM covers WHERE book_id=?", version, id).Scan(&page, &thumbnail)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 1, nil, nil
 	}
@@ -134,6 +136,45 @@ func renderCover(ctx context.Context, path string, page int) ([]byte, error) {
 			return result.Bytes(), err
 		}
 	}
+	return renderCoverImage(ctx, open)
+}
+
+var ErrInvalidCover = errors.New("无效的封面图片")
+
+func (c *Covers) Upload(ctx context.Context, id string, image []byte) error {
+	thumbnail, err := c.UploadThumbnail(ctx, image)
+	if err != nil {
+		return err
+	}
+	tx, err := c.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO cover_candidates(book_id,thumbnail) VALUES(?,?)", id, thumbnail); err != nil {
+		return err
+	}
+	if err := selectUploadedCover(ctx, tx, id, thumbnail); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (c *Covers) UploadThumbnail(ctx context.Context, image []byte) ([]byte, error) {
+	if err := c.acquire(ctx); err != nil {
+		return nil, err
+	}
+	defer func() { <-c.generate }()
+	thumbnail, err := renderCoverImage(ctx, func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(image)), nil
+	})
+	if err != nil {
+		return nil, ErrInvalidCover
+	}
+	return thumbnail, nil
+}
+
+func renderCoverImage(ctx context.Context, open func() (io.ReadCloser, error)) ([]byte, error) {
 	stream, err := open()
 	if err != nil {
 		return nil, err
@@ -178,7 +219,7 @@ func renderCover(ctx context.Context, path string, page int) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-		orientation = jpegOrientation(metadata)
+		orientation = archive.JPEGOrientation(metadata)
 		metadata.Close()
 	}
 	bounds := source.Bounds()
@@ -196,4 +237,14 @@ func renderCover(ctx context.Context, path string, page int) ([]byte, error) {
 	var output bytes.Buffer
 	err = jpeg.Encode(&output, orientCover(target, orientation), &jpeg.Options{Quality: 85})
 	return output.Bytes(), err
+}
+
+func (c *Covers) RemoveLibraryCovers(tx *sql.Tx, id int64) error {
+	_, err := tx.Exec("DELETE FROM covers WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?); DELETE FROM cover_candidates WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?)", id, id)
+	return err
+}
+
+func (c *Covers) RemoveOfflineCovers(tx *sql.Tx, ids string) error {
+	_, err := tx.Exec("DELETE FROM covers WHERE book_id IN (SELECT value FROM json_each(?)); DELETE FROM cover_candidates WHERE book_id IN (SELECT value FROM json_each(?))", ids, ids)
+	return err
 }

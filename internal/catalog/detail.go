@@ -3,21 +3,26 @@ package catalog
 import "database/sql"
 
 type BookDetail struct {
-	FileVersion string `json:"fileVersion"`
-	Book        Book   `json:"book"`
-	Previous    string `json:"previous"`
-	Next        string `json:"next"`
-	Position    int    `json:"position"`
+	ReadingDirection string `json:"readingDirection"`
+	Format           string `json:"format"`
+	FileVersion      string `json:"fileVersion"`
+	Book             Book   `json:"book"`
+	Previous         string `json:"previous"`
+	Next             string `json:"next"`
+	Position         int    `json:"position"`
 }
 
 func (s *Tags) Detail(book Book) (BookDetail, error) {
-	detail := BookDetail{Book: book, FileVersion: book.FileVersion()}
+	detail := BookDetail{Book: book, Format: shelfFormat(book.Source), FileVersion: book.FileVersion()}
 	tx, err := s.db.Begin()
 	if err != nil {
 		return detail, err
 	}
 	defer tx.Rollback()
 	if err := detail.readSeriesPosition(tx); err != nil {
+		return detail, err
+	}
+	if err := tx.QueryRow("SELECT coalesce((SELECT reading_direction FROM series_metadata WHERE library_id=? AND series=?), '')", book.LibraryID, book.Series).Scan(&detail.ReadingDirection); err != nil {
 		return detail, err
 	}
 	rows, err := tx.Query("SELECT tag FROM book_tags WHERE book_id=? ORDER BY tag", book.ID)

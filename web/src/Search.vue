@@ -1,5 +1,5 @@
 <script lang="ts">
-import {historyPositions} from './shelfScroll'
+import {historyPositions, takeSearchEntry} from './shelfScroll'
 interface SearchPosition {pages:number; left:number}
 const positions = historyPositions<Record<string, SearchPosition>>()
 </script>
@@ -7,7 +7,7 @@ const positions = historyPositions<Record<string, SearchPosition>>()
 <script setup lang="ts">
 import {computed, nextTick, ref, watch} from 'vue'
 import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute} from 'vue-router'
-import {completedScan, cardSeries,coverURL, cardSubtitles, seriesPath} from './library'
+import {completedScan, cardSeries,seriesCoverURL,coverURL, cardSubtitles, seriesPath} from './library'
 
 import {loadShelfPage, loadSeriesPage} from './shelfPages'
 import {user} from './session'
@@ -67,7 +67,7 @@ async function load(row:Row) {
       const data = await loadSeriesPage(user.value.id, params.toString(), request)
       if (request.aborted) return
       for (const item of data.items) {
-        row.cards.push({title:item.series,libraryId:item.libraryId,path:seriesPath(item),subtitle:item.volumes+' 卷',image:coverURL({id:item.coverId,modified:item.modified})})
+        row.cards.push({title:item.series,libraryId:item.libraryId,path:seriesPath(item),subtitle:item.volumes+' 卷',image:seriesCoverURL(item.libraryId,item.series)})
       }
       row.more = row.page * 24 < data.total
     } else if (row.endpoint === '/api/shelf') {
@@ -121,7 +121,7 @@ watch([()=>route.fullPath, scanRevision],async ([path], [previousPath], cleanup)
   cleanup(()=>controller.abort())
   signal=controller.signal
   entry=positions.key(route.fullPath)
-  const snapshot=positions.get(entry)
+  const snapshot=positions.get(positions.key(path, takeSearchEntry())) ?? positions.get(entry)
   ready.value=false
   if (!refreshing) selected.value=[]
   saving.value=false
@@ -155,7 +155,7 @@ watch([()=>route.fullPath, scanRevision],async ([path], [previousPath], cleanup)
           <div v-for="card in row.cards" :key="card.path" class="card search-card">
             <label v-if="card.book" class="cover-select"><input type="checkbox" v-model="selected" :value="card.book.id"
               :disabled="saving" :aria-label="'选择 '+card.title"></label>
-            <RouterLink :to="card.path" @click.capture="rememberKeyboardLink">
+            <RouterLink :to="{path: card.path, query: row.endpoint === '/api/series' ? {q: query} : card.book ? {shelf: route.fullPath} : undefined}" @click.capture="rememberKeyboardLink">
             <img v-if="card.image" v-nearby-cover="card.image" alt="">
             <strong class="card-title" :title="card.title">{{card.title}}</strong><small v-if="subtitles.get(card.path)">{{subtitles.get(card.path)}}</small>
           </RouterLink>

@@ -234,6 +234,7 @@ func (lib *Library) saveBackfilledDigest(ctx context.Context, b Book, digest str
 	}
 	lib.mu.Lock()
 	lib.books[lib.byID[b.ID]].digest = digest
+	lib.duplicates = nil
 	lib.mu.Unlock()
 	return nil
 }

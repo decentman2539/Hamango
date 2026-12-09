@@ -1,18 +1,29 @@
 package catalog
 
-import "strings"
+import (
+	"context"
+	"strings"
+)
 
 type NamedList struct {
 	ID   int64  `json:"id"`
 	Name string `json:"name"`
 }
 
-func (s *Collections) SearchNames(term string, libraries []int64, admin bool, offset int) ([]NamedList, error) {
-	return s.rows.SearchNames(term, libraries, admin, offset)
+func (s *Collections) SearchNames(ctx context.Context, term string, libraries []int64, admin bool, offset int) ([]NamedList, error) {
+	return s.rows.SearchNames(ctx, term, libraries, admin, offset)
 }
 
 // SearchNames returns one extra match so the caller can offer another page.
-func (s *ReadLists) SearchNames(term string, libraries []int64, admin bool, offset int) ([]NamedList, error) {
+func (s *ReadLists) SearchNames(ctx context.Context, term string, libraries []int64, admin bool, offset int) ([]NamedList, error) {
+	return s.namedMatches(ctx, term, libraries, admin, "", 25, offset)
+}
+
+func (s *Collections) ScopedSummaries(ctx context.Context, libraries []int64, series string) ([]NamedList, error) {
+	return s.rows.namedMatches(ctx, "", libraries, false, series, -1, 0)
+}
+
+func (s *ReadLists) namedMatches(ctx context.Context, term string, libraries []int64, admin bool, series string, limit, offset int) ([]NamedList, error) {
 	query := "SELECT list.id,list.name FROM " + s.table + " list WHERE instr(unicode_lower(list.name),?)>0"
 	args := []any{strings.ToLower(term)}
 	if !admin {
@@ -21,10 +32,15 @@ func (s *ReadLists) SearchNames(term string, libraries []int64, admin bool, offs
 		if s.table == "collections" {
 			member = "shelf.library_id=json_extract(member.value,'$.libraryId') AND shelf.series=json_extract(member.value,'$.series')"
 		}
-		query += " AND EXISTS(SELECT 1 FROM json_each(list.books) member JOIN shelf ON " + member + " WHERE " + scope + ")"
+		query += " AND EXISTS(SELECT 1 FROM json_each(list.books) member JOIN shelf ON " + member + " WHERE " + scope
 		args = append(args, ids...)
+		if series != "" {
+			query += " AND shelf.series=?"
+			args = append(args, series)
+		}
+		query += ")"
 	}
-	rows, err := s.db.Query(query+" ORDER BY list.name,list.id LIMIT 25 OFFSET ?", append(args, offset)...)
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY list.name,list.id LIMIT ? OFFSET ?", append(args, limit, offset)...)
 	if err != nil {
 		return nil, err
 	}

@@ -272,3 +272,48 @@ func BenchmarkCBRCover(b *testing.B) {
 		}
 	}
 }
+
+func TestUploadedCoverSurvivesVersionAndPageSelection(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store, err := NewCovers(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var picture bytes.Buffer
+	if err := png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 640, 960))); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := store.Upload(ctx, "book", picture.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := NewCovers(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := reopened.Image(ctx, "book", "missing.cbz", "new-version", 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil || config.Width != 320 || config.Height != 480 {
+		t.Fatalf("thumbnail: %v, %v", config, err)
+	}
+	if err := reopened.Upload(ctx, "book", []byte("invalid")); err == nil {
+		t.Fatal("accepted invalid image")
+	}
+	stored, err := reopened.Image(ctx, "book", "missing.cbz", "new-version", 3)
+	if err != nil || !bytes.Equal(stored, data) {
+		t.Fatal("invalid upload replaced original cover")
+	}
+	if err := reopened.Select("book", 1, 3); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reopened.Image(ctx, "book", "missing.cbz", "new-version", 3); err == nil {
+		t.Fatal("uploaded cover still selected")
+	}
+}

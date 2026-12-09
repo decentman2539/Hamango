@@ -23,12 +23,24 @@ func listMemberRows(admin bool, libraries []int64) (string, []any) {
 }
 
 func (l *ReadLists) Summaries(id int64, admin bool, libraries []int64) ([]ListSummary, error) {
+	return l.summaries(id, admin, libraries, "")
+}
+
+func (l *ReadLists) ScopedSummaries(id int64, libraries []int64, series string) ([]ListSummary, error) {
+	return l.summaries(id, false, libraries, series)
+}
+
+func (l *ReadLists) summaries(id int64, admin bool, libraries []int64, series string) ([]ListSummary, error) {
 	var args []any
 	query := "SELECT list.id,list.name,list.revision,json_array_length(list.books) FROM readlists list"
 	if !admin {
 		var scope string
 		scope, args = listMemberRows(false, libraries)
 		query = "SELECT list.id,list.name,list.revision,count(*)" + scope
+		if series != "" {
+			query += " AND shelf.series=?"
+			args = append(args, series)
+		}
 	}
 	if id != 0 {
 		query += " WHERE list.id=?"

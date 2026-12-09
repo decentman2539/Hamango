@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"log"
 	"sync"
 	"time"
@@ -17,7 +18,25 @@ type Report struct {
 	Errors      []string       `json:"errors"`
 }
 
+type Kind string
+
+const (
+	Scan     Kind = ""
+	DeepScan Kind = "deep"
+	Metadata Kind = "metadata"
+	Analysis Kind = "analysis"
+)
+
+type Scope struct {
+	Kind        Kind   `json:"kind,omitempty"`
+	LibraryID   int64  `json:"libraryId,omitempty"`
+	LibraryName string `json:"libraryName,omitempty"`
+}
+
+var ErrBusy = errors.New("已有扫描任务，请稍后重试")
+
 type Job struct {
+	Scope
 	ID       int64  `json:"id"`
 	State    string `json:"state"`
 	Started  int64  `json:"started"`
@@ -27,32 +46,68 @@ type Job struct {
 
 type Jobs struct {
 	db             *sql.DB
-	refresh        func(retryFailed bool) (Report, error)
+	refresh        func(libraryID int64, retryFailed bool) (Report, error)
+	maintenance    map[Kind]func(int64) (Report, error)
 	mu             sync.Mutex
 	active         int64
+	activeScope    Scope
 	retryRequested bool
 	workers        sync.WaitGroup
 }
 
-func NewJobs(db *sql.DB, refresh func(retryFailed bool) (Report, error)) (*Jobs, error) {
+func NewJobs(db *sql.DB, refresh func(libraryID int64, retryFailed bool) (Report, error), maintenance ...map[Kind]func(int64) (Report, error)) (*Jobs, error) {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS scan_jobs(id INTEGER PRIMARY KEY,state TEXT NOT NULL,started INTEGER NOT NULL,finished INTEGER NOT NULL DEFAULT 0,report TEXT NOT NULL DEFAULT '{}')`)
 	if err != nil {
 		return nil, err
 	}
+	for _, column := range []struct{ name, definition string }{
+		{"kind", "TEXT NOT NULL DEFAULT ''"}, {"library_id", "INTEGER NOT NULL DEFAULT 0"}, {"library_name", "TEXT NOT NULL DEFAULT ''"},
+	} {
+		var exists bool
+		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('scan_jobs') WHERE name=?)", column.name).Scan(&exists); err != nil {
+			return nil, err
+		}
+		if !exists {
+			if _, err := db.Exec("ALTER TABLE scan_jobs ADD COLUMN " + column.name + " " + column.definition); err != nil {
+				return nil, err
+			}
+		}
+	}
+	for _, kind := range []Kind{Analysis, Metadata, DeepScan} {
+		var exists bool
+		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('scan_jobs') WHERE name=?)", kind).Scan(&exists); err != nil {
+			return nil, err
+		}
+		if exists {
+			if _, err := db.Exec("UPDATE scan_jobs SET kind=? WHERE kind='' AND "+string(kind)+"=1", kind); err != nil {
+				return nil, err
+			}
+		}
+	}
 	_, err = db.Exec("UPDATE scan_jobs SET state='interrupted',finished=? WHERE state='running'", time.Now().UnixMilli())
-	return &Jobs{db: db, refresh: refresh}, err
+	jobs := &Jobs{db: db, refresh: refresh}
+	if len(maintenance) > 0 {
+		jobs.maintenance = maintenance[0]
+	}
+	return jobs, err
 }
 
-func (j *Jobs) Start(retryFailed bool) (int64, error) {
+func (j *Jobs) Start(scope Scope, retryFailed bool) (int64, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
+	if scope.Kind != Scan && j.maintenance[scope.Kind] == nil {
+		return 0, errors.New("书库维护操作不可用")
+	}
 	if j.active != 0 {
+		if j.activeScope.LibraryID != scope.LibraryID || j.activeScope.Kind != scope.Kind {
+			return 0, ErrBusy
+		}
 		if retryFailed {
 			j.retryRequested = true
 		}
 		return j.active, nil
 	}
-	result, err := j.db.Exec("INSERT INTO scan_jobs(state,started) VALUES('running',?)", time.Now().UnixMilli())
+	result, err := j.db.Exec("INSERT INTO scan_jobs(state,started,library_id,library_name,kind) VALUES('running',?,?,?,?)", time.Now().UnixMilli(), scope.LibraryID, scope.LibraryName, scope.Kind)
 	if err != nil {
 		return 0, err
 	}
@@ -61,20 +116,27 @@ func (j *Jobs) Start(retryFailed bool) (int64, error) {
 		return 0, err
 	}
 	j.active = id
+	j.activeScope = scope
 	j.retryRequested = retryFailed
 	j.workers.Add(1)
-	go j.run(id, retryFailed)
+	go j.run(id, scope, retryFailed)
 	return id, nil
 }
 
-func (j *Jobs) run(id int64, retryFailed bool) {
+func (j *Jobs) run(id int64, scope Scope, retryFailed bool) {
 	defer j.workers.Done()
-	report, err := j.refresh(retryFailed)
+	var report Report
+	var err error
+	if scope.Kind == Scan {
+		report, err = j.refresh(scope.LibraryID, retryFailed)
+	} else {
+		report, err = j.maintenance[scope.Kind](scope.LibraryID)
+	}
 	j.mu.Lock()
-	if j.retryRequested && !retryFailed {
+	if scope.Kind == Scan && j.retryRequested && !retryFailed {
 		j.mu.Unlock()
 		first := report
-		report, err = j.refresh(true)
+		report, err = j.refresh(scope.LibraryID, true)
 		report.Opened += first.Opened
 		report.Directories += first.Directories
 		for reason, count := range first.OpenReasons {
@@ -114,7 +176,7 @@ func (j *Jobs) RecordStartup(started time.Time, report Report) error {
 func (j *Jobs) Wait() { j.workers.Wait() }
 
 func (j *Jobs) Recent(ctx context.Context) ([]Job, error) {
-	rows, err := j.db.QueryContext(ctx, "SELECT id,state,started,finished,report FROM scan_jobs ORDER BY id DESC LIMIT 50")
+	rows, err := j.db.QueryContext(ctx, "SELECT id,state,started,finished,report,library_id,library_name,kind FROM scan_jobs ORDER BY id DESC LIMIT 50")
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +185,7 @@ func (j *Jobs) Recent(ctx context.Context) ([]Job, error) {
 	for rows.Next() {
 		var job Job
 		var report string
-		if err := rows.Scan(&job.ID, &job.State, &job.Started, &job.Finished, &report); err != nil {
+		if err := rows.Scan(&job.ID, &job.State, &job.Started, &job.Finished, &report, &job.LibraryID, &job.LibraryName, &job.Kind); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal([]byte(report), &job.Report); err != nil {

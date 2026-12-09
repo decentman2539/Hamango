@@ -197,3 +197,19 @@ func (l *ReadLists) Reading(listID, user int64, libraries []int64) (ListReading,
 	}
 	return reading, err
 }
+
+func (l *ReadLists) RemoveLibraryMembers(tx *sql.Tx, id int64) error {
+	_, err := tx.Exec(`UPDATE `+l.table+` SET revision=revision+1, books=(
+ SELECT json_group_array(value) FROM (
+ SELECT value FROM json_each(books) WHERE value NOT IN (SELECT id FROM volume_identity WHERE library_id=?) ORDER BY key
+ )) WHERE EXISTS (SELECT 1 FROM json_each(books) WHERE value IN (SELECT id FROM volume_identity WHERE library_id=?))`, id, id)
+	return err
+}
+
+func (l *ReadLists) RemoveOfflineMembers(tx *sql.Tx, ids string) error {
+	_, err := tx.Exec(`UPDATE `+l.table+` SET revision=revision+1, books=(
+ SELECT json_group_array(value) FROM (
+ SELECT value FROM json_each(books) WHERE value NOT IN (SELECT value FROM json_each(?)) ORDER BY key
+ )) WHERE EXISTS (SELECT 1 FROM json_each(books) WHERE value IN (SELECT value FROM json_each(?)))`, ids, ids)
+	return err
+}

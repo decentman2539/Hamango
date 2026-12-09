@@ -20,9 +20,14 @@ type User struct {
 	Download    bool           `json:"download"`
 	Admin       bool           `json:"admin"`
 }
-type Accounts struct{ db *sql.DB }
+type Accounts struct{ db, credentials *sql.DB }
 
 func New(db *sql.DB) (*Accounts, error) {
+	return NewWithCredentialReader(db, db)
+}
+
+// NewWithCredentialReader uses a separate pool for read-only request authentication.
+func NewWithCredentialReader(db, credentials *sql.DB) (*Accounts, error) {
 	_, err := db.Exec(keySchema + `CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE NOT NULL,password BLOB NOT NULL,admin INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS sessions(hash BLOB PRIMARY KEY,user_id INTEGER NOT NULL,expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS library_permissions(user_id INTEGER NOT NULL,library_id INTEGER NOT NULL,allowed INTEGER NOT NULL,PRIMARY KEY(user_id,library_id));`)
 	if err != nil {
@@ -37,7 +42,7 @@ func New(db *sql.DB) (*Accounts, error) {
 			return nil, err
 		}
 	}
-	return &Accounts{db}, nil
+	return &Accounts{db: db, credentials: credentials}, nil
 }
 func (a *Accounts) Unclaimed() (bool, error) {
 	var empty bool
@@ -97,14 +102,14 @@ func (a *Accounts) Login(email, password string) (string, error) {
 }
 func (a *Accounts) Resolve(token string) (User, error) {
 	digest := sha256.Sum256([]byte(token))
-	return a.readUser(a.db.QueryRow("SELECT u.id,u.email,u.admin,u.download FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.hash=? AND s.expires>?", digest[:], time.Now().Unix()))
+	return a.readUser(a.credentials.QueryRow("SELECT u.id,u.email,u.admin,u.download FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.hash=? AND s.expires>?", digest[:], time.Now().Unix()))
 }
 
 func (a *Accounts) readUser(row *sql.Row) (User, error) {
 	var u User
 	err := row.Scan(&u.ID, &u.Email, &u.Admin, &u.Download)
 	if err == nil && !u.Admin {
-		u.Permissions, err = a.permissions(u.ID)
+		u.Permissions, err = readPermissions(a.credentials, u.ID)
 	}
 	return u, err
 }
@@ -168,4 +173,9 @@ func (a *Accounts) replacePassword(id int64, previous []byte, replacement string
 		return err
 	}
 	return tx.Commit()
+}
+
+func (a *Accounts) RemoveLibraryPermissions(tx *sql.Tx, id int64) error {
+	_, err := tx.Exec("DELETE FROM library_permissions WHERE library_id=?", id)
+	return err
 }

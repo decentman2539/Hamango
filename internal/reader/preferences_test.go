@@ -16,7 +16,7 @@ func TestPreferencesBelongToReader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := Preferences{Direction: "rtl", Scale: "width", Swipe: true, Background: "white"}
+	want := Preferences{Direction: "rtl", Scale: "width", Swipe: true, Background: "white", Layout: "cover", PagedLayout: "cover", ContinuousScale: "original"}
 	if err := p.SetPreferences(1, want); err != nil {
 		t.Fatal(err)
 	}
@@ -32,8 +32,16 @@ func TestPreferencesBelongToReader(t *testing.T) {
 	if err != nil || actual != want {
 		t.Fatal(actual, err)
 	}
+	want.Layout = "webtoon"
+	if err := p.SetPreferences(1, want); err != nil {
+		t.Fatal(err)
+	}
+	actual, err = p.Preferences(1)
+	if err != nil || actual != want {
+		t.Fatal(actual, err)
+	}
 	other, err := p.Preferences(2)
-	if err != nil || other.Direction != "ltr" || other.Scale != "screen" || other.Swipe || other.Background != "black" {
+	if err != nil || other.Direction != "ltr" || other.Scale != "screen" || other.Swipe || other.Background != "black" || other.Layout != "single" || other.ContinuousScale != "width" {
 		t.Fatal(other, err)
 	}
 }

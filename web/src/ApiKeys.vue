@@ -126,10 +126,10 @@ onMounted(load)
       <li v-for="key in keys" :key="key.id">
         <span>{{key.label}}<small v-if="confirming === key.id && revokeFailed" role="alert">撤销失败，请重试</small></span>
         <div class="key-actions">
-          <button v-if="confirming === key.id" :aria-disabled="busy" @click="revoke(key.id)">确认撤销</button>
           <button :disabled="busy" @click="toggleRevoke(key.id)">
             {{ confirming === key.id ? '取消' : '撤销' }}
           </button>
+          <button v-if="confirming === key.id" :aria-disabled="busy" @click="revoke(key.id)">确认撤销</button>
         </div>
       </li>
     </ul>

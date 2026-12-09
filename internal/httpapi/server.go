@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts, progress *reader.Progress, lists *catalog.ReadLists, collections *catalog.Collections, jobs *scan.Jobs, covers *reader.Covers) http.Handler {
@@ -29,6 +31,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 	registerReadLists(mux, lists, lib)
 	registerCollections(mux, collections, lib)
 	registerCovers(mux, lib, covers)
+	registerSeriesCover(mux, lib, tags, covers)
 	mux.HandleFunc("GET /api/readers", func(w http.ResponseWriter, r *http.Request) {
 		if !currentUser(r).Admin {
 			http.Error(w, "需要管理员权限", 403)
@@ -106,6 +109,12 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		}
 		http.NotFound(w, r)
 	})
+	mux.HandleFunc("GET /api/library/version", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(struct {
+			Version string `json:"version"`
+		}{lib.Version()})
+	})
 	mux.HandleFunc("GET /api/libraries", func(w http.ResponseWriter, r *http.Request) {
 		sources, err := lib.Sources()
 		if err != nil {
@@ -120,6 +129,96 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			}
 		}
 		json.NewEncoder(w).Encode(visible)
+	})
+	offline := func(w http.ResponseWriter, r *http.Request) {
+		if !currentUser(r).Admin {
+			http.Error(w, "需要管理员权限", http.StatusForbidden)
+			return
+		}
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			http.Error(w, "无效书库", http.StatusBadRequest)
+			return
+		}
+		var preview catalog.OfflinePreview
+		if r.Method == http.MethodPost {
+			var expected string
+			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 128)).Decode(&expected) != nil || len(expected) != 64 {
+				http.Error(w, "无效的离线卷册确认信息", 400)
+				return
+			}
+			preview.Count, err = lib.ClearOfflineVolumes(r.Context(), id, expected, lists.RemoveOfflineMembers, progress.RemoveOfflineProgress, covers.RemoveOfflineCovers)
+		} else {
+			preview, err = lib.PreviewOfflineVolumes(r.Context(), id)
+		}
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			http.NotFound(w, r)
+		case errors.Is(err, catalog.ErrOfflineLibrary), errors.Is(err, catalog.ErrOfflineCandidatesChanged):
+			http.Error(w, err.Error(), http.StatusConflict)
+		case err != nil:
+			http.Error(w, "无法检查离线卷册", http.StatusInternalServerError)
+		default:
+			w.Header().Set("Cache-Control", "private, no-store")
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(preview)
+		}
+	}
+	mux.HandleFunc("GET /api/libraries/{id}/offline", offline)
+	mux.HandleFunc("POST /api/libraries/{id}/offline", offline)
+	mux.HandleFunc("POST /api/libraries/{id}/import", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			http.Error(w, "无效书库", 400)
+			return
+		}
+		query := r.URL.Query()
+		body := http.MaxBytesReader(w, r.Body, 2<<30)
+		var book catalog.Book
+		if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+			var input struct {
+				Source, Mode, DestinationName string
+			}
+			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil {
+				http.Error(w, "无效服务器文件路径", 400)
+				return
+			}
+			ref := catalog.SeriesRef{LibraryID: id, Series: query.Get("series")}
+			switch input.Mode {
+			case "move":
+				book, err = lib.MoveServerVolume(r.Context(), ref, input.Source, input.DestinationName)
+			case "hardlink":
+				book, err = lib.LinkServerVolume(r.Context(), ref, input.Source, input.DestinationName)
+			case "", "copy":
+				book, err = lib.CopyServerVolume(r.Context(), ref, input.Source, input.DestinationName)
+			default:
+				http.Error(w, "无效导入方式", 400)
+				return
+			}
+		} else if query.Has("series") {
+			book, err = lib.ImportSeriesVolume(r.Context(), catalog.SeriesRef{LibraryID: id, Series: query.Get("series")}, query.Get("name"), body)
+		} else {
+			book, err = lib.ImportVolume(r.Context(), id, query.Get("name"), body)
+		}
+		var limit *http.MaxBytesError
+		switch {
+		case errors.Is(err, os.ErrExist):
+			http.Error(w, "书库已有同名文件", 409)
+		case errors.Is(err, catalog.ErrImportSeriesDirectory), errors.Is(err, catalog.ErrHardlinkFilesystem):
+			http.Error(w, err.Error(), 409)
+		case errors.Is(err, catalog.ErrInvalidImport), errors.Is(err, catalog.ErrImportDestinationName):
+			http.Error(w, err.Error(), 400)
+		case errors.Is(err, sql.ErrNoRows):
+			http.NotFound(w, r)
+		case errors.As(err, &limit):
+			http.Error(w, "文件不能超过 2 GiB", 413)
+		case err != nil:
+			http.Error(w, "无法导入卷册", 500)
+		default:
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(201)
+			json.NewEncoder(w).Encode(book)
+		}
 	})
 	mux.HandleFunc("PATCH /api/libraries/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -143,6 +242,29 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			json.NewEncoder(w).Encode(source)
 		}
 	})
+	mux.HandleFunc("DELETE /api/libraries/{id}", func(w http.ResponseWriter, r *http.Request) {
+		if !currentUser(r).Admin {
+			http.Error(w, "需要管理员权限", 403)
+			return
+		}
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id < 1 {
+			http.NotFound(w, r)
+			return
+		}
+		err = lib.RemoveLibrary(id, tags.RemoveLibraryData, lists.RemoveLibraryMembers,
+			collections.RemoveLibraryMembers, progress.RemoveLibraryProgress, covers.RemoveLibraryCovers, accounts.RemoveLibraryPermissions)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			http.NotFound(w, r)
+		case errors.Is(err, catalog.ErrPrimaryLibrary):
+			http.Error(w, err.Error(), 409)
+		case err != nil:
+			http.Error(w, "无法移除书库", 500)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})
 	mux.HandleFunc("POST /api/libraries", func(w http.ResponseWriter, r *http.Request) {
 		var input struct{ Name, Path string }
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil {
@@ -157,6 +279,46 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(201)
 		json.NewEncoder(w).Encode(source)
+	})
+	mux.HandleFunc("GET /api/duplicates", func(w http.ResponseWriter, r *http.Request) {
+		if !currentUser(r).Admin {
+			http.Error(w, "需要管理员权限", http.StatusForbidden)
+			return
+		}
+		page, valid := parsePage(r.URL.Query().Get("page"), maxCatalogPage)
+		if !valid {
+			http.Error(w, "无效页码", http.StatusBadRequest)
+			return
+		}
+		const pageSize = 24
+		groups := lib.DuplicateBooks()
+		sizes := []int{}
+		keys := []string{}
+		pages := 1
+		items := [][]catalog.DuplicateBook{}
+		if groupID := r.URL.Query().Get("group"); groupID != "" {
+			for _, entry := range groups {
+				if entry.Key != groupID {
+					continue
+				}
+				group := entry.Members
+				pages = (len(group) + pageSize - 1) / pageSize
+				start := (min(page, pages) - 1) * pageSize
+				items = append(items, group[start:min(start+pageSize, len(group))])
+				break
+			}
+		} else {
+			pages = max(1, (len(groups)+pageSize-1)/pageSize)
+			start := (min(page, pages) - 1) * pageSize
+			for _, entry := range groups[start:min(start+pageSize, len(groups))] {
+				group := entry.Members
+				keys = append(keys, entry.Key)
+				sizes = append(sizes, len(group))
+				items = append(items, group[:min(4, len(group))])
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"groups": items, "sizes": sizes, "keys": keys, "pages": pages})
 	})
 	mux.HandleFunc("GET /api/books/{id}", func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))
@@ -255,7 +417,46 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		w.WriteHeader(http.StatusNoContent)
 	})
 	mux.HandleFunc("POST /api/library/scan", func(w http.ResponseWriter, r *http.Request) {
-		id, err := jobs.Start(r.URL.Query().Get("retryFailed") == "true")
+		var scope scan.Scope
+		query := r.URL.Query()
+		if query.Has("library") {
+			id, err := strconv.ParseInt(query.Get("library"), 10, 64)
+			if err != nil || id < 1 {
+				http.Error(w, "书库编号无效", http.StatusBadRequest)
+				return
+			}
+			sources, err := lib.Sources()
+			if err != nil {
+				http.Error(w, "无法读取书库", http.StatusInternalServerError)
+				return
+			}
+			for _, source := range sources {
+				if source.ID == id {
+					scope = scan.Scope{LibraryID: id, LibraryName: source.Name}
+					break
+				}
+			}
+			if scope.LibraryID == 0 {
+				http.Error(w, "书库不存在", http.StatusNotFound)
+				return
+			}
+		}
+		scope.Kind = scan.Kind(query.Get("kind"))
+		switch scope.Kind {
+		case scan.Scan, scan.DeepScan, scan.Metadata, scan.Analysis:
+		default:
+			http.Error(w, "无效的书库维护操作", 400)
+			return
+		}
+		if scope.Kind != scan.Scan && scope.LibraryID == 0 {
+			http.Error(w, "请选择书库", 400)
+			return
+		}
+		id, err := jobs.Start(scope, query.Get("retryFailed") == "true")
+		if errors.Is(err, scan.ErrBusy) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
 		if err != nil {
 			http.Error(w, "cannot read library", 500)
 			return
@@ -274,8 +475,25 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			http.Error(w, "无法读取任务记录", 500)
 			return
 		}
+		sources, err := lib.Sources()
+		if err != nil {
+			http.Error(w, "无法读取书库", 500)
+			return
+		}
+		active := make(map[int64]bool, len(sources))
+		for _, source := range sources {
+			active[source.ID] = true
+		}
+		type taskStatus struct {
+			scan.Job
+			LibraryRemoved bool `json:"libraryRemoved,omitempty"`
+		}
+		tasks := make([]taskStatus, 0, len(history))
+		for _, task := range history {
+			tasks = append(tasks, taskStatus{Job: task, LibraryRemoved: task.LibraryID != 0 && !active[task.LibraryID]})
+		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(history)
+		json.NewEncoder(w).Encode(tasks)
 	})
 	mux.HandleFunc("GET /api/books/{id}/contents", func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))
@@ -291,6 +509,21 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(contents)
 	})
+	mux.HandleFunc("GET /api/books/{id}/page-sizes", func(w http.ResponseWriter, r *http.Request) {
+		book, ok := lib.Lookup(r.PathValue("id"))
+		if !ok || !currentUser(r).CanRead(book.LibraryID) || strings.EqualFold(filepath.Ext(book.Path), ".epub") {
+			http.NotFound(w, r)
+			return
+		}
+		pages, err := archive.PageSizes(r.Context(), book.Path, book.Pages)
+		if err != nil {
+			http.Error(w, "无法读取页面尺寸", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		json.NewEncoder(w).Encode(pages)
+	})
 	mux.HandleFunc("GET /api/books/{id}/pages/{page}", func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))
 		n, err := strconv.Atoi(r.PathValue("page"))
@@ -298,11 +531,15 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			http.NotFound(w, r)
 			return
 		}
+		thumbnail := r.URL.Query().Get("thumbnail") == "1"
 		var validator string
 		if ext := strings.ToLower(filepath.Ext(book.Path)); ext == ".cbz" || ext == ".zip" {
 			if info, err := os.Stat(book.Path); err == nil && info.Mode().IsRegular() {
 				if version := scan.FileVersion(info); version != "" {
 					validator = fmt.Sprintf(`W/"%s-%d-%d-%s"`, book.ID, archive.AnalysisVersion(book.Path), n, version)
+					if thumbnail {
+						validator = strings.TrimSuffix(validator, `"`) + `-thumbnail-v1"`
+					}
 				}
 				if validator != "" && r.Header.Get("If-None-Match") == validator {
 					w.Header().Set("ETag", validator)
@@ -311,6 +548,24 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 					return
 				}
 			}
+		}
+		if thumbnail {
+			if strings.EqualFold(filepath.Ext(book.Path), ".epub") {
+				http.NotFound(w, r)
+				return
+			}
+			data, err := covers.Preview(r.Context(), book.Path, n)
+			if err != nil {
+				http.Error(w, "cannot render page thumbnail", http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Cache-Control", "private, no-cache")
+			if validator != "" {
+				w.Header().Set("ETag", validator)
+			}
+			w.Header().Set("Content-Type", "image/jpeg")
+			http.ServeContent(w, r, "thumbnail.jpg", time.Time{}, bytes.NewReader(data))
+			return
 		}
 		stream, kind, err := archive.OpenPage(r.Context(), book.Path, n)
 		if errors.Is(err, archive.ErrPageMissing) {

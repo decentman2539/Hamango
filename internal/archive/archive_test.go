@@ -87,6 +87,13 @@ func TestEPUBSpineAndMetadata(t *testing.T) {
 	}
 }
 
+func TestEPUBReleaseDate(t *testing.T) {
+	analysis, err := Analyze("testdata/dated-chapters.epub")
+	if err != nil || analysis.Metadata.ReleaseDate != "2024-02-29" {
+		t.Fatalf("release date: %q, %v", analysis.Metadata.ReleaseDate, err)
+	}
+}
+
 func TestEPUBTextChapter(t *testing.T) {
 	stream, kind, err := OpenPage(context.Background(), "testdata/chapters.epub", 2)
 	if err != nil {

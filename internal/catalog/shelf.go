@@ -1,8 +1,13 @@
 package catalog
 
 import (
+	"context"
 	"database/sql"
 	"errors"
+	"fmt"
+	"path"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -11,35 +16,87 @@ import (
 const titleDigits = `CASE WHEN title GLOB '第*卷' THEN substr(title,2,length(title)-2) ELSE title END`
 const volumeDigits = `CASE WHEN (` + titleDigits + `) <> '' AND (` + titleDigits + `) NOT GLOB '*[^0-9]*'
  THEN ltrim((` + titleDigits + `),'0') END`
-const volumeOrder = `(` + volumeDigits + `) IS NULL,length(` + volumeDigits + `),(` + volumeDigits + `),title,id`
+const volumeSortKey = `coalesce(volume_key, CASE WHEN (` + volumeDigits + `) IS NOT NULL THEN printf('%020d',length(` + volumeDigits + `)) || (` + volumeDigits + `) || '.' END)`
+const volumeOrder = `(` + volumeSortKey + `) IS NULL,` + volumeSortKey + `,title,id`
 
 const shelfSchema = `CREATE TABLE IF NOT EXISTS shelf (
  id TEXT PRIMARY KEY, library_id INTEGER NOT NULL, series TEXT NOT NULL,
- title TEXT NOT NULL, search TEXT NOT NULL, pages INTEGER NOT NULL, modified TEXT NOT NULL
+ title TEXT NOT NULL, search TEXT NOT NULL, pages INTEGER NOT NULL, modified TEXT NOT NULL, volume_key TEXT, writer_key TEXT NOT NULL DEFAULT '', release_date TEXT NOT NULL DEFAULT ''
  ) WITHOUT ROWID;
  CREATE INDEX IF NOT EXISTS shelf_by_library ON shelf(library_id,series,title,id);
+ CREATE INDEX IF NOT EXISTS shelf_by_writer ON shelf(library_id,writer_key);
  CREATE INDEX IF NOT EXISTS shelf_by_title ON shelf(library_id,title,id);
  DROP INDEX IF EXISTS shelf_by_volume;
- CREATE INDEX IF NOT EXISTS shelf_by_volume_number ON shelf(library_id,series,` + volumeOrder + `);`
+ DROP INDEX IF EXISTS shelf_by_volume_number;
+ CREATE INDEX IF NOT EXISTS shelf_by_effective_volume ON shelf(library_id,series,` + volumeOrder + `);`
+
+func writerKey(writer string) string { return strings.ToLower(strings.TrimSpace(writer)) }
 
 func searchText(b Book) string {
 	return strings.ToLower(strings.TrimSpace(b.Title + " " + b.Series + " " + b.Writer))
 }
 
+// Prefix the integer with its digit count so SQLite compares decimals exactly.
+func volumeKey(number string) sql.NullString {
+	integer, fraction, decimal := strings.Cut(strings.TrimSpace(number), ".")
+	if integer == "" || (decimal && fraction == "") {
+		return sql.NullString{}
+	}
+	for _, part := range []string{integer, fraction} {
+		for i := range len(part) {
+			if part[i] < '0' || part[i] > '9' {
+				return sql.NullString{}
+			}
+		}
+	}
+	integer = strings.TrimLeft(integer, "0")
+	return sql.NullString{String: fmt.Sprintf("%020d%s.%s", len(integer), integer, strings.TrimRight(fraction, "0")), Valid: true}
+}
+
 func indexBook(tx *sql.Tx, b Book) error {
-	_, err := tx.Exec("INSERT OR REPLACE INTO shelf(id,library_id,series,title,search,pages,modified) VALUES(?,?,?,?,?,?,?)", b.ID, b.LibraryID, b.Series, b.Title, searchText(b), b.Pages, b.Modified)
+	_, err := tx.Exec("INSERT OR REPLACE INTO shelf(id,library_id,series,title,search,pages,modified,volume_key,writer_key,release_date) VALUES(?,?,?,?,?,?,?,?,?,?)", b.ID, b.LibraryID, b.Series, b.Title, searchText(b), b.Pages, b.Modified, volumeKey(b.Number), writerKey(b.Writer), b.ReleaseDate)
 	return err
 }
 
 var ErrReadState = errors.New("无效阅读状态")
 
+var ErrShelfFormat = errors.New("无效文件格式")
+
+var ErrReleaseYear = errors.New("无效发行年份")
+
 var ErrShelfSort = errors.New("无效书架排序")
 
+var shelfFormats = map[string][]string{
+	"zip":  {".zip", ".cbz"},
+	"rar":  {".rar", ".cbr"},
+	"pdf":  {".pdf"},
+	"epub": {".epub"},
+}
+
+func shelfFormat(source string) string {
+	ext := strings.ToLower(path.Ext(source))
+	for format, extensions := range shelfFormats {
+		if slices.Contains(extensions, ext) {
+			return format
+		}
+	}
+	return ""
+}
+
 type ShelfFilter struct {
+	SeriesStatuses []string
+	AgeRating      string
+	ReleaseYears   []string
+	Language       string
+	Publisher      string
 	Sort           string
+	Format         string
+	Writer         string
 	UserID         int64
 	States         []string
 	ExcludeList    int64
+	CollectionID   int64
+	ReadListID     int64
 	Libraries      []int64
 	Tags           []string
 	ExcludedTags   []string
@@ -70,7 +127,7 @@ func libraryFilter(libraries []int64) (string, []any) {
 	}
 	return "library_id IN (" + strings.TrimSuffix(strings.Repeat("?,", len(args)), ",") + ")", args
 }
-func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
+func (s *Tags) Shelf(ctx context.Context, q ShelfFilter) (ShelfPage, error) {
 	result := ShelfPage{Items: []ShelfItem{}}
 	if q.Limit < 1 || q.Limit > 100 || q.Offset < 0 {
 		return result, errors.New("invalid pagination")
@@ -86,12 +143,71 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 		order = "(SELECT added FROM discovery WHERE book_id=shelf.id) DESC,title,id"
 	case "oldest":
 		order = "(SELECT added FROM discovery WHERE book_id=shelf.id),title,id"
+	case "release-asc":
+		order = "nullif(release_date,'') ASC NULLS LAST,title,id"
+	case "release-desc":
+		order = "nullif(release_date,'') DESC NULLS LAST,title,id"
+	case "file-name-asc":
+		order = "(SELECT file_name_key(relative) FROM archive_analysis WHERE book_id=shelf.id) ASC NULLS LAST,title,id"
+	case "file-name-desc":
+		order = "(SELECT file_name_key(relative) FROM archive_analysis WHERE book_id=shelf.id) DESC NULLS LAST,title,id"
+	case "file-size-asc":
+		order = "(SELECT bytes FROM archive_analysis WHERE book_id=shelf.id) ASC NULLS LAST,title,id"
+	case "file-size-desc":
+		order = "(SELECT bytes FROM archive_analysis WHERE book_id=shelf.id) DESC NULLS LAST,title,id"
+	case "pages-asc":
+		order = "pages,title,id"
+	case "pages-desc":
+		order = "pages DESC,title,id"
+	case "updated-asc":
+		order = "julianday(modified) ASC NULLS LAST,title,id"
+	case "updated-desc":
+		order = "julianday(modified) DESC NULLS LAST,title,id"
+	case "read-asc":
+		order = "nullif(p.read_at,0) ASC NULLS LAST,title,id"
+	case "read-desc":
+		order = "nullif(p.read_at,0) DESC NULLS LAST,title,id"
 	default:
 		return result, ErrShelfSort
 	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return result, err
+	}
+	defer tx.Rollback()
+	where, args, err := shelfSelection(ctx, tx, q)
+	if err != nil {
+		return result, err
+	}
+	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*)"+where, args...).Scan(&result.Total); err != nil {
+		return result, err
+	}
+	if q.Offset >= result.Total {
+		return result, nil
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT id,library_id,title,series,pages,modified"+where+" ORDER BY "+order+" LIMIT ? OFFSET ?", append(args, q.Limit, q.Offset)...)
+	if err != nil {
+		return result, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var b ShelfItem
+		if err := rows.Scan(&b.ID, &b.LibraryID, &b.Title, &b.Series, &b.Pages, &b.Modified); err != nil {
+			return result, err
+		}
+		result.Items = append(result.Items, b)
+	}
+	return result, rows.Err()
+}
+
+func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []any, error) {
 	scope, args := libraryFilter(q.Libraries)
 	from := " FROM shelf"
 	where := " WHERE " + scope
+	if len(q.States) > 0 || IsReadTimeSort(q.Sort) {
+		from += " LEFT JOIN progress p ON p.book_id=shelf.id AND p.user_id=?"
+		args = append([]any{q.UserID}, args...)
+	}
 	if len(q.States) > 0 {
 		conditions := make([]string, 0, len(q.States))
 		for _, state := range q.States {
@@ -103,12 +219,20 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 			case "read":
 				conditions = append(conditions, "p.page >= shelf.pages")
 			default:
-				return result, ErrReadState
+				return "", nil, ErrReadState
 			}
 		}
-		from += " LEFT JOIN progress p ON p.book_id=shelf.id AND p.user_id=?"
 		where += " AND (" + strings.Join(conditions, " OR ") + ")"
-		args = append([]any{q.UserID}, args...)
+	}
+	if q.CollectionID > 0 {
+		where += ` AND (shelf.library_id,shelf.series) IN (
+ SELECT json_extract(member.value,'$.libraryId'),json_extract(member.value,'$.series')
+ FROM collections c JOIN json_each(c.books) member WHERE c.id=?)`
+		args = append(args, q.CollectionID)
+	}
+	if q.ReadListID > 0 {
+		where += " AND shelf.id IN (SELECT member.value FROM readlists l JOIN json_each(l.books) member WHERE l.id=?)"
+		args = append(args, q.ReadListID)
 	}
 	if q.ExcludeList > 0 {
 		where += " AND id NOT IN (SELECT member.value FROM readlists l JOIN json_each(l.books) member WHERE l.id=?)"
@@ -118,18 +242,74 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 		where += " AND series=?"
 		args = append(args, q.Series)
 	}
+	for _, field := range []struct{ column, value string }{{"publisher", q.Publisher}, {"language", q.Language}} {
+		if value := strings.ToLower(strings.TrimSpace(field.value)); value != "" {
+			where += " AND (shelf.library_id,shelf.series) IN (SELECT library_id,series FROM series_metadata WHERE unicode_lower(trim(" + field.column + "))=?)"
+			args = append(args, value)
+		}
+	}
+	if len(q.ReleaseYears) > 100 {
+		return "", nil, ErrReleaseYear
+	}
+	if len(q.ReleaseYears) > 0 {
+		for _, value := range q.ReleaseYears {
+			year, err := strconv.Atoi(value)
+			if err != nil || year < 1 || year > 9999 || fmt.Sprintf("%04d", year) != value {
+				return "", nil, ErrReleaseYear
+			}
+			args = append(args, value)
+		}
+		where += " AND substr(release_date,1,4) IN (" + strings.TrimSuffix(strings.Repeat("?,", len(q.ReleaseYears)), ",") + ")"
+	}
+	if q.AgeRating == "unrated" {
+		where += " AND (shelf.library_id,shelf.series) NOT IN (SELECT library_id,series FROM series_metadata WHERE age_rating IS NOT NULL)"
+	} else if q.AgeRating != "" {
+		rating, err := strconv.Atoi(q.AgeRating)
+		if err != nil || rating < 0 {
+			return "", nil, ErrSeriesAgeRating
+		}
+		where += " AND (shelf.library_id,shelf.series) IN (SELECT library_id,series FROM series_metadata WHERE age_rating=?)"
+		args = append(args, rating)
+	}
+	if len(q.SeriesStatuses) > 0 {
+		statuses := make(map[string]bool)
+		placeholders := make([]string, 0, 4)
+		for _, status := range q.SeriesStatuses {
+			if !validSeriesStatus(status) {
+				return "", nil, ErrSeriesStatus
+			}
+			if !statuses[status] {
+				statuses[status] = true
+				placeholders = append(placeholders, "?")
+				args = append(args, status)
+			}
+		}
+		where += " AND (shelf.library_id,shelf.series) IN (SELECT library_id,series FROM series_metadata WHERE status IN (" + strings.Join(placeholders, ",") + "))"
+	}
 	if q.Search != "" {
-		where += " AND instr(search,?)>0"
-		args = append(args, strings.ToLower(q.Search))
+		where += " AND (instr(search,?)>0 OR (shelf.library_id,shelf.series) IN (" + seriesAliasMatches + "))"
+		term := strings.ToLower(q.Search)
+		args = append(args, term, term)
 	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return result, err
+	if writer := writerKey(q.Writer); writer != "" {
+		where += " AND writer_key=?"
+		args = append(args, writer)
 	}
-	defer tx.Rollback()
+	if q.Format != "" {
+		extensions, valid := shelfFormats[q.Format]
+		if !valid {
+			return "", nil, ErrShelfFormat
+		}
+		matches := make([]string, 0, len(extensions))
+		for _, extension := range extensions {
+			matches = append(matches, "lower(source) GLOB ?")
+			args = append(args, "*"+extension)
+		}
+		where += " AND EXISTS (SELECT 1 FROM volume_identity WHERE id=shelf.id AND (" + strings.Join(matches, " OR ") + "))"
+	}
 	spansPage := func(tag string) (bool, error) {
 		var more bool
-		err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM book_tags WHERE tag=? LIMIT 1 OFFSET ?)", tag, q.Limit).Scan(&more)
+		err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM book_tags WHERE tag=? LIMIT 1 OFFSET ?)", tag, q.Limit).Scan(&more)
 		return more, err
 	}
 	tags := cleanTags(q.Tags)
@@ -140,11 +320,11 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 		smallest := int64(-1)
 		for i, tag := range tags {
 			var count int64
-			if err := tx.QueryRow("SELECT COUNT(*) FROM book_tags WHERE tag=?", tag).Scan(&count); err != nil {
-				return result, err
+			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM book_tags WHERE tag=?", tag).Scan(&count); err != nil {
+				return "", nil, err
 			}
 			if count == 0 {
-				return result, nil
+				return " FROM shelf WHERE 0", nil, nil
 			}
 			if smallest < 0 || count < smallest {
 				smallest, seed = count, i
@@ -164,7 +344,7 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 		// For common tags SQLite can walk the shelf in the requested order.
 		more, err := spansPage(tags[0])
 		if err != nil {
-			return result, err
+			return "", nil, err
 		}
 		if more {
 			where += " AND id IN (SELECT book_id FROM book_tags WHERE tag=?)"
@@ -177,7 +357,7 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 	for _, tag := range cleanTags(q.ExcludedTags) {
 		more, err := spansPage(tag)
 		if err != nil {
-			return result, err
+			return "", nil, err
 		}
 		if more {
 			where += " AND NOT EXISTS (SELECT 1 FROM book_tags excluded WHERE excluded.book_id=shelf.id AND excluded.tag=?)"
@@ -186,26 +366,97 @@ func (s *Tags) Shelf(q ShelfFilter) (ShelfPage, error) {
 		}
 		args = append(args, tag)
 	}
-	where = from + where
-	if err := tx.QueryRow("SELECT COUNT(*)"+where, args...).Scan(&result.Total); err != nil {
-		return result, err
+	return from + where, args, nil
+}
+
+func (s *Tags) WriterSuggestions(ctx context.Context, libraries []int64, series, term string) ([]string, error) {
+	items := []string{}
+	term = writerKey(term)
+	if term == "" {
+		return items, nil
 	}
-	if q.Offset >= result.Total {
-		return result, nil
+	scope, args := libraryFilter(libraries)
+	if series != "" {
+		scope += " AND series=?"
+		args = append(args, series)
 	}
-	rows, err := tx.Query("SELECT id,library_id,title,series,pages,modified"+where+" ORDER BY "+order+" LIMIT ? OFFSET ?", append(args, q.Limit, q.Offset)...)
+	rows, err := s.db.QueryContext(ctx, "SELECT DISTINCT writer_key FROM shelf WHERE "+scope+" AND instr(writer_key,?)>0 ORDER BY writer_key LIMIT 12", append(args, term)...)
 	if err != nil {
-		return result, err
+		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var b ShelfItem
-		if err := rows.Scan(&b.ID, &b.LibraryID, &b.Title, &b.Series, &b.Pages, &b.Modified); err != nil {
-			return result, err
+		var writer string
+		if err := rows.Scan(&writer); err != nil {
+			return nil, err
 		}
-		result.Items = append(result.Items, b)
+		items = append(items, writer)
 	}
-	return result, rows.Err()
+	return items, rows.Err()
+}
+
+func (s *Tags) PublisherSuggestions(ctx context.Context, libraries []int64, series, term string) ([]string, error) {
+	return s.seriesMetadataOptions(ctx, libraries, series, "publisher", term, " LIMIT 12")
+}
+
+func (s *Tags) ShelfLanguages(ctx context.Context, libraries []int64, series string) ([]string, error) {
+	return s.seriesMetadataOptions(ctx, libraries, series, "language", "", "")
+}
+
+func (s *Tags) seriesMetadataOptions(ctx context.Context, libraries []int64, series, column, term, limit string) ([]string, error) {
+	items := []string{}
+	term = strings.ToLower(strings.TrimSpace(term))
+	scope, args := libraryFilter(libraries)
+	if series != "" {
+		scope += " AND series=?"
+		args = append(args, series)
+	}
+	value := "trim(" + column + ")"
+	key := "unicode_lower(" + value + ")"
+	rows, err := s.db.QueryContext(ctx, `SELECT min(`+value+`) FROM series_metadata m WHERE `+scope+`
+ AND `+value+`<>'' AND instr(`+key+`,?)>0
+ AND EXISTS (SELECT 1 FROM shelf s WHERE s.library_id=m.library_id AND s.series=m.series)
+ GROUP BY `+key+` ORDER BY `+key+limit, append(args, term)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	return items, rows.Err()
+}
+
+func (s *Tags) ShelfAgeRatings(ctx context.Context, libraries []int64, series string) ([]string, error) {
+	scope, args := libraryFilter(libraries)
+	if series != "" {
+		scope += " AND series=?"
+		args = append(args, series)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT age_rating
+ FROM (SELECT DISTINCT library_id,series FROM shelf WHERE `+scope+`) AS visible_series
+ LEFT JOIN series_metadata USING(library_id,series) ORDER BY age_rating`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	options := []string{}
+	for rows.Next() {
+		var rating sql.NullInt64
+		if err := rows.Scan(&rating); err != nil {
+			return nil, err
+		}
+		if rating.Valid {
+			options = append(options, strconv.FormatInt(rating.Int64, 10))
+		} else {
+			options = append(options, "unrated")
+		}
+	}
+	return options, rows.Err()
 }
 
 type TagPage struct {
@@ -213,12 +464,16 @@ type TagPage struct {
 	HasMore bool     `json:"hasMore"`
 }
 
-func (s *Tags) ShelfTags(libraries []int64, search, after string, limit int) (TagPage, error) {
+func (s *Tags) ShelfTags(ctx context.Context, libraries []int64, series, search, after string, limit int) (TagPage, error) {
 	page := TagPage{Items: []string{}}
 	if limit < 1 || limit > 100 {
 		return page, errors.New("invalid tag limit")
 	}
 	scope, libraryArgs := libraryFilter(libraries)
+	if series != "" {
+		scope += " AND series=?"
+		libraryArgs = append(libraryArgs, series)
+	}
 	// Search each distinct name once, even when thousands of volumes share it.
 	query := "SELECT tag FROM (SELECT DISTINCT tag FROM book_tags WHERE tag>? ORDER BY tag LIMIT -1) names WHERE "
 	args := []any{after}
@@ -236,7 +491,7 @@ func (s *Tags) ShelfTags(libraries []int64, search, after string, limit int) (Ta
 	}
 	query += "EXISTS (SELECT 1 FROM book_tags member CROSS JOIN shelf ON id=member.book_id WHERE member.tag=names.tag AND " + scope + ")"
 	args = append(args, libraryArgs...)
-	rows, err := s.db.Query(query+" ORDER BY tag LIMIT ?", append(args, limit+1)...)
+	rows, err := s.db.QueryContext(ctx, query+" ORDER BY tag LIMIT ?", append(args, limit+1)...)
 	if err != nil {
 		return page, err
 	}
@@ -266,4 +521,30 @@ func (lib *Library) BookCards(ids []string, canRead func(int64) bool) []ShelfIte
 		}
 	}
 	return cards
+}
+
+func IsReadTimeSort(sort string) bool {
+	return sort == "read-desc" || sort == "read-asc"
+}
+
+func (s *Tags) ShelfReleaseYears(ctx context.Context, libraries []int64, series string) ([]string, error) {
+	scope, args := libraryFilter(libraries)
+	if series != "" {
+		scope += " AND series=?"
+		args = append(args, series)
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT DISTINCT substr(release_date,1,4) AS year FROM shelf WHERE "+scope+" AND release_date<>'' ORDER BY year DESC", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	years := []string{}
+	for rows.Next() {
+		var year string
+		if err := rows.Scan(&year); err != nil {
+			return nil, err
+		}
+		years = append(years, year)
+	}
+	return years, rows.Err()
 }

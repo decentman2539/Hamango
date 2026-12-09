@@ -13,7 +13,11 @@ func (u User) CanRead(library int64) bool {
 }
 
 func (a *Accounts) permissions(user int64) (map[int64]bool, error) {
-	rows, err := a.db.Query("SELECT library_id,allowed FROM library_permissions WHERE user_id=?", user)
+	return readPermissions(a.db, user)
+}
+
+func readPermissions(db *sql.DB, user int64) (map[int64]bool, error) {
+	rows, err := db.Query("SELECT library_id,allowed FROM library_permissions WHERE user_id=?", user)
 	if err != nil {
 		return nil, err
 	}

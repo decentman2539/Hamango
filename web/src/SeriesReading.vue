@@ -2,7 +2,7 @@
 import {onBeforeUnmount,onMounted,ref} from 'vue'
 import SeriesCoverButton from './SeriesCoverButton.vue'
 import {user} from './session'
-import {coverURL} from './library'
+import {seriesCoverURL} from './library'
 import {setSeriesReadStatus,waitForLibraryProgress} from './readStatus'
 
 const props=defineProps<{library:string;series:string}>()
@@ -45,7 +45,7 @@ onMounted(load)
 </script>
 <template>
   <section v-if="reading" class="series-reading" aria-label="系列阅读进度">
-    <img :src="coverURL({id:reading.coverId,modified:reading.modified})" alt="系列封面">
+    <img :src="seriesCoverURL(library,series)" alt="系列封面">
     <div class="series-controls"><p>已读 {{reading.completed}} / {{reading.total}} 卷</p>
       <RouterLink v-if="reading.bookId" class="primary" :to="'/book/'+reading.bookId+'/read'">{{reading.page ? '继续阅读' : '开始阅读'}}</RouterLink>
       <span v-else>全系列已读完</span>

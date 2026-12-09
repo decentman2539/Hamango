@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -41,13 +42,54 @@ func BenchmarkShelf50k(b *testing.B) {
 			}
 		}
 	}
+	for i := 0; i < 3000; i++ {
+		if _, err := tx.Exec(`INSERT INTO series_metadata(library_id,series,summary,publisher,language,status,alternate_titles)
+VALUES(1,?,'','','','',json_array(?,?))`, fmt.Sprintf("Series %04d", i), fmt.Sprintf("Alias %04d", i), fmt.Sprintf("別名 %04d", i)); err != nil {
+			b.Fatal(err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		b.Fatal(err)
 	}
+	b.Run("age-rating-options", func(b *testing.B) {
+		for i := 0; i < b.N; i++ {
+			options, err := store.ShelfAgeRatings(context.Background(), []int64{1}, "")
+			if err != nil || len(options) != 1 || options[0] != "unrated" {
+				b.Fatalf("unexpected age ratings: %v, %v", options, err)
+			}
+		}
+	})
+	for _, sample := range []struct {
+		name   string
+		filter ShelfFilter
+		total  int
+	}{
+		{"series-unfiltered", ShelfFilter{Libraries: []int64{1}, Limit: 24}, 3000},
+		{"series-filtered", ShelfFilter{Libraries: []int64{1}, Limit: 24, Offset: 240, Sort: "name-desc", Tags: []string{"A", "B"}}, 500},
+	} {
+		b.Run(sample.name, func(b *testing.B) {
+			filter := sample.filter
+			for i := 0; i < b.N; i++ {
+				page, err := store.FilteredSeriesPage(context.Background(), filter)
+				if err != nil || page.Total != sample.total || len(page.Items) != 24 {
+					b.Fatalf("total %d, rows %d, error %v", page.Total, len(page.Items), err)
+				}
+			}
+		})
+	}
+	b.Run("volume-by-series-alias", func(b *testing.B) {
+		filter := ShelfFilter{Libraries: []int64{1}, Search: "別名 0001", Limit: 24}
+		for i := 0; i < b.N; i++ {
+			page, err := store.Shelf(context.Background(), filter)
+			if err != nil || page.Total != 17 || len(page.Items) != 17 || page.Items[0].Series != "Series 0001" {
+				b.Fatalf("total %d, rows %d, error %v", page.Total, len(page.Items), err)
+			}
+		}
+	})
 	b.Run("title-deep", func(b *testing.B) {
 		q := ShelfFilter{Libraries: []int64{1}, Sort: "title", Limit: 24, Offset: 48000}
 		for i := 0; i < b.N; i++ {
-			page, err := store.Shelf(q)
+			page, err := store.Shelf(context.Background(), q)
 			if err != nil || page.Total != 50000 || len(page.Items) != 24 || page.Items[0].ID != "48000" || page.Items[23].ID != "48023" {
 				b.Fatalf("unexpected title page: %+v, %v", page, err)
 			}
@@ -55,7 +97,7 @@ func BenchmarkShelf50k(b *testing.B) {
 	})
 	b.Run("tag-search", func(b *testing.B) {
 		for i := 0; i < b.N; i++ {
-			page, err := store.ShelfTags([]int64{1}, "013", "", 24)
+			page, err := store.ShelfTags(context.Background(), []int64{1}, "", "013", "", 24)
 			if err != nil || len(page.Items) != 24 || !page.HasMore {
 				b.Fatalf("tags %+v, %v", page, err)
 			}
@@ -74,7 +116,7 @@ func BenchmarkShelf50k(b *testing.B) {
 		b.Run(sample.name, func(b *testing.B) {
 			q := ShelfFilter{Libraries: []int64{1}, Tags: sample.tags, Limit: 24, Offset: sample.offset}
 			for i := 0; i < b.N; i++ {
-				page, err := store.Shelf(q)
+				page, err := store.Shelf(context.Background(), q)
 				if err != nil || page.Total != sample.total || len(page.Items) != min(24, max(0, sample.total-sample.offset)) {
 					b.Fatalf("total %d, rows %d, error %v", page.Total, len(page.Items), err)
 				}

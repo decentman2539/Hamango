@@ -32,15 +32,7 @@ function groupRuns(runs: TextRun[]) {
 }
 function followLink(run: LinkTarget) {
   if (run.page) emit('jump', run.page, run.fragment ?? '')
-  else if (run.fragment) followAnchor(run.fragment)
-}
-function followAnchor(fragment: string) {
-  const index = anchorBlocks.value.get(fragment)
-  if (index === undefined) return
-  const element = chapterElement.value?.children[index] as HTMLElement | undefined
-  element?.focus({preventScroll:true})
-  element?.scrollIntoView({block:'start'})
-  emit('load',index)
+  else if (run.fragment && anchorBlocks.value.has(run.fragment)) emit('jump', props.page, run.fragment)
 }
 watch([chapterElement,()=>props.target],([chapter,target])=>{
   if(!chapter)return
@@ -71,6 +63,7 @@ defineExpose({visibleBlock})
 const request=new AbortController()
 const failedImages=ref(new Set<number>())
 const loadingChapter=ref(false)
+const failedRetryIndex = ref<number>()
 const slowChapter = ref(false)
 watch(loadingChapter, (loading, _, cleanup) => {
   slowChapter.value = false
@@ -82,9 +75,10 @@ function imageFailed(index:number) {
   if(imageOnly.value) emit('error')
   else failedImages.value.add(index)
 }
-async function loadChapter(){
+async function loadChapter(retryIndex?: number){
   if(loadingChapter.value)return
   loadingChapter.value=true
+  failedRetryIndex.value = undefined
   try {
     const response=await fetch(props.src,{signal:request.signal,cache:failedImages.value.size ? 'reload' : 'default'})
     if(!response.ok) throw Error()
@@ -98,10 +92,14 @@ async function loadChapter(){
       const blob=await response.blob()
       if(!request.signal.aborted)imageURL.value=URL.createObjectURL(blob)
     }
-  } catch { if(!request.signal.aborted && !blocks.value)emit('error') }
+  } catch {
+    if (request.signal.aborted) return
+    if (blocks.value) failedRetryIndex.value = retryIndex
+    else emit('error')
+  }
   finally { loadingChapter.value=false }
 }
-onMounted(loadChapter)
+onMounted(() => loadChapter())
 onUnmounted(()=>{request.abort();if(imageURL.value)URL.revokeObjectURL(imageURL.value)})
 </script>
 <template>
@@ -112,9 +110,12 @@ onUnmounted(()=>{request.abort();if(imageURL.value)URL.revokeObjectURL(imageURL.
         <button v-if="isLink(block)" role="link" type="button" @click.stop="followLink(block)">{{block.text || '图片链接'}}（插图缺失）</button>
         <template v-else>{{block.text ? block.text+'（插图缺失）' : '插图缺失'}}</template>
       </p>
-      <button v-else-if="failedImages.has(i)" type="button" :disabled="loadingChapter" @click.stop="loadChapter">
-        重新加载插图<span v-if="block.text">（{{block.text}}）</span>
-      </button>
+      <div v-else-if="failedImages.has(i)" class="image-retry" @click.stop>
+        <button type="button" :disabled="loadingChapter" @click="loadChapter(i)">
+          重新加载插图<span v-if="block.text">（{{block.text}}）</span>
+        </button>
+        <span v-if="failedRetryIndex === i" role="alert">插图重试失败</span>
+      </div>
       <button v-else-if="block.image && isLink(block)" class="image-link" role="link" type="button" @click.stop="followLink(block)">
         <img :src="block.image" @load="imageOnly && emit('load')" @error="imageFailed(i)" :alt="block.text || '图片链接'">
       </button>
@@ -147,6 +148,7 @@ onUnmounted(()=>{request.abort();if(imageURL.value)URL.revokeObjectURL(imageURL.
 .chapter .bold{font-weight:bold}.chapter .italic{font-style:italic}
 .chapter>*{scroll-margin-top:v-bind('props.inset + "px"')}.chapter p{color:inherit}
 article.chapter img{width:auto;height:auto;max-width:100%}
+.image-retry [role="alert"] { display: block; }
 .image-link{max-width:100%}
 .image-chapter{padding:0;max-width:none;text-align:center}
 .scale-screen .image-chapter,.scale-screen .image-chapter .image-link{height:100%;width:100%}

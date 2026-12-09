@@ -62,6 +62,41 @@ func New(db *sql.DB) (*Progress, error) {
 	if !present {
 		_, err = db.Exec("ALTER TABLE reader_preferences ADD COLUMN background TEXT NOT NULL DEFAULT 'black'")
 	}
+	if err != nil {
+		return nil, err
+	}
+	err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('reader_preferences') WHERE name='layout')").Scan(&present)
+	if err == nil && !present {
+		_, err = db.Exec("ALTER TABLE reader_preferences ADD COLUMN layout TEXT NOT NULL DEFAULT 'single'")
+	}
+	if err != nil {
+		return nil, err
+	}
+	err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('reader_preferences') WHERE name='paged_layout')").Scan(&present)
+	if err == nil && !present {
+		_, err = db.Exec("ALTER TABLE reader_preferences ADD COLUMN paged_layout TEXT NOT NULL DEFAULT 'single'")
+	}
+	if err != nil {
+		return nil, err
+	}
+	err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('reader_preferences') WHERE name='continuous_scale')").Scan(&present)
+	if err == nil && !present {
+		_, err = db.Exec("ALTER TABLE reader_preferences ADD COLUMN continuous_scale TEXT NOT NULL DEFAULT 'width'")
+	}
+	if err != nil {
+		return nil, err
+	}
+	err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('reader_preferences') WHERE name='page_gap')").Scan(&present)
+	if err == nil && !present {
+		_, err = db.Exec("ALTER TABLE reader_preferences ADD COLUMN page_gap INTEGER NOT NULL DEFAULT 0")
+	}
+	if err != nil {
+		return nil, err
+	}
+	err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('reader_preferences') WHERE name='side_padding')").Scan(&present)
+	if err == nil && !present {
+		_, err = db.Exec("ALTER TABLE reader_preferences ADD COLUMN side_padding INTEGER NOT NULL DEFAULT 0")
+	}
 	return &Progress{db}, err
 }
 func (p *Progress) Page(user int64, book string) (int, error) {
@@ -186,5 +221,15 @@ func (p *Progress) MarkSeries(user, library int64, series string, completed bool
   SELECT ?,id,pages,0,? FROM shelf WHERE library_id=? AND series=?
   ON CONFLICT(user_id,book_id) DO UPDATE SET page=excluded.page,block=0,device='{}',read_at=excluded.read_at
   WHERE progress.page<>excluded.page OR progress.block<>0`, user, time.Now().UnixMilli(), library, series)
+	return err
+}
+
+func (p *Progress) RemoveLibraryProgress(tx *sql.Tx, id int64) error {
+	_, err := tx.Exec("DELETE FROM progress WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?)", id)
+	return err
+}
+
+func (p *Progress) RemoveOfflineProgress(tx *sql.Tx, ids string) error {
+	_, err := tx.Exec("DELETE FROM progress WHERE book_id IN (SELECT value FROM json_each(?))", ids)
 	return err
 }

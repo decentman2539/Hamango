@@ -14,6 +14,7 @@ import (
 
 func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags) {
 	registerSeriesMetadata(mux, store)
+	registerSeriesDownload(mux, lib, store)
 	epoch := time.Now().UnixNano()
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
@@ -24,7 +25,7 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 		}
 		if r.URL.Path == "/api/series" || r.URL.Path == "/api/shelf/revision" || (r.URL.Path == "/api/shelf" && !query.Has("excludeList")) {
 			user := currentUser(r).ID
-			revision, e := store.ShelfRevision(user, len(query["state"]) > 0)
+			revision, e := store.ShelfRevision(user, len(query["state"]) > 0 || catalog.IsReadTimeSort(query.Get("sort")))
 			if e != nil {
 				http.Error(w, "无法读取书架版本", 500)
 				return
@@ -68,8 +69,23 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 			var cards []catalog.ReadingCard
 			cards, err = store.ReadingCards(currentUser(r).ID, allowed, false, 25, (page-1)*24)
 			response = map[string]any{"items": cards[:min(len(cards), 24)], "hasNext": len(cards) > 24}
+		case "/api/shelf/writers":
+			w.Header().Set("Cache-Control", "private, no-store")
+			response, err = store.WriterSuggestions(r.Context(), allowed, query.Get("series"), query.Get("q"))
+		case "/api/shelf/publishers":
+			w.Header().Set("Cache-Control", "private, no-store")
+			response, err = store.PublisherSuggestions(r.Context(), allowed, query.Get("series"), query.Get("q"))
+		case "/api/shelf/release-years":
+			w.Header().Set("Cache-Control", "private, no-store")
+			response, err = store.ShelfReleaseYears(r.Context(), allowed, query.Get("series"))
+		case "/api/shelf/age-ratings":
+			w.Header().Set("Cache-Control", "private, no-store")
+			response, err = store.ShelfAgeRatings(r.Context(), allowed, query.Get("series"))
+		case "/api/shelf/languages":
+			w.Header().Set("Cache-Control", "private, no-store")
+			response, err = store.ShelfLanguages(r.Context(), allowed, query.Get("series"))
 		case "/api/shelf/tags":
-			response, err = store.ShelfTags(allowed, query.Get("q"), query.Get("after"), 24)
+			response, err = store.ShelfTags(r.Context(), allowed, query.Get("series"), query.Get("q"), query.Get("after"), 24)
 		default:
 			page, valid := catalogPage(query)
 			const maxTagFilters = 64
@@ -81,8 +97,30 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 				http.Error(w, "无效筛选或页码", 400)
 				return
 			}
+			filter := catalog.ShelfFilter{
+				ReleaseYears: query["releaseYear"], AgeRating: query.Get("ageRating"), Language: query.Get("language"), Publisher: query.Get("publisher"),
+				SeriesStatuses: query["seriesStatus"], Sort: query.Get("sort"), Format: query.Get("format"), Writer: query.Get("writer"),
+				Libraries: allowed, Search: query.Get("q"), UserID: currentUser(r).ID,
+				States: query["state"], Tags: query["tag"], ExcludedTags: query["excludeTag"], Limit: 24, Offset: (page - 1) * 24,
+			}
+			if query.Has("collection") {
+				id, err := strconv.ParseInt(query.Get("collection"), 10, 64)
+				if err != nil || id < 1 {
+					http.Error(w, "无效合集编号", 400)
+					return
+				}
+				filter.CollectionID = id
+			}
+			if query.Has("readList") {
+				id, err := strconv.ParseInt(query.Get("readList"), 10, 64)
+				if err != nil || id < 1 {
+					http.Error(w, "无效书单编号", 400)
+					return
+				}
+				filter.ReadListID = id
+			}
 			if r.URL.Path == "/api/series" {
-				response, err = store.SeriesPage(allowed, query.Get("q"), 24, (page-1)*24)
+				response, err = store.FilteredSeriesPage(r.Context(), filter)
 			} else {
 				var exclude int64
 				if query.Has("excludeList") {
@@ -97,7 +135,9 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 					}
 				}
 				var shelf catalog.ShelfPage
-				shelf, err = store.Shelf(catalog.ShelfFilter{Sort: query.Get("sort"), UserID: currentUser(r).ID, States: query["state"], ExcludeList: exclude, Libraries: allowed, Search: query.Get("q"), Series: query.Get("series"), Tags: query["tag"], ExcludedTags: query["excludeTag"], Limit: 24, Offset: (page - 1) * 24})
+				filter.ExcludeList = exclude
+				filter.Series = query.Get("series")
+				shelf, err = store.Shelf(r.Context(), filter)
 				for i, item := range shelf.Items {
 					if book, found := lib.Lookup(item.ID); found && book.LibraryID == item.LibraryID {
 						shelf.Items[i].Source = book.Source
@@ -106,7 +146,7 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 				response = shelf
 			}
 		}
-		if errors.Is(err, catalog.ErrReadState) || errors.Is(err, catalog.ErrShelfSort) {
+		if errors.Is(err, catalog.ErrReadState) || errors.Is(err, catalog.ErrShelfSort) || errors.Is(err, catalog.ErrShelfFormat) || errors.Is(err, catalog.ErrSeriesStatus) || errors.Is(err, catalog.ErrSeriesAgeRating) || errors.Is(err, catalog.ErrReleaseYear) {
 			http.Error(w, err.Error(), 400)
 			return
 		}
@@ -132,6 +172,11 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 	mux.HandleFunc("GET /api/shelf", handler)
 	mux.HandleFunc("GET /api/shelf/revision", handler)
 	mux.HandleFunc("GET /api/shelf/tags", handler)
+	mux.HandleFunc("GET /api/shelf/writers", handler)
+	mux.HandleFunc("GET /api/shelf/publishers", handler)
+	mux.HandleFunc("GET /api/shelf/languages", handler)
+	mux.HandleFunc("GET /api/shelf/age-ratings", handler)
+	mux.HandleFunc("GET /api/shelf/release-years", handler)
 }
 
 func visibleLibraries(lib *catalog.Library, r *http.Request, filter string) ([]int64, error) {

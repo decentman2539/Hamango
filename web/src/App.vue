@@ -4,7 +4,7 @@ import {useRouter,useRoute} from 'vue-router'
 import AccountForm from "./AccountForm.vue"
 import {waitForLibraryWrites} from './bookEdits'
 import {user,refreshSession} from "./session"
-import {completedScan,libraries,libraryLoadFailed,load,loading,message,scan,scanning} from './library'
+import {checkCatalogVersion,completedScan,initializeCatalogVersion,libraries,libraryLoadFailed,load,loading,message,scan,scanning} from './library'
 const router=useRouter(), menu=ref<HTMLElement>(), search=ref('')
 const startup = ref<'loading' | 'ready' | 'failed'>('loading')
 async function init() {
@@ -14,7 +14,7 @@ async function init() {
     await router.isReady()
     if (user.value) {
       message.value = ''
-      await load()
+      await Promise.all([initializeCatalogVersion(), load()])
     }
     startup.value = 'ready'
   } catch {
@@ -55,6 +55,45 @@ watch(() => route.fullPath, () => {
   menu.value?.hidePopover()
   if (route.path === '/search') search.value = String(route.query.q || '')
 }, {immediate:true})
+watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled, state, owner, busy], _, cleanup) => {
+  if (!enabled || state !== 'ready' || !owner || busy) return
+  let request: AbortController | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
+  function stop() {
+    clearTimeout(timer)
+    request?.abort()
+    request = undefined
+  }
+  async function check() {
+    if (request || document.visibilityState !== 'visible') return
+    clearTimeout(timer)
+    const current = new AbortController()
+    request = current
+    try {
+      await checkCatalogVersion(current.signal)
+    } catch {
+      // Keep the current results and retry while the page is visible.
+    } finally {
+      if (request === current) {
+        request = undefined
+        timer = setTimeout(check, 2000)
+      }
+    }
+  }
+  function visibilityChanged() {
+    if (document.visibilityState === 'visible') void check()
+    else stop()
+  }
+  document.addEventListener('visibilitychange', visibilityChanged)
+  window.addEventListener('focus', check)
+  cleanup(() => {
+    stop()
+    document.removeEventListener('visibilitychange', visibilityChanged)
+    window.removeEventListener('focus', check)
+  })
+  void check()
+}, {flush:'sync'})
+
 function submit() {
   const q = search.value.trim()
   if (q || route.path === '/search') {

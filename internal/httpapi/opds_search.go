@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strconv"
@@ -31,12 +32,12 @@ func registerOPDSSearch(mux *http.ServeMux, lib *catalog.Library, store *catalog
 			return
 		}
 		user := currentUser(r)
-		series, err := store.SeriesPage(scope, term, size, offset)
+		series, err := store.SeriesPage(r.Context(), scope, term, size, offset)
 		if err != nil {
 			http.Error(w, "无法搜索系列", 500)
 			return
 		}
-		shelf, err := store.Shelf(catalog.ShelfFilter{Libraries: scope, UserID: user.ID, Search: term, Limit: size, Offset: offset})
+		shelf, err := store.Shelf(r.Context(), catalog.ShelfFilter{Libraries: scope, UserID: user.ID, Search: term, Limit: size, Offset: offset})
 		if err != nil {
 			http.Error(w, "无法搜索卷册", 500)
 			return
@@ -59,9 +60,9 @@ func registerOPDSSearch(mux *http.ServeMux, lib *catalog.Library, store *catalog
 		more := page*size < max(series.Total, shelf.Total)
 		for _, category := range []struct {
 			title, path string
-			search      func(string, []int64, bool, int) ([]catalog.NamedList, error)
+			search      func(context.Context, string, []int64, bool, int) ([]catalog.NamedList, error)
 		}{{"系列合集", "/opds/v2/collections/", collections.SearchNames}, {"阅读列表", "/opds/v2/readlists/", lists.SearchNames}} {
-			matches, err := category.search(term, scope, false, offset)
+			matches, err := category.search(r.Context(), term, scope, false, offset)
 			if err != nil {
 				http.Error(w, "无法搜索"+category.title, 500)
 				return

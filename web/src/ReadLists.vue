@@ -3,10 +3,11 @@ import {vNearbyCover} from './nearbyCover'
 import {routePage} from './pagination'
 import {computed, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
-import {cardSeries,cardSubtitles,message,coverURL,type Book} from './library'
+import {completedScan,cardSeries,cardSubtitles,message,coverURL,type Book} from './library'
 import {user} from './session'
-import {restoreShelfScroll} from './shelfScroll'
+import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
 import {waitForBookEdits, waitForLibraryWrites} from './bookEdits'
+import ReadListImport from './ReadListImport.vue'
 import {getSummaries,saveReadList,type ListSummary} from './readlists'
 
 const route = useRoute()
@@ -36,8 +37,12 @@ const members=ref<string[]>([])
 const membersLoading=ref(false)
 const listReady = computed(() => loadState.value === 'ready' &&
   (!route.params.id || (!!selected.value && !membersLoading.value && !memberError.value)))
+const memberList = ref<HTMLOListElement>()
 watch(listReady, ready => {
-  if (ready) restoreShelfScroll(route.fullPath)
+  if (ready) {
+    restoreShelfScroll(route.fullPath)
+    if (memberList.value) restoreKeyboardLink(memberList.value)
+  }
 }, {flush: 'post'})
 const memberPages=computed(()=>Math.max(1,Math.ceil((selected.value?.count??0)/24)))
 const memberPage = computed({
@@ -135,6 +140,8 @@ watch(() => route.params.id, (_, __, cleanup) => {
   })
 }, {immediate: true})
 
+watch(completedScan, () => { void refresh() })
+
 async function create() {
  if (busy.value) return
  const revision = viewRevision
@@ -207,6 +214,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
       <label>列表名称 <input v-model="newName" required></label>
       <button :disabled="busy || !newName.trim()">创建列表</button>
     </form>
+    <ReadListImport v-if="user?.admin" @created="id => router.push('/readlists/' + id)"/>
     <ul class="lists"><li v-for="list in lists" :key="list.id">
       <RouterLink :to="'/readlists/'+list.id">{{list.name}} · {{list.count}} 本书</RouterLink>
     </li></ul>
@@ -214,7 +222,9 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
   </template>
   <template v-else-if="selected">
     <RouterLink to="/readlists">← 阅读列表</RouterLink>
-    <div class="row"><h1>{{selected.name}}</h1><div v-if="user?.admin && !editMode" class="actions">
+    <div class="row"><h1>{{selected.name}}</h1>
+      <RouterLink :to="{path:'/library', query:{readList:String(selected.id)}}">在书架浏览</RouterLink>
+      <a v-if="selected.count" :href="`/api/readlists/${selected.id}/cbl`" download>导出 CBL</a><div v-if="user?.admin && !editMode" class="actions">
       <button :disabled="busy" @click="editName=selected.name;editMode='rename'">重命名</button>
       <button :disabled="busy" @click="editMode='delete'">删除书单</button>
     </div></div>
@@ -236,10 +246,10 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
     </form>
     <p v-if="candidateError" role="alert">{{candidateError}} <button @click="retryCandidates++">重试</button></p>
     <p v-if="memberError" role="alert">{{memberError}} <button @click="retryMembers++">重试</button></p>
-    <ol :start="memberOffset+1" class="lists"><li v-for="(id,i) in members" :key="id">
+    <ol ref="memberList" :start="memberOffset+1" class="lists"><li v-for="(id,i) in members" :key="id">
       <div class="actions"><template v-if="byID.has(id)">
         <img v-nearby-cover="coverURL(byID.get(id)!)" alt="" width="48" height="68">
-        <RouterLink :to="readerLink(id)">{{byID.get(id)?.title}}<template v-if="memberSubtitles.get(byID.get(id)!)"> · {{memberSubtitles.get(byID.get(id)!)}}</template></RouterLink>
+        <RouterLink :to="readerLink(id)" @click.capture="rememberKeyboardLink">{{byID.get(id)?.title}}<template v-if="memberSubtitles.get(byID.get(id)!)"> · {{memberSubtitles.get(byID.get(id)!)}}</template></RouterLink>
       </template><span v-else>书籍已移出书库</span>
       <div class="member-controls" v-if="user?.admin">
         <button :disabled="busy || membersLoading || memberOffset+i===0" @click="change(id,'up')">上移</button>

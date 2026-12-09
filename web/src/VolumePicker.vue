@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import type {LocationQueryRaw} from 'vue-router'
 import {computed, nextTick, ref, watch} from 'vue'
 import {cardSubtitles, completedScan, type Book} from './library'
 
 import {loadShelfPage, type ShelfCard} from './shelfPages'
 import {user} from './session'
 
-const props = defineProps<{book: Book; position: number}>()
+const props = defineProps<{book: Book; position: number; query: LocationQueryRaw}>()
 const opened = ref(false)
 const page = ref(1)
 const total = ref(0)
@@ -76,7 +77,7 @@ watch([opened, page, attempt, completedScan], async ([visible, currentPage], _, 
     <p v-else-if="loading" role="status">正在加载卷册…</p>
     <ul v-else>
       <li v-for="volume in volumes" :key="volume.id">
-        <RouterLink :to="'/book/'+volume.id" @click="panel?.hidePopover()">{{volume.title}}<template v-if="subtitles.get(volume)"> · {{subtitles.get(volume)}}</template></RouterLink>
+        <RouterLink :to="{path:'/book/'+volume.id, query}" @click="panel?.hidePopover()">{{volume.title}}<template v-if="subtitles.get(volume)"> · {{subtitles.get(volume)}}</template></RouterLink>
       </li>
     </ul>
     <div v-if="total > pageSize" class="paging">

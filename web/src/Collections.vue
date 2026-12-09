@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {computed,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {libraries,seriesPath,message} from './library'
+import {completedScan,libraries,seriesPath,message} from './library'
 import {user} from './session'
 import {restoreShelfScroll} from './shelfScroll'
 
@@ -32,7 +32,7 @@ watch(loading, pending => {
   }
 }, {flush:'post'})
 watch(search,()=>{page.value=1})
-watch([editing,search,page,retry],async ([open,term,currentPage],_,cleanup)=>{
+watch([editing,search,page,retry,completedScan],async ([open,term,currentPage],_,cleanup)=>{
  if(!open)return
  const controller=new AbortController()
  cleanup(()=>controller.abort())
@@ -86,6 +86,9 @@ watch(()=>route.params.id, (_,__,cleanup)=>{
   draft.value=undefined
  })
 },{immediate:true})
+watch(completedScan, () => {
+ void refresh()
+})
 function edit(c:Collection={id:0,revision:0,name:'',series:[]}){
  search.value=''
  page.value=1
@@ -143,7 +146,7 @@ async function submit(remove=false){
  <p v-else-if="loadState==='loading'">正在加载合集…</p>
  <template v-else-if="!route.params.id"><div class="row"><h1>系列合集</h1><button v-if="user?.admin" @click="edit()">创建合集</button></div>
  <p v-if="!rows.length">暂无合集</p><p v-for="c in rows" :key="c.id"><RouterLink :to="'/collections/'+c.id">{{c.name}} · {{c.series.length}} 个系列</RouterLink></p></template>
- <template v-else><RouterLink to="/collections">← 系列合集</RouterLink><template v-if="current"><div class="row"><h1>{{current.name}}</h1><button v-if="user?.admin" @click="edit(current)">编辑合集</button></div>
+ <template v-else><RouterLink to="/collections">← 系列合集</RouterLink><template v-if="current"><div class="row"><h1>{{current.name}}</h1><RouterLink :to="{path:'/browse-series', query:{collection:String(current.id)}}">在书架浏览</RouterLink><button v-if="user?.admin" @click="edit(current)">编辑合集</button></div>
  <p v-if="!current.series.length">暂无系列</p><p v-for="s in current.series" :key="seriesPath(s)"><RouterLink :to="seriesPath(s)">{{label(s)}}</RouterLink></p></template><p v-else>找不到合集</p></template>
 </div></template>
 

@@ -18,6 +18,6 @@ export async function saveReadList(list: ReadList): Promise<ReadList> {
     headers: {'Content-Type':'application/json'},
     body: JSON.stringify(list)
   })
-  if (!response.ok) throw Error((await response.text()).trim())
+  if (!response.ok) throw Error((await response.text()).trim() || '无法保存阅读列表')
   return response.json()
 }

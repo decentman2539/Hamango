@@ -11,6 +11,11 @@ export class ShelfFilterError extends Error {}
 function pageLoader<T>(endpoint:string) {
   const pages = new Map<string,{revision:string; page:Page<T>}>()
   return async (user:number, query:string, signal:AbortSignal):Promise<Page<T>> => {
+    const params = new URLSearchParams(query)
+    const sort = params.get('sort')
+    if (params.has('state') || sort === 'read-asc' || sort === 'read-desc') {
+      await waitForLibraryProgress()
+    }
     await waitForBookEdits()
     signal.throwIfAborted()
     const key = user + ':' + query
@@ -37,13 +42,5 @@ function pageLoader<T>(endpoint:string) {
   }
 }
 
-const loadVolumePage = pageLoader<ShelfCard>('/api/shelf')
+export const loadShelfPage = pageLoader<ShelfCard>('/api/shelf')
 export const loadSeriesPage = pageLoader<SeriesCard>('/api/series')
-
-export async function loadShelfPage(user:number, query:string, signal:AbortSignal) {
-  if (new URLSearchParams(query).has('state')) {
-    await waitForLibraryProgress()
-    signal.throwIfAborted()
-  }
-  return loadVolumePage(user, query, signal)
-}

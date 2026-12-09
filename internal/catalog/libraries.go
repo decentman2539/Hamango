@@ -68,9 +68,12 @@ func (lib *Library) AddLibrary(name, path string) (Source, error) {
 			return source, errors.New("书库名称重复或目录重叠")
 		}
 	}
-	// Sources are ordered by ID and scanMu serializes creation.
-	source = Source{ID: sources[len(sources)-1].ID + 1, Name: name, Path: path}
-	_, err = lib.refresh([]Source{source}, false, &source)
+	var lastID int64
+	if err := lib.db.QueryRow("SELECT last_id FROM library_id_sequence WHERE singleton=1").Scan(&lastID); err != nil {
+		return source, err
+	}
+	source = Source{ID: lastID + 1, Name: name, Path: path}
+	_, err = lib.refresh([]Source{source}, false, false, &source, false, nil)
 	if err != nil {
 		return Source{}, err
 	}

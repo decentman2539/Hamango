@@ -866,3 +866,164 @@ func benchmarkUnchangedScan(b *testing.B, edited bool) {
 	}
 
 }
+
+func TestLibraryIDsAreNotReusedAfterRestart(t *testing.T) {
+	root, second := t.TempDir(), t.TempDir()
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := lib.AddLibrary("Second", second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("DELETE FROM library_roots WHERE id=?", first.ID); err != nil {
+		t.Fatal(err)
+	}
+	lib, err = Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	next, err := lib.AddLibrary("Second", second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.ID <= first.ID {
+		t.Fatalf("reused library ID: previous=%d next=%d", first.ID, next.ID)
+	}
+}
+
+func TestRemoveLibraryRollsBackAndKeepsFiles(t *testing.T) {
+	root, secondary := t.TempDir(), t.TempDir()
+	fixture(t, root, "Kept.cbz")
+	fixture(t, secondary, "Removed.cbz")
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := lib.AddLibrary("Second", secondary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := lib.List()[1]
+	if err := lib.RemoveLibrary(source.ID, func(*sql.Tx, int64) error { return sql.ErrTxDone }); err != sql.ErrTxDone {
+		t.Fatal(err)
+	}
+	if _, ok := lib.Lookup(old.ID); !ok {
+		t.Fatal("published an aborted removal")
+	}
+	if err := lib.RemoveLibrary(source.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(lib.List()) != 1 {
+		t.Fatal(lib.List())
+	}
+	if _, err := os.Stat(old.Path); err != nil {
+		t.Fatal(err)
+	}
+	lib, err = Load(root, db)
+	if err != nil || len(lib.List()) != 1 {
+		t.Fatal(err)
+	}
+}
+
+func TestScanAndRemoveLibraryConcurrently(t *testing.T) {
+	root, secondary := t.TempDir(), t.TempDir()
+	fixture(t, secondary, "Removed.cbz")
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source, err := lib.AddLibrary("Second", secondary)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	removed := make(chan error, 1)
+	go func() {
+		removed <- lib.RemoveLibrary(source.ID, func(*sql.Tx, int64) error {
+			close(entered)
+			<-release
+			return nil
+		})
+	}()
+	select {
+	case <-entered:
+	case err := <-removed:
+		t.Fatalf("removal did not enter cleanup: %v", err)
+	}
+	scanning := make(chan struct{})
+	scanned := make(chan error, 1)
+	go func() {
+		close(scanning)
+		_, err := lib.ScanLibrary(source.ID, false)
+		scanned <- err
+	}()
+	<-scanning
+	close(release)
+	if err := <-removed; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-scanned; err != sql.ErrNoRows {
+		t.Fatalf("scan of removed library: %v", err)
+	}
+	if len(lib.List()) != 0 {
+		t.Fatal("scan restored removed books")
+	}
+	if _, err := os.Stat(filepath.Join(secondary, "Removed.cbz")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDeepScanReopensUnchangedArchives(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "One.cbz")
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := t.TempDir()
+	fixture(t, other, "Other.cbz")
+	if _, err := lib.AddLibrary("Other", other); err != nil {
+		t.Fatal(err)
+	}
+	book := lib.List()[0]
+	lockedTitle := "手工标题"
+	if _, err := lib.SetMetadata(book.ID, MetadataEdit{Title: &lockedTitle}); err != nil {
+		t.Fatal(err)
+	}
+	ordinary, err := lib.ScanLibrary(1, false)
+	if err != nil || ordinary.Opened != 0 {
+		t.Fatal(ordinary, err)
+	}
+	deep, err := lib.DeepScanLibrary(1)
+	if err != nil || deep.Books != 1 || deep.Opened != 1 || deep.OpenReasons["forced"] != 1 {
+		t.Fatal(deep, err)
+	}
+	updated, ok := lib.Lookup(book.ID)
+	if !ok || updated.Title != lockedTitle || len(lib.List()) != 2 {
+		t.Fatalf("deep scan changed identity, locked title or other library: %+v", lib.List())
+	}
+
+}

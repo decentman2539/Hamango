@@ -29,7 +29,7 @@ func registerGroupSearch(mux *http.ServeMux, lib *catalog.Library, lists *catalo
 			http.Error(w, "无法读取书库", 500)
 			return
 		}
-		matches, err := search(term, scope, currentUser(r).Admin, (page-1)*24)
+		matches, err := search(r.Context(), term, scope, currentUser(r).Admin, (page-1)*24)
 		if err != nil {
 			http.Error(w, "无法搜索", 500)
 			return

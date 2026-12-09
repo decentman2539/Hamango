@@ -62,3 +62,7 @@ func (s *Collections) Matching(id int64) ([]Collection, error) {
 func (s *Collections) Delete(id, revision int64) error {
 	return s.rows.Delete(id, revision)
 }
+
+func (c *Collections) RemoveLibraryMembers(tx *sql.Tx, id int64) error {
+	return c.rows.RemoveLibraryMembers(tx, id)
+}

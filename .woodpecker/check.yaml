@@ -4,6 +4,8 @@ when:
 steps:
   - name: backend
     image: golang:1.26-bookworm
+    environment:
+      GOPROXY: "https://goproxy.cn|https://proxy.golang.org"
     commands:
       - apt-get update
       - apt-get install -y --no-install-recommends poppler-utils
@@ -33,9 +35,29 @@ steps:
       - npm install --prefix /tmp/reader-js playwright@1.62.1
       - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs
       - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --scan-list-navigation
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-refresh
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-search-refresh
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-series-refresh
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-dashboard-refresh
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-collection-refresh
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-readlist-refresh
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --duplicate-books
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --original-download
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --cover-upload
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-import
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --cbl-import
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --offline-cleanup
       - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-move-reuse
       - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-ambiguous-move
       - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-copy
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-cross-library
       - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-swap
       - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-landscape
       - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-password-reset
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-spreads
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-webtoon
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --series-metadata
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --remove-library
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --deep-scan
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --refresh-metadata
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --analyze-library

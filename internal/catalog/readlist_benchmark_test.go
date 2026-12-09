@@ -26,7 +26,7 @@ func BenchmarkReadListSummaries(b *testing.B) {
 			for i := 0; i < 64; i++ {
 				id := fmt.Sprint(i)
 				books = append(books, id)
-				if _, err := db.Exec("INSERT INTO shelf VALUES (?,?,'','','',1,'')", id, i%2+1); err != nil {
+				if _, err := db.Exec("INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES (?,?,'','','',1,'')", id, i%2+1); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -78,7 +78,7 @@ func benchmarkMemberFixture(b *testing.B) (*ReadLists, int64) {
 	}
 	if _, err = db.Exec(shelfSchema + `WITH RECURSIVE nums(n) AS (
 		VALUES(1) UNION ALL SELECT n+1 FROM nums WHERE n<50000
-	) INSERT INTO shelf SELECT CAST(n AS TEXT),1+n%2,'','','',1,'' FROM nums`); err != nil {
+	) INSERT INTO shelf(id,library_id,series,title,search,pages,modified) SELECT CAST(n AS TEXT),1+n%2,'','','',1,'' FROM nums`); err != nil {
 		b.Fatal(err)
 	}
 	list := ReadList{Name: "Ordered"}

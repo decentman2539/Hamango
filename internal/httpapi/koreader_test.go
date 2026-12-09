@@ -164,6 +164,15 @@ func TestKOReaderEPUBProgress(t *testing.T) {
 		}
 		const syncPath = "/koreader/syncs/progress"
 		webPath := "/api/books/" + book.ID + "/progress?location=true"
+		// A browser must be able to see a device update after reading the prior position.
+		before := request("GET", webPath, "", false, 200)
+		if got := before.Header().Get("Cache-Control"); got != "private, no-store" {
+			t.Fatalf("progress Cache-Control = %q", got)
+		}
+		var initial reader.Location
+		if err := json.Unmarshal(before.Body.Bytes(), &initial); err != nil || initial != (reader.Location{Page: 1}) {
+			t.Fatalf("initial web location %s", before.Body.String())
+		}
 		request("PUT", syncPath, fmt.Sprintf(`{"document":%q,"progress":%q,"percentage":0.91,"device":"Tablet","device_id":"tablet-1"}`, hash, exact), true, 200)
 		location := request("GET", webPath, "", false, 200)
 		var pos reader.Location

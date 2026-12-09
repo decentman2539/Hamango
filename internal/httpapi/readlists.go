@@ -1,9 +1,12 @@
 package httpapi
 
 import (
+	"bytes"
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"io"
+	"mime"
 	"net/http"
 	"strconv"
 
@@ -48,7 +51,9 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 	mux.HandleFunc("PATCH /api/readlists/{id}", edit)
 	mux.HandleFunc("DELETE /api/readlists/{id}", edit)
 	mux.HandleFunc("GET /api/readlists/summaries", func(w http.ResponseWriter, r *http.Request) {
-		libraries, err := visibleLibraries(lib, r, "")
+		query := r.URL.Query()
+		library, series := query.Get("library"), query.Get("series")
+		libraries, err := visibleLibraries(lib, r, library)
 		if err != nil {
 			http.Error(w, "无法读取书库", 500)
 			return
@@ -61,7 +66,12 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 				return
 			}
 		}
-		lists, err := store.Summaries(id, currentUser(r).Admin, libraries)
+		var lists []catalog.ListSummary
+		if library != "" || series != "" {
+			lists, err = store.ScopedSummaries(id, libraries, series)
+		} else {
+			lists, err = store.Summaries(id, currentUser(r).Admin, libraries)
+		}
 		if err != nil {
 			http.Error(w, "无法读取书单", 500)
 			return
@@ -191,6 +201,54 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 		}
 		json.NewEncoder(w).Encode(lists)
 	})
+	mux.HandleFunc("GET /api/readlists/{id}/cbl", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id < 1 {
+			http.NotFound(w, r)
+			return
+		}
+		libraries, err := visibleLibraries(lib, r, "")
+		if err != nil {
+			http.Error(w, "无法读取书库", 500)
+			return
+		}
+		data, err := store.ExportCBL(lib, id, libraries)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			http.Error(w, "无法导出书单", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "readlist-" + strconv.FormatInt(id, 10) + ".cbl"}))
+		w.Header().Set("Cache-Control", "private, no-store")
+		w.Write(data)
+	})
+	mux.HandleFunc("POST /api/readlists/cbl-preview", func(w http.ResponseWriter, r *http.Request) {
+		if !currentUser(r).Admin {
+			http.Error(w, "需要管理员权限", 403)
+			return
+		}
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<20))
+		if err != nil {
+			http.Error(w, "无法读取书单文件，文件上限为 1 MiB", 400)
+			return
+		}
+		libraries, err := visibleLibraries(lib, r, "")
+		if err != nil {
+			http.Error(w, "无法读取书库", 500)
+			return
+		}
+		preview, err := lib.PreviewCBL(bytes.NewReader(data), libraries)
+		if err != nil {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(preview)
+	})
 	mux.HandleFunc("POST /api/readlists", func(w http.ResponseWriter, r *http.Request) {
 		var list catalog.ReadList
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&list) != nil {
@@ -198,7 +256,7 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 			return
 		}
 		for _, id := range list.Books {
-			if _, ok := lib.Lookup(id); !ok {
+			if book, ok := lib.Lookup(id); !ok || !currentUser(r).CanRead(book.LibraryID) {
 				http.Error(w, "书籍已移出书库", 400)
 				return
 			}

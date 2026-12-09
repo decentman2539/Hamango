@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CoverCandidateList from './CoverCandidateList.vue'
 import RenderedImage from './RenderedImage.vue'
 import {computed, nextTick, ref, watch} from 'vue'
 import {coverURL,refreshCover,type Book} from './library'
@@ -22,10 +23,33 @@ watch(preview, () => {
   error.value = ''
 }, {flush: 'sync'})
 
+const candidates = ref<{id:number; selected:boolean}[]>([])
+const candidateURL = computed(() => `/api/books/${props.book.id}/cover-candidates`)
+async function loadCandidates() {
+  const response = await fetch(candidateURL.value)
+  if (!response.ok) throw Error()
+  candidates.value = await response.json()
+}
+async function changeCandidate(id: number, method: 'PUT' | 'DELETE') {
+  saving.value = true
+  error.value = ''
+  try {
+    const response = await fetch(`${candidateURL.value}/${id}`, {method})
+    if (!response.ok) throw Error()
+    refreshCover(props.book)
+    await loadCandidates()
+  } catch {
+    error.value = '无法更新封面，请重试'
+  } finally {
+    saving.value = false
+  }
+}
+
 async function openEditor() {
   editing.value = true
   await nextTick()
   pageInput.value?.focus()
+  try { await loadCandidates() } catch { error.value = '无法读取上传的封面' }
 }
 
 function retryPreview() {
@@ -41,15 +65,30 @@ async function closeEditor() {
 
 async function save() {
   if (saving.value || !preview.value || previewState.value !== 'ready') return
+  await writeCover('PUT', JSON.stringify(page.value))
+}
+
+function upload(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (file) void writeCover('POST', file)
+}
+
+async function writeCover(method: 'PUT' | 'POST', body: string | File) {
+  if (saving.value) return
   saving.value = true
   error.value = ''
   try {
     const response = await fetch('/api/books/'+props.book.id+'/cover', {
-      method: 'PUT',
-      headers: {'Content-Type':'application/json'},
-      body: JSON.stringify(page.value)
+      method,
+      headers: {'Content-Type': method === 'PUT' ? 'application/json' : 'application/octet-stream'},
+      body,
     })
-    if (!response.ok) throw Error('无法保存所选封面')
+    if (!response.ok) {
+      error.value = response.status < 500 ? (await response.text()).trim() : '封面保存失败，请重试'
+      return
+    }
     refreshCover(props.book)
     await closeEditor()
   } catch {
@@ -67,9 +106,13 @@ async function save() {
     <RenderedImage v-else-if="preview" :key="preview" :src="preview" alt="所选页面预览"
       @load="previewState='ready'" @error="previewState='failed'"/>
     <div class="actions"><button :disabled="saving || !preview || previewState !== 'ready'">保存封面</button><button type="button" :disabled="saving" @click="closeEditor">取消</button></div>
+    <label>上传封面 <input class="cover-upload" type="file" accept="image/jpeg,image/png,image/webp,image/gif" :disabled="saving" @change="upload"></label>
+    <CoverCandidateList :candidates="candidates" :busy="saving" :image-url="id => candidateURL+'/'+id"
+      image-label="上传封面" @change="changeCandidate"/>
+    <button type="button" :disabled="saving" @click="writeCover('PUT', '1')">恢复默认封面</button>
     <p v-if="error" role="alert">{{error}}</p>
   </form>
 </template>
 <style scoped>
-.cover-picker{display:grid;gap:8px;margin-top:12px}.cover-picker input{width:6em}.cover-picker img{max-height:150px;max-width:100%}
+.cover-picker{display:grid;gap:8px;margin-top:12px}.cover-picker input[type=number]{width:6em}.cover-upload{max-width:100%}.cover-picker img{max-height:150px;max-width:100%}
 </style>

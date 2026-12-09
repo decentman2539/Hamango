@@ -4,7 +4,6 @@ import (
 	"context"
 	"flag"
 	"log"
-	"mangagopher/internal/access"
 	"mangagopher/internal/catalog"
 	"mangagopher/internal/httpapi"
 	"mangagopher/internal/reader"
@@ -39,10 +38,11 @@ func main() {
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
-	accounts, err := access.New(db)
+	accounts, closeCredentialReads, err := openAccounts(db, *state)
 	if err != nil {
 		log.Fatal(err)
 	}
+	defer closeCredentialReads()
 	progress, err := reader.New(db)
 	if err != nil {
 		log.Fatal(err)
@@ -67,7 +67,7 @@ func main() {
 	if err := tags.EnableShelfRevisions(); err != nil {
 		log.Fatal(err)
 	}
-	jobs, err := scan.NewJobs(db, lib.Scan)
+	jobs, err := scan.NewJobs(db, lib.ScanLibrary, map[scan.Kind]func(int64) (scan.Report, error){scan.DeepScan: lib.DeepScanLibrary, scan.Metadata: lib.RefreshLibraryMetadata, scan.Analysis: lib.AnalyzeLibrary})
 	if err != nil {
 		log.Fatal(err)
 	}

@@ -32,12 +32,19 @@ func cacheAnalysis(tx *sql.Tx, b Book) error {
 	return err
 }
 
+type restoredShelfEntry struct {
+	search      string
+	volumeKey   sql.NullString
+	writerKey   string
+	releaseDate string
+}
+
 func (lib *Library) restoreAnalysis() error {
 	var count int
 	if err := lib.db.QueryRow("SELECT count(*) FROM shelf").Scan(&count); err != nil {
 		return err
 	}
-	rows, err := lib.db.Query(`SELECT s.id,s.search,s.library_id,s.series,s.pages,s.modified,coalesce(d.added,0),
+	rows, err := lib.db.Query(`SELECT s.id,s.search,s.volume_key,s.writer_key,s.release_date,s.library_id,s.series,s.pages,s.modified,coalesce(d.added,0),
  coalesce(v.digest,''),a.path,a.relative,a.bytes,a.modified_ns,a.metadata FROM shelf s
  LEFT JOIN volume_identity v ON v.id=s.id LEFT JOIN discovery d ON d.book_id=s.id LEFT JOIN archive_analysis a ON a.book_id=s.id`)
 	if err != nil {
@@ -46,13 +53,13 @@ func (lib *Library) restoreAnalysis() error {
 	defer rows.Close()
 	lib.books = make([]Book, 0, count)
 	lib.byID = make(map[string]int, count)
-	lib.restoredSearch = make(map[string]string, count)
+	lib.restoredIndex = make(map[string]restoredShelfEntry, count)
 	for rows.Next() {
 		var b Book
-		var indexed string
+		var indexed restoredShelfEntry
 		var path, relative, metadata sql.NullString
 		var size, modified sql.NullInt64
-		if err := rows.Scan(&b.ID, &indexed, &b.LibraryID, &b.Series, &b.Pages, &b.Modified, &b.Added, &b.digest, &path, &relative, &size, &modified, &metadata); err != nil {
+		if err := rows.Scan(&b.ID, &indexed.search, &indexed.volumeKey, &indexed.writerKey, &indexed.releaseDate, &b.LibraryID, &b.Series, &b.Pages, &b.Modified, &b.Added, &b.digest, &path, &relative, &size, &modified, &metadata); err != nil {
 			return err
 		}
 		// Legacy shelf rows have no analysis and are refreshed or removed on the first scan.
@@ -67,7 +74,7 @@ func (lib *Library) restoreAnalysis() error {
 			b.Bytes = size.Int64
 			b.version = scan.File{Stamp: cached.Stamp, Relative: b.Source, Size: b.Bytes, Modified: time.Unix(0, modified.Int64).UTC()}
 		}
-		lib.restoredSearch[b.ID] = indexed
+		lib.restoredIndex[b.ID] = indexed
 		lib.byID[b.ID] = len(lib.books)
 		lib.books = append(lib.books, b)
 	}

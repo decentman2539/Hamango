@@ -18,18 +18,18 @@ func TestConcurrentRequestsShareScan(t *testing.T) {
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	release := make(chan struct{})
-	jobs, err := NewJobs(db, func(retryFailed bool) (Report, error) {
+	jobs, err := NewJobs(db, func(_ int64, retryFailed bool) (Report, error) {
 		<-release
 		return Report{Books: 2, Opened: 1, Errors: []string{"damaged.cbz"}}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := jobs.Start(false)
+	first, err := jobs.Start(Scope{}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := jobs.Start(false)
+	second, err := jobs.Start(Scope{}, false)
 	if err != nil || second != first {
 		t.Fatalf("duplicate: %d %v", second, err)
 	}
@@ -74,7 +74,11 @@ func TestRetryDuringScanRechecksFailedArchives(t *testing.T) {
 	db.SetMaxOpenConns(1)
 	started, release := make(chan struct{}), make(chan struct{})
 	var passes []bool
-	jobs, err := NewJobs(db, func(retry bool) (Report, error) {
+	scope := Scope{LibraryID: 2, LibraryName: "第二书库"}
+	jobs, err := NewJobs(db, func(libraryID int64, retry bool) (Report, error) {
+		if libraryID != scope.LibraryID {
+			return Report{}, errors.New("unexpected library")
+		}
 		passes = append(passes, retry)
 		if !retry {
 			close(started)
@@ -86,13 +90,16 @@ func TestRetryDuringScanRechecksFailedArchives(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := jobs.Start(false)
+	first, err := jobs.Start(scope, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	<-started
+	if _, err := jobs.Start(Scope{}, true); !errors.Is(err, ErrBusy) {
+		t.Errorf("different scope: %v", err)
+	}
 	for i := 0; i < 2; i++ {
-		id, err := jobs.Start(true)
+		id, err := jobs.Start(scope, true)
 		if id != first || err != nil {
 			t.Fatal(id, err)
 		}
@@ -100,7 +107,7 @@ func TestRetryDuringScanRechecksFailedArchives(t *testing.T) {
 	close(release)
 	jobs.Wait()
 	history, err := jobs.Recent(context.Background())
-	if err != nil || !reflect.DeepEqual(passes, []bool{false, true}) || len(history) != 1 || history[0].State != "done" || history[0].Report.Directories != 5 || history[0].Report.Opened != 2 || history[0].Report.Books != 2 {
+	if err != nil || !reflect.DeepEqual(passes, []bool{false, true}) || len(history) != 1 || history[0].Scope != scope || history[0].State != "done" || history[0].Report.Directories != 5 || history[0].Report.Opened != 2 || history[0].Report.Books != 2 {
 		t.Fatal(passes, history, err)
 	}
 	if report := history[0].Report; len(report.Errors) != 0 ||
@@ -133,5 +140,31 @@ func TestRecentHonorsCancellation(t *testing.T) {
 	}
 	if db.Stats().WaitCount != waitCount+1 {
 		t.Fatal("Recent did not wait for a connection")
+	}
+}
+
+func TestMaintenanceKindMigratesOldHistory(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`CREATE TABLE scan_jobs(id INTEGER PRIMARY KEY,state TEXT,started INTEGER,finished INTEGER,report TEXT,library_id INTEGER,library_name TEXT,deep INTEGER,metadata INTEGER,analysis INTEGER);
+ INSERT INTO scan_jobs VALUES(1,'done',1,2,'{}',1,'Primary',1,0,0),(2,'done',1,2,'{}',1,'Primary',0,1,0),(3,'done',1,2,'{}',1,'Primary',0,0,1),(4,'done',1,2,'{}',0,'',0,0,0)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := NewJobs(db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, err := jobs.Recent(context.Background())
+	if err != nil || len(history) != 4 {
+		t.Fatal(history, err)
+	}
+	for i, want := range []Kind{Scan, Analysis, Metadata, DeepScan} {
+		if history[i].Kind != want {
+			t.Fatalf("job %d kind %q, want %q", history[i].ID, history[i].Kind, want)
+		}
 	}
 }

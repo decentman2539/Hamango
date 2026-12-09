@@ -9,7 +9,7 @@ const props=defineProps<{book:Book}>()
 type Field=keyof VolumeMetadata
 const fields: {key:Field;label:string}[]=[
   {key:'title',label:'书名'}, {key:'number',label:'卷号'},
-  {key:'writer',label:'作者'}, {key:'summary',label:'简介'}
+  {key:'writer',label:'作者'}, {key:'releaseDate',label:'发行日期'}, {key:'summary',label:'简介'}
 ]
 const editing=ref(false)
 const editorButton = ref<HTMLButtonElement>()
@@ -61,7 +61,7 @@ async function save(){
       <label><input type="checkbox" :checked="field.key in draft" @change="toggle(field.key,$event)"> 手工设置{{field.label}}</label>
       <template v-if="field.key in draft">
         <textarea v-if="field.key==='summary'" :aria-label="field.label" v-model="draft[field.key]" rows="4"/>
-        <input v-else :aria-label="field.label" :required="field.key==='title'" v-model="draft[field.key]">
+        <input v-else :type="field.key==='releaseDate' ? 'date' : 'text'" :aria-label="field.label" :required="field.key==='title'" v-model="draft[field.key]">
       </template>
       <small v-else>归档值 · {{book.archiveMetadata[field.key] || '未提供'}}</small>
     </div>

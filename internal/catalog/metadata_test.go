@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"archive/zip"
+	"context"
 	"database/sql"
 	"os"
 	"path/filepath"
@@ -22,7 +23,7 @@ func metadataBook(t *testing.T, file, title, writer string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = w.Write([]byte("<ComicInfo><Title>" + title + "</Title><Writer>" + writer + "</Writer><Number>2.5</Number></ComicInfo>")); err != nil {
+	if _, err = w.Write([]byte("<ComicInfo><Title>" + title + "</Title><Writer>" + writer + "</Writer><Number>2.5</Number><Year>2024</Year><Month>2</Month><Day>29</Day></ComicInfo>")); err != nil {
 		t.Fatal(err)
 	}
 	if err = z.Close(); err != nil {
@@ -47,9 +48,22 @@ func TestMetadataFollowsArchiveExceptLockedFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	book := lib.List()[0]
-	if book.Title != "Original" || book.Number != "2.5" {
+	if book.Title != "Original" || book.Number != "2.5" || book.ReleaseDate != "2024-02-29" {
 		t.Fatalf("import: %+v", book)
 	}
+	invalid, chosenDate := "2025-02-29", "2025-03-01"
+	if _, err := lib.PatchMetadata(book.ID, map[string]*string{"releaseDate": &invalid}); err == nil {
+		t.Fatal("accepted invalid release date")
+	}
+	book, err = lib.PatchMetadata(book.ID, map[string]*string{"releaseDate": &chosenDate})
+	if err != nil || book.ReleaseDate != chosenDate {
+		t.Fatalf("override release date: %q, %v", book.ReleaseDate, err)
+	}
+	book, err = lib.PatchMetadata(book.ID, map[string]*string{"releaseDate": nil})
+	if err != nil || book.ReleaseDate != "2024-02-29" {
+		t.Fatalf("restore release date: %q, %v", book.ReleaseDate, err)
+	}
+
 	chosen := "My title"
 	if _, err = lib.SetMetadata(book.ID, MetadataEdit{Title: &chosen}); err != nil {
 		t.Fatal(err)
@@ -72,19 +86,19 @@ func TestMetadataFollowsArchiveExceptLockedFields(t *testing.T) {
 func TestSearchFollowsWriterEditsAndUpgradesCachedBooks(t *testing.T) {
 	root := t.TempDir()
 	metadataBook(t, filepath.Join(root, "vol.cbz"), "Moon", "Élodie")
-	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "db"))
+	store, err := OpenTags(filepath.Join(t.TempDir(), "db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer store.Close()
+	db := store.db
 	lib, err := Load(root, db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := Tags{db: db}
 	check := func(term string, want int) {
 		t.Helper()
-		result, err := store.Shelf(ShelfFilter{Libraries: []int64{1}, Limit: 24, Search: term})
+		result, err := store.Shelf(context.Background(), ShelfFilter{Libraries: []int64{1}, Limit: 24, Search: term})
 		if err != nil || result.Total != want || len(result.Items) != want {
 			t.Fatalf("search %q: %+v %v", term, result, err)
 		}
@@ -96,7 +110,7 @@ func TestSearchFollowsWriterEditsAndUpgradesCachedBooks(t *testing.T) {
 	}
 	check("élodie", 0)
 	check(writer, 1)
-	if _, err = db.Exec("UPDATE shelf SET search='moon vol'"); err != nil {
+	if _, err = db.Exec("DROP INDEX shelf_by_writer; ALTER TABLE shelf DROP COLUMN writer_key; UPDATE shelf SET search='moon vol'"); err != nil {
 		t.Fatal(err)
 	}
 	_, report, err := LoadWithReport(root, db)
@@ -104,6 +118,12 @@ func TestSearchFollowsWriterEditsAndUpgradesCachedBooks(t *testing.T) {
 		t.Fatal(report, err)
 	}
 	check(writer, 1)
+	for name, want := range map[string]int{" 林舟 ": 1, "林": 0, "Élodie": 0} {
+		page, err := store.Shelf(context.Background(), ShelfFilter{Libraries: []int64{1}, Limit: 24, Writer: name})
+		if err != nil || page.Total != want || len(page.Items) != want {
+			t.Fatalf("writer filter %q after upgrade: %+v, %v", name, page, err)
+		}
+	}
 }
 
 func TestMetadataWarningSurvivesReload(t *testing.T) {
@@ -132,11 +152,12 @@ func TestConcurrentScanAndFieldEdits(t *testing.T) {
 	root := t.TempDir()
 	file := filepath.Join(root, "vol.cbz")
 	metadataBook(t, file, "Original", "Original writer")
-	db, err := OpenDatabase(filepath.Join(t.TempDir(), "db"))
+	store, err := OpenTags(filepath.Join(t.TempDir(), "db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	defer store.Close()
+	db := store.db
 	lib, err := Load(root, db)
 	if err != nil {
 		t.Fatal(err)
@@ -170,9 +191,8 @@ func TestConcurrentScanAndFieldEdits(t *testing.T) {
 		if !ok || book.Title != title || book.Writer != writer || book.ArchiveMetadata.Title != "Updated archive title" {
 			t.Fatalf("unexpected metadata after scan and patches: %+v", book)
 		}
-		store := Tags{db: db}
 		for _, term := range []string{title, writer} {
-			result, err := store.Shelf(ShelfFilter{Libraries: []int64{1}, Limit: 24, Search: term})
+			result, err := store.Shelf(context.Background(), ShelfFilter{Libraries: []int64{1}, Limit: 24, Search: term})
 			if err != nil || result.Total != 1 || len(result.Items) != 1 || result.Items[0].ID != id || result.Items[0].Title != title {
 				t.Fatalf("shelf search %q: %+v %v", term, result, err)
 			}
@@ -184,4 +204,75 @@ func TestConcurrentScanAndFieldEdits(t *testing.T) {
 		t.Fatal(err)
 	}
 	check()
+}
+
+func TestRefreshMetadataUsesIndexedBooksAndKeepsLocks(t *testing.T) {
+	root := t.TempDir()
+	filename := filepath.Join(root, "Existing.cbz")
+	metadataBook(t, filename, "Original", "Writer A")
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "metadata.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := lib.List()[0]
+	title := "Locked"
+	if _, err := lib.SetMetadata(old.ID, MetadataEdit{Title: &title}); err != nil {
+		t.Fatal(err)
+	}
+	metadataBook(t, filename, "New", "Writer B")
+	metadataBook(t, filepath.Join(root, "Undiscovered.cbz"), "Undiscovered", "Writer C")
+	report, err := lib.RefreshLibraryMetadata(1)
+	if err != nil || report.Opened != 1 || len(report.Errors) != 0 {
+		t.Fatal(report, err)
+	}
+	updated, ok := lib.Lookup(old.ID)
+	if !ok || updated.Title != title || updated.Writer != "Writer B" || len(lib.List()) != 1 || updated.version != old.version {
+		t.Fatalf("unexpected catalog: %+v", lib.List())
+	}
+}
+
+func TestAnalyzeLibraryUpdatesIndexedPageCount(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "One.cbz")
+	metadataBook(t, path, "Original", "Writer")
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := lib.List()[0]
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := zip.NewWriter(f)
+	for _, name := range []string{"1.png", "2.png"} {
+		if _, err := z.Create(name); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	fixture(t, root, "Undiscovered.cbz")
+	report, err := lib.AnalyzeLibrary(1)
+	if err != nil || report.Opened != 1 || len(report.Errors) != 0 {
+		t.Fatal(report, err)
+	}
+	updated, ok := lib.Lookup(old.ID)
+	if !ok || updated.Pages != 2 || updated.version == old.version || len(lib.List()) != 1 {
+		t.Fatal(lib.List())
+	}
 }

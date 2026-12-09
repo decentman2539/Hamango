@@ -5,6 +5,8 @@ import {completedScan, type Book} from './library'
 import {waitForBookEdits} from './bookEdits'
 
 interface Detail {
+  readingDirection: '' | 'ltr' | 'rtl' | 'vertical' | 'webtoon'
+  format: string
   fileVersion: string
   book: Book
   previous: string

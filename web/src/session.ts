@@ -1,4 +1,4 @@
-import {ref} from 'vue'
+import {onMounted, onUnmounted, ref} from 'vue'
 
 export interface User { id:number; email:string; admin:boolean; download:boolean }
 export const user=ref<User>()
@@ -9,6 +9,34 @@ export async function refreshSession(){
  const state=await response.json()
  user.value=state.user
  claim.value=state.claim
+}
+
+export async function refreshDownloadPermission(signal: AbortSignal) {
+ const owner = user.value
+ if (!owner) return
+ const response = await fetch('/api/session', {signal})
+ if (!response.ok) return
+ const {user: current} = await response.json()
+ if (!signal.aborted && user.value === owner && current?.id === owner.id) {
+  owner.download = current.download === true
+ }
+}
+
+export function useDownloadPermission() {
+ let request: AbortController | undefined
+ function check() {
+  request?.abort()
+  request = new AbortController()
+  void refreshDownloadPermission(request.signal).catch(() => {})
+ }
+ onMounted(() => {
+  window.addEventListener('focus', check)
+  check()
+ })
+ onUnmounted(() => {
+  window.removeEventListener('focus', check)
+  request?.abort()
+ })
 }
 
 export async function accountError(response: Response) {

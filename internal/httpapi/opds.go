@@ -120,7 +120,7 @@ func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags)
 			feed := map[string]any{}
 
 			if browse {
-				series, err := store.SeriesPage(libraries, term, size, (page-1)*size)
+				series, err := store.SeriesPage(r.Context(), libraries, term, size, (page-1)*size)
 				if err != nil {
 					http.Error(w, "无法查询系列", 500)
 					return
@@ -137,7 +137,7 @@ func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags)
 				if series != "" {
 					title = series
 				}
-				shelf, err := store.Shelf(catalog.ShelfFilter{Series: series, Search: term, Libraries: libraries, UserID: user.ID, Limit: size, Offset: (page - 1) * size})
+				shelf, err := store.Shelf(r.Context(), catalog.ShelfFilter{Series: series, Search: term, Libraries: libraries, UserID: user.ID, Limit: size, Offset: (page - 1) * size})
 				if err != nil {
 					http.Error(w, "无法查询书目", 500)
 					return

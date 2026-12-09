@@ -54,6 +54,23 @@ func registerCollections(mux *http.ServeMux, store *catalog.Collections, lib *ca
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(rows)
 	})
+	mux.HandleFunc("GET /api/collections/summaries", func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		library, series := query.Get("library"), query.Get("series")
+		libraries, err := visibleLibraries(lib, r, library)
+		if err != nil {
+			http.Error(w, "无法读取书库", 500)
+			return
+		}
+		result, err := store.ScopedSummaries(r.Context(), libraries, series)
+		if err != nil {
+			http.Error(w, "无法读取合集", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "private, no-store")
+		json.NewEncoder(w).Encode(result)
+	})
 	writeError := func(w http.ResponseWriter, err error) {
 		switch {
 		case errors.Is(err, catalog.ErrInvalidList):

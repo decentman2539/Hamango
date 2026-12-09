@@ -1,30 +1,72 @@
 <script setup lang="ts">
+import ShelfFilters from './ShelfFilters.vue'
+import {appendShelfFilters, shelfFilters} from './shelfFilters'
+import CatalogPagination from './CatalogPagination.vue'
 import {routePage} from './pagination'
 import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {coverURL,libraries,seriesPath} from './library'
-import {restoreShelfScroll} from './shelfScroll'
+import {completedScan,seriesCoverURL,libraries,seriesPath} from './library'
+import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
 import {vNearbyCover} from './nearbyCover'
 import {user} from './session'
-import {loadSeriesPage,type SeriesCard} from './shelfPages'
+import {loadSeriesPage,ShelfFilterError,type SeriesCard} from './shelfPages'
 const route=useRoute(), router=useRouter()
-const items=ref<SeriesCard[]>([]), total=ref(0), loading=ref(true), failed=ref(false), retry=ref(0)
+const items=ref<SeriesCard[]>([]), total=ref(0), loading=ref(true), error=ref<Error>(), retry=ref(0)
 const library=computed(()=>String(route.params.library || ''))
 const shelf=computed(()=>library.value ? '/library/'+library.value : '/library')
 const page=computed(()=>routePage(route.query.page))
 const query=computed(()=>String(route.query.q || ''))
+const sortOptions = [
+  {value: '', label: '按书库'},
+  {value: 'name-asc', label: '系列名升序'},
+  {value: 'name-desc', label: '系列名降序'},
+  {value: 'read-desc', label: '最近阅读优先'},
+  {value: 'read-asc', label: '最早阅读优先'},
+  {value: 'release-desc', label: '最近发行优先'},
+  {value: 'release-asc', label: '最早发行优先'},
+  {value: 'added-desc', label: '最近入库优先'},
+  {value: 'added-asc', label: '最早入库优先'},
+  {value: 'updated-desc', label: '最近更新优先'},
+  {value: 'updated-asc', label: '最早更新优先'},
+  {value: 'volumes-desc', label: '卷数从多到少'},
+  {value: 'volumes-asc', label: '卷数从少到多'},
+  {value: 'random', label: '随机排序'}
+]
+const randomSort = computed(() => typeof route.query.sort === 'string' && /^random-[0-9a-f]{8}$/i.test(route.query.sort))
+const sort = computed(() => randomSort.value ? String(route.query.sort) :
+  sortOptions.find(option => option.value !== 'random' && option.value === route.query.sort)?.value ?? '')
 const term=ref('')
+function changeSort(event: Event) {
+  const value = (event.target as HTMLSelectElement).value
+  if (value === 'random') reshuffle()
+  else router.push({query: {...route.query, sort: value || undefined, page: undefined}})
+}
+function reshuffle() {
+  const [seed] = crypto.getRandomValues(new Uint32Array(1))
+  router.push({query: {...route.query, sort: 'random-' + seed.toString(16).padStart(8, '0'), page: undefined}})
+}
+const filtersReady = ref(true)
+const filters = computed(() => shelfFilters(route.query))
+const filterParams = computed(() => {
+  const params = new URLSearchParams()
+  appendShelfFilters(params, route.query)
+  return params.toString()
+})
 watch([query, page, library], ([value]) => {
   term.value = value
 }, {immediate: true})
-function search(){router.push({query:{q:term.value.trim() || undefined}})}
-watch([library,page,query,retry],async ([id,p,q],_,cleanup)=>{
+function search(){router.push({query:{...route.query,page:undefined,volumePage:undefined,q:term.value.trim() || undefined}})}
+watch([library,page,query,retry,completedScan,filterParams,sort],async ([id,p,q,,, selected,order],_,cleanup)=>{
   const controller=new AbortController()
   cleanup(()=>controller.abort())
   loading.value=true
-  failed.value=false
+  error.value=undefined
   try {
-    const params=new URLSearchParams({library:id,page:String(p),q})
+    const params = new URLSearchParams(selected)
+    params.set('library', id)
+    params.set('page', String(p))
+    params.set('q', q)
+    if (order) params.set('sort', order)
     if (!user.value) return
     const data=await loadSeriesPage(user.value.id,params.toString(),controller.signal)
     if(controller.signal.aborted)return
@@ -32,34 +74,52 @@ watch([library,page,query,retry],async ([id,p,q],_,cleanup)=>{
     total.value=data.total
     const last=Math.max(1,Math.ceil(data.total/24))
     if(p>last)await router.replace({query:{...route.query,page:String(last)}})
-  } catch { if(!controller.signal.aborted)failed.value=true }
+  } catch (cause) {
+    if (!controller.signal.aborted) error.value = cause instanceof ShelfFilterError ? cause : new Error('无法加载系列')
+  }
   finally {
     if(!controller.signal.aborted){
       loading.value=false
       await nextTick()
-      if (!controller.signal.aborted && !failed.value) restoreShelfScroll(route.fullPath)
+      if (!controller.signal.aborted) restoreWhenReady()
     }
   }
 },{immediate:true})
+const sortSelect = ref<HTMLSelectElement>()
+function retrySeries(event: MouseEvent) {
+  if (event.detail === 0) sortSelect.value?.focus({preventScroll: true})
+  retry.value++
+}
+const seriesGrid = ref<HTMLElement>()
+function restoreWhenReady() {
+  if (!filtersReady.value || loading.value || error.value) return
+  restoreShelfScroll(route.fullPath)
+  restoreKeyboardLink(seriesGrid.value)
+}
+watch(filtersReady, restoreWhenReady, {flush: 'post'})
 </script>
 <template>
 <div class="wrap">
-  <div class="row"><h1>{{libraries.find(l=>String(l.id)===library)?.name || '全部书库'}} · 系列</h1>
-    <RouterLink :to="{path:shelf, query:{q:query || undefined}}">按卷册浏览</RouterLink></div>
-  <form @submit.prevent="search"><label>系列名称 <input type="search" v-model="term"></label> <button>搜索系列</button></form>
-  <p v-if="failed" role="alert">无法加载系列 <button @click="retry++">重试</button></p>
+  <ShelfFilters v-model:ready="filtersReady" :revision="completedScan">
+    <template #heading><h1>{{libraries.find(l=>String(l.id)===library)?.name || '全部书库'}} · 系列</h1></template>
+    <template #before><RouterLink :to="{path:shelf, query:{...filters,q:query || undefined,filters:route.query.filters,tagSearch:route.query.tagSearch,sort:route.query.volumeSort,seriesSort:sort || undefined,page:route.query.volumePage,seriesPage:route.query.page}}">按卷册浏览</RouterLink></template>
+  </ShelfFilters>
+  <form @submit.prevent="search"><label>系列或卷册 <input type="search" v-model="term"></label> <button>搜索系列</button></form>
+  <label>系列排序
+    <select ref="sortSelect" :value="randomSort ? 'random' : sort" @change="changeSort">
+      <option v-for="option in sortOptions" :key="option.value" :value="option.value">{{option.label}}</option>
+    </select>
+  </label>
+  <button v-if="randomSort" @click="reshuffle">重新打乱</button>
+  <p v-if="error" role="alert">{{error.message}} <button v-if="!(error instanceof ShelfFilterError)" @click="retrySeries">重试</button></p>
   <p v-else-if="loading">正在加载系列…</p>
   <template v-else>
     <p>{{total ? total+' 个系列' : '没有找到系列'}}</p>
-    <div class="grid shelf-ready"><RouterLink class="card" v-for="s in items" :key="seriesPath(s)" :to="seriesPath(s)">
-      <img v-nearby-cover="coverURL({id:s.coverId,modified:s.modified})" alt=""><strong class="card-title" :title="s.series">{{s.series}}</strong>
+    <div ref="seriesGrid" class="grid" :class="{'shelf-ready': filtersReady}"><RouterLink class="card" v-for="s in items" :key="seriesPath(s)" @click.capture="rememberKeyboardLink" :to="{path:seriesPath(s), query:{...filters,q:query || undefined,filters:route.query.filters,tagSearch:route.query.tagSearch}}">
+      <img v-nearby-cover="seriesCoverURL(s.libraryId,s.series)" alt=""><strong class="card-title" :title="s.series">{{s.series}}</strong>
       <small>{{s.volumes}} 卷 <template v-if="!library">· {{libraries.find(l=>l.id===s.libraryId)?.name}}</template></small>
     </RouterLink></div>
-    <nav v-if="total>24" aria-label="系列分页">
-      <RouterLink v-if="page>1" :to="{query:{...route.query,page:String(page-1)}}">上一页</RouterLink>
-      <span>第 {{page}} / {{Math.ceil(total/24)}} 页</span>
-      <RouterLink v-if="page*24<total" :to="{query:{...route.query,page:String(page+1)}}">下一页</RouterLink>
-    </nav>
+    <CatalogPagination :page="page" :pages="Math.ceil(total/24)" label="系列分页"/>
   </template>
 </div>
 </template>

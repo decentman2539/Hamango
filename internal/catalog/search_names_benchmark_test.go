@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -31,7 +32,7 @@ func BenchmarkReadListNameSearch(b *testing.B) {
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		matches, err := store.SearchNames("漫画", nil, true, 24)
+		matches, err := store.SearchNames(context.Background(), "漫画", nil, true, 24)
 		if err != nil || len(matches) != 25 || matches[0].Name != "漫画 00025" || matches[24].Name != "漫画 00049" {
 			b.Fatalf("invalid second page: %v, %v", matches, err)
 		}
