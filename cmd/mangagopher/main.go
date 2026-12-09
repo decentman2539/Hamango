@@ -81,6 +81,13 @@ func main() {
 	defer stop()
 	served := make(chan error, 1)
 	go func() { served <- server.ListenAndServe() }()
+	backfilled := make(chan struct{})
+	go func() {
+		defer close(backfilled)
+		if err := lib.BackfillDigests(stopping); err != nil && stopping.Err() == nil {
+			log.Printf("卷册摘要: %v", err)
+		}
+	}()
 	select {
 	case err := <-served:
 		log.Fatal(err)
@@ -90,5 +97,6 @@ func main() {
 			log.Printf("HTTP shutdown: %v", err)
 		}
 		jobs.Wait()
+		<-backfilled
 	}
 }

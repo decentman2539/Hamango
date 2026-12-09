@@ -193,8 +193,6 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 				reason = "changed"
 			case book.analysisVersion != archive.AnalysisVersion(path):
 				reason = "analyzer"
-			case book.digest == "":
-				reason = "identity"
 			case retryFailed && book.metadataWarning != "":
 				reason = "retry"
 			}
@@ -310,7 +308,7 @@ func (lib *Library) matchesScan(source Source, files []scan.File, edits map[stri
 		book := &lib.books[i]
 		file.Modified = file.Modified.UTC()
 		if book.version != file || book.LibraryID != source.ID || book.Path != filepath.Join(source.Path, file.Relative) ||
-			book.digest == "" || book.metadataWarning != "" || book.documentID == "" ||
+			book.metadataWarning != "" || book.documentID == "" ||
 			book.analysisVersion != archive.AnalysisVersion(book.Path) {
 			return false
 		}

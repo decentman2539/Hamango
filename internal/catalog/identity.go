@@ -1,25 +1,42 @@
 package catalog
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
 	"io"
 	"os"
+
+	"mangagopher/internal/scan"
 )
 
 const identitySchema = `CREATE TABLE IF NOT EXISTS volume_identity (
  id TEXT PRIMARY KEY, library_id INTEGER NOT NULL, source TEXT NOT NULL, digest TEXT NOT NULL
 ) WITHOUT ROWID;`
 
-func fileDigest(path string) (string, error) {
+func fileDigest(path string) (string, error) { return digestFile(context.Background(), path) }
+
+type digestReader struct {
+	ctx  context.Context
+	file *os.File
+}
+
+func (r digestReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.file.Read(p)
+}
+
+func digestFile(ctx context.Context, path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
 	h := sha256.New()
-	if _, err = io.Copy(h, f); err != nil {
+	if _, err = io.Copy(h, digestReader{ctx, f}); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
@@ -126,5 +143,59 @@ func (lib *Library) assignIdentities(books []Book, edits map[string]MetadataEdit
 		}
 		b.apply(edits[b.ID])
 	}
+	return nil
+}
+
+// BackfillDigests upgrades cached volumes individually. Hash outside the scan
+// lock so that a large file cannot stall a reader or a foreground scan.
+func (lib *Library) BackfillDigests(ctx context.Context) error {
+	lib.mu.RLock()
+	var pending []string
+	for i := range lib.books {
+		if lib.books[i].digest == "" {
+			pending = append(pending, lib.books[i].ID)
+		}
+	}
+	lib.mu.RUnlock()
+	var firstErr error
+	for _, id := range pending {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		b, ok := lib.Lookup(id)
+		if !ok || b.digest != "" {
+			continue
+		}
+		digest, err := digestFile(ctx, b.Path)
+		if err == nil {
+			err = lib.saveBackfilledDigest(ctx, b, digest)
+		}
+		if err != nil && firstErr == nil {
+			firstErr = fmt.Errorf("%s: %w", b.Source, err)
+		}
+	}
+	return firstErr
+}
+
+func (lib *Library) saveBackfilledDigest(ctx context.Context, b Book, digest string) error {
+	lib.scanMu.Lock()
+	defer lib.scanMu.Unlock()
+	current, ok := lib.Lookup(b.ID)
+	if !ok || current.digest != "" || b.Path != current.Path || b.version != current.version {
+		return nil
+	}
+	info, err := os.Stat(b.Path)
+	if err != nil {
+		return err
+	}
+	if info.Size() != b.version.Size || !info.ModTime().Equal(b.version.Modified) || scan.FileVersion(info) != b.version.Stamp {
+		return fmt.Errorf("计算摘要期间文件发生变化")
+	}
+	if _, err := lib.db.ExecContext(ctx, "INSERT OR REPLACE INTO volume_identity VALUES(?,?,?,?)", b.ID, b.LibraryID, b.Source, digest); err != nil {
+		return err
+	}
+	lib.mu.Lock()
+	lib.books[lib.byID[b.ID]].digest = digest
+	lib.mu.Unlock()
 	return nil
 }
