@@ -1727,6 +1727,23 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
     await admin.getByLabel('密码', {exact: true}).fill('test-reader')
     await admin.getByText('创建并登录').click()
     await admin.locator('.volume-card .card').first().waitFor()
+    if (process.argv.includes('--login-retry')) {
+      const login = await browser.newPage({viewport:{width:320,height:568}})
+      await login.goto(base + '/#/library')
+      const password = login.getByLabel('密码', {exact:true})
+      await login.getByLabel('邮箱').fill('admin@example.test')
+      await password.fill('wrong-password')
+      await password.press('Enter')
+      await login.getByRole('alert').filter({hasText:'邮箱或密码错误'}).waitFor()
+      await password.fill('test-reader')
+      await login.route('**/api/login', route => route.fulfill({status:503, body:''}), {times:1})
+      await password.press('Enter')
+      await login.getByRole('alert').filter({hasText:'服务暂时不可用，请稍后重试'}).waitFor({timeout:2500})
+      assert.equal(await password.inputValue(), 'test-reader')
+      await password.press('Enter')
+      await login.locator('.volume-card .card').first().waitFor()
+      return
+    }
     if (process.argv.includes('--restore-volume-pages')) {
       const books = await (await admin.request.get(base + '/api/books')).json()
       const original = books.find(book => book.title === 'Moon Atlas')

@@ -6,6 +6,7 @@ const emit=defineEmits<{done:[];cancel:[]}>()
 const email=ref(''), password=ref(''), error=ref(''), busy=ref(false)
 const remember=ref(false)
 async function submit(){
+ if (busy.value) return
  busy.value=true
  error.value=''
  try{
@@ -14,10 +15,14 @@ async function submit(){
     method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify({email:email.value,password:password.value,remember:remember.value})
   })
-  if(!response.ok)throw Error((await response.text()).trim())
+  if (!response.ok) {
+    const reason = response.status < 500 ? (await response.text()).trim() : ''
+    error.value = reason || '服务暂时不可用，请稍后重试'
+    return
+  }
   password.value=''
   emit('done')
- }catch(e){error.value=e instanceof Error?e.message:'请求失败'}
+ } catch { error.value='无法连接服务，请检查网络后重试' }
  finally{busy.value=false}
 }
 </script>
