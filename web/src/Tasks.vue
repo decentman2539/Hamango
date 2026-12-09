@@ -49,5 +49,11 @@ onUnmounted(()=>{disposed=true;clearTimeout(timer)})
 </section>
 </template>
 <style scoped>
-.scan-job{padding:16px 0;border-bottom:1px solid #393939}.scan-job h2{font-size:18px;margin:0}.scan-job li{overflow-wrap:anywhere}
+.scan-job {padding: 16px 0; border-bottom: 1px solid #393939}
+.scan-job h2 {font-size: 18px; margin: 0}
+.scan-job li {overflow-wrap: anywhere}
+@media (max-width: 600px) {
+  .row {flex-wrap: wrap; gap: 8px}
+  .scan-job h2 {overflow-wrap: anywhere}
+}
 </style>
