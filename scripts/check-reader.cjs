@@ -4310,21 +4310,46 @@ for i in range(24):
             return rect.bottom <= bounds.bottom && rect.right <= bounds.right
           })
         }), '320px 下分页控件应位于导航栏内')
-        await reader.route(url => url.pathname === '/api/series' && url.searchParams.get('page') === '2',
-          route => route.fulfill({status:503}), {times:1})
-        await jump.fill('2')
-        await jump.press('Enter')
-        const seriesError = reader.getByRole('alert').filter({hasText:'无法加载系列'})
-        await seriesError.waitFor({timeout:5000})
-        const failedSeriesURL = reader.url()
-        const failedSeriesQuery = new URLSearchParams(new URL(failedSeriesURL).hash.split('?')[1])
-        assert.equal(failedSeriesQuery.get('q'), '翻页系列')
-        assert.equal(failedSeriesQuery.get('sort'), 'name-desc')
-        assert.equal(failedSeriesQuery.get('page'), '2')
-        await seriesError.getByRole('button', {name:'重试', exact:true}).press('Enter')
-        await seriesError.waitFor({state:'hidden'})
-        assert(await seriesSort.evaluate(select => document.activeElement === select))
-        assert.equal(reader.url(), failedSeriesURL)
+        const paginationResponses = []
+        const recordPaginationResponse = response => {
+          const {pathname, search} = new URL(response.url())
+          if (['/api/series', '/api/shelf/revision', '/api/library/version'].includes(pathname)) {
+            paginationResponses.push(`${response.status()} ${pathname}${search}`)
+          }
+        }
+        // A catalog version change can recover the page automatically.
+        // Hold that background check while exercising explicit keyboard retry.
+        const versionRoute = '**/api/library/version'
+        const deferVersionCheck = route => route.fulfill({status:503})
+        await reader.route(versionRoute, deferVersionCheck)
+        reader.on('response', recordPaginationResponse)
+        try {
+          await reader.route(url => url.pathname === '/api/series' && url.searchParams.get('page') === '2',
+            route => route.fulfill({status:503}), {times:1})
+          await jump.fill('2')
+          await jump.press('Enter')
+          const seriesError = reader.getByRole('alert').filter({hasText:'无法加载系列'})
+          await seriesError.waitFor({timeout:5000})
+          const failedSeriesURL = reader.url()
+          const failedSeriesQuery = new URLSearchParams(new URL(failedSeriesURL).hash.split('?')[1])
+          assert.equal(failedSeriesQuery.get('q'), '翻页系列')
+          assert.equal(failedSeriesQuery.get('sort'), 'name-desc')
+          assert.equal(failedSeriesQuery.get('page'), '2')
+          await seriesError.getByRole('button', {name:'重试', exact:true}).press('Enter', {timeout:5000})
+          await seriesError.waitFor({state:'hidden'})
+          assert(await seriesSort.evaluate(select => document.activeElement === select))
+          assert.equal(reader.url(), failedSeriesURL)
+        } catch (error) {
+          console.error('系列分页重试诊断', {
+            route: new URL(reader.url()).hash,
+            alerts: await reader.getByRole('alert').allTextContents(),
+            responses: paginationResponses,
+          })
+          throw error
+        } finally {
+          reader.off('response', recordPaginationResponse)
+          await reader.unroute(versionRoute, deferVersionCheck)
+        }
         await reader.locator('.shelf-ready .card').getByText('翻页系列02', {exact:true}).waitFor()
         await reader.waitForFunction(() => {
           const cards = [...document.querySelectorAll('.shelf-ready .card strong')]
