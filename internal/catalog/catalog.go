@@ -3,7 +3,6 @@ package catalog
 
 import (
 	"archive/zip"
-	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -39,6 +38,7 @@ type Book struct {
 	Pages           int               `json:"pages"`
 	Path            string            `json:"-"`
 	metadataWarning string
+	digest          string
 	documentID      string
 	analysisVersion int
 	version         scan.File
@@ -66,7 +66,7 @@ func LoadWithReport(root string, db *sql.DB) (*Library, scan.Report, error) {
 	if err != nil {
 		return nil, scan.Report{}, err
 	}
-	_, err = db.Exec(shelfSchema + analysisSchema + "CREATE TABLE IF NOT EXISTS discovery(book_id TEXT PRIMARY KEY, added INTEGER NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS library_roots(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,path TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS metadata_edits(book_id TEXT PRIMARY KEY,fields TEXT NOT NULL) WITHOUT ROWID")
+	_, err = db.Exec(identitySchema + shelfSchema + analysisSchema + "CREATE TABLE IF NOT EXISTS discovery(book_id TEXT PRIMARY KEY, added INTEGER NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS library_roots(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,path TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS metadata_edits(book_id TEXT PRIMARY KEY,fields TEXT NOT NULL) WITHOUT ROWID")
 	if err != nil {
 		return nil, scan.Report{}, err
 	}
@@ -107,11 +107,9 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 		}
 	}
 	books := []Book{}
-	byID := map[string]int{}
 	invalidZIP := make(map[string]scan.File)
 	if newSource != nil {
 		// Stage new volumes separately until the database transaction commits.
-		byID = maps.Clone(lib.byID)
 		maps.Copy(invalidZIP, lib.invalidZIP)
 	}
 	var primaryScanErr error
@@ -122,6 +120,7 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 			previousCounts[lib.books[i].LibraryID]++
 		}
 	}
+	var previousPaths map[volumePath]int
 	for _, source := range sources {
 		files, directories, err := scan.Files(source.Path, previousCounts[source.ID])
 		report.Directories += directories
@@ -138,7 +137,6 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 			var retained []Book
 			for _, book := range lib.books {
 				if book.LibraryID == source.ID && book.Source != "" && book.Path == filepath.Join(source.Path, book.Source) {
-					book.apply(edits[book.ID])
 					retained = append(retained, book)
 				}
 			}
@@ -146,10 +144,7 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 				primaryScanErr = err
 			}
 			sort.Slice(retained, func(i, j int) bool { return retained[i].Source < retained[j].Source })
-			for _, book := range retained {
-				byID[book.ID] = len(books)
-				books = append(books, book)
-			}
+			books = append(books, retained...)
 			report.Errors = append(report.Errors, fmt.Sprintf("%s：扫描失败，保留 %d 卷已有书目。%v", source.Name, len(retained), err))
 			continue
 		}
@@ -161,15 +156,23 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 			report.Books = len(files)
 			return report, nil
 		}
-		books = slices.Grow(books, len(files))
-		if len(byID) == 0 {
-			byID = make(map[string]int, len(files))
+		if previousPaths == nil && newSource == nil {
+			previousPaths = make(map[volumePath]int, len(lib.books))
+			for i, b := range lib.books {
+				previousPaths[volumePath{b.LibraryID, b.Source}] = i
+			}
 		}
+		books = slices.Grow(books, len(files))
+
 		reportFileError := func(relative string, err error) {
 			report.Errors = append(report.Errors, fmt.Sprintf("[%s] %s: %v", source.Name, relative, err))
 		}
 		for _, file := range files {
-			book, exists := lib.previousVolume(source.ID, file.Relative, len(books))
+			index, exists := previousPaths[volumePath{source.ID, file.Relative}]
+			var book Book
+			if exists {
+				book = lib.books[index]
+			}
 			id := book.ID
 			path := filepath.Join(source.Path, file.Relative)
 			file.Modified = file.Modified.UTC()
@@ -190,6 +193,8 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 				reason = "changed"
 			case book.analysisVersion != archive.AnalysisVersion(path):
 				reason = "analyzer"
+			case book.digest == "":
+				reason = "identity"
 			case retryFailed && book.metadataWarning != "":
 				reason = "retry"
 			}
@@ -197,13 +202,16 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 				report.OpenReasons[reason]++
 				report.Opened++
 				analysis, err := archive.Analyze(path)
-				var documentID string
+				var documentID, digest string
 				if err == nil {
 					var hashErr error
 					documentID, hashErr = archive.KOReaderDocumentID(path)
 					if hashErr != nil {
 						reportFileError(file.Relative, hashErr)
 					}
+				}
+				if err == nil {
+					digest, err = fileDigest(path)
 				}
 				infoAfter, statErr := os.Stat(path)
 				unstable := statErr != nil || infoAfter.Size() != file.Size || !infoAfter.ModTime().Equal(file.Modified) || scan.FileVersion(infoAfter) != file.Stamp
@@ -220,8 +228,6 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 					reportFileError(file.Relative, err)
 					if exists && (unstable || errors.Is(err, fs.ErrPermission) || errors.Is(err, exec.ErrNotFound)) {
 						// Retain the last readable version so the next scan retries analysis.
-						book.apply(edits[id])
-						byID[id] = len(books)
 						books = append(books, book)
 					}
 					continue
@@ -234,7 +240,7 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 				}
 				info, metadataErr := analysis.Metadata, analysis.MetadataError
 
-				book = Book{ArchiveMetadata: archiveDefaults(info, title), LibraryID: source.ID, Source: file.Relative, Bytes: file.Size, Modified: file.Modified.Format(time.RFC3339Nano), ID: id, Series: series, Path: path, Pages: analysis.Pages, documentID: documentID, analysisVersion: archive.AnalysisVersion(path), version: file}
+				book = Book{ArchiveMetadata: archiveDefaults(info, title), LibraryID: source.ID, Source: file.Relative, Bytes: file.Size, Modified: file.Modified.Format(time.RFC3339Nano), ID: id, Series: series, Path: path, Pages: analysis.Pages, digest: digest, documentID: documentID, analysisVersion: archive.AnalysisVersion(path), version: file}
 				if metadataErr != nil {
 					book.metadataWarning = metadataErr.Error()
 				}
@@ -250,17 +256,23 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 					book.documentID = hash
 				}
 			}
-			book.apply(edits[id])
-			index := len(books)
-			if newSource != nil {
-				index += len(lib.books)
-			}
-			byID[id] = index
 			books = append(books, book)
 		}
 	}
 	if primaryScanErr != nil && !readableSource && len(books) == 0 {
 		return report, primaryScanErr
+	}
+	if err := lib.assignIdentities(books, edits, newSource); err != nil {
+		return report, err
+	}
+	byID := make(map[string]int, len(books))
+	offset := 0
+	if newSource != nil {
+		maps.Copy(byID, lib.byID)
+		offset = len(lib.books)
+	}
+	for i, b := range books {
+		byID[b.ID] = i + offset
 	}
 	if err := lib.recordDiscoveries(books, byID, newSource); err != nil {
 		return report, err
@@ -298,7 +310,7 @@ func (lib *Library) matchesScan(source Source, files []scan.File, edits map[stri
 		book := &lib.books[i]
 		file.Modified = file.Modified.UTC()
 		if book.version != file || book.LibraryID != source.ID || book.Path != filepath.Join(source.Path, file.Relative) ||
-			book.metadataWarning != "" || book.documentID == "" ||
+			book.digest == "" || book.metadataWarning != "" || book.documentID == "" ||
 			book.analysisVersion != archive.AnalysisVersion(book.Path) {
 			return false
 		}
@@ -322,26 +334,6 @@ func sameIndexEntries(previous, next []Book) bool {
 		}
 	}
 	return true
-}
-
-// Directory walks normally return the previous snapshot's order. Check the
-// library and relative path before reusing an ID; additions can shift positions.
-func (lib *Library) previousVolume(libraryID int64, relative string, position int) (Book, bool) {
-	if position < len(lib.books) {
-		book := &lib.books[position]
-		if book.LibraryID == libraryID && book.Source == relative {
-			return *book, true
-		}
-	}
-	key := relative
-	if libraryID != 1 {
-		key = fmt.Sprintf("%d\x00%s", libraryID, relative)
-	}
-	id := fmt.Sprintf("%x", sha256.Sum256([]byte(key)))
-	if book, ok := lib.lookup(id); ok {
-		return book, true
-	}
-	return Book{ID: id}, false
 }
 
 func (b Book) FileVersion() string {
@@ -405,6 +397,11 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 		}
 	}
 	for i, book := range books {
+		if old, ok := lib.lookup(book.ID); !ok || old.digest != book.digest || old.Source != book.Source {
+			if _, err := tx.Exec("INSERT OR REPLACE INTO volume_identity VALUES(?,?,?,?)", book.ID, book.LibraryID, book.Source, book.digest); err != nil {
+				return err
+			}
+		}
 		if old, exists := lib.lookup(book.ID); !exists || old.analysisVersion != book.analysisVersion || old.version != book.version || old.Path != book.Path || old.documentID != book.documentID || old.metadataWarning != book.metadataWarning || old.ArchiveMetadata != book.ArchiveMetadata {
 			if err := cacheAnalysis(tx, book); err != nil {
 				return err

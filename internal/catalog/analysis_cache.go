@@ -38,8 +38,8 @@ func (lib *Library) restoreAnalysis() error {
 		return err
 	}
 	rows, err := lib.db.Query(`SELECT s.id,s.search,s.library_id,s.series,s.pages,s.modified,coalesce(d.added,0),
- a.path,a.relative,a.bytes,a.modified_ns,a.metadata FROM shelf s
- LEFT JOIN discovery d ON d.book_id=s.id LEFT JOIN archive_analysis a ON a.book_id=s.id`)
+ coalesce(v.digest,''),a.path,a.relative,a.bytes,a.modified_ns,a.metadata FROM shelf s
+ LEFT JOIN volume_identity v ON v.id=s.id LEFT JOIN discovery d ON d.book_id=s.id LEFT JOIN archive_analysis a ON a.book_id=s.id`)
 	if err != nil {
 		return err
 	}
@@ -52,7 +52,7 @@ func (lib *Library) restoreAnalysis() error {
 		var indexed string
 		var path, relative, metadata sql.NullString
 		var size, modified sql.NullInt64
-		if err := rows.Scan(&b.ID, &indexed, &b.LibraryID, &b.Series, &b.Pages, &b.Modified, &b.Added, &path, &relative, &size, &modified, &metadata); err != nil {
+		if err := rows.Scan(&b.ID, &indexed, &b.LibraryID, &b.Series, &b.Pages, &b.Modified, &b.Added, &b.digest, &path, &relative, &size, &modified, &metadata); err != nil {
 			return err
 		}
 		// Legacy shelf rows have no analysis and are refreshed or removed on the first scan.

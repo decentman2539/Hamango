@@ -139,8 +139,8 @@ func TestStartupOnlyOpensChangedArchives(t *testing.T) {
 	if err != nil || third.Opened != 1 || third.OpenReasons["unindexed"] != 1 || third.Books != 2 {
 		t.Fatal(third, err)
 	}
-	if _, ok := lib.Lookup(original.ID); ok {
-		t.Fatal("removed book restored")
+	if moved, ok := lib.Lookup(original.ID); !ok || moved.Source != "Moon/03.cbz" || moved.Title != title {
+		t.Fatal("identical replacement at new path should retain the missing volume and its edited title", moved)
 	}
 }
 
