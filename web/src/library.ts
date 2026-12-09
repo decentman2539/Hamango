@@ -1,6 +1,15 @@
 import {ref, watch} from 'vue'
 import {user} from './session'
-export interface VolumeMetadata { title:string; number:string; writer:string; summary:string; releaseDate:string }
+export const creatorFields = [
+  {key: 'penciller', label: '铅笔稿'}, {key: 'inker', label: '描线'},
+  {key: 'colorist', label: '上色'}, {key: 'letterer', label: '文字'},
+  {key: 'coverArtist', label: '封面作者'}, {key: 'editor', label: '编辑'},
+] as const
+export function creatorLabel(role: string) {
+  if (role === 'writer') return '作者'
+  return creatorFields.find(field => field.key === (role === 'cover' ? 'coverArtist' : role))?.label ?? role
+}
+export interface VolumeMetadata extends Partial<Record<typeof creatorFields[number]['key'], string>> { title:string; number:string; writer:string; summary:string; releaseDate:string }
 export interface Book extends VolumeMetadata { archiveMetadata:VolumeMetadata; edits:Partial<VolumeMetadata>;id:string; libraryId:number; added:number; title:string; series:string; pages:number; source:string; modified:string; bytes:number; tags:string[]}
 export interface LibrarySource { id:number; name:string; scanHours:number }
 export const libraries=ref<LibrarySource[]>([])

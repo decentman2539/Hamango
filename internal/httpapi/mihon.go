@@ -341,7 +341,8 @@ func mihonListFilter(w http.ResponseWriter, r *http.Request, lib *catalog.Librar
 		return catalog.ShelfFilter{}, false
 	}
 	var collectionID int64
-	var statuses, states, tags, publishers, writers, genres []string
+	var statuses, states, tags, publishers, genres []string
+	var creators []archive.Creator
 	for _, term := range query.Condition.AllOf {
 		if term.CollectionID != nil {
 			id, err := strconv.ParseInt(term.CollectionID.Value, 10, 64)
@@ -364,16 +365,16 @@ func mihonListFilter(w http.ResponseWriter, r *http.Request, lib *catalog.Librar
 			return catalog.ShelfFilter{}, false
 		}
 		if alternatives[0].Author != nil {
-			if len(writers) != 0 || (term.AnyOf != nil && (term.LibraryID != nil || term.SeriesStatus != nil || term.ReadStatus != nil || term.Tag != nil || term.Genre != nil || term.Publisher != nil || term.Author != nil)) {
+			if len(creators) != 0 || (term.AnyOf != nil && (term.LibraryID != nil || term.SeriesStatus != nil || term.ReadStatus != nil || term.Tag != nil || term.Genre != nil || term.Publisher != nil || term.Author != nil)) {
 				http.Error(w, "不支持的作者筛选", 400)
 				return catalog.ShelfFilter{}, false
 			}
 			for _, option := range alternatives {
-				if option.Author == nil || option.Author.Operator != "is" || option.Author.Value.Role != "writer" || strings.TrimSpace(option.Author.Value.Name) == "" || option.Genre != nil || option.Publisher != nil || option.Tag != nil || option.LibraryID != nil || option.SeriesStatus != nil || option.ReadStatus != nil || option.CollectionID != nil || option.Deleted != nil || option.AnyOf != nil {
+				if option.Author == nil || option.Author.Operator != "is" || !archive.ValidCreatorRole(option.Author.Value.Role) || strings.TrimSpace(option.Author.Value.Name) == "" || option.Genre != nil || option.Publisher != nil || option.Tag != nil || option.LibraryID != nil || option.SeriesStatus != nil || option.ReadStatus != nil || option.CollectionID != nil || option.Deleted != nil || option.AnyOf != nil {
 					http.Error(w, "无效作者筛选", 400)
 					return catalog.ShelfFilter{}, false
 				}
-				writers = append(writers, option.Author.Value.Name)
+				creators = append(creators, option.Author.Value)
 			}
 			continue
 		}
@@ -499,7 +500,7 @@ func mihonListFilter(w http.ResponseWriter, r *http.Request, lib *catalog.Librar
 	if query.FullTextSearch != nil {
 		query.Search = *query.FullTextSearch
 	}
-	filter := catalog.ShelfFilter{AnyWriters: writers, Libraries: allowed, UserID: currentUser(r).ID, SeriesStatuses: statuses, AnyTags: tags, AnyPublishers: publishers, AnyGenres: genres, CollectionID: collectionID, Search: mihonSearchEscapes.Replace(query.Search), Sort: sort, Limit: mihonPageSize, Offset: page * mihonPageSize, PageImagesOnly: books}
+	filter := catalog.ShelfFilter{AnyCreators: creators, Libraries: allowed, UserID: currentUser(r).ID, SeriesStatuses: statuses, AnyTags: tags, AnyPublishers: publishers, AnyGenres: genres, CollectionID: collectionID, Search: mihonSearchEscapes.Replace(query.Search), Sort: sort, Limit: mihonPageSize, Offset: page * mihonPageSize, PageImagesOnly: books}
 	if books {
 		filter.States = states
 	} else {
@@ -544,7 +545,7 @@ func mihonSeriesDetails(r *http.Request, lib *catalog.Library, store *catalog.Ta
 		return nil, err
 	}
 	tagSet := make(map[string]struct{})
-	writers := make(map[string]bool)
+	seenCreators := make(map[archive.Creator]bool)
 	authors := []mihonAuthor{}
 	modified, summary := "", ""
 	for _, id := range ids {
@@ -560,11 +561,12 @@ func mihonSeriesDetails(r *http.Request, lib *catalog.Library, store *catalog.Ta
 		if summary == "" {
 			summary = book.Summary
 		}
-		name := strings.TrimSpace(book.Writer)
-		key := strings.ToLower(name)
-		if name != "" && !writers[key] {
-			writers[key] = true
-			authors = append(authors, mihonAuthor{Name: name, Role: "writer"})
+		for _, creator := range book.Creators() {
+			key := archive.Creator{Role: creator.Role, Name: strings.ToLower(creator.Name)}
+			if !seenCreators[key] {
+				seenCreators[key] = true
+				authors = append(authors, creator)
+			}
 		}
 	}
 	tags := make([]string, 0, len(tagSet))
@@ -627,10 +629,7 @@ type mihonBook struct {
 	} `json:"metadata"`
 }
 
-type mihonAuthor struct {
-	Name string `json:"name"`
-	Role string `json:"role"`
-}
+type mihonAuthor = archive.Creator
 
 func mihonBookDTO(book catalog.Book, seriesID string, index int) mihonBook {
 	result := mihonBook{ID: book.ID, SeriesID: seriesID, SeriesTitle: book.Series, LibraryID: strconv.FormatInt(book.LibraryID, 10), Name: book.Title, FileLastModified: book.Modified}
@@ -651,10 +650,7 @@ func mihonBookDTO(book catalog.Book, seriesID string, index int) mihonBook {
 	result.SizeBytes = book.Bytes
 	result.Size = strconv.FormatInt(book.Bytes, 10) + " B"
 	result.Number = index
-	result.Metadata.Authors = []mihonAuthor{}
-	if name := strings.TrimSpace(book.Writer); name != "" {
-		result.Metadata.Authors = append(result.Metadata.Authors, mihonAuthor{Name: name, Role: "writer"})
-	}
+	result.Metadata.Authors = book.Creators()
 	return result
 }
 

@@ -282,7 +282,14 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 
 	})
 
-	for endpoint, want := range map[string]string{"tags": `["visible-tag"]`, "publishers": `["Visible Press"]`, "genres": `["Fantasy"]`, "authors": `[{"name":"fixture","role":"writer"}]`} {
+	visibleColorist, hiddenColorist := "Ada", "Private Artist"
+	for i, name := range []*string{&visibleColorist, &hiddenColorist} {
+		if _, err := lib.PatchMetadata(shelf.Items[i].ID, map[string]*string{"colorist": name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	for endpoint, want := range map[string]string{"tags": `["visible-tag"]`, "publishers": `["Visible Press"]`, "genres": `["Fantasy"]`, "authors": `[{"role":"colorist","name":"Ada"},{"role":"writer","name":"Fixture"}]`} {
 		request := httptest.NewRequest("GET", "/api/v1/"+endpoint, nil)
 		request.Header.Set("X-API-Key", key.Secret)
 		response := httptest.NewRecorder()
@@ -291,6 +298,21 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 			t.Fatalf("%s: %d %s", endpoint, response.Code, response.Body.String())
 		}
 	}
+	for role, total := range map[string]string{"colorist": `"totalElements":1`, "writer": `"totalElements":0`} {
+		request := httptest.NewRequest("POST", mihonSeriesListPath, strings.NewReader(`{"condition":{"allOf":[{"author":{"operator":"is","value":{"name":"ada","role":"`+role+`"}}}]}}`))
+		request.Header.Set("X-API-Key", key.Secret)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, request)
+		if response.Code != 200 || !strings.Contains(response.Body.String(), total) {
+			t.Errorf("author role %s: %d %s", role, response.Code, response.Body.String())
+		}
+	}
+	for _, item := range shelf.Items {
+		if _, err := lib.PatchMetadata(item.ID, map[string]*string{"colorist": nil}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	for _, sample := range []struct{ terms, want string }{
 		{`{"anyOf":[{"genre":{"operator":"is","value":"missing"}},{"genre":{"operator":"is","value":"fantasy"}}]}`, `"totalElements":1`},
 		{`{"genre":{"operator":"is","value":"Mystery"}}`, `"totalElements":0`},

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {creatorLabel} from './library'
 import {clearShelfFilters} from './shelfFilters'
 import type {ListSummary} from './readlists'
 import {languageLabel} from './languageLabel'
@@ -23,7 +24,7 @@ const tagSearch = computed({
  get: () => typeof route.query.tagSearch === 'string' ? route.query.tagSearch : '',
  set: term => router.replace({query: {...route.query, tagSearch: term || undefined}})
 })
-function filterValues(key: 'tag' | 'excludeTag' | 'state' | 'seriesStatus' | 'releaseYear' | 'genre') {
+function filterValues(key: 'tag' | 'excludeTag' | 'state' | 'seriesStatus' | 'releaseYear' | 'genre' | 'creator') {
  return [route.query[key]].flat().filter((value): value is string => typeof value === 'string')
 }
 const selected = computed(() => filterValues('tag'))
@@ -31,6 +32,11 @@ const excluded = computed(() => filterValues('excludeTag'))
 const stateOptions = [{value:'unread',label:'未读'},{value:'reading',label:'阅读中'},{value:'read',label:'已读'}]
 const states = computed(() => filterValues('state'))
 const genreKey = (value: string) => value.trim().toLowerCase()
+const selectedCreators = computed(() => filterValues('creator'))
+function creatorOptionLabel(token: string) {
+ const separator = token.indexOf(':')
+ return `${token.slice(separator + 1)} · ${creatorLabel(token.slice(0, separator))}`
+}
 const selectedGenres = computed(() => [...new Map(filterValues('genre').map(value => [genreKey(value), value])).values()])
 const selectedGenreKeys = computed(() => new Set(selectedGenres.value.map(genreKey)))
 const selectedStatuses = computed(() => filterValues('seriesStatus'))
@@ -73,7 +79,7 @@ const readList = computed({
   get: () => typeof route.query.readList === 'string' ? route.query.readList : '',
   set: value => router.push({query: {...route.query, readList: value || undefined, page: undefined, seriesPage: undefined, volumePage: undefined}})
 })
-const filterCount=computed(()=>selected.value.length+excluded.value.length+states.value.length+selectedStatuses.value.length+Number(!!format.value)+Number(!!writer.value)+Number(!!publisher.value)+Number(!!language.value)+Number(!!ageRating.value)+selectedYears.value.length+selectedGenres.value.length+Number(!!collection.value)+Number(!!readList.value))
+const filterCount=computed(()=>selected.value.length+excluded.value.length+states.value.length+selectedStatuses.value.length+Number(!!format.value)+Number(!!writer.value)+Number(!!publisher.value)+Number(!!language.value)+Number(!!ageRating.value)+selectedYears.value.length+selectedGenres.value.length+selectedCreators.value.length+Number(!!collection.value)+Number(!!readList.value))
 const scope=computed(()=>{
  const params = new URLSearchParams()
  if (route.params.library) params.set("library", String(route.params.library))
@@ -106,6 +112,8 @@ watch([active, scope, () => user.value?.id, scanRevision, panel, retry], async (
 }, {immediate: true})
  return {options, failed, retry}
 }
+const {options: creators, failed: creatorsFailed, retry: retryCreators} = shelfOptions<{role:string; name:string}>('/api/shelf/creators')
+const creatorOptions = computed(() => [...new Set([...creators.value.map(({role, name}) => `${role}:${name}`), ...selectedCreators.value])])
 const {options: genres, failed: genresFailed, retry: retryGenres} = shelfOptions('/api/shelf/genres')
 const genreOptions = computed(() => [...new Map([...selectedGenres.value, ...genres.value].map(value => [genreKey(value), value])).values()])
 const {options: languages, failed: languagesFailed, retry: retryLanguages} = shelfOptions('/api/shelf/languages')
@@ -227,7 +235,7 @@ function clearFilters(event: MouseEvent) {
 function removeFilter(key: 'readList' | 'collection' | 'writer' | 'publisher' | 'ageRating' | 'language' | 'format', event: MouseEvent) {
  return applyFilterQuery({...route.query, [key]: undefined, page: undefined, seriesPage: undefined, volumePage: undefined}, event)
 }
-function toggle(key: 'tag' | 'excludeTag' | 'state' | 'seriesStatus' | 'releaseYear' | 'genre', value: string, event?: MouseEvent) {
+function toggle(key: 'tag' | 'excludeTag' | 'state' | 'seriesStatus' | 'releaseYear' | 'genre' | 'creator', value: string, event?: MouseEvent) {
  const current = filterValues(key)
  const matches = key === 'genre' ? (item: string) => genreKey(item) === genreKey(value) : (item: string) => item === value
  const adding = !current.some(matches)
@@ -262,6 +270,7 @@ watch([panel, tagsLoading, tagError], () => {
     <button v-for="status in panel ? [] : selectedStatuses" :key="'status:'+status" class="chip"
       :aria-label="'移除出版状态 '+(seriesStatuses[status] || status)" @click="toggle('seriesStatus', status, $event)">{{seriesStatuses[status] || status}} ×</button>
     <template v-if="!panel">
+      <button v-for="creator in selectedCreators" :key="creator" class="chip" :aria-label="'移除创作者 '+creatorOptionLabel(creator)" @click="toggle('creator', creator, $event)">{{creatorOptionLabel(creator)}} ×</button>
       <button v-for="genre in selectedGenres" :key="'genre:'+genre" class="chip" :aria-label="'移除题材 '+genre" @click="toggle('genre', genre, $event)">{{genre}} ×</button>
       <button v-for="year in selectedYears" :key="year" class="chip" :aria-label="'移除发行年份 '+year" @click="toggle('releaseYear', year, $event)">{{year}} ×</button>
     </template>
@@ -310,6 +319,15 @@ watch([panel, tagsLoading, tagError], () => {
     <option value="">全部格式</option>
     <option v-for="option in formatOptions" :key="option.value" :value="option.value">{{option.label}}</option>
   </select>
+</fieldset>
+<fieldset v-if="panel && (creatorOptions.length || creatorsFailed)" class="shelf-filter">
+  <legend>创作者</legend>
+  <div v-if="creatorsFailed"><span role="status">无法加载创作者</span> <button type="button" @click="retryCreators++">重试创作者</button></div>
+  <div class="year-options">
+    <label v-for="creator in creatorOptions" :key="creator">
+      <input type="checkbox" :checked="selectedCreators.includes(creator)" @change="toggle('creator', creator)"> {{creatorOptionLabel(creator)}}
+    </label>
+  </div>
 </fieldset>
 <fieldset v-if="panel && (genres.length || selectedGenres.length || genresFailed)" class="shelf-filter">
   <legend>题材</legend>

@@ -20,12 +20,7 @@ func registerMihonOptions(mux *http.ServeMux, lib *catalog.Library, store *catal
 			var authors []mihonAuthor
 			switch name {
 			case "authors":
-				var writers []string
-				writers, err = store.ShelfWriters(r.Context(), scope)
-				authors = make([]mihonAuthor, 0, len(writers))
-				for _, writer := range writers {
-					authors = append(authors, mihonAuthor{Name: writer, Role: "writer"})
-				}
+				authors, err = store.ShelfCreators(r.Context(), scope, "")
 			case "genres":
 				options, err = store.ShelfGenres(r.Context(), scope, "")
 			case "publishers":

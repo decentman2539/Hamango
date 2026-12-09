@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"mangagopher/internal/archive"
 	"mangagopher/internal/catalog"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -81,6 +83,9 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 		case "/api/shelf/age-ratings":
 			w.Header().Set("Cache-Control", "private, no-store")
 			response, err = store.ShelfAgeRatings(r.Context(), allowed, query.Get("series"))
+		case "/api/shelf/creators":
+			w.Header().Set("Cache-Control", "private, no-store")
+			response, err = store.ShelfCreators(r.Context(), allowed, query.Get("series"))
 		case "/api/shelf/genres":
 			w.Header().Set("Cache-Control", "private, no-store")
 			response, err = store.ShelfGenres(r.Context(), allowed, query.Get("series"))
@@ -96,7 +101,7 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 				http.Error(w, fmt.Sprintf("包含和排除合计最多可选 %d 个标签", maxTagFilters), http.StatusBadRequest)
 				return
 			}
-			if !valid || len(query["state"]) > 3 || len(query["genre"]) > 64 {
+			if !valid || len(query["state"]) > 3 || len(query["genre"]) > 64 || len(query["creator"]) > 64 {
 				http.Error(w, "无效筛选或页码", 400)
 				return
 			}
@@ -106,6 +111,15 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 				Libraries: allowed, Search: query.Get("q"), UserID: currentUser(r).ID,
 				States: query["state"], Tags: query["tag"], ExcludedTags: query["excludeTag"], Limit: 24, Offset: (page - 1) * 24,
 			}
+			for _, token := range query["creator"] {
+				role, name, ok := strings.Cut(token, ":")
+				if !ok || !archive.ValidCreatorRole(role) || strings.TrimSpace(name) == "" {
+					http.Error(w, "无效创作者筛选", http.StatusBadRequest)
+					return
+				}
+				filter.AnyCreators = append(filter.AnyCreators, archive.Creator{Role: role, Name: name})
+			}
+
 			if query.Has("collection") {
 				id, err := strconv.ParseInt(query.Get("collection"), 10, 64)
 				if err != nil || id < 1 {
@@ -179,6 +193,7 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 	mux.HandleFunc("GET /api/shelf/publishers", handler)
 	mux.HandleFunc("GET /api/shelf/languages", handler)
 	mux.HandleFunc("GET /api/shelf/genres", handler)
+	mux.HandleFunc("GET /api/shelf/creators", handler)
 	mux.HandleFunc("GET /api/shelf/age-ratings", handler)
 	mux.HandleFunc("GET /api/shelf/release-years", handler)
 }

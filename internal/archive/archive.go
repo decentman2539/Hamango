@@ -71,9 +71,9 @@ func (v *Volume) add(name string, source memberSource) {
 func AnalysisVersion(name string) int {
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".rar", ".cbr":
-		return 15
+		return 16
 	case ".cbz", ".zip":
-		return 14
+		return 15
 	case ".epub":
 		return 11
 	default:

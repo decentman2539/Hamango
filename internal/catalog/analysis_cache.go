@@ -80,3 +80,28 @@ func (lib *Library) restoreAnalysis() error {
 	}
 	return rows.Err()
 }
+
+func (lib *Library) backfillCreatorIndex() error {
+	var migrated bool
+	if err := lib.db.QueryRow("SELECT EXISTS(SELECT 1 FROM creator_index_migration WHERE version=1)").Scan(&migrated); err != nil || migrated {
+		return err
+	}
+	tx, err := lib.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, book := range lib.books {
+		info := book.ComicInfo
+		if book.analysisVersion == 0 && book.Edits.Writer == nil {
+			info.Writer = lib.restoredIndex[book.ID].writerKey
+		}
+		if err := indexCreators(tx, book.ID, info.Creators()); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec("INSERT INTO creator_index_migration(version) VALUES(1)"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}

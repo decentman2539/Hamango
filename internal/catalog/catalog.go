@@ -142,6 +142,9 @@ func Open(root string, db *sql.DB) (*Library, error) {
 	for i := range lib.books {
 		lib.books[i].apply(edits[lib.books[i].ID])
 	}
+	if err := lib.backfillCreatorIndex(); err != nil {
+		return nil, err
+	}
 	lib.publishBooks(lib.books, lib.byID, false)
 	return lib, nil
 }

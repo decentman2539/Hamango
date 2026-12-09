@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"mangagopher/internal/archive"
 )
 
 // Bare volume numbers and 第N卷 titles share the numeric series order.
@@ -23,6 +25,13 @@ const shelfSchema = `CREATE TABLE IF NOT EXISTS shelf (
  id TEXT PRIMARY KEY, library_id INTEGER NOT NULL, series TEXT NOT NULL,
  title TEXT NOT NULL, search TEXT NOT NULL, pages INTEGER NOT NULL, modified TEXT NOT NULL, volume_key TEXT, writer_key TEXT NOT NULL DEFAULT '', release_date TEXT NOT NULL DEFAULT ''
  ) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS book_creators (
+ book_id TEXT NOT NULL, role TEXT NOT NULL, name_key TEXT NOT NULL, name TEXT NOT NULL,
+ PRIMARY KEY(book_id,role,name_key)) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS creator_index_migration (version INTEGER PRIMARY KEY);
+ CREATE INDEX IF NOT EXISTS book_creators_by_role ON book_creators(role,name_key,book_id);
+ CREATE TRIGGER IF NOT EXISTS shelf_delete_creators AFTER DELETE ON shelf
+ BEGIN DELETE FROM book_creators WHERE book_id=OLD.id; END;
  CREATE INDEX IF NOT EXISTS shelf_by_library ON shelf(library_id,series,title,id);
  CREATE INDEX IF NOT EXISTS shelf_by_writer ON shelf(library_id,writer_key);
  CREATE INDEX IF NOT EXISTS shelf_by_title ON shelf(library_id,title,id);
@@ -55,7 +64,22 @@ func volumeKey(number string) sql.NullString {
 
 func indexBook(tx *sql.Tx, b Book) error {
 	_, err := tx.Exec("INSERT OR REPLACE INTO shelf(id,library_id,series,title,search,pages,modified,volume_key,writer_key,release_date) VALUES(?,?,?,?,?,?,?,?,?,?)", b.ID, b.LibraryID, b.Series, b.Title, searchText(b), b.Pages, b.Modified, volumeKey(b.Number), writerKey(b.Writer), b.ReleaseDate)
-	return err
+	if err != nil {
+		return err
+	}
+	return indexCreators(tx, b.ID, b.Creators())
+}
+
+func indexCreators(tx *sql.Tx, id string, creators []archive.Creator) error {
+	if _, err := tx.Exec("DELETE FROM book_creators WHERE book_id=?", id); err != nil {
+		return err
+	}
+	for _, creator := range creators {
+		if _, err := tx.Exec("INSERT INTO book_creators(book_id,role,name_key,name) VALUES(?,?,?,?)", id, creator.Role, writerKey(creator.Name), creator.Name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 var ErrReadState = errors.New("无效阅读状态")
@@ -96,6 +120,7 @@ type ShelfFilter struct {
 	Format           string
 	PageImagesOnly   bool
 	AnyWriters       []string
+	AnyCreators      []archive.Creator
 	Writer           string
 	UserID           int64
 	States           []string
@@ -335,6 +360,14 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 		term := strings.ToLower(q.Search)
 		args = append(args, term, term)
 	}
+	if len(q.AnyCreators) > 0 {
+		pairs := strings.TrimSuffix(strings.Repeat("(?,?),", len(q.AnyCreators)), ",")
+		where += " AND shelf.id IN (SELECT book_id FROM book_creators WHERE (role,name_key) IN (VALUES " + pairs + "))"
+		for _, creator := range q.AnyCreators {
+			args = append(args, creator.Role, writerKey(creator.Name))
+		}
+	}
+
 	if len(q.AnyWriters) > 0 {
 		where += " AND writer_key IN (" + strings.TrimSuffix(strings.Repeat("?,", len(q.AnyWriters)), ",") + ")"
 		for _, name := range q.AnyWriters {
@@ -434,6 +467,30 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 		args = append(args, tag)
 	}
 	return from + where, args, nil
+}
+
+func (s *Tags) ShelfCreators(ctx context.Context, libraries []int64, series string) ([]archive.Creator, error) {
+	scope, args := libraryFilter(libraries)
+	if series != "" {
+		scope += " AND series=?"
+		args = append(args, series)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT c.role,min(c.name) FROM book_creators c
+ JOIN shelf s ON s.id=c.book_id WHERE `+scope+`
+ GROUP BY c.role,c.name_key ORDER BY c.role,c.name_key`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []archive.Creator{}
+	for rows.Next() {
+		var creator archive.Creator
+		if err := rows.Scan(&creator.Role, &creator.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, creator)
+	}
+	return items, rows.Err()
 }
 
 func (s *Tags) WriterSuggestions(ctx context.Context, libraries []int64, series, term string) ([]string, error) {

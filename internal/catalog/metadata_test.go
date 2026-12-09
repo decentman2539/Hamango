@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"mangagopher/internal/archive"
 )
 
 func metadataBook(t *testing.T, file, title, writer string) {
@@ -62,6 +64,55 @@ func TestMetadataFollowsArchiveExceptLockedFields(t *testing.T) {
 	book, err = lib.PatchMetadata(book.ID, map[string]*string{"releaseDate": nil})
 	if err != nil || book.ReleaseDate != "2024-02-29" {
 		t.Fatalf("restore release date: %q, %v", book.ReleaseDate, err)
+	}
+
+	colorist, cleared := "Ada, Jo", ""
+	book, err = lib.PatchMetadata(book.ID, map[string]*string{"colorist": &colorist, "inker": &cleared})
+	if err != nil || book.Colorist != colorist || book.Edits.Inker == nil || book.Inker != "" {
+		t.Fatalf("creator overrides: %+v %v", book, err)
+	}
+	store := &Tags{db: db}
+	for _, scope := range []int64{1, 2} {
+		creators, err := store.ShelfCreators(context.Background(), []int64{scope}, "")
+		if err != nil || (scope == 1 && len(creators) != 3) || (scope == 2 && len(creators) != 0) {
+			t.Fatalf("creator options in library %d: %+v %v", scope, creators, err)
+		}
+	}
+
+	filter := ShelfFilter{Libraries: []int64{1}, Limit: 24, AnyCreators: []archive.Creator{{Role: "colorist", Name: "ada"}}}
+	page, err := store.Shelf(context.Background(), filter)
+	if err != nil || page.Total != 1 {
+		t.Fatalf("colorist match: %+v %v", page, err)
+	}
+	filter.AnyCreators[0].Role = "writer"
+	page, err = store.Shelf(context.Background(), filter)
+	if err != nil || page.Total != 0 {
+		t.Fatalf("writer must not match colorist: %+v %v", page, err)
+	}
+
+	if _, err := db.Exec("DROP TRIGGER shelf_delete_creators; DROP TABLE book_creators; DROP TABLE creator_index_migration"); err != nil {
+		t.Fatal(err)
+	}
+	lib, err = Open(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	creators, err := store.ShelfCreators(context.Background(), []int64{1}, "")
+	if err != nil || len(creators) != 3 || creators[0].Name != "Ada" || creators[0].Role != "colorist" {
+		t.Fatalf("creators after upgrade before scan: %+v %v", creators, err)
+	}
+
+	lib, err = Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book = lib.List()[0]
+	if book.Colorist != colorist || book.Edits.Inker == nil || book.Inker != "" {
+		t.Fatalf("persisted creator overrides: %+v", book)
+	}
+	book, err = lib.PatchMetadata(book.ID, map[string]*string{"colorist": nil})
+	if err != nil || book.Edits.Colorist != nil || book.Colorist != "" || book.Edits.Inker == nil {
+		t.Fatalf("restore archive colorist: %+v %v", book, err)
 	}
 
 	chosen := "My title"

@@ -19,6 +19,12 @@ type MetadataEdit struct {
 	ReleaseDate *string `json:"releaseDate,omitempty"`
 	Title       *string `json:"title,omitempty"`
 	Writer      *string `json:"writer,omitempty"`
+	Penciller   *string `json:"penciller,omitempty"`
+	Inker       *string `json:"inker,omitempty"`
+	Colorist    *string `json:"colorist,omitempty"`
+	Letterer    *string `json:"letterer,omitempty"`
+	CoverArtist *string `json:"coverArtist,omitempty"`
+	Editor      *string `json:"editor,omitempty"`
 	Summary     *string `json:"summary,omitempty"`
 	Number      *string `json:"number,omitempty"`
 }
@@ -30,6 +36,24 @@ func (book *Book) apply(edit MetadataEdit) {
 	}
 	if edit.Writer != nil {
 		info.Writer = *edit.Writer
+	}
+	if edit.Penciller != nil {
+		info.Penciller = *edit.Penciller
+	}
+	if edit.Inker != nil {
+		info.Inker = *edit.Inker
+	}
+	if edit.Colorist != nil {
+		info.Colorist = *edit.Colorist
+	}
+	if edit.Letterer != nil {
+		info.Letterer = *edit.Letterer
+	}
+	if edit.CoverArtist != nil {
+		info.CoverArtist = *edit.CoverArtist
+	}
+	if edit.Editor != nil {
+		info.Editor = *edit.Editor
 	}
 	if edit.Summary != nil {
 		info.Summary = *edit.Summary
@@ -60,6 +84,18 @@ func (lib *Library) PatchMetadata(id string, changes map[string]*string) (Book, 
 				edit.Writer = value
 			case "releaseDate":
 				edit.ReleaseDate = value
+			case "penciller":
+				edit.Penciller = value
+			case "inker":
+				edit.Inker = value
+			case "colorist":
+				edit.Colorist = value
+			case "letterer":
+				edit.Letterer = value
+			case "coverArtist":
+				edit.CoverArtist = value
+			case "editor":
+				edit.Editor = value
 			case "summary":
 				edit.Summary = value
 			default:

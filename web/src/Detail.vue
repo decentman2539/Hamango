@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {creatorFields} from './library'
 import {useShelfReturn} from './shelfScroll'
 import SeriesCoverButton from "./SeriesCoverButton.vue"
 import CoverPicker from './CoverPicker.vue'
@@ -88,6 +89,9 @@ watch(() => book.value?.title, () => { expandedTitle.value = false })
         </RouterLink>
       </p>
       <p v-if="book.writer">作者 · <RouterLink class="metadata-link" :to="{path:'/library/'+book.libraryId, query:{writer:book.writer}}">{{book.writer}}</RouterLink></p>
+      <template v-for="field in creatorFields" :key="field.key">
+        <p v-if="book[field.key]">{{field.label}} · <RouterLink v-for="name in [...new Set(book[field.key]?.split(',').map(value => value.trim()).filter(Boolean))]" :key="name" class="metadata-link" :to="{path:'/library/'+book.libraryId, query:{creator:(field.key === 'coverArtist' ? 'cover' : field.key)+':'+name, filters:'open'}}">{{name}} </RouterLink></p>
+      </template>
       <BookTags :key="book.id" :book="book" @saved="refresh"/>
 
       <dl>

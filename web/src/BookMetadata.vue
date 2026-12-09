@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {nextTick, ref} from 'vue'
-import {message,type Book,type VolumeMetadata} from './library'
+import {creatorFields,message,type Book,type VolumeMetadata} from './library'
 import {user} from './session'
 import {updateBookMetadata} from './bookEdits'
 
@@ -9,7 +9,7 @@ const props=defineProps<{book:Book}>()
 type Field=keyof VolumeMetadata
 const fields: {key:Field;label:string}[]=[
   {key:'title',label:'书名'}, {key:'number',label:'卷号'},
-  {key:'writer',label:'作者'}, {key:'releaseDate',label:'发行日期'}, {key:'summary',label:'简介'}
+  {key:'writer',label:'作者'}, ...creatorFields, {key:'releaseDate',label:'发行日期'}, {key:'summary',label:'简介'}
 ]
 const editing=ref(false)
 const editorButton = ref<HTMLButtonElement>()
@@ -31,7 +31,7 @@ async function closeEditor() {
   editorButton.value?.focus()
 }
 function toggle(key:Field, event:Event){
-  if((event.target as HTMLInputElement).checked) draft.value[key]=props.book[key]
+  if((event.target as HTMLInputElement).checked) draft.value[key]=props.book[key] ?? ''
   else delete draft.value[key]
 }
 async function save(){

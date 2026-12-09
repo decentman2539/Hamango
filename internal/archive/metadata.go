@@ -15,8 +15,47 @@ type ComicInfo struct {
 	ReleaseDate string `json:"releaseDate" xml:"-"`
 	Title       string `json:"title"`
 	Writer      string `json:"writer"`
+	Penciller   string `json:"penciller,omitempty"`
+	Inker       string `json:"inker,omitempty"`
+	Colorist    string `json:"colorist,omitempty"`
+	Letterer    string `json:"letterer,omitempty"`
+	CoverArtist string `json:"coverArtist,omitempty"`
+	Editor      string `json:"editor,omitempty"`
 	Summary     string `json:"summary"`
 	Number      string `json:"number"`
+}
+
+type Creator struct {
+	Role string `json:"role"`
+	Name string `json:"name"`
+}
+
+func ValidCreatorRole(role string) bool {
+	switch role {
+	case "writer", "penciller", "inker", "colorist", "letterer", "cover", "editor":
+		return true
+	}
+	return false
+}
+
+func (info ComicInfo) Creators() []Creator {
+	creators := []Creator{}
+	for _, field := range []struct{ role, names string }{
+		{"writer", info.Writer}, {"penciller", info.Penciller}, {"inker", info.Inker},
+		{"colorist", info.Colorist}, {"letterer", info.Letterer}, {"cover", info.CoverArtist}, {"editor", info.Editor},
+	} {
+		seen := make(map[string]bool)
+		for _, name := range strings.Split(field.names, ",") {
+			name = strings.TrimSpace(name)
+			key := strings.ToLower(name)
+			if key == "" || seen[key] {
+				continue
+			}
+			seen[key] = true
+			creators = append(creators, Creator{Role: field.role, Name: name})
+		}
+	}
+	return creators
 }
 
 func (v *Volume) Metadata() (ComicInfo, error) {
