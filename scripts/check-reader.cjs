@@ -2706,10 +2706,10 @@ assert os.stat(sys.argv[1]).st_size != old.st_size
     const holdTask = new Promise(resolve => { releaseTask = resolve })
     const fetchedTask = new Promise(resolve => { taskFetched = resolve })
     await reader.route('**/api/tasks', async route => {
-      const response = await route.fetch()
+      assert((await route.fetch()).ok())
       taskFetched()
       await holdTask
-      await route.fulfill({response})
+      await route.fulfill({status:503, body:''})
     }, {times:1})
     await reader.getByRole('button', {name:'导航菜单'}).click()
     await reader.getByRole('button', {name:'扫描全部书库', exact:true}).click()
@@ -2745,10 +2745,14 @@ assert os.stat(sys.argv[1]).st_size != old.st_size
     }
     await reader.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
     assert(await reader.getByRole('link', {name:'当前库名', exact:true}).isVisible(), '上一账号的改名响应覆盖了当前书库')
+    let pollingRequests = 0
+    reader.on('request', req => { if (req.url() === base + '/api/tasks') pollingRequests++ })
     const taskDelivered = reader.waitForResponse(r => r.url() === base + '/api/tasks')
     releaseTask()
     await taskDelivered
-    await reader.waitForLoadState('networkidle')
+    // Cover the one-second backoff after a failed scan poll.
+    await delay(1250)
+    assert.equal(pollingRequests, 0, '管理员扫描不应在读者账号中重试')
     assert.equal(await reader.getByRole('status').filter({hasText:/扫描/}).count(), 0, '旧会话的扫描提示出现在读者页面')
     await verifyAddedLibrary(admin, reader, base, temp, async () => { await stop(); await start() })
 
