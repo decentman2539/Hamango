@@ -32,6 +32,7 @@ const page=computed(() => routePage(route.query.page))
 const results=ref<ShelfCard[]>([]), total=ref(0)
 const subtitles=computed(() => cardSubtitles(results.value, cardSeries))
 const loading=ref(true), error=ref<Error>(), retry=ref(0)
+const displayedPage = ref<{query:string; userId:number}>()
 const pages=computed(()=>Math.max(1,Math.ceil(total.value/24)))
 const scope=computed(()=>{
  const query=new URLSearchParams()
@@ -76,6 +77,7 @@ watch([query,retry,scanRevision],async ([params],_,onCleanup)=>{
   const data=await loadShelfPage(user.value.id, params, controller.signal)
   if(controller.signal.aborted)return
   results.value=data.items
+  displayedPage.value = {query: params, userId: user.value.id}
   const visible = new Set(data.items.map(book => book.id))
   selectedBooks.value = selectedBooks.value.filter(id => visible.has(id))
   total.value=data.total
@@ -94,6 +96,8 @@ watch([query,retry,scanRevision],async ([params],_,onCleanup)=>{
 const showScanStatus = computed(() => user.value?.admin && !loading.value && !error.value && total.value === 0 && query.value === 'page=1')
 const filtersReady = ref(true)
 const layoutReady=computed(()=>!loading.value && !error.value && filtersReady.value)
+const keepVisibleDuringRefresh = computed(() => results.value.length > 0 &&
+  displayedPage.value?.query === query.value && displayedPage.value.userId === user.value?.id)
 const sortSelect = ref<HTMLSelectElement>()
 function retryShelf(event: MouseEvent) {
  if (event.detail === 0) sortSelect.value?.focus({preventScroll: true})
@@ -141,7 +145,7 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
 </select></label>
 <VolumeActions select-all-label="全选本页" :key="query" v-model="selectedBooks" v-model:saving="savingSelection" :books="results" @changed="afterVolumeProgressChange"/>
 <p v-if="error" role="alert">{{error.message}} <button v-if="!(error instanceof ShelfFilterError)" @click="retryShelf">重试</button></p>
-<p v-else-if="loading">正在加载书架…</p>
+<p v-else-if="loading && !keepVisibleDuringRefresh">正在加载书架…</p>
 <template v-else><p v-if="total">{{total}} 本书</p><div ref="shelfGrid" class="grid" :class="{'shelf-ready':layoutReady}"><div class="volume-card" v-for="b in results" :key="b.id">
 <label class="cover-select"><input type="checkbox" v-model="selectedBooks" :value="b.id" :aria-label="'选择 '+b.title" :disabled="savingSelection"></label>
 <RouterLink class="card" @click.capture="rememberKeyboardLink" :to="{path:'/book/'+b.id, query:{list:route.query.readList, shelf:route.fullPath}}"><img v-nearby-cover="coverURL(b)" alt=""><strong class="card-title" :title="b.title">{{b.title}}</strong><small class="card-meta"><span v-if="subtitles.get(b)" class="series-name" :title="subtitles.get(b)">{{subtitles.get(b)}}</span><span>{{subtitles.get(b) ? '· ' : ''}}{{b.pages}} 页</span></small></RouterLink></div></div>

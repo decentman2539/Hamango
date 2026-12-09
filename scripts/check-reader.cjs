@@ -4605,10 +4605,39 @@ for i in range(24):
         const restartTitle = '外部扫描样书重启卷'
         await stop()
         fs.copyFileSync(path.join(folder, 'Fern Valley.cbz'), path.join(folder, restartTitle + '.cbz'))
+        let releaseRefresh
+        const refreshHeld = new Promise(resolve => { releaseRefresh = resolve })
+        let refreshStarted
+        const refreshing = new Promise(resolve => { refreshStarted = resolve })
+        await reader.route('**/api/shelf/revision?*', async route => {
+          refreshStarted()
+          await refreshHeld
+          await route.continue()
+        }, {times:1})
         await start()
         assert.notDeepEqual(await (await reader.request.get(versionURL)).json(), previousVersion)
+        try {
+          await Promise.race([refreshing, delay(6000).then(() => { throw Error('未检测到书架后台刷新') })])
+          assert(await card.isVisible(), '后台刷新期间应保留原书卡')
+        } finally {
+          releaseRefresh()
+        }
         await reader.locator(cards).getByText(restartTitle, {exact:true}).waitFor({timeout:6000})
         assert.equal(await reader.locator(cards).filter({hasText:restrictedTitle}).count(), 0)
+        let releaseSearch
+        const searchHeld = new Promise(resolve => { releaseSearch = resolve })
+        await reader.route(/\/api\/shelf\?.*q=Fern\+Valley/, async route => {
+          await searchHeld
+          await route.continue()
+        }, {times:1})
+        try {
+          await reader.evaluate(() => { location.hash = '/library?q=Fern+Valley' })
+          await reader.getByText('正在加载书架…', {exact:true}).waitFor({timeout:3000})
+          assert.equal(await card.count(), 0, '切换搜索时应隐藏旧结果')
+        } finally {
+          releaseSearch()
+        }
+        await reader.locator(cards).getByText('Fern Valley', {exact:true}).waitFor({timeout:3000})
       }
       await reader.evaluate(() => {
         const originalFetch = window.fetch.bind(window)
