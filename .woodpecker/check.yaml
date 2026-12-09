@@ -32,3 +32,4 @@ steps:
       - /tmp/reader-python/bin/pip install Pillow==12.1.1
       - npm install --prefix /tmp/reader-js playwright@1.62.1
       - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs
+      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --scan-list-navigation
