@@ -1731,6 +1731,23 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
     await admin.getByLabel('密码', {exact: true}).fill('test-reader')
     await admin.getByText('创建并登录').click()
     await admin.locator('.volume-card .card').first().waitFor()
+    if (process.argv.includes('--reader-password-reset')) {
+      const email = 'reader' + 'a'.repeat(56) + '@example.test'
+      const credentials = {email,password:'original-pass'}
+      assert((await admin.request.post(base + '/api/users', {data:credentials})).ok())
+      await admin.setViewportSize({width:320,height:568})
+      await admin.goto(base + '/#/manage/libraries')
+      const group = admin.getByRole('group', {name:email, exact:true})
+      await group.getByRole('button', {name:'重置读者密码'}).click()
+      assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '密码表单超出屏幕')
+      await group.getByLabel('新密码', {exact:true}).fill('updated-password')
+      await group.getByLabel('确认新密码').fill('updated-password')
+      await group.getByRole('button', {name:'保存新密码'}).click()
+      await admin.getByRole('status').filter({hasText:'读者密码已重置'}).waitFor()
+      const device = await browser.newPage()
+      assert((await device.request.post(base + '/api/login', {data:{email,password:'updated-password'}})).ok())
+      return
+    }
     if (process.argv.includes('--reader-spreads')) {
       const books = await (await admin.request.get(base + '/api/books')).json()
       const book = books.find(item => item.title === 'Amber Coast')

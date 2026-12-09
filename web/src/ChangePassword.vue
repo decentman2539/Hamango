@@ -25,7 +25,7 @@ async function submit(){
 }
 </script>
 <template><form class="account" @submit.prevent="submit">
-  <h2>{{reader?'重置密码 · '+reader.email:'修改密码'}}</h2>
+  <h2>{{reader?'重置密码':'修改密码'}}</h2>
   <label v-if="!reader">当前密码<input required type="password" autocomplete="current-password" v-model="current"></label>
   <label>新密码<input required minlength="8" type="password" autocomplete="new-password" v-model="replacement"></label>
   <label>确认新密码<input required type="password" autocomplete="new-password" v-model="confirm"></label>
