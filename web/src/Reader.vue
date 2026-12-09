@@ -449,4 +449,7 @@ onUnmounted(() => {
   .reader-top button,.reader-bottom button {padding:7px;min-height:40px}
   .reader-bottom {gap:6px}
 }
+@media (min-width:480px) and (max-width:600px) and (orientation:landscape) {
+  .reader-top {display:flex;align-items:center;justify-content:space-between}
+}
 </style>

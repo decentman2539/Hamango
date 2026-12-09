@@ -1731,6 +1731,25 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
     await admin.getByLabel('密码', {exact: true}).fill('test-reader')
     await admin.getByText('创建并登录').click()
     await admin.locator('.volume-card .card').first().waitFor()
+    if (process.argv.includes('--reader-landscape')) {
+      const books = await (await admin.request.get(base + '/api/books')).json()
+      const book = books.find(item => item.title === 'Moon Atlas')
+      const title = '横屏阅读时显示的长书名'.repeat(8)
+      assert((await admin.request.patch(base + '/api/books/' + book.id + '/metadata', {data:{title}})).ok())
+      await admin.setViewportSize({width:568,height:320})
+      await admin.goto(base + '/#/book/' + book.id + '/read')
+      await admin.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
+      await admin.keyboard.press('Escape')
+      await admin.getByRole('button', {name:'阅读设置'}).click()
+      const swipe = admin.getByLabel('滑动翻页')
+      await swipe.scrollIntoViewIfNeeded()
+      const box = await swipe.boundingBox()
+      const toolbar = await admin.getByRole('navigation', {name:'阅读工具栏'}).boundingBox()
+      assert(toolbar && toolbar.height <= 60, '横屏工具栏应占一行')
+      assert(box && box.y >= 0 && box.y + box.height <= 320)
+      await swipe.click({timeout:2000})
+      return
+    }
     if (process.argv.includes('--login-retry')) {
       const login = await browser.newPage({viewport:{width:320,height:568}})
       await login.goto(base + '/#/library')
