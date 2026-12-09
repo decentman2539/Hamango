@@ -815,6 +815,11 @@ async function verifyReaderConnection(page, base, email, temp) {
   assert.equal(feed, base + '/opds/v2/catalog')
   const name = page.getByLabel('密钥名称')
   const deviceName = '读'.repeat(42) + 'AB'
+  await name.fill(deviceName)
+  await page.route('**/api/me/api-keys', route => route.fulfill({status:503, body:''}), {times:1})
+  await name.press('Enter')
+  await page.getByRole('alert').filter({hasText:'无法创建密钥，请稍后重试'}).waitFor({timeout:2500})
+  assert.equal(await name.inputValue(), deviceName)
   await name.fill(deviceName + 'C')
   await page.getByRole('button', {name:'创建密钥'}).click()
   await page.getByRole('alert').filter({hasText:'128 字节'}).waitFor()

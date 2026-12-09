@@ -48,7 +48,11 @@ async function create(){
   error.value=''
   try{
     const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label:submittedLabel})})
-    if(!response.ok)throw Error((await response.text()).trim())
+    if (!response.ok) {
+      const reason = response.status === 400 ? (await response.text()).trim() : ''
+      error.value = reason || '无法创建密钥，请稍后重试'
+      return
+    }
     const key=await response.json()
     keys.value.push({id:key.id,label:key.label})
     copyState.value='idle'
@@ -60,7 +64,7 @@ async function create(){
         (submittedFromName && nameUnchanged && document.activeElement === nameInput.value)) {
       secretInput.value?.focus()
     }
-  }catch(e){error.value=e instanceof Error?e.message:'无法创建密钥'}
+  }catch{error.value='无法创建密钥，请稍后重试'}
   finally{busy.value=false}
 }
 function dismissSecret() {
