@@ -10,3 +10,10 @@ export async function refreshSession(){
  user.value=state.user
  claim.value=state.claim
 }
+
+export async function accountError(response: Response) {
+ const reason = response.status < 500 ? (await response.text()).trim() : ''
+ return reason || '服务暂时不可用，请稍后重试'
+}
+
+export const connectionError = '无法连接服务，请检查网络后重试'

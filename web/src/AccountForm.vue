@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {ref} from 'vue'
-import {claim} from './session'
+import {accountError,claim,connectionError} from './session'
 const props=defineProps<{createReader?:boolean}>()
 const emit=defineEmits<{done:[];cancel:[]}>()
 const email=ref(''), password=ref(''), error=ref(''), busy=ref(false)
@@ -16,13 +16,12 @@ async function submit(){
     body:JSON.stringify({email:email.value,password:password.value,remember:remember.value})
   })
   if (!response.ok) {
-    const reason = response.status < 500 ? (await response.text()).trim() : ''
-    error.value = reason || '服务暂时不可用，请稍后重试'
+    error.value = await accountError(response)
     return
   }
   password.value=''
   emit('done')
- } catch { error.value='无法连接服务，请检查网络后重试' }
+ } catch { error.value=connectionError }
  finally{busy.value=false}
 }
 </script>

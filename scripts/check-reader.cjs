@@ -1742,6 +1742,23 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
       assert.equal(await password.inputValue(), 'test-reader')
       await password.press('Enter')
       await login.locator('.volume-card .card').first().waitFor()
+      await login.goto(base + '/#/account/password')
+      const replacement = 'replacement-pass'
+      await login.getByLabel('当前密码').fill('test-reader')
+      await login.getByLabel('新密码', {exact:true}).fill(replacement)
+      const confirm = login.getByLabel('确认新密码')
+      await confirm.fill(replacement)
+      await login.route('**/api/me/password', route => route.abort(), {times:1})
+      await confirm.press('Enter')
+      await login.getByRole('alert').filter({hasText:'无法连接服务，请检查网络后重试'}).waitFor({timeout:2500})
+      await confirm.press('Enter')
+      await login.getByRole('heading', {name:'登录 MangaGopher'}).waitFor()
+      assert.equal((await admin.request.get(base + '/api/books')).status(), 401)
+      await login.getByLabel('邮箱').fill('admin@example.test')
+      await password.fill(replacement)
+      await password.press('Enter')
+      await login.getByLabel('搜索书库').waitFor()
+      assert.equal((await login.request.get(base + '/api/books')).status(), 200)
       return
     }
     if (process.argv.includes('--restore-volume-pages')) {

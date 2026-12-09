@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import {ref} from 'vue'
+import {accountError,connectionError} from './session'
 const props=defineProps<{reader?:{id:number;email:string}}>()
 const emit=defineEmits<{done:[];cancel:[]}>()
 const current=ref(''), replacement=ref(''), confirm=ref('')
 const error=ref(''), busy=ref(false)
 async function submit(){
+  if (busy.value) return
   error.value=''
   if(replacement.value!==confirm.value){error.value='两次输入的新密码不一致';return}
   busy.value=true
@@ -13,9 +15,12 @@ async function submit(){
       method:'PUT',headers:{'Content-Type':'application/json'},
       body:JSON.stringify({current:current.value,replacement:replacement.value})
     })
-    if(!response.ok)throw Error((await response.text()).trim())
+    if (!response.ok) {
+      error.value = await accountError(response)
+      return
+    }
     emit('done')
-  }catch(e){error.value=e instanceof Error?e.message:'无法修改密码'}
+  }catch{error.value=connectionError}
   finally{busy.value=false}
 }
 </script>
