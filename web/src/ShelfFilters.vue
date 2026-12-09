@@ -391,7 +391,7 @@ watch([panel, tagsLoading, tagError], () => {
   overflow: auto;
   padding: 4px;
 }
-.year-options label { margin: 0; min-height: 32px; }
+.year-options label { margin: 0; min-height: 32px; overflow-wrap: anywhere; }
 @media (max-width: 600px) {
   .row, .actions { gap: 8px; }
   .row :slotted(h1) { flex-basis: 100%; }
