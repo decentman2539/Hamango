@@ -3246,6 +3246,12 @@ with ZipFile(sys.argv[1]) as series:
         return grid.scrollWidth <= grid.clientWidth && grid.getBoundingClientRect().right <= innerWidth
       }), '长题材名称不能超出筛选列表或屏幕')
       await admin.setViewportSize(desktopViewport)
+      await admin.getByRole('link', {name:'按卷册浏览', exact:true}).click()
+      await admin.waitForURL(url => url.hash.startsWith('#/library/') && new URLSearchParams(url.hash.split('?')[1]).get('genre') === '科幻')
+      await admin.locator('.shelf-ready .volume-card').getByText('Moon Atlas', {exact:true}).waitFor()
+      assert(await admin.getByRole('checkbox', {name:'科幻', exact:true}).isChecked())
+      await admin.goBack()
+      await admin.waitForURL(url => url.hash.startsWith('#/browse-series/'))
       const genreIsSelected = url => new URLSearchParams(url.hash.split('?')[1]).has('genre')
       await admin.getByRole('button', {name:'清除筛选', exact:true}).click()
       await admin.waitForURL(url => !genreIsSelected(url))
