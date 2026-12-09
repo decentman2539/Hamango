@@ -11,7 +11,20 @@ import BookLoadStatus from './BookLoadStatus.vue'
 import {useBookDetail} from './bookDetail'
 import {libraries,coverURL,seriesPath} from './library'
 const {detail,book,error,refresh}=useBookDetail()
+const titleElement = ref<HTMLHeadingElement>()
 const expandedTitle = ref(false)
+const titleOverflows = ref(false)
+watch([titleElement, () => book.value?.title], ([element], _, cleanup) => {
+  if (!element) return
+  const measure = () => {
+    const lineHeight = parseFloat(getComputedStyle(element).lineHeight)
+    titleOverflows.value = element.scrollHeight > 3 * lineHeight + 1
+  }
+  const observer = new ResizeObserver(measure)
+  observer.observe(element)
+  measure()
+  cleanup(() => observer.disconnect())
+}, {flush:'post'})
 watch(() => book.value?.title, () => { expandedTitle.value = false })
 
 </script>
@@ -34,8 +47,8 @@ watch(() => book.value?.title, () => { expandedTitle.value = false })
           <RouterLink class="library-name" :to="'/library/'+book.libraryId">
             {{ libraries.find(lib => lib.id === book?.libraryId)?.name || '所属书库' }}
           </RouterLink>
-          <h1 id="volume-title" :class="{'long-title':book.title.length > 64 && !expandedTitle}">{{book.title}}</h1>
-          <button v-if="book.title.length > 64" class="title-toggle" aria-controls="volume-title"
+          <h1 ref="titleElement" id="volume-title" :class="{'long-title':!expandedTitle}">{{book.title}}</h1>
+          <button v-if="titleOverflows" class="title-toggle" aria-controls="volume-title"
             :aria-expanded="expandedTitle" @click="expandedTitle = !expandedTitle">{{expandedTitle ? '收起书名' : '展开书名'}}</button>
           <p>第 {{book.number || detail?.position}} 卷 · {{book.pages}} 页</p>
         </div>
@@ -80,7 +93,7 @@ watch(() => book.value?.title, () => { expandedTitle.value = false })
 .author-link { text-decoration: underline; text-underline-offset: .2em; }
 .series-name { font-size: 24px; }
 .library-name { margin-inline-start: 8px; color: #ccc; font-size: 14px; }
-.book-heading h1 { font-size: 20px; font-weight: 500; }
+.book-heading h1 { font-size: 20px; line-height: 1.4; font-weight: 500; }
 .book-heading p { margin: 0; font-size: 14px; }
 .book-reading { display: grid; gap: 12px; }
 .summary { white-space: pre-line; margin: 0; }
