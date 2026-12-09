@@ -341,8 +341,8 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 		args = append(args, rating)
 	}
 	if q.Complete != "" {
-		where += ` AND EXISTS (SELECT 1 FROM series_metadata m
-		WHERE m.library_id=shelf.library_id AND m.series=shelf.series AND m.total_book_count IS NOT NULL
+		where += ` AND (shelf.library_id,shelf.series) IN (SELECT m.library_id,m.series FROM series_metadata m
+		WHERE m.total_book_count IS NOT NULL
 		AND (m.total_book_count=(SELECT count(*) FROM shelf volumes WHERE volumes.library_id=m.library_id AND volumes.series=m.series))=?)`
 		args = append(args, q.Complete == "true")
 	}
