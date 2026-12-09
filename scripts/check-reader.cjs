@@ -1134,7 +1134,7 @@ async function verifyOPDSCollectionPages(admin, reader, base, temp, primary, sec
 
 }
 
-async function verifyAddedLibrary(page, reader, base, temp) {
+async function verifyAddedLibrary(page, reader, base, temp, restart) {
   const primary = (await (await page.request.get(base + '/api/books')).json())
     .find(book => book.title === '分页样书01')
   assert(primary)
@@ -1277,6 +1277,10 @@ updated.replace(volume)
     await page.getByRole('button', {name:'扫描全部书库', exact:true}).click()
     const warning = page.locator('.scan-job').filter({hasText:'第二书库：扫描失败，保留 1 卷已有书目'})
     await warning.getByText('部分文件失败', {exact:true}).waitFor()
+    await restart()
+    const restoredBooks = await reader.request.get(base + '/api/books')
+    assert(restoredBooks.ok())
+    assert((await restoredBooks.json()).some(book => book.id === offlineBook.id), '离线重启应保留读者可见的原卷')
     await checkListOrder()
     await page.goto(base + '/#/tasks')
     await reader.goto(base + '/#/book/' + offlineBook.id + '/read')
@@ -1285,7 +1289,7 @@ updated.replace(volume)
   } finally {
     fs.renameSync(offlineDirectory, directory)
   }
-  const retry = page.locator('.scan-job').filter({hasText:'第二书库：扫描失败'}).getByRole('button', {name:'重新扫描全部书库'})
+  const retry = page.locator('.scan-job').filter({hasText:'第二书库：扫描失败'}).first().getByRole('button', {name:'重新扫描全部书库'})
   await retry.click()
   await page.getByRole('status').filter({hasText:'扫描完成，书库中有 ' + countBefore + ' 本书'}).waitFor()
   await checkListOrder()
@@ -2571,7 +2575,7 @@ assert os.stat(sys.argv[1]).st_size != old.st_size
     await taskDelivered
     await reader.waitForLoadState('networkidle')
     assert.equal(await reader.getByRole('status').filter({hasText:/扫描/}).count(), 0, '旧会话的扫描提示出现在读者页面')
-    await verifyAddedLibrary(admin, reader, base, temp)
+    await verifyAddedLibrary(admin, reader, base, temp, async () => { await stop(); await start() })
 
   } finally {
     await browser?.close()
