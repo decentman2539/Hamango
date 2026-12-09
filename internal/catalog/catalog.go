@@ -102,6 +102,16 @@ func Open(root string, db *sql.DB) (*Library, error) {
 	if err != nil {
 		return nil, err
 	}
+	var hasScanHours bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('library_roots') WHERE name='scan_hours')").Scan(&hasScanHours); err != nil {
+		return nil, err
+	}
+	if !hasScanHours {
+		if _, err := db.Exec("ALTER TABLE library_roots ADD COLUMN scan_hours INTEGER NOT NULL DEFAULT 0 CHECK(scan_hours IN (0,1,24,168))"); err != nil {
+			return nil, err
+		}
+	}
+
 	var hasReleaseDate bool
 	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('shelf') WHERE name='release_date')").Scan(&hasReleaseDate); err != nil {
 		return nil, err

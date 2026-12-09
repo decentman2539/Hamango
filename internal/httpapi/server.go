@@ -220,6 +220,30 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			json.NewEncoder(w).Encode(book)
 		}
 	})
+	mux.HandleFunc("PUT /api/libraries/{id}/scan-schedule", func(w http.ResponseWriter, r *http.Request) {
+		if !currentUser(r).Admin {
+			http.Error(w, "需要管理员权限", 403)
+			return
+		}
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		var input struct {
+			ScanHours *int `json:"scanHours"`
+		}
+		if err != nil || id < 1 || json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil || input.ScanHours == nil {
+			http.Error(w, "无效的扫描频率", 400)
+			return
+		}
+		switch err := lib.SetLibraryScanHours(id, *input.ScanHours); {
+		case errors.Is(err, sql.ErrNoRows):
+			http.NotFound(w, r)
+		case errors.Is(err, catalog.ErrScanHours):
+			http.Error(w, err.Error(), 400)
+		case err != nil:
+			http.Error(w, "无法保存扫描频率", 500)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})
 	mux.HandleFunc("PATCH /api/libraries/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		var input struct{ Name string }

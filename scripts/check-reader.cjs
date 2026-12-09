@@ -1916,6 +1916,36 @@ with ZipFile(sys.argv[1], 'a') as book:
     await admin.getByLabel('邮箱').fill('admin@example.test')
     await admin.getByLabel('密码', {exact: true}).fill('test-reader')
     await admin.getByText('创建并登录').click()
+    if (process.argv.includes('--scan-schedule')) {
+      await admin.setViewportSize({width:390,height:844})
+      await admin.goto(base + '/#/manage/libraries')
+      const openSchedule = async () => {
+        await admin.getByRole('button', {name:'我的书库操作', exact:true}).click()
+        await admin.getByRole('button', {name:'定时扫描', exact:true}).click()
+        return admin.getByLabel('定时扫描', {exact:true})
+      }
+      let frequency = await openSchedule()
+      assert.equal(await frequency.inputValue(), '0')
+      await frequency.selectOption('24')
+      const saved = admin.waitForResponse(response => response.url().endsWith('/scan-schedule'))
+      await admin.getByRole('button', {name:'保存', exact:true}).click()
+      assert.equal((await saved).status(), 204)
+      await admin.reload()
+      frequency = await openSchedule()
+      assert.equal(await frequency.inputValue(), '24')
+      assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      const invalid = await admin.request.put(base + '/api/libraries/1/scan-schedule', {data:{scanHours:2}})
+      assert.equal(invalid.status(), 400)
+      const credentials = {email:'schedule-reader@example.test',password:'reader-check'}
+      assert((await admin.request.post(base + '/api/users', {data:credentials})).ok())
+      const reader = await browser.newPage()
+      assert((await reader.request.post(base + '/api/login', {data:credentials})).ok())
+      const denied = await reader.request.put(base + '/api/libraries/1/scan-schedule', {data:{scanHours:0}})
+      assert.equal(denied.status(), 403)
+      const libraries = await (await admin.request.get(base + '/api/libraries')).json()
+      assert.equal(libraries.find(library => library.id === 1).scanHours, 24)
+      return
+    }
     if (startupRetry) {
       await admin.goto(base + '/#/tasks')
       const retry = admin.getByRole('button', {name:'重新扫描全部书库', exact:true})

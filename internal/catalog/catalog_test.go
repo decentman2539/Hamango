@@ -1083,3 +1083,37 @@ func TestStartupSnapshotRejectsChangedRoot(t *testing.T) {
 		}
 	}
 }
+
+func TestLibraryScanIntervalPersists(t *testing.T) {
+	root := t.TempDir()
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "schedule.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec("CREATE TABLE library_roots(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,path TEXT NOT NULL UNIQUE)"); err != nil {
+		t.Fatal(err)
+	}
+	lib, err := Open(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources, err := lib.Sources()
+	if err != nil || len(sources) != 1 || sources[0].ScanHours != 0 {
+		t.Fatalf("default: %#v, %v", sources, err)
+	}
+	if err := lib.SetLibraryScanHours(1, 24); err != nil {
+		t.Fatal(err)
+	}
+	if err := lib.SetLibraryScanHours(1, 2); err == nil {
+		t.Fatal("invalid interval accepted")
+	}
+	lib, err = Open(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources, err = lib.Sources()
+	if err != nil || len(sources) != 1 || sources[0].ScanHours != 24 {
+		t.Fatalf("saved: %#v, %v", sources, err)
+	}
+}

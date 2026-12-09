@@ -99,6 +99,51 @@ async function saveName(id:number) {
   }
 }
 
+const scheduled = ref<number>()
+const scanHours = ref(0)
+const scheduleError = ref('')
+const savingSchedule = ref(false)
+const scheduleSelects = ref<HTMLSelectElement[]>([])
+const frequencies = new Map([[0, '关闭'], [1, '每小时'], [24, '每天'], [168, '每周']])
+
+async function editSchedule(library: LibrarySource) {
+  closeActions(library.id)
+  scheduled.value = library.id
+  scanHours.value = library.scanHours
+  scheduleError.value = ''
+  await nextTick()
+  scheduleSelects.value[0]?.focus()
+}
+
+async function closeSchedule(id: number) {
+  scheduled.value = undefined
+  await nextTick()
+  document.querySelector<HTMLButtonElement>(`[popovertarget="library-actions-${id}"]`)?.focus()
+}
+
+async function saveSchedule(id: number) {
+  if (savingSchedule.value) return
+  const editor = user.value
+  const hours = scanHours.value
+  savingSchedule.value = true
+  scheduleError.value = ''
+  try {
+    const response = await fetch(`/api/libraries/${id}/scan-schedule`, {
+      method: 'PUT',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({scanHours: hours})
+    })
+    if (!response.ok) throw Error((await response.text()).trim() || '无法保存扫描频率')
+    if (user.value !== editor) return
+    libraries.value = libraries.value.map(source => source.id === id ? {...source, scanHours: hours} : source)
+    await closeSchedule(id)
+  } catch (error) {
+    scheduleError.value = error instanceof Error ? error.message : '无法保存扫描频率'
+  } finally {
+    savingSchedule.value = false
+  }
+}
+
 const removing = ref<LibrarySource>()
 const deleting = ref(false)
 const removeError = ref('')
@@ -161,13 +206,22 @@ async function addLibrary() {
       <button type="button" :disabled="renaming" @click="closeRename()">取消</button>
       <span v-if="renameError" role="alert">{{renameError}}</span>
     </form>
+    <form v-if="user?.admin && scheduled===library.id" class="rename" @submit.prevent="saveSchedule(library.id)">
+      <label>定时扫描 <select aria-label="定时扫描" ref="scheduleSelects" v-model="scanHours" :disabled="savingSchedule">
+        <option v-for="[hours, label] in frequencies" :key="hours" :value="hours">{{label}}</option>
+      </select></label>
+      <button :disabled="savingSchedule">保存</button>
+      <button type="button" :disabled="savingSchedule" @click="closeSchedule(library.id)">取消</button>
+      <span v-if="scheduleError" role="alert">{{scheduleError}}</span>
+    </form>
     <RouterLink v-if="editing!==library.id" :to="'/library/'+library.id">{{library.name}}</RouterLink>
     <template v-if="user?.admin">
-      <button v-show="editing!==library.id && removing?.id!==library.id" :popovertarget="`library-actions-${library.id}`"
+      <button v-show="editing!==library.id && scheduled!==library.id && removing?.id!==library.id" :popovertarget="`library-actions-${library.id}`"
         :aria-label="`${library.name}操作`" :style="{'anchor-name': `--library-${library.id}`}">操作</button>
       <div :id="`library-actions-${library.id}`" popover class="library-actions" :style="{'position-anchor': `--library-${library.id}`}"
         :aria-label="`${library.name}维护操作`">
         <button :disabled="renaming" @click="editName(library)">重命名</button>
+        <button :disabled="savingSchedule" @click="editSchedule(library)">定时扫描</button>
         <button :disabled="scanning" @click="closeActions(library.id); scan(false, library.id, 'deep')">深度扫描</button>
         <button :disabled="scanning" @click="closeActions(library.id); scan(false, library.id, 'metadata')">刷新元数据</button>
         <button :disabled="scanning" @click="closeActions(library.id); scan(false, library.id, 'analysis')">分析书库</button>

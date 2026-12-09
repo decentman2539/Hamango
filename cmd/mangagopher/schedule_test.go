@@ -1,0 +1,54 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"mangagopher/internal/catalog"
+	"mangagopher/internal/scan"
+)
+
+func TestScheduledScanPublishesNewVolume(t *testing.T) {
+	root := t.TempDir()
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := catalog.Open(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lib.SetLibraryScanHours(1, 1); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := scan.NewJobs(db, lib.ScanLibraryWithProgress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("../../internal/archive/testdata/panels.epub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "New.epub"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ticks := make(chan time.Time, 2)
+	now := time.Unix(0, 0)
+	ticks <- now
+	ticks <- now.Add(time.Hour)
+	close(ticks)
+	runScanSchedule(context.Background(), lib, jobs, ticks)
+	jobs.Wait()
+	if len(lib.List()) != 1 {
+		t.Fatalf("scheduled scan published %d books", len(lib.List()))
+	}
+	history, err := jobs.Recent(context.Background())
+	if err != nil || len(history) != 1 || history[0].State != "done" || history[0].LibraryID != 1 {
+		t.Fatalf("history: %+v, %v", history, err)
+	}
+}

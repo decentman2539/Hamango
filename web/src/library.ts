@@ -2,7 +2,7 @@ import {ref, watch} from 'vue'
 import {user} from './session'
 export interface VolumeMetadata { title:string; number:string; writer:string; summary:string; releaseDate:string }
 export interface Book extends VolumeMetadata { archiveMetadata:VolumeMetadata; edits:Partial<VolumeMetadata>;id:string; libraryId:number; added:number; title:string; series:string; pages:number; source:string; modified:string; bytes:number; tags:string[]}
-export interface LibrarySource { id:number; name:string }
+export interface LibrarySource { id:number; name:string; scanHours:number }
 export const libraries=ref<LibrarySource[]>([])
 export function cardSeries(book: Pick<Book, 'series' | 'title'>) {
   return book.series === book.title ? undefined : book.series

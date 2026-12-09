@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"database/sql"
 	"errors"
 	"github.com/mattn/go-sqlite3"
 	"os"
@@ -9,21 +10,22 @@ import (
 )
 
 type Source struct {
-	ID   int64  `json:"id"`
-	Name string `json:"name"`
-	Path string `json:"-"`
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Path      string `json:"-"`
+	ScanHours int    `json:"scanHours"`
 }
 
 func (lib *Library) Sources() ([]Source, error) {
 	sources := []Source{}
-	rows, err := lib.db.Query("SELECT id,name,path FROM library_roots ORDER BY id")
+	rows, err := lib.db.Query("SELECT id,name,path,scan_hours FROM library_roots ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var s Source
-		if err := rows.Scan(&s.ID, &s.Name, &s.Path); err != nil {
+		if err := rows.Scan(&s.ID, &s.Name, &s.Path, &s.ScanHours); err != nil {
 			return nil, err
 		}
 		sources = append(sources, s)
@@ -112,10 +114,29 @@ func (lib *Library) RenameLibrary(id int64, name string) (Source, error) {
 		return Source{}, ErrLibraryName
 	}
 	var source Source
-	err := lib.db.QueryRow("UPDATE library_roots SET name=? WHERE id=? RETURNING id,name,path", name, id).Scan(&source.ID, &source.Name, &source.Path)
+	err := lib.db.QueryRow("UPDATE library_roots SET name=? WHERE id=? RETURNING id,name,path,scan_hours", name, id).Scan(&source.ID, &source.Name, &source.Path, &source.ScanHours)
 	var constraint sqlite3.Error
 	if errors.As(err, &constraint) && constraint.ExtendedCode == sqlite3.ErrConstraintUnique {
 		return Source{}, ErrDuplicateLibraryName
 	}
 	return source, err
+}
+
+var ErrScanHours = errors.New("无效的扫描频率")
+
+func (lib *Library) SetLibraryScanHours(id int64, hours int) error {
+	switch hours {
+	case 0, 1, 24, 168:
+	default:
+		return ErrScanHours
+	}
+	result, err := lib.db.Exec("UPDATE library_roots SET scan_hours=? WHERE id=?", hours, id)
+	if err != nil {
+		return err
+	}
+	changed, err := result.RowsAffected()
+	if err == nil && changed == 0 {
+		return sql.ErrNoRows
+	}
+	return err
 }

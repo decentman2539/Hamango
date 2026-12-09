@@ -98,13 +98,27 @@ func main() {
 	defer stop()
 	served := make(chan error, 1)
 	go func() { served <- server.ListenAndServe() }()
+	startupDone := make(chan struct{})
 	backfilled := make(chan struct{})
 	go func() {
 		defer close(backfilled)
 		jobs.Wait()
+		close(startupDone)
 		if err := lib.BackfillDigests(stopping); err != nil && stopping.Err() == nil {
 			log.Printf("卷册摘要: %v", err)
 		}
+	}()
+	schedulerDone := make(chan struct{})
+	go func() {
+		defer close(schedulerDone)
+		select {
+		case <-startupDone:
+		case <-stopping.Done():
+			return
+		}
+		ticker := time.NewTicker(time.Second)
+		defer ticker.Stop()
+		runScanSchedule(stopping, lib, jobs, ticker.C)
 	}()
 	select {
 	case err := <-served:
@@ -114,7 +128,43 @@ func main() {
 		if err := server.Shutdown(context.Background()); err != nil {
 			log.Printf("HTTP shutdown: %v", err)
 		}
+		<-schedulerDone
 		jobs.Wait()
 		<-backfilled
+	}
+}
+
+func runScanSchedule(ctx context.Context, lib *catalog.Library, jobs *scan.Jobs, ticks <-chan time.Time) {
+	var schedule scan.Schedule
+	for ctx.Err() == nil {
+		var now time.Time
+		select {
+		case tick, ok := <-ticks:
+			if !ok {
+				return
+			}
+			now = tick
+		case <-ctx.Done():
+			return
+		}
+		sources, err := lib.Sources()
+		if err != nil {
+			log.Printf("读取扫描计划: %v", err)
+		} else {
+			targets := make([]scan.ScheduledLibrary, 0, len(sources))
+			for _, source := range sources {
+				targets = append(targets, scan.ScheduledLibrary{Scope: scan.Scope{LibraryID: source.ID, LibraryName: source.Name}, Interval: time.Duration(source.ScanHours) * time.Hour})
+			}
+			schedule.Check(now, targets, func(scope scan.Scope) bool {
+				if ctx.Err() != nil {
+					return false
+				}
+				_, err := jobs.Start(scope, false)
+				if err != nil && err != scan.ErrBusy {
+					log.Printf("提交定时扫描: %v", err)
+				}
+				return err == nil
+			})
+		}
 	}
 }
