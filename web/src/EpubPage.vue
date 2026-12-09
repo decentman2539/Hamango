@@ -71,6 +71,13 @@ defineExpose({visibleBlock})
 const request=new AbortController()
 const failedImages=ref(new Set<number>())
 const loadingChapter=ref(false)
+const slowChapter = ref(false)
+watch(loadingChapter, (loading, _, cleanup) => {
+  slowChapter.value = false
+  if (!loading || blocks.value) return
+  const timer = window.setTimeout(() => { slowChapter.value = true }, 400)
+  cleanup(() => window.clearTimeout(timer))
+})
 function imageFailed(index:number) {
   if(imageOnly.value) emit('error')
   else failedImages.value.add(index)
@@ -128,6 +135,7 @@ onUnmounted(()=>{request.abort();if(imageURL.value)URL.revokeObjectURL(imageURL.
       </component>
     </template>
   </article>
+  <span v-else-if="slowChapter" role="status" class="render-status">正在加载第 {{page}} 页</span>
 </template>
 <style scoped>
 .chapter{margin:auto;max-width:68ch;padding:clamp(20px,5vw,56px);text-align:start;color:inherit;line-height:1.7;font:1.18rem/1.7 Georgia,serif;overflow-wrap:anywhere}

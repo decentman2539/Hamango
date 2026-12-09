@@ -336,7 +336,14 @@ Image.new("RGB", (80, 120), (0, 255, 0)).save(".local/library/Colors.pdf")
 async function verifyEpubImage(page, base, temp) {
   await page.goto(base + '/#/library')
   await page.locator('.volume-card .card').filter({hasText: 'Chapter Study'}).click()
+  await page.route('**/api/me/reader-preferences', async route => {
+    const response = await route.fetch()
+    await route.fulfill({response, json:{...await response.json(), background:'white'}})
+  }, {times:1})
+  let releaseChapter
+  const chapterWaiting = new Promise(resolve => { releaseChapter = resolve })
   await page.route('**/pages/2?*', async route => {
+    await chapterWaiting
     const response = await route.fetch()
     const blocks = await response.json()
     blocks.find(block => block.image).image = 'data:image/png;base64,AA=='
@@ -346,6 +353,15 @@ async function verifyEpubImage(page, base, temp) {
   await page.getByRole('link', {name:/^(继续)?阅读$/}).click()
   await page.getByAltText('第 1 页', {exact: true}).evaluate(img => img.decode())
   await page.keyboard.press('ArrowRight')
+  try {
+    const status = page.getByRole('status').filter({hasText:'正在加载第 2 页'})
+    await status.waitFor({timeout:2000})
+    const colors = await status.evaluate(el => [getComputedStyle(el).color,
+      getComputedStyle(el.closest('.reader-stage')).backgroundColor])
+    assert.deepEqual(colors, ['rgb(33, 33, 33)', 'rgb(255, 255, 255)'])
+  } finally {
+    releaseChapter()
+  }
   await page.getByText('The end.', {exact: true}).waitFor()
   const retry = page.getByRole('button', {name: /重新加载插图/})
   await retry.click({timeout: 2500})
