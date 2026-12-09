@@ -1718,6 +1718,42 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
     await admin.getByLabel('密码', {exact: true}).fill('test-reader')
     await admin.getByText('创建并登录').click()
     await admin.locator('.volume-card .card').first().waitFor()
+    if (process.argv.includes('--series-volume-order')) {
+      const library = path.join(temp, '.local/library')
+      const series = '卷序验收'
+      const directory = path.join(library, series)
+      fs.mkdirSync(directory)
+      for (const title of ['1', '2', '10']) {
+        fs.copyFileSync(path.join(library, 'Fern Valley.cbz'), path.join(directory, title + '.cbz'))
+      }
+      await scanFromShelf(admin)
+      const books = (await (await admin.request.get(base + '/api/books')).json())
+        .filter(book => book.series === series)
+      const ids = new Map(books.map(book => [book.title, book.id]))
+      assert.equal(ids.size, 3)
+      const edited = ids.get('10')
+      assert(edited)
+      const detailURL = base + '/api/books/' + edited
+      assert((await admin.request.patch(detailURL + '/metadata', {data:{number:'0'}})).ok())
+      const detail = await (await admin.request.get(detailURL)).json()
+      assert.equal(detail.book.number, '0')
+      await admin.goto(base + '/#/library/' + detail.book.libraryId + '/series/' + encodeURIComponent(series))
+      const firstRead = admin.getByRole('link', {name:'开始阅读', exact:true})
+      await firstRead.waitFor()
+      const cards = admin.locator('.volume-card .card')
+      await cards.nth(2).waitFor()
+      const shelf = await cards.evaluateAll(elements => elements.map(el => el.hash.split('/').pop()))
+      await firstRead.click()
+      await admin.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
+      const titles = new Map(books.map(book => [book.id, book.title]))
+      assert.deepEqual({
+        shelf:shelf.map(id => titles.get(id)),
+        opens:titles.get(new URL(admin.url()).hash.split('/')[2]),
+        position:detail.position,
+        next:titles.get(detail.next)
+      }, {shelf:['10','1','2'], opens:'10', position:1, next:'1'})
+      return
+    }
     const checkCopy = process.argv.includes('--volume-copy')
     const checkSwap = process.argv.includes('--volume-swap')
     const reusePath = process.argv.includes('--volume-move-reuse')
