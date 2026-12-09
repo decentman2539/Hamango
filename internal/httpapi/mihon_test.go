@@ -225,6 +225,63 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	t.Run("web genre filters", func(t *testing.T) {
+		if err := store.EnableShelfRevisions(); err != nil {
+			t.Fatal(err)
+		}
+		login := httptest.NewRequest("POST", "/api/login", strings.NewReader(`{"email":"reader@example.test","password":"reader-password"}`))
+		session := httptest.NewRecorder()
+		handler.ServeHTTP(session, login)
+		cookies := session.Result().Cookies()
+		if session.Code != http.StatusNoContent || len(cookies) != 1 {
+			t.Fatalf("login status: %d", session.Code)
+		}
+		for _, sample := range []struct{ path, want string }{
+			{"/api/shelf/genres", `["Fantasy"]`},
+			{"/api/shelf/genres?library=2", `[]`},
+			{"/api/shelf?genre=missing&genre=fantasy&tag=visible-tag", `"total":1`},
+			{"/api/series?genre=fantasy&tag=missing", `"total":0`},
+			{"/api/series?genre=Mystery", `"total":0`},
+		} {
+			request := httptest.NewRequest("GET", sample.path, nil)
+			request.AddCookie(cookies[0])
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), sample.want) {
+				t.Errorf("%s: %d %s", sample.path, response.Code, response.Body.String())
+			}
+		}
+		revision := func() string {
+			request := httptest.NewRequest("GET", "/api/shelf/revision?genre=fantasy", nil)
+			request.AddCookie(cookies[0])
+			response := httptest.NewRecorder()
+			handler.ServeHTTP(response, request)
+			stamp := response.Header().Get("X-Shelf-Revision")
+			if response.Code != http.StatusNoContent || stamp == "" {
+				t.Fatalf("revision status: %d", response.Code)
+			}
+			return stamp
+		}
+		ref := catalog.SeriesRef{LibraryID: 1, Series: "Atlas"}
+		metadata, err := store.SeriesMetadata(ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := revision()
+		updated := metadata
+		updated.Genres = []string{"Adventure"}
+		if err := store.SaveSeriesMetadata(ref, updated); err != nil {
+			t.Fatal(err)
+		}
+		if after := revision(); after == before {
+			t.Error("genre edit did not invalidate the shelf revision")
+		}
+		if err := store.SaveSeriesMetadata(ref, metadata); err != nil {
+			t.Fatal(err)
+		}
+
+	})
+
 	for endpoint, want := range map[string]string{"tags": `["visible-tag"]`, "publishers": `["Visible Press"]`, "genres": `["Fantasy"]`, "authors": `[{"name":"fixture","role":"writer"}]`} {
 		request := httptest.NewRequest("GET", "/api/v1/"+endpoint, nil)
 		request.Header.Set("X-API-Key", key.Secret)
