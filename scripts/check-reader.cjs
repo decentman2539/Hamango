@@ -897,6 +897,7 @@ async function verifyReaderConnection(page, base, email, temp) {
   await page.getByText('连接阅读器', {exact:true}).click()
   const feed = await page.locator('.connection a').getAttribute('href')
   assert.equal(feed, base + '/opds/v2/catalog')
+  assert.equal(await page.locator('.connection dt').filter({hasText:'Mihon'}).locator('+ dd code').textContent(), base)
   const name = page.getByLabel('密钥名称')
   const deviceName = '读'.repeat(42) + 'AB'
   await name.fill(deviceName)
