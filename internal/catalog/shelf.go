@@ -84,24 +84,29 @@ func shelfFormat(source string) string {
 }
 
 type ShelfFilter struct {
-	SeriesStatuses []string
-	AgeRating      string
-	ReleaseYears   []string
-	Language       string
-	Publisher      string
-	Sort           string
-	Format         string
-	Writer         string
-	UserID         int64
-	States         []string
-	ExcludeList    int64
-	CollectionID   int64
-	ReadListID     int64
-	Libraries      []int64
-	Tags           []string
-	ExcludedTags   []string
-	Search, Series string
-	Limit, Offset  int
+	SeriesStatuses   []string
+	SeriesReadStates []string
+	AgeRating        string
+	ReleaseYears     []string
+	Language         string
+	Publisher        string
+	AnyPublishers    []string
+	Sort             string
+	Format           string
+	PageImagesOnly   bool
+	AnyWriters       []string
+	Writer           string
+	UserID           int64
+	States           []string
+	ExcludeList      int64
+	CollectionID     int64
+	ReadListID       int64
+	Libraries        []int64
+	AnyTags          []string
+	Tags             []string
+	ExcludedTags     []string
+	Search, Series   string
+	Limit, Offset    int
 }
 type ShelfItem struct {
 	Source    string `json:"source,omitempty"`
@@ -224,6 +229,29 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 		}
 		where += " AND (" + strings.Join(conditions, " OR ") + ")"
 	}
+	if len(q.SeriesReadStates) > 0 {
+		conditions := make([]string, 0, len(q.SeriesReadStates))
+		for _, state := range q.SeriesReadStates {
+			switch state {
+			case "unread":
+				conditions = append(conditions, "count(position.page)=0")
+			case "reading":
+				conditions = append(conditions, "count(position.page)>0 AND count(CASE WHEN position.page>=volume.pages THEN 1 END)<count(*)")
+			case "read":
+				conditions = append(conditions, "count(CASE WHEN position.page>=volume.pages THEN 1 END)=count(*)")
+			default:
+				return "", nil, ErrReadState
+			}
+		}
+		libraries, libraryArgs := libraryFilter(q.Libraries)
+		where += ` AND (shelf.library_id,shelf.series) IN (
+ SELECT volume.library_id,volume.series FROM shelf volume
+ LEFT JOIN progress position ON position.book_id=volume.id AND position.user_id=?
+ WHERE ` + libraries + ` GROUP BY volume.library_id,volume.series HAVING (` + strings.Join(conditions, ") OR (") + `))`
+		args = append(args, q.UserID)
+		args = append(args, libraryArgs...)
+	}
+
 	if q.CollectionID > 0 {
 		where += ` AND (shelf.library_id,shelf.series) IN (
  SELECT json_extract(member.value,'$.libraryId'),json_extract(member.value,'$.series')
@@ -248,6 +276,13 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 			args = append(args, value)
 		}
 	}
+	if len(q.AnyPublishers) > 0 {
+		where += " AND (shelf.library_id,shelf.series) IN (SELECT library_id,series FROM series_metadata WHERE unicode_lower(trim(publisher)) IN (" + strings.TrimSuffix(strings.Repeat("?,", len(q.AnyPublishers)), ",") + "))"
+		for _, name := range q.AnyPublishers {
+			args = append(args, strings.ToLower(strings.TrimSpace(name)))
+		}
+	}
+
 	if len(q.ReleaseYears) > 100 {
 		return "", nil, ErrReleaseYear
 	}
@@ -291,10 +326,21 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 		term := strings.ToLower(q.Search)
 		args = append(args, term, term)
 	}
+	if len(q.AnyWriters) > 0 {
+		where += " AND writer_key IN (" + strings.TrimSuffix(strings.Repeat("?,", len(q.AnyWriters)), ",") + ")"
+		for _, name := range q.AnyWriters {
+			args = append(args, writerKey(name))
+		}
+	}
+
 	if writer := writerKey(q.Writer); writer != "" {
 		where += " AND writer_key=?"
 		args = append(args, writer)
 	}
+	if q.PageImagesOnly {
+		where += " AND NOT EXISTS (SELECT 1 FROM volume_identity WHERE id=shelf.id AND lower(source) GLOB '*.epub')"
+	}
+
 	if q.Format != "" {
 		extensions, valid := shelfFormats[q.Format]
 		if !valid {
@@ -312,6 +358,18 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 		err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM book_tags WHERE tag=? LIMIT 1 OFFSET ?)", tag, q.Limit).Scan(&more)
 		return more, err
 	}
+	if len(q.AnyTags) > 0 {
+		tags := cleanTags(q.AnyTags)
+		if len(tags) == 0 {
+			where += " AND 0"
+		} else {
+			where += " AND shelf.id IN (SELECT book_id FROM book_tags WHERE tag IN (" + strings.TrimSuffix(strings.Repeat("?,", len(tags)), ",") + "))"
+			for _, tag := range tags {
+				args = append(args, tag)
+			}
+		}
+	}
+
 	tags := cleanTags(q.Tags)
 	if len(tags) > 1 {
 		// Start with the smallest posting list. Each remaining membership check
@@ -375,12 +433,21 @@ func (s *Tags) WriterSuggestions(ctx context.Context, libraries []int64, series,
 	if term == "" {
 		return items, nil
 	}
+	return s.writerOptions(ctx, libraries, series, term, " LIMIT 12")
+}
+
+func (s *Tags) ShelfWriters(ctx context.Context, libraries []int64) ([]string, error) {
+	return s.writerOptions(ctx, libraries, "", "", "")
+}
+
+func (s *Tags) writerOptions(ctx context.Context, libraries []int64, series, term, limit string) ([]string, error) {
+	items := []string{}
 	scope, args := libraryFilter(libraries)
 	if series != "" {
 		scope += " AND series=?"
 		args = append(args, series)
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT DISTINCT writer_key FROM shelf WHERE "+scope+" AND instr(writer_key,?)>0 ORDER BY writer_key LIMIT 12", append(args, term)...)
+	rows, err := s.db.QueryContext(ctx, "SELECT DISTINCT writer_key FROM shelf WHERE "+scope+" AND writer_key<>'' AND instr(writer_key,?)>0 ORDER BY writer_key"+limit, append(args, term)...)
 	if err != nil {
 		return nil, err
 	}
@@ -397,6 +464,10 @@ func (s *Tags) WriterSuggestions(ctx context.Context, libraries []int64, series,
 
 func (s *Tags) PublisherSuggestions(ctx context.Context, libraries []int64, series, term string) ([]string, error) {
 	return s.seriesMetadataOptions(ctx, libraries, series, "publisher", term, " LIMIT 12")
+}
+
+func (s *Tags) ShelfPublishers(ctx context.Context, libraries []int64) ([]string, error) {
+	return s.seriesMetadataOptions(ctx, libraries, "", "publisher", "", "")
 }
 
 func (s *Tags) ShelfLanguages(ctx context.Context, libraries []int64, series string) ([]string, error) {

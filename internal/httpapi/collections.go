@@ -9,6 +9,10 @@ import (
 )
 
 func visibleCollections(store *catalog.Collections, lib *catalog.Library, canRead func(int64) bool, id int64) ([]catalog.Collection, error) {
+	return scopedCollections(store, lib, canRead, id, nil)
+}
+
+func scopedCollections(store *catalog.Collections, lib *catalog.Library, canRead func(int64) bool, id int64, filtered map[int64]bool) ([]catalog.Collection, error) {
 	rows, err := store.Matching(id)
 	if err != nil || canRead == nil {
 		return rows, err
@@ -23,6 +27,9 @@ func visibleCollections(store *catalog.Collections, lib *catalog.Library, canRea
 			}
 		}
 		if len(members) > 0 {
+			if filtered != nil {
+				filtered[c.ID] = len(members) != len(c.Series)
+			}
 			c.Series = members
 			visible = append(visible, c)
 		}
@@ -31,6 +38,36 @@ func visibleCollections(store *catalog.Collections, lib *catalog.Library, canRea
 }
 
 func registerCollections(mux *http.ServeMux, store *catalog.Collections, lib *catalog.Library) {
+	if store != nil {
+		mux.HandleFunc("GET /api/v1/collections", func(w http.ResponseWriter, r *http.Request) {
+			filtered := make(map[int64]bool)
+			rows, err := scopedCollections(store, lib, currentUser(r).CanRead, 0, filtered)
+			if err != nil {
+				http.Error(w, "无法读取合集", 500)
+				return
+			}
+			type collection struct {
+				ID               string   `json:"id"`
+				Name             string   `json:"name"`
+				Ordered          bool     `json:"ordered"`
+				SeriesIDs        []string `json:"seriesIds"`
+				CreatedDate      string   `json:"createdDate"`
+				LastModifiedDate string   `json:"lastModifiedDate"`
+				Filtered         bool     `json:"filtered"`
+			}
+			content := make([]collection, 0, len(rows))
+			for _, row := range rows {
+				item := collection{ID: strconv.FormatInt(row.ID, 10), Name: row.Name, Ordered: true, SeriesIDs: make([]string, 0, len(row.Series)), Filtered: filtered[row.ID]}
+				for _, ref := range row.Series {
+					item.SeriesIDs = append(item.SeriesIDs, mihonSeriesID(ref))
+				}
+				content = append(content, item)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(mihonPagination(content, len(content), 0, len(content)))
+		})
+	}
+
 	mux.HandleFunc("GET /api/collections", func(w http.ResponseWriter, r *http.Request) {
 		user := currentUser(r)
 		canRead := user.CanRead

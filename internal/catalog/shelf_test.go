@@ -332,6 +332,21 @@ INSERT INTO progress VALUES (1,'a',1,10),(1,'b',1,5),(1,'e',1,20),(1,'f',1,30),(
 			}
 		}
 	}
+	collections, err := NewCollections(store.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	collection := Collection{Name: "Selected", Series: []SeriesRef{{1, "Zulu"}, {2, "Zulu"}, {1, "Alpha"}}}
+	if err := collections.Save(&collection); err != nil {
+		t.Fatal(err)
+	}
+	for offset, want := range []string{"Zulu", "Alpha"} {
+		page, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []int64{1}, CollectionID: collection.ID, Sort: "collection", Limit: 1, Offset: offset})
+		if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0].Series != want {
+			t.Fatalf("collection page %d: %+v, %v", offset, page, err)
+		}
+	}
+
 	filter := ShelfFilter{Libraries: []int64{1, 2}, Search: "match", Sort: "random-1234abcd", Limit: 3}
 	full, err := store.FilteredSeriesPage(context.Background(), filter)
 	if err != nil || full.Total != 3 || len(full.Items) != 3 {

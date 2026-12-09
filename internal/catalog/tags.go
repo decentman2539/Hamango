@@ -1,8 +1,10 @@
 package catalog
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"net/url"
 	"path/filepath"
 	"slices"
@@ -208,4 +210,30 @@ func (s *Tags) RemoveLibraryData(tx *sql.Tx, id int64) error {
 		}
 	}
 	return nil
+}
+
+// VolumeTags returns saved tags for the requested volumes without scanning other books.
+func (s *Tags) VolumeTags(ctx context.Context, ids []string) (map[string][]string, error) {
+	result := make(map[string][]string)
+	if len(ids) == 0 {
+		return result, nil
+	}
+	encoded, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT book_id,tag FROM book_tags
+ WHERE book_id IN (SELECT value FROM json_each(?)) ORDER BY book_id,tag`, string(encoded))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, tag string
+		if err := rows.Scan(&id, &tag); err != nil {
+			return nil, err
+		}
+		result[id] = append(result[id], tag)
+	}
+	return result, rows.Err()
 }

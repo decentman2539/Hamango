@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"mangagopher/internal/access"
 	"mangagopher/internal/archive"
@@ -24,6 +26,8 @@ import (
 func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts, progress *reader.Progress, lists *catalog.ReadLists, collections *catalog.Collections, jobs *scan.Jobs, covers *reader.Covers) http.Handler {
 	mux := http.NewServeMux()
 	registerShelf(mux, lib, tags)
+	registerMihonSeries(mux, lib, tags)
+	registerMihonReadLists(mux, lib, tags, lists)
 	registerOPDS(mux, lib, tags)
 	registerOPDSGroups(mux, lib, lists, collections)
 	registerOPDSSearch(mux, lib, tags, lists, collections)
@@ -548,7 +552,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		w.Header().Set("Cache-Control", "no-store")
 		json.NewEncoder(w).Encode(pages)
 	})
-	mux.HandleFunc("GET /api/books/{id}/pages/{page}", func(w http.ResponseWriter, r *http.Request) {
+	servePage := func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))
 		n, err := strconv.Atoi(r.PathValue("page"))
 		if !ok || !currentUser(r).CanRead(book.LibraryID) || err != nil || n < 1 || n > book.Pages {
@@ -556,6 +560,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			return
 		}
 		thumbnail := r.URL.Query().Get("thumbnail") == "1"
+		convertPNG := !thumbnail && r.URL.Query().Get("convert") == "png"
 		var validator string
 		if ext := strings.ToLower(filepath.Ext(book.Path)); ext == ".cbz" || ext == ".zip" {
 			if info, err := os.Stat(book.Path); err == nil && info.Mode().IsRegular() {
@@ -563,6 +568,8 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 					validator = fmt.Sprintf(`W/"%s-%d-%d-%s"`, book.ID, archive.AnalysisVersion(book.Path), n, version)
 					if thumbnail {
 						validator = strings.TrimSuffix(validator, `"`) + `-thumbnail-v1"`
+					} else if convertPNG {
+						validator = strings.TrimSuffix(validator, `"`) + `-png-v1"`
 					}
 				}
 				if validator != "" && r.Header.Get("If-None-Match") == validator {
@@ -601,13 +608,41 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			return
 		}
 		defer stream.Close()
+		var body io.Reader = stream
+		if convertPNG && kind != "image/png" {
+			const maxEncodedPage = 32 << 20
+			data, err := io.ReadAll(io.LimitReader(stream, maxEncodedPage+1))
+			if err != nil || len(data) > maxEncodedPage {
+				http.Error(w, "cannot read image for conversion", http.StatusUnprocessableEntity)
+				return
+			}
+			size, _, err := image.DecodeConfig(bytes.NewReader(data))
+			if err != nil || size.Width < 1 || size.Height < 1 || int64(size.Width) > 32000000/int64(size.Height) {
+				http.Error(w, "cannot convert page image", http.StatusUnprocessableEntity)
+				return
+			}
+			bitmap, _, err := image.Decode(bytes.NewReader(data))
+			if err != nil {
+				http.Error(w, "cannot decode page image", http.StatusUnprocessableEntity)
+				return
+			}
+			var converted bytes.Buffer
+			if err := png.Encode(&converted, bitmap); err != nil {
+				http.Error(w, "cannot encode page image", http.StatusInternalServerError)
+				return
+			}
+			body, kind = &converted, "image/png"
+		}
+
 		if validator != "" {
 			w.Header().Set("ETag", validator)
 			w.Header().Set("Cache-Control", "private, no-cache")
 		}
 		w.Header().Set("Content-Type", kind)
-		io.Copy(w, stream)
-	})
+		io.Copy(w, body)
+	}
+	mux.HandleFunc("GET /api/books/{id}/pages/{page}", servePage)
+	registerMihonPages(mux, lib, servePage)
 	mux.HandleFunc("GET /api/books/{id}/file", func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))
 		if !ok || !currentUser(r).CanRead(book.LibraryID) {

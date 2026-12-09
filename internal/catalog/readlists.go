@@ -66,6 +66,17 @@ func (l *ReadLists) All() ([]ReadList, error) {
 	return l.matching(0)
 }
 
+func (l *ReadLists) Find(id int64) (ReadList, bool, error) {
+	if id <= 0 {
+		return ReadList{}, false, nil
+	}
+	lists, err := l.matching(id)
+	if err != nil || len(lists) == 0 {
+		return ReadList{}, false, err
+	}
+	return lists[0], true, nil
+}
+
 func (l *ReadLists) matching(id int64) ([]ReadList, error) {
 	query := "SELECT id, revision, name, books FROM " + l.table
 	var args []any

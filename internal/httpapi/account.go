@@ -29,6 +29,7 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 	mux := http.NewServeMux()
 	registerAPIKeys(mux, accounts)
 	registerKOReader(mux, accounts, lib, progress)
+	registerMihonProgress(mux, accounts, lib, progress)
 	mux.HandleFunc("/api/me/reader-preferences", readerPreferences(accounts, progress))
 	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
 		empty, err := accounts.Unclaimed()
@@ -130,7 +131,8 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 			http.Error(w, "请登录", 401)
 			return
 		}
-		if r.Method != "GET" && r.Method != "HEAD" && !u.Admin {
+		readOnlyPost := r.Method == http.MethodPost && (r.URL.Path == mihonSeriesListPath || r.URL.Path == mihonBooksListPath)
+		if r.Method != "GET" && r.Method != "HEAD" && !readOnlyPost && !u.Admin {
 			http.Error(w, "需要管理员权限", 403)
 			return
 		}

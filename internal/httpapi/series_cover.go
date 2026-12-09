@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -88,6 +89,17 @@ func registerSeriesCover(mux *http.ServeMux, lib *catalog.Library, store *catalo
 		w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(thumbnail)))
 		http.ServeContent(w, r, "cover.jpg", time.Time{}, bytes.NewReader(thumbnail))
 	}
+	mux.HandleFunc("GET /api/v1/series/{id}/thumbnail", func(w http.ResponseWriter, r *http.Request) {
+		ref, ok := mihonSeriesRef(r.PathValue("id"))
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		request := r.Clone(r.Context())
+		request.URL.Path = "/api/series/cover"
+		request.URL.RawQuery = url.Values{"library": {strconv.FormatInt(ref.LibraryID, 10)}, "series": {ref.Series}}.Encode()
+		handler(w, request)
+	})
 	mux.HandleFunc("GET /api/series/cover", handler)
 	mux.HandleFunc("POST /api/series/cover", handler)
 	mux.HandleFunc("GET /api/series/cover-candidates", handler)

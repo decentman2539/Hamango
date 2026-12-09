@@ -38,6 +38,15 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 	var sortArgs []any
 	switch filter.Sort {
 	case "":
+	case "collection":
+		if filter.CollectionID <= 0 {
+			return page, ErrShelfSort
+		}
+		groupColumns += `, (SELECT member.key FROM collections c JOIN json_each(c.books) member
+    WHERE c.id=? AND json_extract(member.value,'$.libraryId')=shelf.library_id
+      AND json_extract(member.value,'$.series')=shelf.series) AS collection_position`
+		sortArgs = []any{filter.CollectionID}
+		order = "visible.collection_position,visible.series,visible.library_id"
 	case "name-asc":
 		order = "visible.series ASC,visible.library_id"
 	case "name-desc":

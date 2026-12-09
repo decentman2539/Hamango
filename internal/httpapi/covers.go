@@ -69,7 +69,7 @@ func registerCovers(mux *http.ServeMux, lib *catalog.Library, covers *reader.Cov
 		mux.HandleFunc(method+" /api/books/{id}/cover-candidates/{candidate}", candidates)
 	}
 
-	mux.HandleFunc("GET /api/books/{id}/cover", func(w http.ResponseWriter, r *http.Request) {
+	serveCover := func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))
 		if !ok || !currentUser(r).CanRead(book.LibraryID) {
 			http.NotFound(w, r)
@@ -103,7 +103,9 @@ func registerCovers(mux *http.ServeMux, lib *catalog.Library, covers *reader.Cov
 			return
 		}
 		w.Write(data)
-	})
+	}
+	mux.HandleFunc("GET /api/books/{id}/cover", serveCover)
+	mux.HandleFunc("GET /api/v1/books/{id}/thumbnail", serveCover)
 	mux.HandleFunc("POST /api/books/{id}/cover", func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))
 		if !ok || !currentUser(r).CanRead(book.LibraryID) {
