@@ -1827,11 +1827,12 @@ with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
       return
     }
     const checkCopy = process.argv.includes('--volume-copy')
+    const ambiguousMove = process.argv.includes('--volume-ambiguous-move')
     const checkSwap = process.argv.includes('--volume-swap')
     const reusePath = process.argv.includes('--volume-move-reuse')
     const missingReuse = process.argv.includes('--volume-missing-reuse')
     const crossLibrary = process.argv.includes('--volume-cross-library')
-    if (crossLibrary || missingReuse || checkCopy || checkSwap || reusePath || process.argv.includes('--volume-move')) {
+    if (ambiguousMove || crossLibrary || missingReuse || checkCopy || checkSwap || reusePath || process.argv.includes('--volume-move')) {
       const list = await (await admin.request.get(base + '/api/books')).json()
       const book = list.find(item => item.title === 'Moon Atlas')
       assert(book)
@@ -1859,6 +1860,38 @@ with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
       assert((await admin.request.put(detail + '/cover', {data:3})).ok())
       const selectedCover = await coverBytes(detail)
       assert(!defaultCover.equals(selectedCover))
+      if (ambiguousMove) {
+        const copySource = 'Duplicate.cbz'
+        fs.copyFileSync(path.join(library, book.source), path.join(library, copySource))
+        await scanFromShelf(admin)
+        const before = await (await admin.request.get(base + '/api/books')).json()
+        const copy = before.find(item => item.source === copySource)
+        assert(copy && copy.id !== book.id)
+        const copyURL = base + '/api/books/' + copy.id
+        assert((await admin.request.patch(copyURL + '/tags', {data:{add:['duplicate']}})).ok())
+        assert((await reader.request.put(copyURL + '/progress?location=true', {data:{page:3,block:0}})).ok())
+        const moves = [[book.source, 'Moved-A.cbz'], [copySource, 'Moved-B.cbz']]
+        for (const [from,to] of moves) fs.renameSync(path.join(library, from), path.join(library, to))
+        await scanFromShelf(admin)
+        const after = await (await admin.request.get(base + '/api/books')).json()
+        const newIDs = new Set()
+        for (const [,to] of moves) {
+          const moved = after.find(item => item.source === to)
+          assert(moved && ![book.id, copy.id].includes(moved.id))
+          newIDs.add(moved.id)
+          assert(!moved.tags.some(tag => ['favorite','duplicate'].includes(tag)))
+          const url = base + '/api/books/' + moved.id
+          assert(defaultCover.equals(await coverBytes(url)))
+          for (const account of [admin,reader]) {
+            assert.equal(await (await account.request.get(url + '/progress?recorded=true')).json(), 0)
+          }
+        }
+        assert.equal(newIDs.size, 2)
+        assert.deepEqual((await (await reader.request.get(membersURL)).json()).ids, [other.id])
+        await reader.goto(base + '/#/book/' + [...newIDs][0] + '/read')
+        await reader.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
+        return
+      }
       if (crossLibrary) {
         const directory = path.join(temp, 'destination-library')
         fs.mkdirSync(directory)
