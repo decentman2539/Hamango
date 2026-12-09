@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ref} from 'vue'
+import {nextTick, ref} from 'vue'
 import {message,type Book,type VolumeMetadata} from './library'
 import {user} from './session'
 import {updateBookMetadata} from './bookEdits'
@@ -12,14 +12,23 @@ const fields: {key:Field;label:string}[]=[
   {key:'writer',label:'作者'}, {key:'summary',label:'简介'}
 ]
 const editing=ref(false)
+const editorButton = ref<HTMLButtonElement>()
+const form = ref<HTMLFormElement>()
 const saving=ref(false)
 const draft=ref<Partial<VolumeMetadata>>({})
 
 let original: Partial<VolumeMetadata> = {}
-function openEditor(){
+async function openEditor(){
   original = {...props.book.edits}
   draft.value={...props.book.edits}
   editing.value=true
+  await nextTick()
+  form.value?.querySelector<HTMLInputElement>('input')?.focus()
+}
+async function closeEditor() {
+  editing.value = false
+  await nextTick()
+  editorButton.value?.focus()
 }
 function toggle(key:Field, event:Event){
   if((event.target as HTMLInputElement).checked) draft.value[key]=props.book[key]
@@ -37,7 +46,7 @@ async function save(){
     await updateBookMetadata(props.book.id, changes)
     original = submitted
     emit('saved')
-    editing.value = fields.some(({key}) => draft.value[key] !== submitted[key])
+    if (!fields.some(({key}) => draft.value[key] !== submitted[key])) await closeEditor()
   } catch(e){message.value=e instanceof Error?e.message:'无法保存元数据'}
   finally{saving.value=false}
 }
@@ -45,8 +54,8 @@ async function save(){
 
 <template>
 <section class="metadata">
-  <button v-if="user?.admin && !editing" @click="openEditor">编辑元数据</button>
-  <form v-if="editing" class="metadata-form" @submit.prevent="save">
+  <button v-if="user?.admin && !editing" ref="editorButton" @click="openEditor">编辑元数据</button>
+  <form v-if="editing" ref="form" class="metadata-form" @submit.prevent="save">
     <h2>卷册元数据</h2>
     <div v-for="field in fields" :key="field.key">
       <label><input type="checkbox" :checked="field.key in draft" @change="toggle(field.key,$event)"> 手工设置{{field.label}}</label>
@@ -56,7 +65,7 @@ async function save(){
       </template>
       <small v-else>归档值 · {{book.archiveMetadata[field.key] || '未提供'}}</small>
     </div>
-    <div class="actions"><button :disabled="saving">保存元数据</button><button type="button" :disabled="saving" @click="editing=false">取消</button></div>
+    <div class="actions"><button :disabled="saving">保存元数据</button><button type="button" :disabled="saving" @click="closeEditor">取消</button></div>
   </form>
 </section>
 </template>

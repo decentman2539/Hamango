@@ -760,8 +760,14 @@ async function verifyDashboardRename(page, base) {
 
 async function saveTitleWhileLeaving(page, newTitle, leave) {
   await page.getByText('管理卷册', {exact:true}).click()
-  await page.getByRole('button', {name:'编辑元数据'}).click()
-  await page.getByLabel('手工设置书名').check()
+  const editor = page.getByRole('button', {name:'编辑元数据'})
+  const titleOverride = page.getByLabel('手工设置书名')
+  await editor.press('Enter')
+  assert(await titleOverride.evaluate(input => input === document.activeElement), '打开元数据编辑器后应聚焦首个字段')
+  await page.locator('.metadata-form').getByRole('button', {name:'取消', exact:true}).click()
+  assert(await editor.evaluate(button => button === document.activeElement), '取消元数据编辑后应恢复焦点')
+  await editor.press('Enter')
+  await titleOverride.check()
   await page.getByRole('textbox', {name:'书名', exact:true}).fill(newTitle)
   let releaseSave
   const gate = new Promise(resolve => { releaseSave = resolve })
