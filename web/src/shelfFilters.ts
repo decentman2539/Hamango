@@ -1,6 +1,6 @@
 import type {LocationQuery} from 'vue-router'
 
-const singleFilters = ['format', 'writer', 'publisher', 'language', 'ageRating', 'collection', 'readList'] as const
+const singleFilters = ['format', 'writer', 'publisher', 'language', 'ageRating', 'complete', 'collection', 'readList'] as const
 const multipleFilters = ['tag', 'excludeTag', 'state', 'seriesStatus', 'releaseYear', 'genre', 'creator'] as const
 const filterKeys = [...singleFilters, ...multipleFilters]
 

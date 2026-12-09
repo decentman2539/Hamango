@@ -304,6 +304,24 @@ func TestSeriesPageFiltersBeforeGrouping(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	total := 2
+	if err := store.SaveSeriesMetadata(SeriesRef{LibraryID: 1, Series: "A"}, SeriesMetadata{TotalBookCount: &total}); err != nil {
+		t.Fatal(err)
+	}
+	complete, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []int64{1}, Search: "01", Complete: "true", Limit: 24})
+	if err != nil || complete.Total != 1 || complete.Items[0].Series != "A" {
+		t.Fatalf("complete series: %+v, %v", complete, err)
+	}
+
+	total = 3
+	if err := store.SaveSeriesMetadata(SeriesRef{LibraryID: 1, Series: "A"}, SeriesMetadata{TotalBookCount: &total}); err != nil {
+		t.Fatal(err)
+	}
+	incomplete, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []int64{1}, Complete: "false", Limit: 24})
+	if err != nil || incomplete.Total != 1 || incomplete.Items[0].Series != "A" {
+		t.Fatalf("incomplete series: %+v, %v", incomplete, err)
+	}
+
 	result, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []int64{1}, Search: "01", Tags: []string{"keep"}, ExcludedTags: []string{"hide"}, Limit: 1})
 	if err != nil || result.Total != 1 || len(result.Items) != 1 || result.Items[0].Series != "A" || result.Items[0].Volumes != 1 {
 		t.Fatalf("filtered series: %+v, %v", result, err)

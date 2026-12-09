@@ -109,6 +109,7 @@ func shelfFormat(source string) string {
 
 type ShelfFilter struct {
 	SeriesStatuses   []string
+	Complete         string
 	SeriesReadStates []string
 	AgeRating        string
 	ReleaseYears     []string
@@ -339,6 +340,13 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 		where += " AND (shelf.library_id,shelf.series) IN (SELECT library_id,series FROM series_metadata WHERE age_rating=?)"
 		args = append(args, rating)
 	}
+	if q.Complete != "" {
+		where += ` AND EXISTS (SELECT 1 FROM series_metadata m
+		WHERE m.library_id=shelf.library_id AND m.series=shelf.series AND m.total_book_count IS NOT NULL
+		AND (m.total_book_count=(SELECT count(*) FROM shelf volumes WHERE volumes.library_id=m.library_id AND volumes.series=m.series))=?)`
+		args = append(args, q.Complete == "true")
+	}
+
 	if len(q.SeriesStatuses) > 0 {
 		statuses := make(map[string]bool)
 		placeholders := make([]string, 0, 4)

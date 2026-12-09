@@ -4665,6 +4665,23 @@ for i in range(24):
       await scanFromShelf(admin)
       const books = (await (await admin.request.get(base + '/api/books')).json())
         .filter(book => book.series === series)
+      const libraryId = books[0].libraryId
+      const updated = await admin.request.put(base + '/api/series/metadata', {
+        params:{library:libraryId, series}, data:{totalBookCount:3},
+      })
+      assert(updated.ok(), await updated.text())
+      for (const endpoint of ['/api/shelf', '/api/series']) {
+        assert.equal((await admin.request.get(base + endpoint + '?complete=invalid')).status(), 400)
+      }
+      await admin.goto(base + '/#/browse-series/' + libraryId + '?filters=open')
+      const completion = admin.getByRole('combobox', {name:'收齐状态'})
+      await completion.selectOption('true')
+      await admin.locator('.shelf-ready .card').getByText(series, {exact:true}).waitFor()
+      assert.equal(await admin.locator('.shelf-ready .card').count(), 1)
+      await admin.getByRole('link', {name:'按卷册浏览', exact:true}).click()
+      assert.equal(await completion.inputValue(), 'true')
+      await admin.locator('.shelf-ready .volume-card').nth(2).waitFor()
+      assert.equal(await admin.locator('.shelf-ready .volume-card').count(), 3)
       const ids = new Map(books.map(book => [book.title, book.id]))
       assert.equal(ids.size, 3)
       const edited = ids.get('10')

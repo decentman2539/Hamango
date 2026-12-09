@@ -65,6 +65,10 @@ const language = computed({
  get: () => typeof route.query.language === 'string' ? route.query.language : '',
  set: value => router.push({query: {...route.query, language: value || undefined, page: undefined, seriesPage: undefined, volumePage: undefined}})
 })
+const complete = computed({
+  get: () => typeof route.query.complete === 'string' ? route.query.complete : '',
+  set: value => router.push({query: {...route.query, complete: value || undefined, page: undefined, seriesPage: undefined, volumePage: undefined}})
+})
 const ageRating = computed({
  get: () => typeof route.query.ageRating === 'string' ? route.query.ageRating : '',
  set: value => router.push({query: {...route.query, ageRating: value || undefined, page: undefined, seriesPage: undefined, volumePage: undefined}})
@@ -79,7 +83,7 @@ const readList = computed({
   get: () => typeof route.query.readList === 'string' ? route.query.readList : '',
   set: value => router.push({query: {...route.query, readList: value || undefined, page: undefined, seriesPage: undefined, volumePage: undefined}})
 })
-const filterCount=computed(()=>selected.value.length+excluded.value.length+states.value.length+selectedStatuses.value.length+Number(!!format.value)+Number(!!writer.value)+Number(!!publisher.value)+Number(!!language.value)+Number(!!ageRating.value)+selectedYears.value.length+selectedGenres.value.length+selectedCreators.value.length+Number(!!collection.value)+Number(!!readList.value))
+const filterCount=computed(()=>selected.value.length+excluded.value.length+states.value.length+selectedStatuses.value.length+Number(!!format.value)+Number(!!writer.value)+Number(!!publisher.value)+Number(!!language.value)+Number(!!ageRating.value)+Number(!!complete.value)+selectedYears.value.length+selectedGenres.value.length+selectedCreators.value.length+Number(!!collection.value)+Number(!!readList.value))
 const scope=computed(()=>{
  const params = new URLSearchParams()
  if (route.params.library) params.set("library", String(route.params.library))
@@ -232,7 +236,7 @@ async function applyFilterQuery(query: LocationQueryRaw, event?: MouseEvent) {
 function clearFilters(event: MouseEvent) {
  return applyFilterQuery(clearShelfFilters(route.query), event)
 }
-function removeFilter(key: 'readList' | 'collection' | 'writer' | 'publisher' | 'ageRating' | 'language' | 'format', event: MouseEvent) {
+function removeFilter(key: 'readList' | 'collection' | 'writer' | 'publisher' | 'ageRating' | 'complete' | 'language' | 'format', event: MouseEvent) {
  return applyFilterQuery({...route.query, [key]: undefined, page: undefined, seriesPage: undefined, volumePage: undefined}, event)
 }
 function toggle(key: 'tag' | 'excludeTag' | 'state' | 'seriesStatus' | 'releaseYear' | 'genre' | 'creator', value: string, event?: MouseEvent) {
@@ -274,6 +278,7 @@ watch([panel, tagsLoading, tagError], () => {
       <button v-for="genre in selectedGenres" :key="'genre:'+genre" class="chip" :aria-label="'移除题材 '+genre" @click="toggle('genre', genre, $event)">{{genre}} ×</button>
       <button v-for="year in selectedYears" :key="year" class="chip" :aria-label="'移除发行年份 '+year" @click="toggle('releaseYear', year, $event)">{{year}} ×</button>
     </template>
+    <button v-if="!panel && complete" class="chip" aria-label="移除收齐状态筛选" @click="removeFilter('complete', $event)">{{complete === 'true' ? '已收齐' : '未收齐'}} ×</button>
     <button v-if="!panel && ageRating" class="chip" aria-label="移除年龄分级筛选" @click="removeFilter('ageRating', $event)">{{ageRatingLabel(ageRating)}} ×</button>
     <button v-if="!panel && language" class="chip" aria-label="移除语言筛选" @click="removeFilter('language', $event)">{{languageLabel(language)}} ×</button>
     <button v-if="!panel && publisher" type="button" class="chip" :aria-label="'移除出版社 '+publisher"
@@ -346,6 +351,14 @@ watch([panel, tagsLoading, tagError], () => {
       <input type="checkbox" :checked="selectedYears.includes(year)" @change="toggle('releaseYear', year)"> {{year}}
     </label>
   </div>
+</fieldset>
+<fieldset v-if="panel" class="shelf-filter compact-filter">
+  <legend>收齐状态</legend>
+  <select v-model="complete" aria-label="收齐状态">
+    <option value="">全部</option>
+    <option value="true">已收齐</option>
+    <option value="false">未收齐</option>
+  </select>
 </fieldset>
 <fieldset v-if="panel && (ageRatings.length || ageRating || ageRatingsFailed)" class="shelf-filter compact-filter">
   <legend>年龄分级</legend>

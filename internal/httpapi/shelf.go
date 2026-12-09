@@ -105,8 +105,14 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 				http.Error(w, "无效筛选或页码", 400)
 				return
 			}
+			complete := query.Get("complete")
+			if complete != "" && complete != "true" && complete != "false" {
+				http.Error(w, "无效收齐状态", http.StatusBadRequest)
+				return
+			}
+
 			filter := catalog.ShelfFilter{
-				AnyGenres: query["genre"], ReleaseYears: query["releaseYear"], AgeRating: query.Get("ageRating"), Language: query.Get("language"), Publisher: query.Get("publisher"),
+				Complete: complete, AnyGenres: query["genre"], ReleaseYears: query["releaseYear"], AgeRating: query.Get("ageRating"), Language: query.Get("language"), Publisher: query.Get("publisher"),
 				SeriesStatuses: query["seriesStatus"], Sort: query.Get("sort"), Format: query.Get("format"), Writer: query.Get("writer"),
 				Libraries: allowed, Search: query.Get("q"), UserID: currentUser(r).ID,
 				States: query["state"], Tags: query["tag"], ExcludedTags: query["excludeTag"], Limit: 24, Offset: (page - 1) * 24,
