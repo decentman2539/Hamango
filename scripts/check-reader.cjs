@@ -306,7 +306,8 @@ async function verifyPdf(page, base, env, temp) {
   const retry = page.getByRole('button', {name: '重试'})
   await retry.waitFor()
   assert(await save.isDisabled())
-  await retry.click()
+  await retry.press('Enter')
+  assert(await number.evaluate(input => input === document.activeElement), '重试封面预览后焦点应回到页码输入框')
   await preview.evaluate(img => img.decode())
   const bytes = await preview.evaluate(async img =>
     Array.from(new Uint8Array(await (await fetch(img.src)).arrayBuffer())))
