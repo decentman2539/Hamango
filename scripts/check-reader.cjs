@@ -1921,6 +1921,7 @@ with ZipFile(sys.argv[1], 'a') as book:
       await admin.locator('.volume-card .card').first().waitFor()
       await admin.route(/\/api\/shelf\?/, route => route.fulfill({json:{items:[], total:0}}))
       await admin.route('**/api/tasks', route => route.fulfill({json:[{state:'running', id:1}]}))
+      await admin.route('**/api/tasks', route => route.fulfill({status:503}), {times:1})
       await admin.reload()
       await admin.getByRole('link', {name:'查看扫描进度', exact:true}).waitFor({timeout:4000})
       await admin.route(/\/api\/series\?/, route => route.fulfill({json:{items:[], total:0}}))

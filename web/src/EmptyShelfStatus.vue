@@ -15,9 +15,9 @@ watch(() => props.active ? user.value : undefined, async (owner, _, onCleanup) =
     clearTimeout(timer)
   })
   async function refresh() {
-    const tasks = await recentTasks(false, controller.signal).catch(() => undefined)
+    const tasks = await recentTasks(true, controller.signal).catch(() => undefined)
     if (controller.signal.aborted) return
-    emptyShelfScanning.value = tasks?.some(task => task.state === 'running') ?? false
+    if (tasks) emptyShelfScanning.value = tasks.some(task => task.state === 'running')
     if (emptyShelfScanning.value) timer = setTimeout(refresh, 3000)
   }
   await refresh()
