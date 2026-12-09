@@ -1723,10 +1723,26 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
       const [current, removed, remaining] = ['Moon Atlas','Fern Valley','Chapter Study']
         .map(title => books.find(book => book.title === title))
       const created = await admin.request.post(base + '/api/readlists', {data:{
-        name:'扫描时阅读', books:[current.id,removed.id,remaining.id]
+        name:'扫描时阅读', books:[current.id,removed.id]
       }})
       assert(created.ok())
       const list = await created.json()
+      for (const expected of ['已向书单添加 1 卷', '所选卷册已在书单中']) {
+        for (const book of [current, remaining]) {
+          await admin.getByRole('checkbox', {name:'选择 ' + book.title, exact:true}).check()
+        }
+        await admin.getByRole('button', {name:'加入阅读列表'}).click()
+        const dialog = admin.getByRole('dialog', {name:'加入阅读列表'})
+        await dialog.getByLabel('目标书单').selectOption(String(list.id))
+        await dialog.getByRole('button', {name:'确认添加'}).click()
+        await admin.getByText(expected, {exact:true}).waitFor({timeout:2500})
+      }
+      const members = await admin.request.get(base + '/api/readlists/' + list.id + '/members?page=1')
+      assert.deepEqual((await members.json()).ids, [current.id,removed.id,remaining.id])
+      const summary = await admin.request.get(base + '/api/readlists/summaries?id=' + list.id)
+      const [savedList] = await summary.json()
+      assert.equal(savedList.count, 3)
+      assert.equal(savedList.revision, list.revision + 1)
       const releaseScan = await startDelayedScan(admin)
       await admin.evaluate(hash => { location.hash = hash }, '/book/' + current.id + '/read?list=' + list.id)
       await admin.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
