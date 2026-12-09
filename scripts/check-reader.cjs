@@ -4195,8 +4195,11 @@ for i in range(24):
         assert.equal(secondPage.length, 2)
         assert.equal(new Set([...firstPage, ...secondPage]).size, 26)
         await reader.goBack()
-        await seriesTitles.nth(23).waitFor()
-        assert.deepEqual(await seriesTitles.allTextContents(), firstPage)
+        await reader.waitForURL(randomURL)
+        await reader.waitForFunction(expected => {
+          const titles = Array.from(document.querySelectorAll('.shelf-ready .card-title'), el => el.textContent)
+          return titles.length === expected.length && titles.every((title, index) => title === expected[index])
+        }, firstPage)
         await reader.getByRole('button', {name:'重新打乱'}).click()
         await reader.waitForURL(url => url.href !== randomURL && /sort=random-[0-9a-f]{8}/.test(url.hash))
         await reader.goto(base + '/#/search?q=搜索唯一卷')
