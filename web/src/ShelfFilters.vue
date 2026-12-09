@@ -328,7 +328,7 @@ watch([panel, tagsLoading, tagError], () => {
 <fieldset v-if="panel && (creatorOptions.length || creatorsFailed)" class="shelf-filter">
   <legend>创作者</legend>
   <div v-if="creatorsFailed"><span role="status">无法加载创作者</span> <button type="button" @click="retryCreators++">重试创作者</button></div>
-  <div class="year-options">
+  <div class="year-options creator-options">
     <label v-for="creator in creatorOptions" :key="creator">
       <input type="checkbox" :checked="selectedCreators.includes(creator)" @change="toggle('creator', creator)"> {{creatorOptionLabel(creator)}}
     </label>
@@ -427,6 +427,7 @@ watch([panel, tagsLoading, tagError], () => {
   padding: 4px;
 }
 .year-options label { margin: 0; min-height: 32px; overflow-wrap: anywhere; }
+.creator-options { grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr)); }
 @media (max-width: 600px) {
   .row, .actions { gap: 8px; }
   .row :slotted(h1) { flex-basis: 100%; }
