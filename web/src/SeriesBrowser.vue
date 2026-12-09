@@ -119,6 +119,7 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
   </label>
   <label>首字母
     <select v-model="initial">
+      <option v-if="initial && initial !== '#' && !initials.includes(initial)" :value="initial" disabled>无效首字母</option>
       <option value="">全部</option>
       <option v-for="letter in initials" :key="letter">{{letter}}</option>
       <option>#</option>
