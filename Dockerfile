@@ -8,6 +8,7 @@ RUN npm run build
 FROM golang:1.26-bookworm AS backend
 WORKDIR /src
 COPY go.mod go.sum ./
+ARG GOPROXY
 RUN go mod download
 COPY internal ./internal
 COPY cmd ./cmd
