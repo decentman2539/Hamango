@@ -22,6 +22,9 @@ func main() {
 	addr := flag.String("listen", "127.0.0.1:18082", "HTTP listen address")
 	state := flag.String("database", ".local/catalog.sqlite", "SQLite application database")
 	flag.Parse()
+	if _, err := os.Stat("web/dist/index.html"); err != nil {
+		log.Printf("无法读取前端首页：%v。从仓库根目录运行 npm --prefix web run build，再启动服务。", err)
+	}
 	if err := os.MkdirAll(filepath.Dir(*state), 0700); err != nil {
 		log.Fatal(err)
 	}
