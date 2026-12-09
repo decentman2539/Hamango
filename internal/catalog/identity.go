@@ -7,13 +7,15 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strings"
 
 	"mangagopher/internal/scan"
 )
 
 const identitySchema = `CREATE TABLE IF NOT EXISTS volume_identity (
  id TEXT PRIMARY KEY, library_id INTEGER NOT NULL, source TEXT NOT NULL, digest TEXT NOT NULL
-) WITHOUT ROWID;`
+) WITHOUT ROWID;
+ CREATE INDEX IF NOT EXISTS volume_identity_digest ON volume_identity(digest);`
 
 func fileDigest(path string) (string, error) { return digestFile(context.Background(), path) }
 
@@ -65,7 +67,7 @@ func (lib *Library) assignIdentities(books []Book, edits map[string]MetadataEdit
 		b := &books[i]
 		index, exists := lib.byID[b.ID]
 		if !exists || lib.books[index].digest != b.digest {
-			return lib.matchVolumeIdentities(books, edits, source)
+			return lib.matchVolumeIdentities(books, edits, source, i)
 		}
 		b.Added = lib.books[index].Added
 		b.apply(edits[b.ID])
@@ -73,12 +75,33 @@ func (lib *Library) assignIdentities(books []Book, edits map[string]MetadataEdit
 	return nil
 }
 
-func (lib *Library) matchVolumeIdentities(books []Book, edits map[string]MetadataEdit, source *Source) error {
+func (lib *Library) matchVolumeIdentities(books []Book, edits map[string]MetadataEdit, source *Source, firstChanged int) error {
 	query := "SELECT id,library_id,source,digest FROM volume_identity"
 	var args []any
+	var filters []string
+	// A small change only needs history for its candidate contents. For a
+	// bulk import use one scan instead of building an unbounded IN clause.
+	const maxDigests = 64
+	digests := make(map[string]bool)
+	for i := firstChanged; i < len(books) && len(digests) <= maxDigests; i++ {
+		book := &books[i]
+		old, ok := lib.byID[book.ID]
+		if !ok || lib.books[old].digest != book.digest {
+			digests[book.digest] = true
+		}
+	}
+	if len(digests) <= maxDigests {
+		for digest := range digests {
+			args = append(args, digest)
+		}
+		filters = append(filters, "digest IN ("+strings.TrimSuffix(strings.Repeat("?,", len(digests)), ",")+")")
+	}
 	if source != nil {
-		query += " WHERE library_id=?"
+		filters = append(filters, "library_id=?")
 		args = append(args, source.ID)
+	}
+	if len(filters) > 0 {
+		query += " WHERE " + strings.Join(filters, " AND ")
 	}
 	rows, err := lib.db.Query(query, args...)
 	if err != nil {

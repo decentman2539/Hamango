@@ -8,6 +8,15 @@ import (
 )
 
 func BenchmarkRestoredVolumeIdentities(b *testing.B) {
+	benchmarkVolumeIdentities(b, false)
+}
+
+func BenchmarkAddVolumeIdentity(b *testing.B) {
+	benchmarkVolumeIdentities(b, true)
+}
+
+func benchmarkVolumeIdentities(b *testing.B, add bool) {
+	b.Helper()
 	db, err := sql.Open("sqlite3", filepath.Join(b.TempDir(), "catalog.db"))
 	if err != nil {
 		b.Fatal(err)
@@ -25,14 +34,23 @@ func BenchmarkRestoredVolumeIdentities(b *testing.B) {
 		lib.books = append(lib.books, Book{ID: id, LibraryID: 1, Source: fmt.Sprintf("%d.cbz", i), digest: id, Added: 1})
 	}
 	staged := append([]Book(nil), lib.books...)
+	if add {
+		staged = append(staged, Book{Source: "new.cbz", LibraryID: 1, digest: "new"})
+	}
 	title := "修订标题"
 	first := staged[0].ID
 	edits := map[string]MetadataEdit{first: {Title: &title}}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
+		if add {
+			staged[len(staged)-1].ID = ""
+		}
 		if err := lib.assignIdentities(staged, edits, nil); err != nil {
 			b.Fatal(err)
+		}
+		if add && staged[len(staged)-1].ID == "" {
+			b.Fatal("missing new identity")
 		}
 		if staged[0].ID != first || staged[0].Title != title {
 			b.Fatal("lost restored identity or metadata")
