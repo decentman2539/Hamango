@@ -30,19 +30,26 @@ async function run() {
     const [book] = await (await page.request.get(base + '/api/books')).json()
     await page.goto(base + '/#/book/' + book.id + '/read')
     async function decode(n) {
-      await page.getByAltText('第 ' + n + ' 页', {exact:true}).evaluate(img => img.decode())
+      return page.getByAltText('第 ' + n + ' 页', {exact:true}).evaluate(async img => {
+        await img.decode()
+        return {decodedAt:performance.now(), url:img.currentSrc,
+          size:[img.naturalWidth,img.naturalHeight]}
+      })
     }
     await decode(1)
     for (const [key,n] of [['ArrowRight',2],['ArrowRight',3],['ArrowLeft',2]]) {
       const start = await page.evaluate(() => performance.now())
       await page.keyboard.press(key)
-      await decode(n)
-      const sample = await page.evaluate(({start,n}) => {
-        const image = document.querySelector('.reader-stage img')
-        const entry = performance.getEntriesByName(image.currentSrc).filter(e => e.startTime >= start).pop()
-        return {page:n, ms:performance.now()-start, transferBytes:entry?.transferSize ?? 0,
-          size:[image.naturalWidth,image.naturalHeight], resourceTiming:!!entry}
-      }, {start,n})
+      const decoded = await decode(n)
+      const sample = await page.evaluate(({start,n,decoded}) => {
+        const entry = performance.getEntriesByName(decoded.url).filter(e => e.startTime >= start).pop()
+        return {page:n, ms:decoded.decodedAt-start, size:decoded.size,
+          transferBytes:entry?.transferSize ?? null,
+          requestStartMs:entry ? entry.requestStart-start : null,
+          firstByteMs:entry ? entry.responseStart-entry.requestStart : null,
+          downloadMs:entry ? entry.responseEnd-entry.responseStart : null,
+          afterDownloadMs:entry ? decoded.decodedAt-entry.responseEnd : null}
+      }, {start,n,decoded})
       console.log(JSON.stringify(sample))
     }
   } finally { await browser.close() }
