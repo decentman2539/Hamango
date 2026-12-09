@@ -17,7 +17,12 @@ async function check(base, credentialFile) {
     const tasks = await page.request.get(`${base}/api/tasks`)
     assert(tasks.ok())
     const [scan] = await tasks.json()
-    assert(['done', 'warning'].includes(scan?.state), 'Scan has not finished successfully')
+    if (scan?.state === 'running') {
+      const progress = scan.progress
+      const count = progress?.total > 0 ? ` (${progress.processed}/${progress.total} candidates)` : ''
+      throw new Error(`Scan is still running${count}`)
+    }
+    assert(['done', 'warning'].includes(scan?.state), `Cannot start shelf checks with scan state ${scan?.state ?? 'missing'}`)
     const start = performance.now()
     const response = await page.request.get(`${base}/api/shelf`)
     assert(response.ok())
