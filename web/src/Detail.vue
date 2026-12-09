@@ -4,12 +4,15 @@ import CoverPicker from './CoverPicker.vue'
 import VolumePicker from './VolumePicker.vue'
 import BookMetadata from './BookMetadata.vue'
 import ReadStatus from './ReadStatus.vue'
+import {ref, watch} from 'vue'
 import {user} from "./session"
 import BookTags from './BookTags.vue'
 import BookLoadStatus from './BookLoadStatus.vue'
 import {useBookDetail} from './bookDetail'
 import {libraries,coverURL,seriesPath} from './library'
 const {detail,book,error,refresh}=useBookDetail()
+const expandedTitle = ref(false)
+watch(() => book.value?.title, () => { expandedTitle.value = false })
 
 </script>
 <template>
@@ -31,7 +34,9 @@ const {detail,book,error,refresh}=useBookDetail()
           <RouterLink class="library-name" :to="'/library/'+book.libraryId">
             {{ libraries.find(lib => lib.id === book?.libraryId)?.name || '所属书库' }}
           </RouterLink>
-          <h1>{{book.title}}</h1>
+          <h1 id="volume-title" :class="{'long-title':book.title.length > 64 && !expandedTitle}">{{book.title}}</h1>
+          <button v-if="book.title.length > 64" class="title-toggle" aria-controls="volume-title"
+            :aria-expanded="expandedTitle" @click="expandedTitle = !expandedTitle">{{expandedTitle ? '收起书名' : '展开书名'}}</button>
           <p>第 {{book.number || detail?.position}} 卷 · {{book.pages}} 页</p>
         </div>
         <div class="book-reading">
@@ -81,7 +86,10 @@ const {detail,book,error,refresh}=useBookDetail()
 .summary { white-space: pre-line; margin: 0; }
 .cover-actions { margin-top: 16px; }
 summary { cursor: pointer; }
+.title-toggle { display:none; }
 @media (max-width: 599px) {
+  .long-title { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+  .title-toggle { display:inline-block; color:#ffc15c; background:transparent; padding:4px 0; }
   .book-toolbar { height: auto; min-height: 56px; padding: 6px 10px; gap: 8px; }
   .book-toolbar > a { flex-shrink: 0; }
   .book-toolbar .actions { justify-content: flex-end; gap: 8px; }
