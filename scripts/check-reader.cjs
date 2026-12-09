@@ -1825,7 +1825,8 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
     const checkSwap = process.argv.includes('--volume-swap')
     const reusePath = process.argv.includes('--volume-move-reuse')
     const missingReuse = process.argv.includes('--volume-missing-reuse')
-    if (missingReuse || checkCopy || checkSwap || reusePath || process.argv.includes('--volume-move')) {
+    const crossLibrary = process.argv.includes('--volume-cross-library')
+    if (crossLibrary || missingReuse || checkCopy || checkSwap || reusePath || process.argv.includes('--volume-move')) {
       const list = await (await admin.request.get(base + '/api/books')).json()
       const book = list.find(item => item.title === 'Moon Atlas')
       assert(book)
@@ -1853,6 +1854,35 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
       assert((await admin.request.put(detail + '/cover', {data:3})).ok())
       const selectedCover = await coverBytes(detail)
       assert(!defaultCover.equals(selectedCover))
+      if (crossLibrary) {
+        const directory = path.join(temp, 'destination-library')
+        fs.mkdirSync(directory)
+        const created = await admin.request.post(base + '/api/libraries', {data:{name:'目标书库', path:directory}})
+        assert(created.ok())
+        const target = await created.json()
+        const {user} = await (await reader.request.get(base + '/api/session')).json()
+        const permission = base + '/api/readers/' + user.id + '/libraries/' + target.id
+        assert((await admin.request.put(permission, {data:false})).ok())
+        fs.renameSync(path.join(library, book.source), path.join(directory, 'Moved.cbz'))
+        await scanFromShelf(admin)
+        const books = await (await admin.request.get(base + '/api/books')).json()
+        const moved = books.find(candidate => candidate.libraryId === target.id)
+        assert(moved && moved.id !== book.id)
+        assert(!moved.tags.includes('favorite'))
+        const movedURL = base + '/api/books/' + moved.id
+        assert.equal((await reader.request.get(detail)).status(), 404)
+        assert.equal((await reader.request.get(movedURL)).status(), 404)
+        assert((await admin.request.put(permission, {data:true})).ok())
+        const recorded = movedURL + '/progress?recorded=true'
+        for (const account of [reader,admin]) {
+          assert.equal(await (await account.request.get(recorded)).json(), 0)
+        }
+        const members = await reader.request.get(membersURL)
+        assert.deepEqual((await members.json()).ids, [other.id])
+        await reader.goto(base + '/#/book/' + moved.id + '/read')
+        await reader.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
+        return
+      }
       if (missingReuse) {
         const source = path.join(library, book.source)
         const held = path.join(temp, 'original.cbz')
