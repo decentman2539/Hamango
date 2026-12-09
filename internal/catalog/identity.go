@@ -97,7 +97,7 @@ func (lib *Library) assignIdentities(books []Book, edits map[string]MetadataEdit
 	for i, b := range books {
 		path := volumePath{b.LibraryID, b.Source}
 		if old, exists := lib.lookup(b.ID); exists {
-			if old.digest == "" || old.digest == b.digest {
+			if old.digest == b.digest {
 				assign(i, old.ID)
 				continue
 			}

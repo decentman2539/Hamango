@@ -72,3 +72,48 @@ func TestLegacyDigestBackfillResumesAfterRestart(t *testing.T) {
 		}
 	}
 }
+
+func TestKnownMoveOntoVolumeAwaitingDigest(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "Known.cbz")
+	fixture(t, root, "Pending.cbz")
+	pendingPath := filepath.Join(root, "Pending.cbz")
+	// ZIP permits trailing bytes. Distinguish the two archives' full contents.
+	file, err := os.OpenFile(pendingPath, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = file.WriteString("pending"); err != nil {
+		t.Fatal(err)
+	}
+	if err = file.Close(); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "library.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	known, pending := lib.List()[0], lib.List()[1]
+	if _, err = db.Exec("DELETE FROM volume_identity WHERE id=?", pending.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(known.Path, pending.Path); err != nil {
+		t.Fatal(err)
+	}
+	lib, err = Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	moved, ok := lib.Lookup(known.ID)
+	if !ok || moved.Source != pending.Source || moved.digest != known.digest {
+		t.Fatal("known content lost its ID during upgrade")
+	}
+	if _, ok := lib.Lookup(pending.ID); ok {
+		t.Fatal("displaced volume still online")
+	}
+}
