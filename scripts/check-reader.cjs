@@ -1714,10 +1714,12 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
     await new Promise(resolve => probe.close(resolve))
     const base = 'http://' + address
     async function start() {
-      server = spawn(executable, ['-library', path.join(temp, '.local/library'),
+      const child = spawn(executable, ['-library', path.join(temp, '.local/library'),
         '-database', path.join(temp, 'reader.sqlite'), '-listen', address], {cwd: root, env, stdio: 'inherit'})
+      await once(child, 'spawn')
+      server = child
       for (let attempt = 0; attempt < 100; attempt++) {
-        if (server.exitCode !== null) throw Error('Go 服务启动失败')
+        if (server.exitCode !== null || server.signalCode !== null) throw Error('Go 服务启动失败')
         if (await fetch(base + '/healthz').then(r => r.ok, () => false)) return
         await delay(50)
       }
