@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import sqlite3
 import subprocess
 import tempfile
 from zipfile import ZipFile
@@ -84,13 +85,23 @@ with tempfile.TemporaryDirectory() as directory:
     assert sizes[0] > 0 and sizes[1] == 0 and 0 < sizes[2] < sizes[0]
 
     # Give one archive many paths while keeping a byte-identical independent file.
-    linked_library = work / "linked-books"
-    linked_library.mkdir()
+    linked_work = work / "links"
+    linked_library = linked_work / "books"
+    linked_library.mkdir(parents=True)
     original = linked_library / "original.cbz"
     data = next(library.glob("*.cbz")).read_bytes()
     original.write_bytes(data)
     for index in range(1, 16):
         os.link(original, linked_library / f"link-{index}.cbz")
     (linked_library / "independent.cbz").write_bytes(data)
-    linked_bytes = scan(work, linked_library, "linked")
+    linked_bytes = scan(linked_work, linked_library, "linked")
     assert 2 * len(data) <= linked_bytes < 3 * len(data), linked_bytes
+    with sqlite3.connect(linked_work / "catalog.sqlite") as database:
+        volumes = database.execute(
+            "SELECT identity.id, identity.source, identity.digest "
+            "FROM volume_identity AS identity JOIN shelf ON shelf.id = identity.id"
+        ).fetchall()
+    assert len({volume_id for volume_id, _, _ in volumes}) == 17, volumes
+    assert {source for _, source, _ in volumes} == {file.name for file in linked_library.iterdir()}, volumes
+    assert {digest for _, _, digest in volumes} == {hashlib.sha256(data).hexdigest()}, volumes
+    print(f"Linked sample: {len(volumes)} distinct volumes, {linked_bytes} CBZ read bytes")
