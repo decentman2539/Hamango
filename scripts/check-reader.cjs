@@ -1773,12 +1773,14 @@ async function scanFromShelf(page, label = /^扫描(?:全部|当前)书库$/) {
   assert(response.ok(), '书架应成功启动扫描')
   const job = await response.json()
   assert(Number.isSafeInteger(job.id) && job.id > 0)
-  const result = await page.waitForFunction(async id => {
+  await page.waitForFunction(async id => {
     const tasks = await (await fetch('/api/tasks')).json()
-    return tasks.find(task => task.id === id && task.state !== 'running')
+    return tasks.some(task => task.id === id && task.state !== 'running')
   }, job.id, {timeout:10000, polling:100})
-  const report = await result.jsonValue()
-  await result.dispose()
+  const tasks = await page.request.get(new URL('/api/tasks', response.url()).href)
+  assert(tasks.ok(), `扫描任务请求失败：${tasks.status()}`)
+  const report = (await tasks.json()).find(task => task.id === job.id)
+  assert(report, `扫描任务 ${job.id} 不在任务列表中`)
   assert.equal(report.state, 'done')
   await page.getByRole('status').filter({hasText:'扫描完成'}).waitFor()
   return report
