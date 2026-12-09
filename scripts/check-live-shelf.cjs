@@ -30,6 +30,8 @@ async function check(base, credentialFile) {
     const {total} = first
     const shelfMs = Math.round(performance.now() - start)
     assert.equal(total, scan.report.books)
+    const card = id => page.locator(`.shelf-ready .volume-card a.card[href^="#/book/${id}?"]`)
+
     if (total > first.items.length) {
       const next = await page.request.get(`${base}/api/shelf?page=2`)
       assert(next.ok(), 'Unable to read shelf page 2')
@@ -38,6 +40,14 @@ async function check(base, credentialFile) {
       assert.equal(second.items.length, Math.min(first.items.length, total - first.items.length))
       const firstIDs = new Set(first.items.map(item => item.id))
       assert(second.items.every(item => !firstIDs.has(item.id)), 'Shelf pages overlap')
+      await page.goto(`${base}/#/library`)
+      await card(first.items[0].id).waitFor()
+      const pagination = page.getByRole('navigation', {name:'书架分页'})
+      await pagination.getByRole('link', {name:'下一页', exact:true}).click()
+      await card(second.items[0].id).waitFor()
+      assert.equal(await card(first.items[0].id).count(), 0)
+      await pagination.getByRole('link', {name:'上一页', exact:true}).click()
+      await card(first.items[0].id).waitFor()
     }
     const readable = item => item.pages >= 2 && /\.(cbz|zip|cbr|rar|pdf)$/i.test(item.source)
     let shelfPage = 1
@@ -58,7 +68,7 @@ async function check(base, credentialFile) {
     assert.equal(await location.json(), 0, 'Use an account with no saved progress for this volume')
     try {
       await page.goto(`${base}/#/library?page=${shelfPage}`)
-      await page.locator(`.volume-card a.card[href^="#/book/${book.id}?"]`).click()
+      await card(book.id).click()
       await page.getByRole('link', {name:'阅读', exact:true}).click()
       await decode(page, 1)
       const link = page.url()
