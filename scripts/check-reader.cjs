@@ -2717,7 +2717,6 @@ replacement.replace(source)
     }
     if (process.argv.includes('--restore-volume-pages')) {
       const books = await (await admin.request.get(base + '/api/books')).json()
-      assert.equal((await admin.request.post(importURL, {data:{source:linkSource, destinationName:'../escape'}})).status(), 400)
       const original = books.find(book => book.title === 'Moon Atlas')
       const detailURL = base + '/api/books/' + original.id
       assert((await admin.request.put(detailURL + '/progress', {data:7})).ok())
@@ -3496,6 +3495,7 @@ with ZipFile(sys.argv[1]) as series:
       assert.equal(await admin.getByText('10.cbz：导入完成', {exact:true}).count(), 1)
       assert(fs.readFileSync(path.join(folder, '11.cbz')).equals(batchSample))
       const linkSource = path.join(temp, '.local/library/Fern Valley.cbz')
+      assert.equal((await admin.request.post(importURL, {data:{source:linkSource, destinationName:'../escape'}})).status(), 400)
       const originalLinkBook = books.find(book => book.source === 'Fern Valley.cbz')
       const linkInput = admin.getByLabel('服务器文件路径')
       if (!(await linkInput.isVisible())) await admin.getByText('从服务器导入', {exact:true}).click()
