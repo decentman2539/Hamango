@@ -117,6 +117,8 @@ const sections=computed(()=>[
 .history a {min-width: 0; overflow-wrap: anywhere}
 .history img {aspect-ratio: 2 / 3; object-fit: contain; flex-shrink: 0}
 @media (max-width: 600px) {
+  .home-section {margin-block: 20px}
+  .home-section h2 {margin-block: 0 10px}
   .carousel .card strong {
     display: -webkit-box;
     -webkit-box-orient: vertical;
