@@ -69,6 +69,7 @@ async function verifySkippedPage(page, base) {
     const requested = page.waitForRequest(r => new URL(r.url()).pathname.endsWith('/pages/2'))
     await page.keyboard.press('ArrowRight')
     await requested
+    await page.getByRole('status').filter({hasText:'正在加载第 2 页'}).waitFor({timeout:2000})
     const saved = page.waitForResponse(r => r.url() === progress + '?location=true' &&
       r.request().method() === 'PUT' && r.request().postDataJSON().page === 3)
     await page.keyboard.press('ArrowRight')

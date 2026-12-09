@@ -44,6 +44,14 @@ watch(() => book.value?.pages, pages => {
   if (pages && n.value > pages) n.value = pages
 })
 watch(n,page=>{if(anchorTarget.value?.page!==page)anchorTarget.value=undefined})
+const comicImage = ref<HTMLImageElement>()
+const slowComicPage = ref(false)
+watch(comicImage, (image, _, cleanup) => {
+  slowComicPage.value = false
+  if (!image || image.complete) return
+  const timer = window.setTimeout(() => { slowComicPage.value = !image.complete }, 400)
+  cleanup(() => window.clearTimeout(timer))
+}, {flush:'post'})
 const pageFailed = ref(false)
 watch([book, n], () => { pageFailed.value = false })
 const ready=ref(false)
@@ -330,7 +338,8 @@ onUnmounted(() => {
       <EpubPage :bottom-inset="bottomInset" :inset="controls ? chapterInset : 0" ref="epubPage" v-else-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="pageURL" :src="pageURL" :page="n" :target="anchorTarget" @jump="jumpToEntry" @load="record" @error="pageFailed=true"/>
       <RenderedImage v-else-if="ready && book.source.toLowerCase().endsWith('.pdf')" :key="book.id+':'+n"
         :src="pageURL" :alt="'第 '+n+' 页'" @load="record()" @error="pageFailed=true"/>
-      <img v-else-if="ready" :key="book.id+':'+n" :src="pageURL" :alt="'第 '+n+' 页'" @load="record(anchorTarget?.block ?? 0)" @error="pageFailed=true">
+      <img v-else-if="ready" ref="comicImage" :key="pageURL" :src="pageURL" :alt="'第 '+n+' 页'" @load="slowComicPage=false; record(anchorTarget?.block ?? 0)" @error="pageFailed=true">
+      <span v-if="slowComicPage" role="status" class="comic-loading">正在加载第 {{n}} 页</span>
     </div>
     <button ref="controlsButton" class="show-controls" v-if="!controls" aria-keyshortcuts="M" @click="toggleControls">显示工具栏</button>
     <template v-if="controls">
@@ -395,6 +404,7 @@ onUnmounted(() => {
 .reader-stage[data-background=gray]{background:#212121}
 .reader-stage[data-background=white]{background:white;color:#212121}
 .reader-stage :deep(.render-status){display:grid;height:100%;place-items:center}
+.comic-loading{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);pointer-events:none}
 .page-error p{color:inherit}
 .reader-stage img{vertical-align:top}
 .page-error{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);text-align:center}
