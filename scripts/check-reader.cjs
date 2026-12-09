@@ -3236,6 +3236,13 @@ with ZipFile(sys.argv[1]) as series:
       await admin.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('genre') === '科幻')
       await admin.getByText('1 个系列', {exact:true}).waitFor()
       assert(await admin.getByRole('checkbox', {name:'科幻', exact:true}).isChecked())
+      const genreIsSelected = url => new URLSearchParams(url.hash.split('?')[1]).has('genre')
+      await admin.getByRole('button', {name:'清除筛选', exact:true}).click()
+      await admin.waitForURL(url => !genreIsSelected(url))
+      await admin.goBack()
+      await admin.waitForURL(genreIsSelected)
+      await admin.waitForFunction(() => [...document.querySelectorAll('fieldset input[type="checkbox"]')]
+        .some(input => input.checked && input.closest('label')?.textContent.trim() === '科幻'))
       await admin.goBack()
       await admin.getByRole('link', {name:'Fantasy', exact:true}).waitFor()
       await admin.getByText('Lunar Atlas', {exact:true}).waitFor()
