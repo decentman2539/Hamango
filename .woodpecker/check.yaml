@@ -30,38 +30,36 @@ steps:
       CHROME_BIN: /usr/bin/chromium
     commands:
       - apt-get update
-      - apt-get install -y --no-install-recommends chromium fonts-noto-cjk poppler-utils python3-venv debianutils
-      - python3 -m venv /tmp/reader-python
-      - /tmp/reader-python/bin/pip install Pillow==12.1.1
+      - apt-get install -y --no-install-recommends chromium fonts-noto-cjk poppler-utils python3-pil debianutils
       - npm install --prefix /tmp/reader-js playwright@1.62.1
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --scan-list-navigation
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-refresh
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-search-refresh
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-series-refresh
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-dashboard-refresh
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-collection-refresh
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-readlist-refresh
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --duplicate-books
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --original-download
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --cover-upload
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-import
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --cbl-import
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --offline-cleanup
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-move-reuse
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-ambiguous-move
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-copy
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-cross-library
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-swap
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-landscape
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-password-reset
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-spreads
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-webtoon
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --series-metadata
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --remove-library
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --deep-scan
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --refresh-metadata
-      - PATH=/tmp/reader-python/bin:$PATH NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --analyze-library
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --scan-list-navigation
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-refresh
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-search-refresh
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-series-refresh
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-dashboard-refresh
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-collection-refresh
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-readlist-refresh
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --duplicate-books
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --original-download
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --cover-upload
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-import
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --cbl-import
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --offline-cleanup
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-move-reuse
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-ambiguous-move
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-copy
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-cross-library
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-swap
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-landscape
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-password-reset
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-spreads
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-webtoon
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --series-metadata
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --remove-library
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --deep-scan
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --refresh-metadata
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --analyze-library
 
   - name: publish-dev
     image: docker:27-cli
