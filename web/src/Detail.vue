@@ -35,7 +35,7 @@ const {detail,book,error,refresh}=useBookDetail()
           <p>第 {{book.number || detail?.position}} 卷 · {{book.pages}} 页</p>
         </div>
         <div class="book-reading">
-          <ReadStatus :key="book.id" :id="book.id" :pages="book.pages" v-slot="{inProgress}">
+          <ReadStatus :key="book.id + ':' + book.pages" :id="book.id" :pages="book.pages" v-slot="{inProgress}">
             <div class="actions">
               <RouterLink class="primary" :to="'/book/'+book.id+'/read'">{{inProgress ? '继续阅读' : '阅读'}}</RouterLink>
               <RouterLink :to="'/book/'+book.id+'/read?incognito=true'">无痕阅读</RouterLink>
