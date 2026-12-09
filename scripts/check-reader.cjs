@@ -1627,10 +1627,10 @@ async function verifyPagedShelfReturn(page, base, temp) {
   await page.unroute('**/cover?*')
 }
 
-async function scanFromShelf(page) {
+async function scanFromShelf(page, label = '扫描全部书库') {
   const started = page.waitForResponse(response => response.request().method() === 'POST' &&
     new URL(response.url()).pathname === '/api/library/scan')
-  await page.getByRole('button', {name:'扫描全部书库', exact:true}).click()
+  await page.getByRole('button', {name:label, exact:typeof label === 'string'}).click()
   const response = await started
   assert(response.ok(), '书架应成功启动扫描')
   const job = await response.json()
@@ -1895,6 +1895,29 @@ with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
       await admin.locator('.reader-bottom a[href*="' + remaining.id + '"]').click({timeout:2500})
       await admin.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
       assert(new URL(admin.url()).hash.includes(remaining.id))
+      return
+    }
+    if (process.argv.includes('--library-scan-scope')) {
+      const primary = path.join(temp, '.local/library')
+      const secondary = path.join(temp, 'scan-scope-library')
+      fs.mkdirSync(secondary)
+      const sample = path.join(primary, 'Fern Valley.cbz')
+      fs.copyFileSync(sample, path.join(secondary, '已有卷.cbz'))
+      await admin.goto(base + '/#/manage/libraries')
+      await admin.getByLabel('书库名称', {exact:true}).fill('扫描范围验收')
+      await admin.getByLabel('服务器上的绝对目录').fill(secondary)
+      await admin.getByRole('button', {name:'添加并扫描'}).click()
+      await admin.getByRole('heading', {name:'扫描范围验收', exact:true}).waitFor()
+      fs.copyFileSync(sample, path.join(primary, '主库新增.cbz'))
+      fs.copyFileSync(sample, path.join(secondary, '次库新增.cbz'))
+      const report = await scanFromShelf(admin, /^扫描.*书库$/)
+      const titles = async () => (await (await admin.request.get(base + '/api/books')).json()).map(book => book.title)
+      const afterScopedScan = await titles()
+      assert.deepEqual({opened:report.report.opened, secondary:afterScopedScan.includes('次库新增'),
+        primary:afterScopedScan.includes('主库新增')}, {opened:1, secondary:true, primary:false})
+      await admin.goto(base + '/#/library')
+      await scanFromShelf(admin)
+      assert((await titles()).includes('主库新增'))
       return
     }
     if (process.argv.includes('--series-volume-order')) {
