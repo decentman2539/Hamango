@@ -1648,7 +1648,7 @@ volume.parent.mkdir()
 (library / "Moon Atlas.cbz").rename(volume)
 with ZipFile(volume) as original, ZipFile(volume.with_suffix(".tmp"), "w") as updated:
     names = [
-        "cover.png", "Part2/1.png", "Part2/2.png", "Part2/10.png",
+        "cover.png", "Part2/1.png", "./Part2/2.png", "Part2/10.png",
         "Part2/Appendix.png", "Part10/1.png", "Part10/2.png",
         "Part10/page2.png", "PART10/PAGE9.png", "Part10/page10.png",
     ]

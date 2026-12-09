@@ -22,7 +22,7 @@ func TestNumericPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	z := zip.NewWriter(f)
-	for _, name := range []string{"10.png", "3.JFIF", "notes.txt", "part2/@eaDir/page.jpg/SYNOPHOTO_THUMB_M.jpg", "__MACOSX/sub/cover.jpg", "part2/._page2.jpg", "2.GIF", "1.WeBP", "part10/page1.jpg", "PART2/Page9.jpg", "part2/page10.jpg", "part2/page2.jpg", "part2/page1.jpg", `part2\3.png`, `part2\._ignored.png`, `__MACOSX\part2\extra.jpg`} {
+	for _, name := range []string{"10.png", "3.JFIF", "notes.txt", "part2/@eaDir/page.jpg/SYNOPHOTO_THUMB_M.jpg", "__MACOSX/sub/cover.jpg", "part2/._page2.jpg", "./2.GIF", "1.WeBP", "part10/page1.jpg", "PART2/Page9.jpg", "part2/page10.jpg", "part2/page2.jpg", "part2/page1.jpg", `part2\3.png`, `part2\._ignored.png`, `__MACOSX\part2\extra.jpg`} {
 		w, err := z.Create(name)
 		if err != nil {
 			t.Fatal(err)
@@ -50,7 +50,7 @@ func TestNumericPages(t *testing.T) {
 	if len(book.Pages) != 10 {
 		t.Fatal(len(book.Pages))
 	}
-	for i, want := range []string{"1.WeBP", "2.GIF", "3.JFIF", "10.png", "part2/3.png", "part2/page1.jpg", "part2/page2.jpg", "PART2/Page9.jpg", "part2/page10.jpg", "part10/page1.jpg"} {
+	for i, want := range []string{"1.WeBP", "./2.GIF", "3.JFIF", "10.png", "part2/3.png", "part2/page1.jpg", "part2/page2.jpg", "PART2/Page9.jpg", "part2/page10.jpg", "part10/page1.jpg"} {
 		if book.Pages[i].Name != want {
 			t.Errorf("page %d: %s", i+1, book.Pages[i].Name)
 		}

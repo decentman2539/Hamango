@@ -71,6 +71,8 @@ func (v *Volume) add(name string, source memberSource) {
 func AnalysisVersion(name string) int {
 	switch strings.ToLower(filepath.Ext(name)) {
 	case ".rar", ".cbr":
+		return 12
+	case ".cbz", ".zip":
 		return 11
 	default:
 		return 10
@@ -198,7 +200,7 @@ type pageSortKey struct {
 }
 
 func pageKey(name string) pageSortKey {
-	dir, base := path.Split(strings.ToLower(name))
+	dir, base := path.Split(strings.ToLower(path.Clean(name)))
 	return pageSortKey{dir, base, isPageNumber(base)}
 }
 
