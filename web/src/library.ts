@@ -86,10 +86,10 @@ export const scanStateLabels:Record<ScanJob['state'],string>={
  running:'运行中',done:'已完成',warning:'部分文件失败',failed:'失败',interrupted:'服务重启时中断'
 }
 
-export async function recentTasks(retryTransient = false): Promise<ScanJob[]> {
+export async function recentTasks(retryTransient = false, signal?: AbortSignal): Promise<ScanJob[]> {
  const owner = user.value
  try {
-  const response = await fetch('/api/tasks')
+  const response = await fetch('/api/tasks', {signal})
   if (response.ok) return response.json()
   if (!retryTransient || response.status < 500) throw Error('无法读取任务')
  } catch (error) {
@@ -97,7 +97,7 @@ export async function recentTasks(retryTransient = false): Promise<ScanJob[]> {
  }
  await new Promise(resolve => setTimeout(resolve, 1000))
  if (owner !== user.value) throw Error('登录会话已切换')
- return recentTasks()
+ return recentTasks(false, signal)
 }
 
 watch(user, () => { scanning.value = false }, {flush:"sync"})

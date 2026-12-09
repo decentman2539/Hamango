@@ -14,19 +14,26 @@ const scanActive = computed(() => scanning.value || tasks.value.some(task => tas
 const error=ref('')
 const loaded=ref(false)
 let timer:ReturnType<typeof setTimeout>
-let disposed=false
+const request = new AbortController()
 async function refresh(){
  try{
-  tasks.value=await recentTasks()
+  tasks.value=await recentTasks(false, request.signal)
   error.value=''
- }catch{error.value='无法读取后台任务'}
+ }catch{
+  if (!request.signal.aborted) error.value='无法读取后台任务'
+ }
  finally{
-  loaded.value=true
-  if(!disposed)timer=setTimeout(refresh,2000)
+  if (!request.signal.aborted) {
+   loaded.value=true
+   timer=setTimeout(refresh,2000)
+  }
  }
 }
 onMounted(()=>{if(user.value?.admin)refresh()})
-onUnmounted(()=>{disposed=true;clearTimeout(timer)})
+onUnmounted(()=>{
+ request.abort()
+ clearTimeout(timer)
+})
 </script>
 
 <template>

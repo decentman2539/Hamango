@@ -1,6 +1,7 @@
 package scan
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"log"
@@ -112,8 +113,8 @@ func (j *Jobs) RecordStartup(started time.Time, report Report) error {
 
 func (j *Jobs) Wait() { j.workers.Wait() }
 
-func (j *Jobs) Recent() ([]Job, error) {
-	rows, err := j.db.Query("SELECT id,state,started,finished,report FROM scan_jobs ORDER BY id DESC LIMIT 50")
+func (j *Jobs) Recent(ctx context.Context) ([]Job, error) {
+	rows, err := j.db.QueryContext(ctx, "SELECT id,state,started,finished,report FROM scan_jobs ORDER BY id DESC LIMIT 50")
 	if err != nil {
 		return nil, err
 	}

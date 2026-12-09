@@ -2712,6 +2712,24 @@ with sqlite3.connect(sys.argv[1]) as db:
     assert.equal((await scanReader.request.get(taskURL)).status(), 403)
     assert.deepEqual(await (await taskTab.request.get(taskURL)).json(), afterRetry)
     await scanReader.close()
+    await taskTab.addInitScript(() => {
+      const fetchRequest = window.fetch.bind(window)
+      window.fetch = (input, options) => {
+        if (input !== '/api/tasks') return fetchRequest(input, options)
+        document.documentElement.dataset.taskRequest = 'pending'
+        return new Promise((_, reject) => {
+          options?.signal?.addEventListener('abort', () => {
+            document.documentElement.dataset.taskRequest = 'aborted'
+            reject(options.signal.reason)
+          }, {once: true})
+        })
+      }
+    })
+    await taskTab.reload()
+    await taskTab.waitForFunction(() => document.documentElement.dataset.taskRequest === 'pending')
+    await taskTab.evaluate(() => { location.hash = '/library' })
+    await taskTab.waitForFunction(() => document.documentElement.dataset.taskRequest === 'aborted',
+      null, {timeout: 3000})
     await taskTab.close()
     await admin.reload()
     await read.click()

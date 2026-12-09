@@ -269,7 +269,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			http.Error(w, "需要管理员权限", 403)
 			return
 		}
-		history, err := jobs.Recent()
+		history, err := jobs.Recent(r.Context())
 		if err != nil {
 			http.Error(w, "无法读取任务记录", 500)
 			return
