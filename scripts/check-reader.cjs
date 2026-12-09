@@ -3605,6 +3605,18 @@ with ZipFile(sys.argv[1]) as series:
       return
     }
     if (process.argv.includes('--duplicate-books')) {
+      async function waitForDuplicateScan(id) {
+        const deadline = Date.now() + 6000
+        while (Date.now() < deadline) {
+          const response = await admin.request.get(base + '/api/tasks')
+          assert(response.ok())
+          const task = (await response.json()).find(task => task.id === id)
+          if (task?.state === 'done') return
+          assert.notEqual(task?.state, 'failed')
+          await delay(50)
+        }
+        assert.fail(`Scan ${id} did not complete`)
+      }
       await admin.goto(base + '/#/manage/libraries')
       await admin.getByRole('link', {name:'重复卷册'}).click()
       await admin.getByText('没有重复卷册').waitFor()
@@ -3613,7 +3625,7 @@ with ZipFile(sys.argv[1]) as series:
       const scan = await admin.request.post(base + '/api/library/scan')
       assert(scan.ok())
       const {id} = await scan.json()
-      await admin.waitForFunction(async id => (await (await fetch('/api/tasks')).json()).some(task => task.id === id && task.state === 'done'), id)
+      await waitForDuplicateScan(id)
       const members = admin.locator('.duplicate-groups').getByRole('link')
       const copy = members.getByText('查重副本', {exact:true})
       await copy.waitFor()
@@ -3637,7 +3649,7 @@ for i in range(24):
       const secondScan = await admin.request.post(base + '/api/library/scan')
       assert(secondScan.ok())
       const secondJob = await secondScan.json()
-      await admin.waitForFunction(async id => (await (await fetch('/api/tasks')).json()).some(task => task.id === id && task.state === 'done'), secondJob.id)
+      await waitForDuplicateScan(secondJob.id)
       const next = admin.getByRole('link', {name:'下一页', exact:true})
       await next.click({timeout:6000})
       await admin.locator('.shelf-ready').getByText('第 2 / 2 页', {exact:true}).waitFor()
@@ -3650,12 +3662,12 @@ for i in range(24):
         fs.copyFileSync(path.join(folder, 'Fern Valley.cbz'), path.join(folder, `大量副本 ${i}.cbz`))
       }
       const bulkScan = await (await admin.request.post(base + '/api/library/scan')).json()
-      await admin.waitForFunction(async id => (await (await fetch('/api/tasks')).json()).some(task => task.id === id && task.state === 'done'), bulkScan.id)
+      await waitForDuplicateScan(bulkScan.id)
       const summary = await (await admin.request.get(base + '/api/duplicates?page=1')).json()
       const second = await (await admin.request.get(base + '/api/duplicates?page=2')).json()
       const results = [summary, second]
       const overview = results.find(result => result.groups.some(group => group.length > 2))
-      assert(overview)
+      assert(overview, JSON.stringify(results.map(result => ({sizes: result.sizes, pages: result.pages}))))
       const preview = overview.groups.find(group => group.length > 2)
       assert.equal(preview.length, 4)
       await admin.goto(base + '/#/manage/duplicates?page=' + (results.indexOf(overview) + 1))
@@ -3672,7 +3684,7 @@ for i in range(24):
       await admin.locator('.shelf-ready').getByText('第 2 / 2 页', {exact:true}).waitFor()
       fs.renameSync(path.join(folder, preview[0].source), path.join(temp, 'removed-duplicate.cbz'))
       const removal = await (await admin.request.post(base + '/api/library/scan')).json()
-      await admin.waitForFunction(async id => (await (await fetch('/api/tasks')).json()).some(task => task.id === id && task.state === 'done'), removal.id)
+      await waitForDuplicateScan(removal.id)
       await admin.locator('.shelf-ready .duplicate-groups a').nth(1).waitFor({state:'hidden', timeout:6000})
       await admin.locator('.shelf-ready .duplicate-groups a').first().waitFor({timeout:6000})
       const afterRemoval = await (await admin.request.get(base + '/api/duplicates?' + new URL(admin.url()).hash.split('?')[1])).json()
@@ -4405,7 +4417,7 @@ for i in range(24):
         const book = adminBooks.find(book => book.title === '外部扫描样书')
         assert((await reader.request.put(base + `/api/books/${book.id}/progress?location=true`, {data:{page:2, block:0}})).ok())
         await reader.goto(base + '/#/history')
-        const historyLink = reader.locator(`.history a[href="#/book/${book.id}/read"]`)
+        const historyLink = reader.locator(`.history a[href="#/book/${book.id}/read?from=history"]`)
         await historyLink.getByText('外部扫描样书', {exact:true}).waitFor()
         // Replace the archive at the same path so the scan updates the page count.
         const replacement = adminBooks.find(candidate => candidate.source.endsWith('.cbz') && candidate.pages !== book.pages && candidate.libraryId === book.libraryId)
