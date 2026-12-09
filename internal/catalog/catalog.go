@@ -153,6 +153,13 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 			continue
 		}
 		readableSource = true
+		// A completed single-library snapshot can be kept intact when every
+		// discovered file still has its published analysis and no edits to apply.
+		if newSource == nil && len(sources) == 1 && lib.documents != nil && lib.restoredSearch == nil &&
+			len(edits) == 0 && len(lib.invalidZIP) == 0 && lib.matchesScan(source, files) {
+			report.Books = len(files)
+			return report, nil
+		}
 		books = slices.Grow(books, len(files))
 		if len(byID) == 0 {
 			byID = make(map[string]int, len(files))
@@ -280,6 +287,22 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 	lib.mu.Unlock()
 	report.Books = len(books)
 	return report, nil
+}
+
+func (lib *Library) matchesScan(source Source, files []scan.File) bool {
+	if len(files) != len(lib.books) {
+		return false
+	}
+	for i, file := range files {
+		book := &lib.books[i]
+		file.Modified = file.Modified.UTC()
+		if book.version != file || book.LibraryID != source.ID || book.Path != filepath.Join(source.Path, file.Relative) ||
+			book.metadataWarning != "" || book.documentID == "" || book.Edits != (MetadataEdit{}) ||
+			book.analysisVersion != archive.AnalysisVersion(book.Path) {
+			return false
+		}
+	}
+	return true
 }
 
 // Both indexes are immutable once published. Compare the fields they reference
