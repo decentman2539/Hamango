@@ -51,24 +51,32 @@ async function check(base, credentialFile) {
     const location = await page.request.get(`${base}/api/books/${book.id}/progress?recorded=true`)
     assert(location.ok())
     assert.equal(await location.json(), 0, 'Use an account with no saved progress for this volume')
-    await page.goto(`${base}/#/library?page=${shelfPage}`)
-    await page.locator(`.volume-card a.card[href^="#/book/${book.id}?"]`).click()
-    await page.getByRole('link', {name:'阅读', exact:true}).click()
-    await decode(page, 1)
-    const link = page.url()
-    const saved = page.waitForResponse(r => r.url() === progress && r.request().method() === 'PUT' && r.request().postDataJSON()?.page === 2)
-    await page.keyboard.press('ArrowRight')
-    await decode(page, 2)
-    assert((await saved).ok())
-    const returning = await login()
-    await returning.goto(link)
-    await decode(returning, 2)
-    await returning.close()
-    await page.goto('about:blank')
-    assert.equal((await page.request.delete(progress)).status(), 204)
-    const cleared = await page.request.get(`${base}/api/books/${book.id}/progress?recorded=true`)
-    assert(cleared.ok())
-    assert.equal(await cleared.json(), 0)
+    try {
+      await page.goto(`${base}/#/library?page=${shelfPage}`)
+      await page.locator(`.volume-card a.card[href^="#/book/${book.id}?"]`).click()
+      await page.getByRole('link', {name:'阅读', exact:true}).click()
+      await decode(page, 1)
+      const link = page.url()
+      const [saved] = await Promise.all([
+        page.waitForResponse(r => r.url() === progress && r.request().method() === 'PUT' && r.request().postDataJSON()?.page === 2),
+        page.keyboard.press('ArrowRight'),
+      ])
+      assert(saved.ok())
+      await decode(page, 2)
+      const returning = await login()
+      try {
+        await returning.goto(link)
+        await decode(returning, 2)
+      } finally {
+        await returning.close()
+      }
+    } finally {
+      await page.goto('about:blank')
+      assert.equal((await page.request.delete(progress)).status(), 204)
+      const cleared = await page.request.get(`${base}/api/books/${book.id}/progress?recorded=true`)
+      assert(cleared.ok())
+      assert.equal(await cleared.json(), 0)
+    }
     console.log(JSON.stringify({books:total, shelfMs, scanState:scan.state, resumedPage:2}))
   } finally {
     await browser.close()
