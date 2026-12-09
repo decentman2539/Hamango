@@ -48,9 +48,15 @@ function reshuffle() {
 }
 const filtersReady = ref(true)
 const filters = computed(() => shelfFilters(route.query))
+const initials = [...'ABCDEFGHIJKLMNOPQRSTUVWXYZ']
+const initial = computed({
+  get: () => typeof route.query.initial === 'string' ? route.query.initial : '',
+  set: value => router.push({query: {...route.query, initial: value || undefined, page: undefined}}),
+})
 const filterParams = computed(() => {
   const params = new URLSearchParams()
   appendShelfFilters(params, route.query)
+  if (initial.value) params.set('initial', initial.value)
   return params.toString()
 })
 watch([query, page, library], ([value]) => {
@@ -109,6 +115,13 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
   <label>系列排序
     <select ref="sortSelect" :value="randomSort ? 'random' : sort" @change="changeSort">
       <option v-for="option in sortOptions" :key="option.value" :value="option.value">{{option.label}}</option>
+    </select>
+  </label>
+  <label>首字母
+    <select v-model="initial">
+      <option value="">全部</option>
+      <option v-for="letter in initials" :key="letter">{{letter}}</option>
+      <option>#</option>
     </select>
   </label>
   <button v-if="randomSort" @click="reshuffle">重新打乱</button>

@@ -131,6 +131,15 @@ func TestSeriesPageGroupsByLibraryBeforePaging(t *testing.T) {
 	if err != nil || page.Total != 1 || len(page.Items) != 0 {
 		t.Fatalf("%+v %v", page, err)
 	}
+	initial, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []int64{1, 2}, Initial: "#", Limit: 1})
+	if err != nil || initial.Total != 3 || len(initial.Items) != 1 {
+		t.Fatalf("initial group: %+v, %v", initial, err)
+	}
+	initial, err = store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []int64{1}, Initial: "Z", Limit: 1})
+	if err != nil || initial.Total != 0 {
+		t.Fatalf("initial Z: %+v, %v", initial, err)
+	}
+
 	expected := 2
 	for _, libraryID := range []int64{1, 2} {
 		ref := SeriesRef{libraryID, "Étoile"}

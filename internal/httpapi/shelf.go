@@ -111,8 +111,17 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 				return
 			}
 
+			initial := ""
+			if r.URL.Path == "/api/series" {
+				initial = query.Get("initial")
+				if initial != "" && initial != "#" && (len(initial) != 1 || initial[0] < 'A' || initial[0] > 'Z') {
+					http.Error(w, "无效首字母", http.StatusBadRequest)
+					return
+				}
+			}
+
 			filter := catalog.ShelfFilter{
-				Complete: complete, AnyGenres: query["genre"], ReleaseYears: query["releaseYear"], AgeRating: query.Get("ageRating"), Language: query.Get("language"), Publisher: query.Get("publisher"),
+				Initial: initial, Complete: complete, AnyGenres: query["genre"], ReleaseYears: query["releaseYear"], AgeRating: query.Get("ageRating"), Language: query.Get("language"), Publisher: query.Get("publisher"),
 				SeriesStatuses: query["seriesStatus"], Sort: query.Get("sort"), Format: query.Get("format"), Writer: query.Get("writer"),
 				Libraries: allowed, Search: query.Get("q"), UserID: currentUser(r).ID,
 				States: query["state"], Tags: query["tag"], ExcludedTags: query["excludeTag"], Limit: 24, Offset: (page - 1) * 24,
