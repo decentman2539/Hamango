@@ -17,7 +17,7 @@ type File struct {
 	Stamp    string
 }
 
-func Files(root string) ([]File, int, error) {
+func Files(root string, previousCount int) ([]File, int, error) {
 	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, 0, err
@@ -29,7 +29,8 @@ func Files(root string) ([]File, int, error) {
 	if !info.IsDir() {
 		return nil, 0, fmt.Errorf("书库路径不是目录: %s", root)
 	}
-	var files []File
+	// Leave room for the usual incremental scan after a few volumes arrive.
+	files := make([]File, 0, previousCount+min(24, previousCount))
 	directories := 0
 	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {

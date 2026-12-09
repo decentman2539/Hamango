@@ -12,14 +12,14 @@ func TestRootMustResolveToDirectory(t *testing.T) {
 	if err := os.WriteFile(book, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := Files(book); err == nil {
+	if _, _, err := Files(book, 0); err == nil {
 		t.Fatal("regular file accepted as library root")
 	}
 	link := filepath.Join(t.TempDir(), "books")
 	if err := os.Symlink(dir, link); err != nil {
 		t.Fatal(err)
 	}
-	files, directories, err := Files(link)
+	files, directories, err := Files(link, 0)
 	if err != nil || directories != 1 || len(files) != 1 || files[0].Relative != "01.cbz" {
 		t.Fatal(files, err)
 	}
@@ -36,7 +36,7 @@ func TestFilesSkipFilesystemMetadata(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	files, directories, err := Files(root)
+	files, directories, err := Files(root, 0)
 	if err != nil || directories != 3 || len(files) != 2 || files[0].Relative != ".collection/03.pdf" || files[1].Relative != "Series/01.cbz" {
 		t.Fatal(files, directories, err)
 	}

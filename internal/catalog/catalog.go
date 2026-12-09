@@ -115,8 +115,14 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 	}
 	var primaryScanErr error
 	var readableSource bool
+	previousCounts := make(map[int64]int, len(sources))
+	if newSource == nil {
+		for i := range lib.books {
+			previousCounts[lib.books[i].LibraryID]++
+		}
+	}
 	for _, source := range sources {
-		files, directories, err := scan.Files(source.Path)
+		files, directories, err := scan.Files(source.Path, previousCounts[source.ID])
 		report.Directories += directories
 		if err != nil {
 			if newSource != nil {
