@@ -82,3 +82,15 @@ with tempfile.TemporaryDirectory() as directory:
         assert len(digests) == len(changed)
         print(f"CBZ read bytes {sizes[-1]}, separate SHA-256 pass {checksum_bytes}")
     assert sizes[0] > 0 and sizes[1] == 0 and 0 < sizes[2] < sizes[0]
+
+    # Give one archive many paths while keeping a byte-identical independent file.
+    linked_library = work / "linked-books"
+    linked_library.mkdir()
+    original = linked_library / "original.cbz"
+    data = next(library.glob("*.cbz")).read_bytes()
+    original.write_bytes(data)
+    for index in range(1, 16):
+        os.link(original, linked_library / f"link-{index}.cbz")
+    (linked_library / "independent.cbz").write_bytes(data)
+    linked_bytes = scan(work, linked_library, "linked")
+    assert 2 * len(data) <= linked_bytes < 3 * len(data), linked_bytes

@@ -121,6 +121,8 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 		}
 	}
 	var previousPaths map[volumePath]int
+	const maxCachedDigests = 4096
+	digestsByVersion := make(map[string]string)
 	for _, source := range sources {
 		files, directories, err := scan.Files(source.Path, previousCounts[source.ID])
 		report.Directories += directories
@@ -209,7 +211,10 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 					}
 				}
 				if err == nil {
-					digest, err = fileDigest(path)
+					digest = digestsByVersion[file.Stamp]
+					if digest == "" {
+						digest, err = fileDigest(path)
+					}
 				}
 				infoAfter, statErr := os.Stat(path)
 				unstable := statErr != nil || infoAfter.Size() != file.Size || !infoAfter.ModTime().Equal(file.Modified) || scan.FileVersion(infoAfter) != file.Stamp
@@ -229,6 +234,10 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 						books = append(books, book)
 					}
 					continue
+				}
+				// Publish only after verifying this path still refers to the scanned file.
+				if file.Stamp != "" && len(digestsByVersion) < maxCachedDigests {
+					digestsByVersion[file.Stamp] = digest
 				}
 				name := filepath.Base(path)
 				title := strings.TrimSuffix(name, filepath.Ext(name))
