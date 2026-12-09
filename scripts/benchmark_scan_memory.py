@@ -29,20 +29,18 @@ with tempfile.TemporaryDirectory() as temp:
     address = f"127.0.0.1:{port}"
     client = build_opener(ProxyHandler({}), HTTPCookieProcessor(CookieJar()))
 
-    def request(path, data=None):
+    def request(path, data=None, timeout=60):
         body = json.dumps(data).encode() if data is not None else None
         req = Request(f"http://{address}{path}", data=body, headers={"Content-Type": "application/json"})
-        with client.open(req, timeout=60) as response:
+        with client.open(req, timeout=timeout) as response:
             return response.read()
 
     server = subprocess.Popen([args.binary.resolve(), "-library", root, "-database",
-                               Path(temp) / "db", "-listen", address], stderr=subprocess.PIPE, text=True)
+                               Path(temp) / "db", "-listen", address])
     try:
-        if "0 books," not in server.stderr.readline():
-            raise RuntimeError("empty library failed to start")
         for attempt in range(100):
             try:
-                request("/healthz")
+                request("/healthz", timeout=1)
                 break
             except OSError:
                 if server.poll() is not None or attempt == 99:
