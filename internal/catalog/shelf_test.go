@@ -107,6 +107,8 @@ func TestSeriesPageGroupsByLibraryBeforePaging(t *testing.T) {
 	fixture(t, root, "Étoile/01.cbz")
 	fixture(t, root, "Étoile/02.cbz")
 	fixture(t, root, "星/01.cbz")
+	fixture(t, root, "maple/01.cbz")
+	fixture(t, root, "Moon/01.cbz")
 	lib, err := Load(root, store.db)
 	if err != nil {
 		t.Fatal(err)
@@ -123,8 +125,19 @@ func TestSeriesPageGroupsByLibraryBeforePaging(t *testing.T) {
 	if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0].SeriesRef != (SeriesRef{2, "Étoile"}) {
 		t.Fatalf("%+v %v", page, err)
 	}
+	var coverID string
+	for _, book := range lib.List() {
+		if book.LibraryID == 1 && book.Source == "Étoile/01.cbz" {
+			coverID = book.ID
+			break
+		}
+	}
+	if coverID == "" {
+		t.Fatal("missing first Étoile volume")
+	}
+
 	first, err := store.SeriesPage(context.Background(), []int64{1}, "éTOILE", 1, 0)
-	if err != nil || len(first.Items) != 1 || first.Items[0].Volumes != 2 || first.Items[0].CoverID != lib.List()[0].ID {
+	if err != nil || len(first.Items) != 1 || first.Items[0].Volumes != 2 || first.Items[0].CoverID != coverID {
 		t.Fatalf("%+v %v", first, err)
 	}
 	page, err = store.SeriesPage(context.Background(), []int64{1}, "éTOILE", 1, 1)
@@ -138,6 +151,13 @@ func TestSeriesPageGroupsByLibraryBeforePaging(t *testing.T) {
 	initial, err = store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []int64{1}, Initial: "Z", Limit: 1})
 	if err != nil || initial.Total != 0 {
 		t.Fatalf("initial Z: %+v, %v", initial, err)
+	}
+
+	for offset, name := range []string{"Moon", "maple"} {
+		p, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []int64{1}, Initial: "M", Limit: 1, Offset: offset})
+		if err != nil || p.Total != 2 || len(p.Items) != 1 || p.Items[0].Series != name {
+			t.Fatalf("initial M, offset %d: %+v, %v", offset, p, err)
+		}
 	}
 
 	expected := 2
