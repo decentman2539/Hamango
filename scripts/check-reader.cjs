@@ -1905,6 +1905,10 @@ with ZipFile(sys.argv[1], 'a') as book:
 `, path.join(folder, name + '.cbz')])
       }
     }
+    const startupRetry = process.argv.includes('--startup-scan-retry')
+    const libraryPath = path.join(temp, '.local/library')
+    const unavailablePath = path.join(temp, '.local/unavailable-library')
+    if (startupRetry) fs.renameSync(libraryPath, unavailablePath)
     await start()
     browser = await chromium.launch({executablePath: process.env.CHROME_BIN})
     const admin = await browser.newPage()
@@ -1912,6 +1916,20 @@ with ZipFile(sys.argv[1], 'a') as book:
     await admin.getByLabel('邮箱').fill('admin@example.test')
     await admin.getByLabel('密码', {exact: true}).fill('test-reader')
     await admin.getByText('创建并登录').click()
+    if (startupRetry) {
+      await admin.goto(base + '/#/tasks')
+      const retry = admin.getByRole('button', {name:'重新扫描全部书库', exact:true})
+      await retry.waitFor()
+      fs.renameSync(unavailablePath, libraryPath)
+      const submitted = admin.waitForResponse(response =>
+        new URL(response.url()).pathname === '/api/library/scan' && response.request().method() === 'POST')
+      await retry.click()
+      assert.equal((await submitted).status(), 202)
+      await admin.waitForFunction(async () => (await (await fetch('/api/tasks')).json())[0]?.state === 'done')
+      await admin.goto(base + '/#/library')
+      await admin.locator('.volume-card .card').first().waitFor()
+      return
+    }
     await admin.locator('.volume-card .card').first().waitFor()
     if (process.argv.includes('--deep-scan') || process.argv.includes('--refresh-metadata') || process.argv.includes('--analyze-library')) {
       const metadata = process.argv.includes('--refresh-metadata')

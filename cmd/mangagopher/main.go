@@ -60,7 +60,7 @@ func main() {
 		log.Fatal(err)
 	}
 	started := time.Now()
-	lib, report, err := catalog.LoadWithReport(*dir, db)
+	lib, err := catalog.Open(*dir, db)
 	if err != nil {
 		log.Fatal(err)
 	}
@@ -71,13 +71,27 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	if err := jobs.RecordStartup(started, report); err != nil {
+	snapshotReady, err := lib.StartupSnapshotReady()
+	if err != nil {
 		log.Fatal(err)
 	}
-	for _, warning := range report.Errors {
-		log.Printf("scan: %s", warning)
+	if snapshotReady {
+		if _, err := jobs.Start(scan.Scope{}, false); err != nil {
+			log.Fatal(err)
+		}
+	} else {
+		report, err := lib.Refresh()
+		if err != nil {
+			log.Fatal(err)
+		}
+		if err := jobs.RecordStartup(started, report); err != nil {
+			log.Fatal(err)
+		}
+		for _, warning := range report.Errors {
+			log.Printf("scan: %s", warning)
+		}
 	}
-	log.Printf("%d books, opened %d archives, http://%s", report.Books, report.Opened, *addr)
+	log.Printf("http://%s", *addr)
 	app := httpapi.Handler(lib, tags, accounts, progress, lists, collections, jobs, covers)
 	server := &http.Server{Addr: *addr, Handler: withStatus(app, db)}
 	stopping, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -87,6 +101,7 @@ func main() {
 	backfilled := make(chan struct{})
 	go func() {
 		defer close(backfilled)
+		jobs.Wait()
 		if err := lib.BackfillDigests(stopping); err != nil && stopping.Err() == nil {
 			log.Printf("卷册摘要: %v", err)
 		}

@@ -66,57 +66,94 @@ func Load(root string, db *sql.DB) (*Library, error) {
 }
 
 func LoadWithReport(root string, db *sql.DB) (*Library, scan.Report, error) {
-	root, err := filepath.Abs(root)
+	lib, err := Open(root, db)
 	if err != nil {
 		return nil, scan.Report{}, err
 	}
+	report, err := lib.Refresh()
+	return lib, report, err
+}
+
+// Open initializes the catalog and restores its index before scanning the files.
+func Open(root string, db *sql.DB) (*Library, error) {
+	root, err := filepath.Abs(root)
+	if err != nil {
+		return nil, err
+	}
 	var needsVolumeKey bool
 	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('shelf')) AND NOT EXISTS(SELECT 1 FROM pragma_table_info('shelf') WHERE name='volume_key')").Scan(&needsVolumeKey); err != nil {
-		return nil, scan.Report{}, err
+		return nil, err
 	}
 	if needsVolumeKey {
 		if _, err := db.Exec("ALTER TABLE shelf ADD COLUMN volume_key TEXT"); err != nil {
-			return nil, scan.Report{}, err
+			return nil, err
 		}
 	}
 	var needsWriterKey bool
 	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('shelf')) AND NOT EXISTS(SELECT 1 FROM pragma_table_info('shelf') WHERE name='writer_key')").Scan(&needsWriterKey); err != nil {
-		return nil, scan.Report{}, err
+		return nil, err
 	}
 	if needsWriterKey {
 		if _, err := db.Exec("ALTER TABLE shelf ADD COLUMN writer_key TEXT NOT NULL DEFAULT ''"); err != nil {
-			return nil, scan.Report{}, err
+			return nil, err
 		}
 	}
 	_, err = db.Exec(identitySchema + shelfSchema + analysisSchema + "CREATE TABLE IF NOT EXISTS discovery(book_id TEXT PRIMARY KEY, added INTEGER NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS library_roots(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,path TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS metadata_edits(book_id TEXT PRIMARY KEY,fields TEXT NOT NULL) WITHOUT ROWID")
 	if err != nil {
-		return nil, scan.Report{}, err
+		return nil, err
 	}
 	var hasReleaseDate bool
 	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('shelf') WHERE name='release_date')").Scan(&hasReleaseDate); err != nil {
-		return nil, scan.Report{}, err
+		return nil, err
 	}
 	if !hasReleaseDate {
 		if _, err := db.Exec("ALTER TABLE shelf ADD COLUMN release_date TEXT NOT NULL DEFAULT ''"); err != nil {
-			return nil, scan.Report{}, err
+			return nil, err
 		}
 	}
 
 	_, err = db.Exec("INSERT INTO library_roots(id,name,path) VALUES(1,'我的书库',?) ON CONFLICT(id) DO UPDATE SET path=excluded.path WHERE path<>excluded.path", root)
 	if err != nil {
-		return nil, scan.Report{}, err
+		return nil, err
 	}
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS library_id_sequence(singleton INTEGER PRIMARY KEY CHECK(singleton=1), last_id INTEGER NOT NULL);
  INSERT INTO library_id_sequence(singleton,last_id) SELECT 1,MAX(id) FROM library_roots WHERE true
  ON CONFLICT(singleton) DO UPDATE SET last_id=MAX(last_id,excluded.last_id)`); err != nil {
-		return nil, scan.Report{}, err
+		return nil, err
 	}
 	lib := &Library{db: db}
 	if err := lib.restoreAnalysis(); err != nil {
-		return nil, scan.Report{}, err
+		return nil, err
 	}
-	report, err := lib.Refresh()
-	return lib, report, err
+	edits, err := lib.readEdits()
+	if err != nil {
+		return nil, err
+	}
+	for i := range lib.books {
+		lib.books[i].apply(edits[lib.books[i].ID])
+	}
+	lib.publishBooks(lib.books, lib.byID, false)
+	return lib, nil
+}
+
+// StartupSnapshotReady checks restored paths before the server starts.
+func (lib *Library) StartupSnapshotReady() (bool, error) {
+	sources, err := lib.Sources()
+	if err != nil {
+		return false, err
+	}
+	roots := make(map[int64]string, len(sources))
+	for _, source := range sources {
+		roots[source.ID] = source.Path
+	}
+	for _, book := range lib.books {
+		root := roots[book.LibraryID]
+		if root == "" || !filepath.IsLocal(book.Source) || book.Source == "." ||
+			book.Path != filepath.Join(root, book.Source) || book.analysisVersion == 0 {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 // Version identifies the published scan snapshot, including across restarts.

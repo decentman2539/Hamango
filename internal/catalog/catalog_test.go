@@ -1027,3 +1027,59 @@ func TestDeepScanReopensUnchangedArchives(t *testing.T) {
 	}
 
 }
+
+func TestOpenRestoresReadableSnapshot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "books")
+	fixture(t, root, "Series/Volume.cbz")
+	db, err := OpenDatabase(filepath.Join(t.TempDir(), "catalog.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := lib.List()[0].ID
+	title := "Edited title"
+	if _, err := lib.SetMetadata(id, MetadataEdit{Title: &title}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(root, root+"-offline"); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := Open(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book, ok := restored.Lookup(id)
+	if !ok || book.Title != title || book.Series != "Series" || restored.Version() == "" {
+		t.Fatalf("incomplete restored snapshot: %+v", book)
+	}
+}
+
+func TestStartupSnapshotRejectsChangedRoot(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "Volume.cbz")
+	db, err := OpenDatabase(filepath.Join(t.TempDir(), "catalog.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := Load(root, db); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		root string
+		want bool
+	}{{root, true}, {t.TempDir(), false}} {
+		lib, err := Open(tc.root, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ready, err := lib.StartupSnapshotReady()
+		if err != nil || ready != tc.want {
+			t.Fatalf("snapshot ready = %v, %v; want %v", ready, err, tc.want)
+		}
+	}
+}
