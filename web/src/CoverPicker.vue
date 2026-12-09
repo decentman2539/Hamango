@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import RenderedImage from './RenderedImage.vue'
-import {computed, ref, watch} from 'vue'
+import {computed, nextTick, ref, watch} from 'vue'
 import {coverURL,refreshCover,type Book} from './library'
 
 const props = defineProps<{book:Book}>()
 const editing = ref(false)
+const chooseButton = ref<HTMLButtonElement>()
+const pageInput = ref<HTMLInputElement>()
 const page = ref<number>(1)
 const saving = ref(false)
 const error = ref('')
@@ -20,6 +22,18 @@ watch(preview, () => {
   error.value = ''
 }, {flush: 'sync'})
 
+async function openEditor() {
+  editing.value = true
+  await nextTick()
+  pageInput.value?.focus()
+}
+
+async function closeEditor() {
+  editing.value = false
+  await nextTick()
+  chooseButton.value?.focus()
+}
+
 async function save() {
   if (saving.value || !preview.value || previewState.value !== 'ready') return
   saving.value = true
@@ -32,7 +46,7 @@ async function save() {
     })
     if (!response.ok) throw Error('无法保存所选封面')
     refreshCover(props.book)
-    editing.value = false
+    await closeEditor()
   } catch {
     error.value = '封面保存失败，请重试'
   } finally {
@@ -41,13 +55,13 @@ async function save() {
 }
 </script>
 <template>
-  <button v-if="!editing" @click="editing=true">选择封面</button>
+  <button v-if="!editing" ref="chooseButton" @click="openEditor">选择封面</button>
   <form v-else class="cover-picker" @submit.prevent="save">
-    <label>封面页码 <input type="number" min="1" :max="book.pages" required :disabled="saving" v-model.number="page"></label>
+    <label>封面页码 <input ref="pageInput" type="number" min="1" :max="book.pages" required :disabled="saving" v-model.number="page"></label>
     <p v-if="preview && previewState === 'failed'" role="alert">无法加载预览 <button type="button" @click="attempt++">重试</button></p>
     <RenderedImage v-else-if="preview" :key="preview" :src="preview" alt="所选页面预览"
       @load="previewState='ready'" @error="previewState='failed'"/>
-    <div class="actions"><button :disabled="saving || !preview || previewState !== 'ready'">保存封面</button><button type="button" :disabled="saving" @click="editing=false">取消</button></div>
+    <div class="actions"><button :disabled="saving || !preview || previewState !== 'ready'">保存封面</button><button type="button" :disabled="saving" @click="closeEditor">取消</button></div>
     <p v-if="error" role="alert">{{error}}</p>
   </form>
 </template>

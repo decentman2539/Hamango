@@ -294,10 +294,12 @@ async function verifyPdf(page, base, env, temp) {
   const preview = page.getByAltText('所选页面预览')
   const number = page.getByLabel('封面页码')
   const save = page.getByRole('button', {name: '保存封面'})
-  await choose.click()
+  await choose.press('Enter')
+  assert(await number.evaluate(input => input === document.activeElement), '打开封面编辑器后焦点应在页码输入框')
   await preview.evaluate(img => img.decode())
   await checkCancellation(env, () => number.fill('2'),
     () => page.getByRole('button', {name: '取消', exact: true}).click())
+  assert(await choose.evaluate(button => button === document.activeElement), '取消编辑后应回到选择封面按钮')
   await page.route(url => url.pathname.endsWith('/cover') && url.searchParams.get('page') === '2',
     route => route.fulfill({status: 503}), {times: 1})
   await choose.click()
@@ -310,6 +312,7 @@ async function verifyPdf(page, base, env, temp) {
     Array.from(new Uint8Array(await (await fetch(img.src)).arrayBuffer())))
   await save.click()
   await choose.waitFor()
+  assert(await choose.evaluate(button => button === document.activeElement), '保存封面后应回到选择封面按钮')
   const cover = await page.request.get(new URL(await page.locator('.book-cover').getAttribute('src'), base).href)
   assert(cover.ok())
   assert.deepEqual(await cover.body(), Buffer.from(bytes))
