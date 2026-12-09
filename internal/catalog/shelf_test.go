@@ -131,6 +131,23 @@ func TestSeriesPageGroupsByLibraryBeforePaging(t *testing.T) {
 	if err != nil || page.Total != 1 || len(page.Items) != 0 {
 		t.Fatalf("%+v %v", page, err)
 	}
+	expected := 2
+	for _, libraryID := range []int64{1, 2} {
+		ref := SeriesRef{libraryID, "Étoile"}
+		if err := store.SaveSeriesMetadata(ref, SeriesMetadata{TotalBookCount: &expected}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, tc := range []struct {
+		complete  string
+		libraryID int64
+	}{{"true", 1}, {"false", 2}} {
+		filter := ShelfFilter{Libraries: []int64{1, 2}, Search: "éTOILE", Complete: tc.complete, Limit: 24}
+		page, err := store.FilteredSeriesPage(context.Background(), filter)
+		if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].LibraryID != tc.libraryID {
+			t.Fatalf("complete=%s: %+v, %v", tc.complete, page, err)
+		}
+	}
 }
 
 func TestBookCardsPreserveVisibleOrder(t *testing.T) {
