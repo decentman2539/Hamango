@@ -751,7 +751,11 @@ func BenchmarkKOReaderDuplicateLookup(b *testing.B) {
 	}
 }
 
-func BenchmarkUnchangedLibraryScan(b *testing.B) {
+func BenchmarkUnchangedLibraryScan(b *testing.B) { benchmarkUnchangedScan(b, false) }
+
+func BenchmarkUnchangedEditedLibraryScan(b *testing.B) { benchmarkUnchangedScan(b, true) }
+
+func benchmarkUnchangedScan(b *testing.B, edited bool) {
 	root := b.TempDir()
 	data, err := os.ReadFile("../archive/testdata/panels.epub")
 	if err != nil {
@@ -773,6 +777,15 @@ func BenchmarkUnchangedLibraryScan(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
+	var editedID string
+	if edited {
+		book := lib.List()[0]
+		editedID = book.ID
+		title := "手工书名"
+		if _, err := lib.SetMetadata(book.ID, MetadataEdit{Title: &title}); err != nil {
+			b.Fatal(err)
+		}
+	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
@@ -781,4 +794,16 @@ func BenchmarkUnchangedLibraryScan(b *testing.B) {
 			b.Fatalf("%+v %v", report, err)
 		}
 	}
+	b.StopTimer()
+	if edited {
+		book, found := lib.Lookup(editedID)
+		if !found || book.Title != "手工书名" {
+			b.Fatal("edited title missing after scan")
+		}
+		var id string
+		if err := db.QueryRow("SELECT id FROM shelf WHERE instr(search,?)>0", "手工书名").Scan(&id); err != nil || id != editedID {
+			b.Fatalf("edited search result: %s, %v", id, err)
+		}
+	}
+
 }

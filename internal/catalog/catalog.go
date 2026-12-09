@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"sort"
 	"strings"
@@ -156,7 +157,7 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 		// A completed single-library snapshot can be kept intact when every
 		// discovered file still has its published analysis and no edits to apply.
 		if newSource == nil && len(sources) == 1 && lib.documents != nil && lib.restoredSearch == nil &&
-			len(edits) == 0 && len(lib.invalidZIP) == 0 && lib.matchesScan(source, files) {
+			len(lib.invalidZIP) == 0 && lib.matchesScan(source, files, edits) {
 			report.Books = len(files)
 			return report, nil
 		}
@@ -289,7 +290,7 @@ func (lib *Library) refresh(sources []Source, retryFailed bool, newSource *Sourc
 	return report, nil
 }
 
-func (lib *Library) matchesScan(source Source, files []scan.File) bool {
+func (lib *Library) matchesScan(source Source, files []scan.File, edits map[string]MetadataEdit) bool {
 	if len(files) != len(lib.books) {
 		return false
 	}
@@ -297,8 +298,11 @@ func (lib *Library) matchesScan(source Source, files []scan.File) bool {
 		book := &lib.books[i]
 		file.Modified = file.Modified.UTC()
 		if book.version != file || book.LibraryID != source.ID || book.Path != filepath.Join(source.Path, file.Relative) ||
-			book.metadataWarning != "" || book.documentID == "" || book.Edits != (MetadataEdit{}) ||
+			book.metadataWarning != "" || book.documentID == "" ||
 			book.analysisVersion != archive.AnalysisVersion(book.Path) {
+			return false
+		}
+		if stored := edits[book.ID]; stored != book.Edits && !reflect.DeepEqual(stored, book.Edits) {
 			return false
 		}
 	}
