@@ -37,7 +37,14 @@ async function run() {
       })
     }
     await decode(1)
+    const pageRequests = []
+    page.on('request', request => {
+      if (new URL(request.url()).pathname.startsWith('/api/books/' + book.id + '/pages/')) {
+        pageRequests.push(request.url())
+      }
+    })
     for (const [key,n] of [['ArrowRight',2],['ArrowRight',3],['ArrowLeft',2]]) {
+      const requestsBefore = pageRequests.length
       const start = await page.evaluate(() => performance.now())
       await page.keyboard.press(key)
       const decoded = await decode(n)
@@ -50,7 +57,8 @@ async function run() {
           downloadMs:entry ? entry.responseEnd-entry.responseStart : null,
           afterDownloadMs:entry ? decoded.decodedAt-entry.responseEnd : null}
       }, {start,n,decoded})
-      console.log(JSON.stringify(sample))
+      const matchingRequests = pageRequests.slice(requestsBefore).filter(url => url === decoded.url)
+      console.log(JSON.stringify({...sample, browserRequests:matchingRequests.length}))
     }
   } finally { await browser.close() }
 }
