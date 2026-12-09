@@ -3950,11 +3950,19 @@ for i in range(24):
         const newestTime = new Date(Date.UTC(2025, 1, 1))
         fs.utimesSync(newestVolume, newestTime, newestTime)
         await scanExternally()
-        await reader.waitForFunction(async () => {
-          const books = await (await fetch('/api/books')).json()
-          return ['翻页系列25', '翻页系列26'].every(series => books.some(book => book.series === series && book.title === '01'))
-        })
-        const readOrderBooks = await (await reader.request.get(base + '/api/books')).json()
+        let readOrderBooks
+        const deadline = Date.now() + 10000
+        while (Date.now() < deadline) {
+          const response = await reader.request.get(base + '/api/books')
+          assert(response.ok())
+          const books = await response.json()
+          if (['翻页系列25', '翻页系列26'].every(series => books.some(book => book.series === series && book.title === '01'))) {
+            readOrderBooks = books
+            break
+          }
+          await new Promise(resolve => setTimeout(resolve, 100))
+        }
+        assert(readOrderBooks, 'Both scanned volumes must be visible to the reader')
         const saveSeriesPage = async number => {
           const book = readOrderBooks.find(book => book.series === '翻页系列' + number && book.title === '01')
           assert(book)

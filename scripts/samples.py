@@ -5,6 +5,9 @@ from zipfile import ZipFile, ZipInfo
 
 from PIL import Image, ImageDraw, ImageFont
 
+title_font = ImageFont.truetype("DejaVuSans.ttf", 44)
+page_font = ImageFont.truetype("DejaVuSans.ttf", 28)
+
 library = Path(".local/library")
 library.mkdir(parents=True, exist_ok=True)
 for title, count, color in [
@@ -22,8 +25,8 @@ for title, count, color in [
                 y = 285 + 36 * ridge
                 draw.line([(0, y), (138, y-80), (260, y-22-number),
                            (390, y-100), (480, y-60)], fill="#dccaaa", width=3)
-            draw.text((32, 465), title, font=ImageFont.load_default(size=44))
-            draw.text((34, 560), f"Page {number} / {count}", font=ImageFont.load_default(size=28))
+            draw.text((32, 465), title, font=title_font)
+            draw.text((34, 560), f"Page {number} / {count}", font=page_font)
             buffer = BytesIO()
             page.save(buffer, "PNG")
             book.writestr(ZipInfo(f"{number}.png"), buffer.getvalue())

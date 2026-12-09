@@ -30,7 +30,7 @@ steps:
       CHROME_BIN: /usr/bin/chromium
     commands:
       - apt-get update
-      - apt-get install -y --no-install-recommends chromium fonts-noto-cjk poppler-utils python3-pil debianutils
+      - apt-get install -y --no-install-recommends chromium fonts-noto-cjk fonts-dejavu-core poppler-utils python3-pil debianutils
       - npm install --prefix /tmp/reader-js playwright@1.62.1
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --scan-list-navigation
