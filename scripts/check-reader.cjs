@@ -1731,6 +1731,31 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
     await admin.getByLabel('密码', {exact: true}).fill('test-reader')
     await admin.getByText('创建并登录').click()
     await admin.locator('.volume-card .card').first().waitFor()
+    if (process.argv.includes('--reader-spreads')) {
+      const books = await (await admin.request.get(base + '/api/books')).json()
+      const book = books.find(item => item.title === 'Amber Coast')
+      const readerURL = base + '/#/book/' + book.id + '/read'
+      await admin.goto(readerURL)
+      await admin.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
+      await admin.keyboard.press('s')
+      const layout = admin.getByRole('combobox', {name:'页面布局'})
+      await layout.waitFor({timeout:2500})
+      await layout.selectOption({label:'双页（封面单独显示）'})
+      await admin.keyboard.press('Escape')
+      const saved = admin.waitForResponse(response =>
+        response.url().includes('/progress?location=true') &&
+        response.request().method() === 'PUT' && response.request().postDataJSON().page === 3)
+      await admin.keyboard.press('ArrowRight')
+      for (const page of [2,3]) {
+        await admin.getByAltText('第 ' + page + ' 页', {exact:true}).evaluate(img => img.decode())
+      }
+      assert((await saved).ok())
+      await admin.reload()
+      for (const page of [2,3]) {
+        await admin.getByAltText('第 ' + page + ' 页', {exact:true}).evaluate(img => img.decode())
+      }
+      return
+    }
     if (process.argv.includes('--reader-landscape')) {
       const books = await (await admin.request.get(base + '/api/books')).json()
       const book = books.find(item => item.title === 'Moon Atlas')
