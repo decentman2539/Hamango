@@ -1865,6 +1865,16 @@ with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
       assert((await admin.request.put(detail + '/cover', {data:3})).ok())
       const selectedCover = await coverBytes(detail)
       assert(!defaultCover.equals(selectedCover))
+      const swapPages = []
+      if (checkSwap) {
+        for (const volume of [book, other]) {
+          const url = base + '/api/books/' + volume.id + '/pages/2'
+          const response = await reader.request.get(url)
+          assert.equal(response.status(), 200)
+          swapPages.push({url, bytes:await response.body(), etag:response.headers().etag})
+        }
+        assert(!swapPages[0].bytes.equals(swapPages[1].bytes))
+      }
       if (ambiguousMove) {
         const copySource = 'Duplicate.cbz'
         fs.copyFileSync(path.join(library, book.source), path.join(library, copySource))
@@ -2044,6 +2054,15 @@ with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
       }
       await stop()
       await start()
+      for (const {url, bytes, etag} of swapPages) {
+        const response = await reader.request.get(url)
+        assert.equal(response.status(), 200)
+        assert(bytes.equals(await response.body()), '重启后原链接应返回同一卷的原始图片')
+        assert(etag)
+        const cached = await reader.request.get(url, {headers:{'If-None-Match':etag}})
+        if (cached.status() === 200) assert(bytes.equals(await cached.body()))
+        else assert.equal(cached.status(), 304)
+      }
       assert(selectedCover.equals(await coverBytes(detail)), '重启后原卷应保留指定封面')
       const members = await reader.request.get(membersURL)
       assert(members.ok())
