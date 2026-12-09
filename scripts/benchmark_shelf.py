@@ -12,6 +12,7 @@ import statistics
 import subprocess
 import tempfile
 import time
+import urllib.error
 import urllib.request
 from urllib.parse import urlencode
 from zipfile import ZipFile
@@ -46,15 +47,25 @@ with tempfile.TemporaryDirectory() as directory:
     address = f"127.0.0.1:{port}"
     server = subprocess.Popen([args.binary.resolve(), "-database", database,
                                "-library", library, "-listen", address],
-                              stderr=subprocess.PIPE, text=True)
+                              text=True)
     try:
-        line = server.stderr.readline()
-        if "0 books," not in line:
-            raise RuntimeError(line)
         client = urllib.request.build_opener(
             urllib.request.ProxyHandler({}),
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
         base = f"http://{address}/api"
+        deadline = time.monotonic() + 10
+        while True:
+            if server.poll() is not None:
+                raise RuntimeError(f"Server exited during startup: {server.returncode}")
+            try:
+                with client.open(f"http://{address}/healthz", timeout=1) as response:
+                    if response.status == 200:
+                        break
+            except (urllib.error.URLError, TimeoutError):
+                pass
+            if time.monotonic() >= deadline:
+                raise RuntimeError("Server health check timed out")
+            time.sleep(0.05)
         claim = urllib.request.Request(base + "/claim", headers={"Content-Type": "application/json"},
                                        data=b'{"email":"bench@example.test","password":"benchmark-user"}')
         with client.open(claim) as response:
