@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -19,6 +20,30 @@ type mihonPage struct {
 	FileName  string `json:"fileName"`
 	Number    int    `json:"number"`
 	MediaType string `json:"mediaType"`
+}
+
+// Mihon strips /api/v1 when it opens an item in the browser.
+func registerMihonBrowserLinks(mux *http.ServeMux) {
+	mux.HandleFunc("GET /books/{id}", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/#/book/"+url.PathEscape(r.PathValue("id")), http.StatusTemporaryRedirect)
+	})
+	mux.HandleFunc("GET /readlists/{id}", func(w http.ResponseWriter, r *http.Request) {
+		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		if err != nil || id <= 0 {
+			http.NotFound(w, r)
+			return
+		}
+		http.Redirect(w, r, "/#/readlists/"+strconv.FormatInt(id, 10), http.StatusTemporaryRedirect)
+	})
+	mux.HandleFunc("GET /series/{id}", func(w http.ResponseWriter, r *http.Request) {
+		ref, ok := mihonSeriesRef(r.PathValue("id"))
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		target := "/#/library/" + strconv.FormatInt(ref.LibraryID, 10) + "/series/" + url.PathEscape(ref.Series)
+		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
+	})
 }
 
 func registerMihonPages(mux *http.ServeMux, lib *catalog.Library, servePage http.HandlerFunc) {
@@ -287,6 +312,12 @@ func mihonListFilter(w http.ResponseWriter, r *http.Request, lib *catalog.Librar
 	}
 	switch sortParam {
 	case "", "metadata.titleSort,asc", "relevance,asc", "relevance,desc":
+	case "random,asc", "random,desc":
+		if books {
+			http.Error(w, "不支持的排序", 400)
+			return catalog.ShelfFilter{}, false
+		}
+		sort = "random"
 	case "collection.number,asc":
 		sort = "collection"
 	case "metadata.titleSort,desc":

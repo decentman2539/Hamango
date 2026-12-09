@@ -1916,6 +1916,26 @@ with ZipFile(sys.argv[1], 'a') as book:
     await admin.getByLabel('邮箱').fill('admin@example.test')
     await admin.getByLabel('密码', {exact: true}).fill('test-reader')
     await admin.getByText('创建并登录').click()
+    if (process.argv.includes('--mihon-browser-links')) {
+      await admin.locator('.volume-card .card').filter({hasText:'Moon Atlas'}).waitFor()
+      const books = await (await admin.request.get(base + '/api/books')).json()
+      const book = books.find(item => item.title === 'Moon Atlas')
+      const list = await admin.request.post(base + '/api/readlists', {data:{name:'Mihon 书单', books:[book.id]}})
+      assert(list.ok())
+      const {id} = await list.json()
+      const seriesID = book.libraryId + '-' + Buffer.from(book.series).toString('base64url')
+      await admin.goto(base + '/series/' + seriesID)
+      await admin.locator('.volume-card .card').filter({hasText:book.title}).waitFor()
+      await admin.goto(base + '/readlists/' + id)
+      await admin.getByRole('heading', {name:'Mihon 书单', exact:true}).waitFor()
+      await admin.getByRole('link', {name:book.title, exact:true}).waitFor()
+      await admin.goto(base + '/books/' + book.id)
+      await admin.getByRole('heading', {name:book.title, exact:true}).waitFor()
+      await admin.getByRole('link', {name:'阅读', exact:true}).click()
+      await admin.getByAltText('第 1 页', {exact:true}).evaluate(image => image.decode())
+      console.log('Mihon 网页入口通过，系列、书单及卷册可打开，第一页已解码。')
+      return
+    }
     if (process.argv.includes('--scan-schedule')) {
       await admin.setViewportSize({width:390,height:844})
       await admin.goto(base + '/#/manage/libraries')

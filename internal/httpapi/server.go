@@ -26,6 +26,7 @@ import (
 func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts, progress *reader.Progress, lists *catalog.ReadLists, collections *catalog.Collections, jobs *scan.Jobs, covers *reader.Covers) http.Handler {
 	mux := http.NewServeMux()
 	registerShelf(mux, lib, tags)
+	registerMihonBrowserLinks(mux)
 	registerMihonSeries(mux, lib, tags)
 	registerMihonReadLists(mux, lib, tags, lists)
 	registerOPDS(mux, lib, tags)

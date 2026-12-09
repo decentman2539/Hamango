@@ -38,6 +38,8 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 	var sortArgs []any
 	switch filter.Sort {
 	case "":
+	case "random":
+		order = "random()"
 	case "collection":
 		if filter.CollectionID <= 0 {
 			return page, ErrShelfSort

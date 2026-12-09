@@ -265,6 +265,7 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 	}
 
 	for _, tc := range []struct{ method, path, body, expected string }{
+		{"POST", "/api/v1/series/list?sort=random,asc", `{}`, `"totalElements":1`},
 		{"GET", "/api/v1/collections?unpaged=true", "", `"seriesIds":["` + mihonSeriesID(collection.Series[1]) + `"]`},
 		{"POST", "/api/v1/series/list?sort=collection.number,asc", fmt.Sprintf(`{"condition":{"allOf":[{"collectionId":{"operator":"is","value":"%d"}}]}}`, collection.ID), `"totalElements":1`},
 	} {
@@ -568,6 +569,26 @@ func requireMihonFields(t *testing.T, raw []byte, fields ...string) {
 	for _, field := range fields {
 		if _, ok := object[field]; !ok {
 			t.Errorf("missing %s in %s", field, raw)
+		}
+	}
+}
+
+func TestMihonBrowserLinks(t *testing.T) {
+	mux := Handler(nil, nil, nil, nil, nil, nil, nil, nil)
+	for _, tc := range []struct{ path, location string }{
+		{"/books/book-id", "/#/book/book-id"},
+		{"/readlists/42", "/#/readlists/42"},
+		{"/series/" + mihonSeriesID(catalog.SeriesRef{LibraryID: 3, Series: "A/B #1"}), "/#/library/3/series/A%2FB%20%231"},
+		{"/series/not-an-id", ""},
+	} {
+		response := httptest.NewRecorder()
+		mux.ServeHTTP(response, httptest.NewRequest("GET", tc.path, nil))
+		status := http.StatusTemporaryRedirect
+		if tc.location == "" {
+			status = http.StatusNotFound
+		}
+		if response.Code != status || response.Header().Get("Location") != tc.location {
+			t.Errorf("%s: got %d, location %q", tc.path, response.Code, response.Header().Get("Location"))
 		}
 	}
 }
