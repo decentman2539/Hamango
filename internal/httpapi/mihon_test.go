@@ -218,14 +218,14 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 	if err := store.Replace(shelf.Items[1].ID, []string{"hidden-tag"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveSeriesMetadata(catalog.SeriesRef{LibraryID: 1, Series: "Atlas"}, catalog.SeriesMetadata{Publisher: "Visible Press"}); err != nil {
+	if err := store.SaveSeriesMetadata(catalog.SeriesRef{LibraryID: 1, Series: "Atlas"}, catalog.SeriesMetadata{Publisher: "Visible Press", Genres: []string{"Fantasy"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveSeriesMetadata(catalog.SeriesRef{LibraryID: 2, Series: "Atlas"}, catalog.SeriesMetadata{Publisher: "Hidden Press"}); err != nil {
+	if err := store.SaveSeriesMetadata(catalog.SeriesRef{LibraryID: 2, Series: "Atlas"}, catalog.SeriesMetadata{Publisher: "Hidden Press", Genres: []string{"Mystery"}}); err != nil {
 		t.Fatal(err)
 	}
 
-	for endpoint, want := range map[string]string{"tags": `["visible-tag"]`, "publishers": `["Visible Press"]`, "genres": `[]`, "authors": `[{"name":"fixture","role":"writer"}]`} {
+	for endpoint, want := range map[string]string{"tags": `["visible-tag"]`, "publishers": `["Visible Press"]`, "genres": `["Fantasy"]`, "authors": `[{"name":"fixture","role":"writer"}]`} {
 		request := httptest.NewRequest("GET", "/api/v1/"+endpoint, nil)
 		request.Header.Set("X-API-Key", key.Secret)
 		response := httptest.NewRecorder()
@@ -234,6 +234,20 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 			t.Fatalf("%s: %d %s", endpoint, response.Code, response.Body.String())
 		}
 	}
+	for _, sample := range []struct{ terms, want string }{
+		{`{"anyOf":[{"genre":{"operator":"is","value":"missing"}},{"genre":{"operator":"is","value":"fantasy"}}]}`, `"totalElements":1`},
+		{`{"genre":{"operator":"is","value":"Mystery"}}`, `"totalElements":0`},
+	} {
+		req := httptest.NewRequest("POST", mihonSeriesListPath, strings.NewReader(`{"condition":{"allOf":[`+sample.terms+`]}}`))
+		req.Header.Set("X-API-Key", key.Secret)
+		response := httptest.NewRecorder()
+		handler.ServeHTTP(response, req)
+		if response.Code != 200 || !strings.Contains(response.Body.String(), sample.want) ||
+			(sample.want == `"totalElements":1` && !strings.Contains(response.Body.String(), `"genres":["Fantasy"]`)) {
+			t.Fatalf("genre: %d %s", response.Code, response.Body.String())
+		}
+	}
+
 	for _, endpoint := range []string{mihonSeriesListPath, mihonBooksListPath} {
 		request := httptest.NewRequest("POST", endpoint, strings.NewReader(`{"condition":{"allOf":[{"anyOf":[{"tag":{"operator":"is","value":"missing"}},{"tag":{"operator":"is","value":"visible-tag"}}]}]}}`))
 		request.Header.Set("X-API-Key", key.Secret)

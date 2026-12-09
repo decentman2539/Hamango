@@ -35,6 +35,8 @@ func TestSeriesMetadataScopedAndPersistent(t *testing.T) {
 	want := SeriesMetadata{AgeRating: &age, TotalBookCount: &total, ReadingDirection: "rtl", Summary: "A journey", Publisher: "Small Press", Language: "zh", Status: "ONGOING"}
 	want.Links = []SeriesLink{{Label: "官网", URL: "https://example.org/series"}}
 	submitted := want
+	submitted.Genres = []string{" Fantasy ", "fantasy", "", "科幻"}
+	want.Genres = []string{"Fantasy", "科幻"}
 	submitted.AlternateTitles = []string{" Lunar Atlas ", "", "月球图鉴", "Lunar Atlas"}
 	want.AlternateTitles = []string{"Lunar Atlas", "月球图鉴"}
 	if err = s.SaveSeriesMetadata(ref, submitted); err != nil {
@@ -51,6 +53,49 @@ func TestSeriesMetadataScopedAndPersistent(t *testing.T) {
 	got, err := read.SeriesMetadata(ref)
 	if err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatal(got, err)
+	}
+	if _, err := s.db.Exec(`CREATE TEMP TRIGGER reject_genre BEFORE INSERT ON series_genres
+ WHEN NEW.genre_key='reject' BEGIN SELECT RAISE(ABORT,'simulated genre write failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	failed := want
+	failed.Summary = "Should roll back"
+	failed.Genres = []string{"First insert", "Reject"}
+	if err := s.SaveSeriesMetadata(ref, failed); err == nil {
+		t.Fatal("expected the genre write to fail")
+	}
+	if got, err := read.SeriesMetadata(ref); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("metadata after rollback: %+v, %v", got, err)
+	}
+	ctx := context.Background()
+	otherRef := SeriesRef{LibraryID: 2, Series: "Moon"}
+	if err := s.SaveSeriesMetadata(otherRef, SeriesMetadata{Genres: []string{"Mystery"}}); err != nil {
+		t.Fatal(err)
+	}
+	options, err := read.ShelfGenres(ctx, []int64{1}, "")
+	if err != nil || !reflect.DeepEqual(options, []string{"Fantasy", "科幻"}) {
+		t.Fatalf("scoped genres: %v, %v", options, err)
+	}
+	q := ShelfFilter{Libraries: []int64{1, 2}, AnyGenres: []string{" FANTASY ", "Mystery"}, Limit: 1}
+	volumesByGenre, err := read.Shelf(ctx, q)
+	if err != nil || volumesByGenre.Total != 2 || len(volumesByGenre.Items) != 1 {
+		t.Fatalf("genre volume page: %+v, %v", volumesByGenre, err)
+	}
+	q.Offset = 1
+	seriesByGenre, err := read.FilteredSeriesPage(ctx, q)
+	if err != nil || seriesByGenre.Total != 2 || len(seriesByGenre.Items) != 1 || seriesByGenre.Items[0].LibraryID != 2 {
+		t.Fatalf("genre series page: %+v, %v", seriesByGenre, err)
+	}
+	q.Libraries = []int64{1}
+	q.Offset = 0
+	q.AnyGenres = []string{"Mystery"}
+	volumesByGenre, err = read.Shelf(ctx, q)
+	if err != nil || volumesByGenre.Total != 0 {
+		t.Fatalf("restricted genre page: %+v, %v", volumesByGenre, err)
+	}
+	otherMetadata, err := read.SeriesMetadata(SeriesRef{LibraryID: 2, Series: "Moon"})
+	if err != nil || !reflect.DeepEqual(otherMetadata.Genres, []string{"Mystery"}) {
+		t.Fatalf("other library genres: %v, %v", otherMetadata.Genres, err)
 	}
 	for _, library := range []int64{1, 2} {
 		names, err := read.PublisherSuggestions(context.Background(), []int64{library}, "Moon", "pRESS")
@@ -122,11 +167,12 @@ func TestSeriesMetadataScopedAndPersistent(t *testing.T) {
 	want.AgeRating = nil
 	want.AlternateTitles = nil
 	want.Links = nil
+	want.Genres = nil
 	if err := s.SaveSeriesMetadata(ref, want); err != nil {
 		t.Fatal(err)
 	}
 	got, err = read.SeriesMetadata(ref)
-	if err != nil || got.AgeRating != nil || got.TotalBookCount != nil || len(got.AlternateTitles) != 0 || len(got.Links) != 0 {
+	if err != nil || got.AgeRating != nil || got.TotalBookCount != nil || len(got.AlternateTitles) != 0 || len(got.Links) != 0 || len(got.Genres) != 0 {
 		t.Fatal(got, err)
 	}
 	volumes, err = read.Shelf(context.Background(), filter)
@@ -134,7 +180,7 @@ func TestSeriesMetadataScopedAndPersistent(t *testing.T) {
 		t.Fatalf("cleared alias search: %+v, %v", volumes, err)
 	}
 	got, err = read.SeriesMetadata(SeriesRef{LibraryID: 2, Series: "Moon"})
-	if err != nil || !reflect.DeepEqual(got, SeriesMetadata{}) {
+	if err != nil || !reflect.DeepEqual(got, SeriesMetadata{Genres: []string{"Mystery"}}) {
 		t.Fatal(got, err)
 	}
 	if err = s.SaveSeriesMetadata(SeriesRef{LibraryID: 2, Series: "Absent"}, want); !errors.Is(err, sql.ErrNoRows) {

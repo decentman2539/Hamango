@@ -200,6 +200,7 @@ func (s *Tags) Books(lib *Library, filter []string) ([]Book, error) {
 func (s *Tags) RemoveLibraryData(tx *sql.Tx, id int64) error {
 	for _, query := range []string{
 		"DELETE FROM book_tags WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?)",
+		"DELETE FROM series_genres WHERE library_id=?",
 		"DELETE FROM series_metadata WHERE library_id=?",
 		"DELETE FROM series_covers WHERE library_id=?",
 		"DELETE FROM series_artwork_candidates WHERE library_id=?",

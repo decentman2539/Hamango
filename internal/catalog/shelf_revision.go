@@ -11,7 +11,7 @@ func (s *Tags) EnableShelfRevisions() error {
 	var schema strings.Builder
 	schema.WriteString("CREATE TABLE IF NOT EXISTS shelf_revisions(owner INTEGER PRIMARY KEY, revision INTEGER NOT NULL);")
 	schema.WriteString("DROP TRIGGER IF EXISTS shelf_rev_progress_UPDATE;")
-	for _, table := range []string{"shelf", "book_tags", "discovery", "progress", "series_covers", "series_metadata", "collections", "readlists"} {
+	for _, table := range []string{"shelf", "book_tags", "discovery", "progress", "series_covers", "series_metadata", "series_genres", "collections", "readlists"} {
 		for _, event := range []string{"INSERT", "DELETE", "UPDATE"} {
 			owner, condition := "0", ""
 			if table == "progress" {

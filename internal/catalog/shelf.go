@@ -91,6 +91,7 @@ type ShelfFilter struct {
 	Language         string
 	Publisher        string
 	AnyPublishers    []string
+	AnyGenres        []string
 	Sort             string
 	Format           string
 	PageImagesOnly   bool
@@ -279,6 +280,14 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 	if len(q.AnyPublishers) > 0 {
 		where += " AND (shelf.library_id,shelf.series) IN (SELECT library_id,series FROM series_metadata WHERE unicode_lower(trim(publisher)) IN (" + strings.TrimSuffix(strings.Repeat("?,", len(q.AnyPublishers)), ",") + "))"
 		for _, name := range q.AnyPublishers {
+			args = append(args, strings.ToLower(strings.TrimSpace(name)))
+		}
+	}
+
+	if len(q.AnyGenres) > 0 {
+		placeholders := strings.TrimSuffix(strings.Repeat("?,", len(q.AnyGenres)), ",")
+		where += " AND (shelf.library_id,shelf.series) IN (SELECT library_id,series FROM series_genres WHERE genre_key IN (" + placeholders + "))"
+		for _, name := range q.AnyGenres {
 			args = append(args, strings.ToLower(strings.TrimSpace(name)))
 		}
 	}
@@ -488,6 +497,30 @@ func (s *Tags) seriesMetadataOptions(ctx context.Context, libraries []int64, ser
  AND `+value+`<>'' AND instr(`+key+`,?)>0
  AND EXISTS (SELECT 1 FROM shelf s WHERE s.library_id=m.library_id AND s.series=m.series)
  GROUP BY `+key+` ORDER BY `+key+limit, append(args, term)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		items = append(items, name)
+	}
+	return items, rows.Err()
+}
+
+func (s *Tags) ShelfGenres(ctx context.Context, libraries []int64, series string) ([]string, error) {
+	items := []string{}
+	scope, args := libraryFilter(libraries)
+	if series != "" {
+		scope += " AND series=?"
+		args = append(args, series)
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT min(g.name) FROM series_genres g WHERE `+scope+`
+ AND EXISTS (SELECT 1 FROM shelf s WHERE s.library_id=g.library_id AND s.series=g.series)
+ GROUP BY g.genre_key ORDER BY g.genre_key`, args...)
 	if err != nil {
 		return nil, err
 	}

@@ -26,6 +26,8 @@ func registerMihonOptions(mux *http.ServeMux, lib *catalog.Library, store *catal
 				for _, writer := range writers {
 					authors = append(authors, mihonAuthor{Name: writer, Role: "writer"})
 				}
+			case "genres":
+				options, err = store.ShelfGenres(r.Context(), scope, "")
 			case "publishers":
 				options, err = store.ShelfPublishers(r.Context(), scope)
 			case "tags":

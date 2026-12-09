@@ -283,6 +283,7 @@ func mihonListFilter(w http.ResponseWriter, r *http.Request, lib *catalog.Librar
 	}
 	type condition struct {
 		Author       *authorOperator `json:"author"`
+		Genre        *operator       `json:"genre"`
 		Publisher    *operator       `json:"publisher"`
 		CollectionID *operator       `json:"collectionId"`
 		Tag          *operator       `json:"tag"`
@@ -340,22 +341,22 @@ func mihonListFilter(w http.ResponseWriter, r *http.Request, lib *catalog.Librar
 		return catalog.ShelfFilter{}, false
 	}
 	var collectionID int64
-	var statuses, states, tags, publishers, writers []string
+	var statuses, states, tags, publishers, writers, genres []string
 	for _, term := range query.Condition.AllOf {
 		if term.CollectionID != nil {
 			id, err := strconv.ParseInt(term.CollectionID.Value, 10, 64)
-			if books || collectionID != 0 || err != nil || id <= 0 || term.CollectionID.Operator != "is" || term.Deleted != nil || term.LibraryID != nil || term.SeriesStatus != nil || term.ReadStatus != nil || term.Tag != nil || term.Publisher != nil || term.Author != nil || term.AnyOf != nil {
+			if books || collectionID != 0 || err != nil || id <= 0 || term.CollectionID.Operator != "is" || term.Deleted != nil || term.LibraryID != nil || term.SeriesStatus != nil || term.ReadStatus != nil || term.Tag != nil || term.Genre != nil || term.Publisher != nil || term.Author != nil || term.AnyOf != nil {
 				http.Error(w, "无效合集筛选", 400)
 				return catalog.ShelfFilter{}, false
 			}
 			collectionID = id
 			continue
 		}
-		if term.Deleted != nil && term.Deleted.Operator == "isFalse" && term.LibraryID == nil && term.SeriesStatus == nil && term.ReadStatus == nil && term.Tag == nil && term.Publisher == nil && term.Author == nil && term.AnyOf == nil {
+		if term.Deleted != nil && term.Deleted.Operator == "isFalse" && term.LibraryID == nil && term.SeriesStatus == nil && term.ReadStatus == nil && term.Tag == nil && term.Genre == nil && term.Publisher == nil && term.Author == nil && term.AnyOf == nil {
 			continue
 		}
 		alternatives := term.AnyOf
-		if (term.LibraryID != nil || term.SeriesStatus != nil || term.ReadStatus != nil || term.Tag != nil || term.Publisher != nil || term.Author != nil) && alternatives == nil {
+		if (term.LibraryID != nil || term.SeriesStatus != nil || term.ReadStatus != nil || term.Tag != nil || term.Genre != nil || term.Publisher != nil || term.Author != nil) && alternatives == nil {
 			alternatives = []condition{term}
 		}
 		if term.Deleted != nil || len(alternatives) == 0 {
@@ -363,12 +364,12 @@ func mihonListFilter(w http.ResponseWriter, r *http.Request, lib *catalog.Librar
 			return catalog.ShelfFilter{}, false
 		}
 		if alternatives[0].Author != nil {
-			if len(writers) != 0 || (term.AnyOf != nil && (term.LibraryID != nil || term.SeriesStatus != nil || term.ReadStatus != nil || term.Tag != nil || term.Publisher != nil || term.Author != nil)) {
+			if len(writers) != 0 || (term.AnyOf != nil && (term.LibraryID != nil || term.SeriesStatus != nil || term.ReadStatus != nil || term.Tag != nil || term.Genre != nil || term.Publisher != nil || term.Author != nil)) {
 				http.Error(w, "不支持的作者筛选", 400)
 				return catalog.ShelfFilter{}, false
 			}
 			for _, option := range alternatives {
-				if option.Author == nil || option.Author.Operator != "is" || option.Author.Value.Role != "writer" || strings.TrimSpace(option.Author.Value.Name) == "" || option.Publisher != nil || option.Tag != nil || option.LibraryID != nil || option.SeriesStatus != nil || option.ReadStatus != nil || option.CollectionID != nil || option.Deleted != nil || option.AnyOf != nil {
+				if option.Author == nil || option.Author.Operator != "is" || option.Author.Value.Role != "writer" || strings.TrimSpace(option.Author.Value.Name) == "" || option.Genre != nil || option.Publisher != nil || option.Tag != nil || option.LibraryID != nil || option.SeriesStatus != nil || option.ReadStatus != nil || option.CollectionID != nil || option.Deleted != nil || option.AnyOf != nil {
 					http.Error(w, "无效作者筛选", 400)
 					return catalog.ShelfFilter{}, false
 				}
@@ -378,12 +379,12 @@ func mihonListFilter(w http.ResponseWriter, r *http.Request, lib *catalog.Librar
 		}
 
 		if alternatives[0].Tag != nil {
-			if len(tags) != 0 || (term.AnyOf != nil && (term.LibraryID != nil || term.SeriesStatus != nil || term.ReadStatus != nil || term.Tag != nil || term.Publisher != nil || term.Author != nil)) {
+			if len(tags) != 0 || (term.AnyOf != nil && (term.LibraryID != nil || term.SeriesStatus != nil || term.ReadStatus != nil || term.Tag != nil || term.Genre != nil || term.Publisher != nil || term.Author != nil)) {
 				http.Error(w, "不支持的标签筛选", 400)
 				return catalog.ShelfFilter{}, false
 			}
 			for _, option := range alternatives {
-				if option.Publisher != nil || option.Author != nil || option.Tag == nil || option.Tag.Operator != "is" || strings.TrimSpace(option.Tag.Value) == "" || option.LibraryID != nil || option.SeriesStatus != nil || option.ReadStatus != nil || option.CollectionID != nil || option.Deleted != nil || option.AnyOf != nil {
+				if option.Genre != nil || option.Publisher != nil || option.Author != nil || option.Tag == nil || option.Tag.Operator != "is" || strings.TrimSpace(option.Tag.Value) == "" || option.LibraryID != nil || option.SeriesStatus != nil || option.ReadStatus != nil || option.CollectionID != nil || option.Deleted != nil || option.AnyOf != nil {
 					http.Error(w, "无效标签筛选", 400)
 					return catalog.ShelfFilter{}, false
 				}
@@ -392,13 +393,28 @@ func mihonListFilter(w http.ResponseWriter, r *http.Request, lib *catalog.Librar
 			continue
 		}
 
+		if alternatives[0].Genre != nil {
+			if books || len(genres) != 0 || (term.AnyOf != nil && (term.LibraryID != nil || term.SeriesStatus != nil || term.ReadStatus != nil || term.Tag != nil || term.Genre != nil || term.Publisher != nil || term.Author != nil)) {
+				http.Error(w, "不支持的题材筛选", 400)
+				return catalog.ShelfFilter{}, false
+			}
+			for _, option := range alternatives {
+				if option.Tag != nil || option.Author != nil || option.Publisher != nil || option.Genre == nil || option.Genre.Operator != "is" || strings.TrimSpace(option.Genre.Value) == "" || option.LibraryID != nil || option.SeriesStatus != nil || option.ReadStatus != nil || option.CollectionID != nil || option.Deleted != nil || option.AnyOf != nil {
+					http.Error(w, "无效题材筛选", 400)
+					return catalog.ShelfFilter{}, false
+				}
+				genres = append(genres, option.Genre.Value)
+			}
+			continue
+		}
+
 		if alternatives[0].Publisher != nil {
-			if books || len(publishers) != 0 || (term.AnyOf != nil && (term.LibraryID != nil || term.SeriesStatus != nil || term.ReadStatus != nil || term.Tag != nil || term.Publisher != nil || term.Author != nil)) {
+			if books || len(publishers) != 0 || (term.AnyOf != nil && (term.LibraryID != nil || term.SeriesStatus != nil || term.ReadStatus != nil || term.Tag != nil || term.Genre != nil || term.Publisher != nil || term.Author != nil)) {
 				http.Error(w, "不支持的出版社筛选", 400)
 				return catalog.ShelfFilter{}, false
 			}
 			for _, option := range alternatives {
-				if option.Tag != nil || option.Author != nil || option.Publisher == nil || option.Publisher.Operator != "is" || strings.TrimSpace(option.Publisher.Value) == "" || option.LibraryID != nil || option.SeriesStatus != nil || option.ReadStatus != nil || option.CollectionID != nil || option.Deleted != nil || option.AnyOf != nil {
+				if option.Tag != nil || option.Author != nil || option.Genre != nil || option.Publisher == nil || option.Publisher.Operator != "is" || strings.TrimSpace(option.Publisher.Value) == "" || option.LibraryID != nil || option.SeriesStatus != nil || option.ReadStatus != nil || option.CollectionID != nil || option.Deleted != nil || option.AnyOf != nil {
 					http.Error(w, "无效出版社筛选", 400)
 					return catalog.ShelfFilter{}, false
 				}
@@ -408,12 +424,12 @@ func mihonListFilter(w http.ResponseWriter, r *http.Request, lib *catalog.Librar
 		}
 
 		if alternatives[0].ReadStatus != nil {
-			if len(states) != 0 || (term.AnyOf != nil && (term.LibraryID != nil || term.SeriesStatus != nil || term.ReadStatus != nil || term.Tag != nil || term.Publisher != nil || term.Author != nil)) {
+			if len(states) != 0 || (term.AnyOf != nil && (term.LibraryID != nil || term.SeriesStatus != nil || term.ReadStatus != nil || term.Tag != nil || term.Genre != nil || term.Publisher != nil || term.Author != nil)) {
 				http.Error(w, "不支持的阅读状态筛选", 400)
 				return catalog.ShelfFilter{}, false
 			}
 			for _, option := range alternatives {
-				if option.ReadStatus == nil || option.ReadStatus.Operator != "is" || option.LibraryID != nil || option.SeriesStatus != nil || option.CollectionID != nil || option.Deleted != nil || option.AnyOf != nil || option.Tag != nil || option.Publisher != nil || option.Author != nil {
+				if option.ReadStatus == nil || option.ReadStatus.Operator != "is" || option.LibraryID != nil || option.SeriesStatus != nil || option.CollectionID != nil || option.Deleted != nil || option.AnyOf != nil || option.Tag != nil || option.Genre != nil || option.Publisher != nil || option.Author != nil {
 					http.Error(w, "无效阅读状态筛选", 400)
 					return catalog.ShelfFilter{}, false
 				}
@@ -432,12 +448,12 @@ func mihonListFilter(w http.ResponseWriter, r *http.Request, lib *catalog.Librar
 			continue
 		}
 		if alternatives[0].SeriesStatus != nil {
-			if books || len(statuses) != 0 || (term.AnyOf != nil && (term.LibraryID != nil || term.SeriesStatus != nil || term.ReadStatus != nil || term.Tag != nil || term.Publisher != nil || term.Author != nil)) {
+			if books || len(statuses) != 0 || (term.AnyOf != nil && (term.LibraryID != nil || term.SeriesStatus != nil || term.ReadStatus != nil || term.Tag != nil || term.Genre != nil || term.Publisher != nil || term.Author != nil)) {
 				http.Error(w, "不支持的系列状态筛选", 400)
 				return catalog.ShelfFilter{}, false
 			}
 			for _, option := range alternatives {
-				if option.SeriesStatus == nil || option.SeriesStatus.Operator != "is" || option.LibraryID != nil || option.CollectionID != nil || option.Deleted != nil || option.ReadStatus != nil || option.AnyOf != nil || option.Tag != nil || option.Publisher != nil || option.Author != nil {
+				if option.SeriesStatus == nil || option.SeriesStatus.Operator != "is" || option.LibraryID != nil || option.CollectionID != nil || option.Deleted != nil || option.ReadStatus != nil || option.AnyOf != nil || option.Tag != nil || option.Genre != nil || option.Publisher != nil || option.Author != nil {
 					http.Error(w, "无效系列状态筛选", 400)
 					return catalog.ShelfFilter{}, false
 				}
@@ -451,13 +467,13 @@ func mihonListFilter(w http.ResponseWriter, r *http.Request, lib *catalog.Librar
 			}
 			continue
 		}
-		if term.AnyOf != nil && (term.LibraryID != nil || term.SeriesStatus != nil || term.ReadStatus != nil || term.Tag != nil || term.Publisher != nil || term.Author != nil) {
+		if term.AnyOf != nil && (term.LibraryID != nil || term.SeriesStatus != nil || term.ReadStatus != nil || term.Tag != nil || term.Genre != nil || term.Publisher != nil || term.Author != nil) {
 			http.Error(w, "不支持的筛选", 400)
 			return catalog.ShelfFilter{}, false
 		}
 		selected := make(map[int64]bool, len(alternatives))
 		for _, option := range alternatives {
-			if option.LibraryID == nil || option.LibraryID.Operator != "is" || option.Deleted != nil || option.CollectionID != nil || option.SeriesStatus != nil || option.ReadStatus != nil || option.AnyOf != nil || option.Tag != nil || option.Publisher != nil || option.Author != nil {
+			if option.LibraryID == nil || option.LibraryID.Operator != "is" || option.Deleted != nil || option.CollectionID != nil || option.SeriesStatus != nil || option.ReadStatus != nil || option.AnyOf != nil || option.Tag != nil || option.Genre != nil || option.Publisher != nil || option.Author != nil {
 				http.Error(w, "不支持的筛选", 400)
 				return catalog.ShelfFilter{}, false
 			}
@@ -483,7 +499,7 @@ func mihonListFilter(w http.ResponseWriter, r *http.Request, lib *catalog.Librar
 	if query.FullTextSearch != nil {
 		query.Search = *query.FullTextSearch
 	}
-	filter := catalog.ShelfFilter{AnyWriters: writers, Libraries: allowed, UserID: currentUser(r).ID, SeriesStatuses: statuses, AnyTags: tags, AnyPublishers: publishers, CollectionID: collectionID, Search: mihonSearchEscapes.Replace(query.Search), Sort: sort, Limit: mihonPageSize, Offset: page * mihonPageSize, PageImagesOnly: books}
+	filter := catalog.ShelfFilter{AnyWriters: writers, Libraries: allowed, UserID: currentUser(r).ID, SeriesStatuses: statuses, AnyTags: tags, AnyPublishers: publishers, AnyGenres: genres, CollectionID: collectionID, Search: mihonSearchEscapes.Replace(query.Search), Sort: sort, Limit: mihonPageSize, Offset: page * mihonPageSize, PageImagesOnly: books}
 	if books {
 		filter.States = states
 	} else {
@@ -570,7 +586,7 @@ func mihonSeriesDTO(ref catalog.SeriesRef, volumes int, modified string, metadat
 			"status": metadata.Status, "created": nil, "lastModified": nil, "title": ref.Series, "titleSort": ref.Series,
 			"summary": metadata.Summary, "summaryLock": false, "readingDirection": metadata.ReadingDirection, "readingDirectionLock": false,
 			"publisher": metadata.Publisher, "publisherLock": false, "ageRating": metadata.AgeRating, "totalBookCount": metadata.TotalBookCount, "ageRatingLock": false,
-			"language": metadata.Language, "languageLock": false, "genres": []string{}, "genresLock": false, "tags": []string{}, "tagsLock": false,
+			"language": metadata.Language, "languageLock": false, "genres": append([]string{}, metadata.Genres...), "genresLock": false, "tags": []string{}, "tagsLock": false,
 		},
 	}
 }

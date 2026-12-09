@@ -23,13 +23,14 @@ const tagSearch = computed({
  get: () => typeof route.query.tagSearch === 'string' ? route.query.tagSearch : '',
  set: term => router.replace({query: {...route.query, tagSearch: term || undefined}})
 })
-function filterValues(key: 'tag' | 'excludeTag' | 'state' | 'seriesStatus' | 'releaseYear') {
+function filterValues(key: 'tag' | 'excludeTag' | 'state' | 'seriesStatus' | 'releaseYear' | 'genre') {
  return [route.query[key]].flat().filter((value): value is string => typeof value === 'string')
 }
 const selected = computed(() => filterValues('tag'))
 const excluded = computed(() => filterValues('excludeTag'))
 const stateOptions = [{value:'unread',label:'未读'},{value:'reading',label:'阅读中'},{value:'read',label:'已读'}]
 const states = computed(() => filterValues('state'))
+const selectedGenres = computed(() => filterValues('genre'))
 const selectedStatuses = computed(() => filterValues('seriesStatus'))
 const formatOptions = [
  {value:'zip', label:'CBZ / ZIP'},
@@ -70,7 +71,7 @@ const readList = computed({
   get: () => typeof route.query.readList === 'string' ? route.query.readList : '',
   set: value => router.push({query: {...route.query, readList: value || undefined, page: undefined, seriesPage: undefined, volumePage: undefined}})
 })
-const filterCount=computed(()=>selected.value.length+excluded.value.length+states.value.length+selectedStatuses.value.length+Number(!!format.value)+Number(!!writer.value)+Number(!!publisher.value)+Number(!!language.value)+Number(!!ageRating.value)+selectedYears.value.length+Number(!!collection.value)+Number(!!readList.value))
+const filterCount=computed(()=>selected.value.length+excluded.value.length+states.value.length+selectedStatuses.value.length+Number(!!format.value)+Number(!!writer.value)+Number(!!publisher.value)+Number(!!language.value)+Number(!!ageRating.value)+selectedYears.value.length+selectedGenres.value.length+Number(!!collection.value)+Number(!!readList.value))
 const scope=computed(()=>{
  const params = new URLSearchParams()
  if (route.params.library) params.set("library", String(route.params.library))
@@ -103,6 +104,7 @@ watch([active, scope, () => user.value?.id, scanRevision, panel, retry], async (
 }, {immediate: true})
  return {options, failed, retry}
 }
+const {options: genres, failed: genresFailed, retry: retryGenres} = shelfOptions('/api/shelf/genres')
 const {options: languages, failed: languagesFailed, retry: retryLanguages} = shelfOptions('/api/shelf/languages')
 const {options: ageRatings, failed: ageRatingsFailed, retry: retryAgeRatings} = shelfOptions('/api/shelf/age-ratings')
 const {options: releaseYears, failed: releaseYearsFailed, retry: retryReleaseYears} = shelfOptions('/api/shelf/release-years')
@@ -222,7 +224,7 @@ function clearFilters(event: MouseEvent) {
 function removeFilter(key: 'readList' | 'collection' | 'writer' | 'publisher' | 'ageRating' | 'language' | 'format', event: MouseEvent) {
  return applyFilterQuery({...route.query, [key]: undefined, page: undefined, seriesPage: undefined, volumePage: undefined}, event)
 }
-function toggle(key: 'tag' | 'excludeTag' | 'state' | 'seriesStatus' | 'releaseYear', value: string, event?: MouseEvent) {
+function toggle(key: 'tag' | 'excludeTag' | 'state' | 'seriesStatus' | 'releaseYear' | 'genre', value: string, event?: MouseEvent) {
  const current = filterValues(key)
  const adding = !current.includes(value)
  const query = {...route.query, page: undefined, seriesPage: undefined, volumePage: undefined, [key]: adding ? [...current, value] : current.filter(item => item !== value)}
@@ -256,6 +258,7 @@ watch([panel, tagsLoading, tagError], () => {
     <button v-for="status in panel ? [] : selectedStatuses" :key="'status:'+status" class="chip"
       :aria-label="'移除出版状态 '+(seriesStatuses[status] || status)" @click="toggle('seriesStatus', status, $event)">{{seriesStatuses[status] || status}} ×</button>
     <template v-if="!panel">
+      <button v-for="genre in selectedGenres" :key="'genre:'+genre" class="chip" :aria-label="'移除题材 '+genre" @click="toggle('genre', genre, $event)">{{genre}} ×</button>
       <button v-for="year in selectedYears" :key="year" class="chip" :aria-label="'移除发行年份 '+year" @click="toggle('releaseYear', year, $event)">{{year}} ×</button>
     </template>
     <button v-if="!panel && ageRating" class="chip" aria-label="移除年龄分级筛选" @click="removeFilter('ageRating', $event)">{{ageRatingLabel(ageRating)}} ×</button>
@@ -303,6 +306,15 @@ watch([panel, tagsLoading, tagError], () => {
     <option value="">全部格式</option>
     <option v-for="option in formatOptions" :key="option.value" :value="option.value">{{option.label}}</option>
   </select>
+</fieldset>
+<fieldset v-if="panel && (genres.length || selectedGenres.length || genresFailed)" class="shelf-filter">
+  <legend>题材</legend>
+  <div v-if="genresFailed"><span role="status">无法加载题材</span> <button type="button" @click="retryGenres++">重试题材</button></div>
+  <div class="year-options">
+    <label v-for="genre in new Set([...genres, ...selectedGenres])" :key="genre">
+      <input type="checkbox" :checked="selectedGenres.includes(genre)" @change="toggle('genre', genre)"> {{genre}}
+    </label>
+  </div>
 </fieldset>
 <fieldset v-if="panel && (releaseYears.length || selectedYears.length || releaseYearsFailed)" class="shelf-filter">
   <legend>发行年份</legend>

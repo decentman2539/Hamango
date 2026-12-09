@@ -81,6 +81,9 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 		case "/api/shelf/age-ratings":
 			w.Header().Set("Cache-Control", "private, no-store")
 			response, err = store.ShelfAgeRatings(r.Context(), allowed, query.Get("series"))
+		case "/api/shelf/genres":
+			w.Header().Set("Cache-Control", "private, no-store")
+			response, err = store.ShelfGenres(r.Context(), allowed, query.Get("series"))
 		case "/api/shelf/languages":
 			w.Header().Set("Cache-Control", "private, no-store")
 			response, err = store.ShelfLanguages(r.Context(), allowed, query.Get("series"))
@@ -93,12 +96,12 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 				http.Error(w, fmt.Sprintf("包含和排除合计最多可选 %d 个标签", maxTagFilters), http.StatusBadRequest)
 				return
 			}
-			if !valid || len(query["state"]) > 3 {
+			if !valid || len(query["state"]) > 3 || len(query["genre"]) > 64 {
 				http.Error(w, "无效筛选或页码", 400)
 				return
 			}
 			filter := catalog.ShelfFilter{
-				ReleaseYears: query["releaseYear"], AgeRating: query.Get("ageRating"), Language: query.Get("language"), Publisher: query.Get("publisher"),
+				AnyGenres: query["genre"], ReleaseYears: query["releaseYear"], AgeRating: query.Get("ageRating"), Language: query.Get("language"), Publisher: query.Get("publisher"),
 				SeriesStatuses: query["seriesStatus"], Sort: query.Get("sort"), Format: query.Get("format"), Writer: query.Get("writer"),
 				Libraries: allowed, Search: query.Get("q"), UserID: currentUser(r).ID,
 				States: query["state"], Tags: query["tag"], ExcludedTags: query["excludeTag"], Limit: 24, Offset: (page - 1) * 24,
@@ -175,6 +178,7 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 	mux.HandleFunc("GET /api/shelf/writers", handler)
 	mux.HandleFunc("GET /api/shelf/publishers", handler)
 	mux.HandleFunc("GET /api/shelf/languages", handler)
+	mux.HandleFunc("GET /api/shelf/genres", handler)
 	mux.HandleFunc("GET /api/shelf/age-ratings", handler)
 	mux.HandleFunc("GET /api/shelf/release-years", handler)
 }
