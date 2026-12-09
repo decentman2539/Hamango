@@ -822,8 +822,24 @@ async function verifyReaderConnection(page, base, email, temp) {
   const menuButton = page.getByRole('button', {name:'导航菜单'})
   const menu = page.getByRole('navigation', {name:'主导航'})
   await menuButton.click()
+  await page.route('**/api/me/api-keys', route => route.fulfill({status:503}), {times:1})
   await menu.getByRole('link', {name:'API 密钥'}).click()
   await page.getByRole('heading', {name:'API 密钥'}).waitFor()
+  const loadError = page.getByRole('alert').filter({hasText:'无法加载密钥'})
+  const retryLoad = loadError.getByRole('button', {name:'重试'})
+  await page.route('**/api/me/api-keys', route => route.fulfill({status:503}), {times:1})
+  const failedRetry = page.waitForResponse(response =>
+    response.url().endsWith('/api/me/api-keys') && response.status() === 503)
+  await retryLoad.press('Enter')
+  await failedRetry
+  await page.waitForFunction(() => document.activeElement?.textContent === '重试' &&
+    document.activeElement.getAttribute('aria-disabled') === 'false')
+  await retryLoad.press('Enter')
+  const recoveredName = page.getByLabel('密钥名称')
+  await recoveredName.waitFor()
+  assert(await recoveredName.evaluate(input => input === document.activeElement),
+    '键盘重试成功后应聚焦密钥名称')
+  await loadError.waitFor({state:'hidden'})
   await menu.waitFor({state:'hidden'})
   await menuButton.click()
   await page.goBack()
@@ -926,9 +942,13 @@ async function verifyReaderConnection(page, base, email, temp) {
   assert(await revoke.evaluate(button => button === document.activeElement))
   await revoke.click()
   const confirmRevoke = target.getByRole('button', {name:'确认撤销'})
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    '手机上显示撤销确认时，页面应保持在视口内')
   await page.route('**/api/me/api-keys/*', route => route.fulfill({status:503}), {times:1})
   await confirmRevoke.click()
   await target.getByRole('alert').filter({hasText:'撤销失败，请重试'}).waitFor()
+  assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+    '手机上显示撤销错误时，页面应保持在视口内')
   await cancel.click()
   assert.equal(await page.getByRole('alert').count(), 0)
   await revoke.click()

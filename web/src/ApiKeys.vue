@@ -3,6 +3,8 @@ import {nextTick,onMounted,ref} from 'vue'
 const catalogURL = location.origin + '/opds/v2/catalog'
 const syncURL = location.origin + '/koreader'
 const nameInput = ref<HTMLInputElement>()
+const retryButton = ref<HTMLButtonElement>()
+const loading = ref(false)
 const keyList = ref<HTMLUListElement>()
 const secretInput = ref<HTMLInputElement>()
 const copyState = ref<'idle' | 'copied' | 'manual'>('idle')
@@ -32,13 +34,19 @@ function toggleRevoke(id: number) {
 const endpoint='/api/me/api-keys'
 
 async function load(){
-  error.value=''
+  if (loading.value) return
+  loading.value = true
   try{
     const response=await fetch(endpoint)
     if(!response.ok)throw Error()
     keys.value=await response.json()
+    const retryFocused = retryButton.value === document.activeElement
+    error.value=''
     ready.value=true
+    await nextTick()
+    if (retryFocused && document.activeElement === document.body) nameInput.value?.focus()
   }catch{error.value='无法加载密钥'}
+  finally{loading.value=false}
 }
 async function create(){
   if (busy.value || secret.value) return
@@ -99,7 +107,7 @@ onMounted(load)
 <template>
 <section class="wrap key-page">
   <h1>API 密钥</h1>
-  <p v-if="error" role="alert">{{error}} <button v-if="!ready" @click="load">重试</button></p>
+  <p v-if="error" role="alert">{{error}} <button v-if="!ready" ref="retryButton" :aria-disabled="loading" @click="load">重试</button></p>
   <template v-if="ready">
     <form class="key-form" @submit.prevent="create">
       <label>密钥名称 <input ref="nameInput" v-model.trim="label" required placeholder="例如：平板阅读器"></label>
@@ -154,4 +162,11 @@ onMounted(load)
 .connection dl {margin: 12px 0; grid-template-columns: auto minmax(0,1fr)}
 .connection p {margin: 6px 0 0}
 .connection a {text-decoration: underline}
+@media (max-width: 600px) {
+  .connection dl {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: 4px;
+  }
+  .connection dd + dt {margin-top: 12px}
+}
 </style>

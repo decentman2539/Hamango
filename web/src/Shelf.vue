@@ -223,4 +223,9 @@ function toggle(key: 'tag' | 'excludeTag' | 'state', value: string) {
 .tag-option label { margin: 0; overflow-wrap: anywhere; }
 .tag-option button { font-size: .85rem; white-space: nowrap; flex-shrink: 0; }
 .tag-option button[aria-pressed="true"] { background: #ffd38b; color: #251d12; }
+@media (max-width: 600px) {
+  .row { gap: 8px; }
+  .row h1 { flex-basis: 100%; }
+  .row > .actions { gap: 8px; }
+}
 </style>
