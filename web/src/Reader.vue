@@ -576,7 +576,7 @@ function key(event: KeyboardEvent) {
     case 'Escape':
       boundaryBook.value = undefined
       if (settings.value) dismissSettings()
-      controls.value = true
+      if (!controls.value) void toggleControls()
       break
     default: return
   }
