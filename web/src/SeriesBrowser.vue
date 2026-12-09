@@ -109,7 +109,7 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
 <div class="wrap">
   <ShelfFilters v-model:ready="filtersReady" :revision="completedScan">
     <template #heading><h1>{{libraries.find(l=>String(l.id)===library)?.name || '全部书库'}} · 系列</h1></template>
-    <template #before><RouterLink :to="{path:shelf, query:{...filters,q:query || undefined,filters:route.query.filters,tagSearch:route.query.tagSearch,sort:route.query.volumeSort,seriesSort:sort || undefined,page:route.query.volumePage,seriesPage:route.query.page}}">按卷册浏览</RouterLink></template>
+    <template #before><RouterLink :to="{path:shelf, query:{...filters,q:query || undefined,filters:route.query.filters,tagSearch:route.query.tagSearch,sort:route.query.volumeSort,seriesSort:sort || undefined,seriesInitial:initial || undefined,page:route.query.volumePage,seriesPage:route.query.page}}">按卷册浏览</RouterLink></template>
   </ShelfFilters>
   <form @submit.prevent="search"><label>系列或卷册 <input type="search" v-model="term"></label> <button>搜索系列</button></form>
   <label>系列排序
