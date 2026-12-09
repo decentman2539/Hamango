@@ -35,12 +35,13 @@ const {detail,book,error,refresh}=useBookDetail()
           <p>第 {{book.number || detail?.position}} 卷 · {{book.pages}} 页</p>
         </div>
         <div class="book-reading">
-          <div class="actions">
-            <RouterLink class="primary" :to="'/book/'+book.id+'/read'">阅读</RouterLink>
-            <RouterLink :to="'/book/'+book.id+'/read?incognito=true'">无痕阅读</RouterLink>
-            <a v-if="user?.download" :href="'/api/books/'+book.id+'/file'" download>下载</a>
-          </div>
-          <ReadStatus :key="book.id" :id="book.id" :pages="book.pages"/>
+          <ReadStatus :key="book.id" :id="book.id" :pages="book.pages" v-slot="{inProgress}">
+            <div class="actions">
+              <RouterLink class="primary" :to="'/book/'+book.id+'/read'">{{inProgress ? '继续阅读' : '阅读'}}</RouterLink>
+              <RouterLink :to="'/book/'+book.id+'/read?incognito=true'">无痕阅读</RouterLink>
+              <a v-if="user?.download" :href="'/api/books/'+book.id+'/file'" download>下载</a>
+            </div>
+          </ReadStatus>
           <p v-if="book.summary" class="summary">{{book.summary}}</p>
         </div>
       </div>

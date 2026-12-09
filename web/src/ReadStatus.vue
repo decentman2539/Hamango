@@ -40,6 +40,7 @@ onMounted(load)
 </script>
 
 <template>
+  <slot :in-progress="page !== undefined && page > 0 && page < pages"/>
   <div class="actions" v-if="page!==undefined">
     <span>{{page===0?'未读':page>=pages?'已读':'已读至第 '+page+' 页'}}</span>
     <button v-if="page<pages" :disabled="busy" @click="mark(true)">标记已读</button>

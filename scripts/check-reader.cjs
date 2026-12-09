@@ -56,7 +56,7 @@ async function verifySkippedPage(page, base) {
   const detail = page.url()
   const progress = base + '/api/books/' + new URL(detail).hash.split('/').pop() + '/progress'
   assert((await page.request.delete(progress)).ok())
-  await page.getByRole('link', {name:'阅读', exact:true}).click()
+  await page.getByRole('link', {name:/^(继续)?阅读$/}).click()
   await page.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
   let release
   const gate = new Promise(resolve => { release = resolve })
@@ -90,7 +90,7 @@ async function verifySkippedPage(page, base) {
     await route.fulfill({status:503})
   }
   await page.route(resumeURL, failResume)
-  await page.getByRole('link', {name:'阅读', exact:true}).click()
+  await page.getByRole('link', {name:'继续阅读', exact:true}).click()
   try {
     await page.getByRole('status').filter({hasText:'正在读取阅读进度'}).waitFor({timeout:2000})
   } finally {
@@ -264,7 +264,7 @@ async function verifyPdf(page, base, env, temp) {
     assert(response.ok())
     return (await response.json()).page
   }
-  await page.getByRole('link', {name: '阅读', exact: true}).click()
+  await page.getByRole('link', {name:/^(继续)?阅读$/}).click()
   const first = page.getByAltText('第 1 页', {exact: true})
   await first.evaluate(img => img.decode())
   await checkCancellation(env, () => page.keyboard.press('ArrowRight'), async () => {
@@ -314,7 +314,7 @@ async function verifyPdf(page, base, env, temp) {
   assert.deepEqual(await cover.body(), Buffer.from(bytes))
   console.log('通过：PDF 离页和关闭预览均终止渲染，重试后保存的封面与预览一致。')
   const releaseScan = await startDelayedScan(page)
-  await page.getByRole('link', {name:'阅读', exact:true}).click()
+  await page.getByRole('link', {name:/^(继续)?阅读$/}).click()
   await page.getByAltText('第 2 页', {exact:true}).evaluate(img => img.decode())
   execFileSync('python3', ['-c', `
 from PIL import Image
@@ -342,7 +342,7 @@ async function verifyEpubImage(page, base, temp) {
     await route.fulfill({response, contentType: 'application/json; charset=utf-8', json: blocks})
   }, {times: 1})
   const releaseScan = await startDelayedScan(page)
-  await page.getByRole('link', {name: '阅读', exact: true}).click()
+  await page.getByRole('link', {name:/^(继续)?阅读$/}).click()
   await page.getByAltText('第 1 页', {exact: true}).evaluate(img => img.decode())
   await page.keyboard.press('ArrowRight')
   await page.getByText('The end.', {exact: true}).waitFor()
@@ -968,7 +968,7 @@ async function verifyScanWarning(page, base, temp) {
   await resultTitle.click()
   await page.getByRole('heading', {name:replacement.title, exact:true}).waitFor()
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '详情页超出手机屏宽')
-  await page.getByRole('link', {name:'阅读', exact:true}).click()
+  await page.getByRole('link', {name:/^(继续)?阅读$/}).click()
   await page.getByAltText('第 1 页', {exact:true}).evaluate(image => image.decode())
   await page.keyboard.press('Escape')
   const returnToBook = page.getByRole('navigation', {name:'阅读工具栏'}).getByRole('link', {name:'← ' + replacement.title, exact:true})
@@ -1027,7 +1027,7 @@ async function verifyScanWarning(page, base, temp) {
   assert(page.url().includes('/book/' + nextBook.id + '/read'))
   await page.getByAltText('第 1 页', {exact:true}).evaluate(image => image.decode())
   await page.goto(base + '/#/book/' + replacement.id)
-  await page.getByRole('link', {name:'阅读', exact:true}).click()
+  await page.getByRole('link', {name:/^(继续)?阅读$/}).click()
   await page.getByAltText('第 4 页', {exact:true}).evaluate(image => image.decode())
   await page.keyboard.press('Escape')
   assert.equal(await page.locator('.reader-bottom output').innerText(), '4 / 4')
@@ -1192,7 +1192,7 @@ updated.replace(volume)
   assert.equal(report.state, 'done')
   assert.equal(report.report.opened, 0)
   await card.click()
-  await page.getByRole('link', {name:'阅读', exact:true}).click()
+  await page.getByRole('link', {name:/^(继续)?阅读$/}).click()
   await page.getByAltText('第 1 页', {exact:true}).evaluate(image => image.decode())
   await page.goto(base + '/#/book/' + primary.id + '/read')
   await page.getByAltText('第 2 页', {exact:true}).evaluate(image => image.decode())
@@ -1550,7 +1550,7 @@ async function verifyPagedShelfReturn(page, base, temp) {
   await page.keyboard.press('ArrowDown')
   await volume25.waitFor()
   await volume25.click()
-  await page.getByRole('link', {name:'阅读', exact:true}).click()
+  await page.getByRole('link', {name:/^(继续)?阅读$/}).click()
   await page.keyboard.press('Escape')
   await page.getByRole('link', {name:'阅读上一本'}).click()
   const previousBook = books.find(book => book.title === '分页样书24')
@@ -2079,11 +2079,11 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
     await removedResponse
     await admin.getByRole('alert').filter({hasText:'书籍不存在'}).waitFor()
     assert.equal(await summary.count(), 0)
-    assert.equal(await admin.getByRole('link', {name:'阅读', exact:true}).count(), 0)
+    assert.equal(await admin.getByRole('link', {name:/^(继续)?阅读$/}).count(), 0)
     fs.renameSync(outsideLibrary, moonFile)
     await admin.getByRole('button', {name:'导航菜单'}).click()
     await admin.getByRole('button', {name:'扫描全部书库'}).click()
-    const read = admin.getByRole('link', {name: '阅读', exact: true})
+    const read = admin.getByRole('link', {name:/^(继续)?阅读$/})
     await read.waitFor()
     const regularPosition = detailEndpoint + '/progress?location=true'
     assert((await admin.request.put(regularPosition, {data:{page:5, block:0}})).ok())
