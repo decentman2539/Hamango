@@ -231,6 +231,65 @@ func TestOfflineLibraryKeepsCatalogue(t *testing.T) {
 	}
 }
 
+func TestUnreadableSubdirectoryKeepsLibrarySnapshot(t *testing.T) {
+	root, other := t.TempDir(), t.TempDir()
+	fixture(t, root, "Z/old.cbz")
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lib.AddLibrary("Other", other); err != nil {
+		t.Fatal(err)
+	}
+	old := lib.List()[0]
+	fixture(t, root, "A/new.cbz")
+	fixture(t, other, "new.cbz")
+	blocked := filepath.Join(root, "Z")
+	if err := os.Chmod(blocked, 0); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if err := os.Chmod(blocked, 0755); err != nil {
+			t.Error(err)
+		}
+	}()
+	if _, err := os.ReadDir(blocked); err == nil {
+		t.Skip("process can read directories without permission bits")
+	} else if !os.IsPermission(err) {
+		t.Fatal(err)
+	}
+
+	report, err := lib.Refresh()
+	if err != nil || len(report.Errors) != 1 || report.Books != 2 || report.Opened != 1 {
+		t.Fatalf("partial walk: %+v, %v", report, err)
+	}
+	if _, ok := lib.Lookup(old.ID); !ok {
+		t.Fatal("cached volume disappeared")
+	}
+	lib, report, err = LoadWithReport(root, db)
+	if err != nil || len(report.Errors) != 1 || report.Books != 2 || report.Opened != 0 {
+		t.Fatalf("restart during partial walk: %+v, %v", report, err)
+	}
+	if _, ok := lib.Lookup(old.ID); !ok {
+		t.Fatal("cached volume did not survive restart")
+	}
+	if err := os.Chmod(blocked, 0755); err != nil {
+		t.Fatal(err)
+	}
+	report, err = lib.Refresh()
+	if err != nil || len(report.Errors) != 0 || report.Books != 3 || report.Opened != 1 {
+		t.Fatalf("recovered walk: %+v, %v", report, err)
+	}
+	if _, ok := lib.Lookup(old.ID); !ok {
+		t.Fatal("recovered volume changed identity")
+	}
+}
+
 func TestScanErrorsIdentifyLibrary(t *testing.T) {
 	root, other := t.TempDir(), t.TempDir()
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.sqlite"))

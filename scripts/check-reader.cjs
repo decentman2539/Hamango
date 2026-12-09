@@ -1967,7 +1967,8 @@ with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
       assert(new URL(admin.url()).hash.includes(remaining.id))
       return
     }
-    if (process.argv.includes('--library-scan-scope')) {
+    const checkOfflineScanScope = process.argv.includes('--library-scan-scope-offline')
+    if (checkOfflineScanScope || process.argv.includes('--library-scan-scope')) {
       const primary = path.join(temp, '.local/library')
       const secondary = path.join(temp, 'scan-scope-library')
       fs.mkdirSync(secondary)
@@ -1978,10 +1979,25 @@ with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
       await admin.getByLabel('服务器上的绝对目录').fill(secondary)
       await admin.getByRole('button', {name:'添加并扫描'}).click()
       await admin.getByRole('heading', {name:'扫描范围验收', exact:true}).waitFor()
+      const titles = async () => (await (await admin.request.get(base + '/api/books')).json()).map(book => book.title)
+      if (checkOfflineScanScope) {
+        const heldPrimary = path.join(temp, 'held-primary')
+        fs.renameSync(primary, heldPrimary)
+        try {
+          fs.copyFileSync(path.join(heldPrimary, 'Fern Valley.cbz'), path.join(secondary, '离线验收.cbz'))
+          const report = await scanFromShelf(admin, /^扫描.*书库$/)
+          assert.deepEqual(report.report.errors ?? [], [])
+          assert.equal(report.report.opened, 1)
+          assert.equal(report.report.directories, 1)
+          assert((await titles()).includes('离线验收'))
+          return
+        } finally {
+          fs.renameSync(heldPrimary, primary)
+        }
+      }
       fs.copyFileSync(sample, path.join(primary, '主库新增.cbz'))
       fs.copyFileSync(sample, path.join(secondary, '次库新增.cbz'))
       const report = await scanFromShelf(admin, /^扫描.*书库$/)
-      const titles = async () => (await (await admin.request.get(base + '/api/books')).json()).map(book => book.title)
       const afterScopedScan = await titles()
       assert.deepEqual({opened:report.report.opened, secondary:afterScopedScan.includes('次库新增'),
         primary:afterScopedScan.includes('主库新增')}, {opened:1, secondary:true, primary:false})
