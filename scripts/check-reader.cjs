@@ -91,6 +91,14 @@ async function verifySkippedPage(page, base) {
     await route.fulfill({status:503})
   }
   await page.route(resumeURL, failResume)
+  const prematureRequests = []
+  const observeResume = request => {
+    if (request.url().startsWith(progress.replace(/progress$/, 'pages/')) ||
+        (request.url() === resumeURL && request.method() === 'PUT')) {
+      prematureRequests.push(request.url())
+    }
+  }
+  page.on('request', observeResume)
   await page.getByRole('link', {name:'继续阅读', exact:true}).click()
   try {
     await page.getByRole('status').filter({hasText:'正在读取阅读进度'}).waitFor({timeout:2000})
@@ -99,6 +107,9 @@ async function verifySkippedPage(page, base) {
   }
   const retryResume = page.getByRole('button', {name:'重新读取进度'})
   await retryResume.waitFor()
+  page.off('request', observeResume)
+  assert.deepEqual(prematureRequests, [], '续读位置未知时不应请求页图或写入进度')
+  assert.equal((await (await page.request.get(resumeURL)).json()).page, 3)
   await page.unroute(resumeURL, failResume)
   await retryResume.click()
   await page.getByAltText('第 3 页', {exact:true}).evaluate(img => img.decode())
