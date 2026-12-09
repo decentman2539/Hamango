@@ -262,7 +262,12 @@ function key(event: KeyboardEvent) {
   if (viewport.value?.querySelector(":popover-open")) return
   if (event.altKey || event.ctrlKey || event.metaKey) return
   if (settings.value && event.key !== 'Escape' && event.key !== 's') return
-  if ((event.target as HTMLElement)?.matches('input, select, textarea')) return
+  if (event.target === pageSlider.value) {
+    // The slider handles navigation keys natively, including RTL movement.
+    if (!['r', 'l', 'c', 's', 'm', 'f'].includes(event.key)) return
+  } else if ((event.target as HTMLElement)?.matches('input, select, textarea')) {
+    return
+  }
   switch (event.key) {
     case 'r':
     case 'l': {
