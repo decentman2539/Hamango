@@ -60,6 +60,11 @@ async function checkImage(sampleDirectory, localDirectory) {
           assert(version.ok())
           assert.equal((await version.json()).revision, revision)
           assert((await api.post(base + '/api/' + phase, {data: credentials})).ok())
+          const tasks = await api.get(base + '/api/tasks')
+          assert(tasks.ok())
+          const startup = (await tasks.json())[0]
+          assert(startup, 'Startup must record a scan task')
+          await expectScanDone(api, base, startup.id)
           const response = await api.get(base + '/api/books')
           assert(response.ok())
           const source = phase === 'claim' ? 'Color Study.pdf' : 'Moved/Color Study Renamed.pdf'
@@ -78,6 +83,7 @@ async function checkImage(sampleDirectory, localDirectory) {
           assert.deepEqual(groups.map(group => group.map(member => member.source).sort()),
             [['Color Study Copy.pdf', source].sort()])
           assert.equal(new Set(groups[0].map(member => member.id)).size, 2)
+          if (phase === 'claim') await checkLibraryMaintenance(page, base, groups[0].length)
           await page.goto(base + '/#/manage/duplicates')
           await page.getByText(/Color Study Copy\.pdf/).waitFor()
           await page.locator(`.duplicate-groups a[href^="#/book/${originalBookID}?"]`).click()
@@ -134,12 +140,34 @@ async function checkImage(sampleDirectory, localDirectory) {
   }
 }
 
+async function checkLibraryMaintenance(page, base, volumeCount) {
+  await page.goto(base + '/#/manage/libraries')
+  for (const [name, kind, reason] of [
+    ['深度扫描', 'deep', 'forced'],
+    ['刷新元数据', 'metadata', 'metadata'],
+    ['分析书库', 'analysis', 'analysis'],
+  ]) {
+    await page.getByRole('button', {name: /操作$/}).click()
+    const pending = page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/library/scan' && response.request().method() === 'POST')
+    await page.getByRole('button', {name, exact: true}).click()
+    const response = await pending
+    assert.equal(response.status(), 202)
+    const {id} = await response.json()
+    const task = await expectScanDone(page.request, base, id)
+    assert.equal(task.kind, kind)
+    assert.equal(task.report.books, volumeCount)
+    assert.equal(task.report.openReasons[reason], volumeCount)
+    console.log(`${name}: ${volumeCount} volumes`)
+  }
+}
+
 async function expectScanDone(api, base, id) {
   for (let attempt = 0; attempt < 40; attempt++) {
     const response = await api.get(base + '/api/tasks', {timeout: 1000})
     assert(response.ok())
     const task = (await response.json()).find(task => task.id === id)
-    if (task?.state === 'done') return
+    if (task?.state === 'done') return task
     if (task && ['failed', 'warning'].includes(task.state)) throw Error(JSON.stringify(task))
     await new Promise(resolve => setTimeout(resolve, 250))
   }
