@@ -1298,7 +1298,20 @@ updated.replace(volume)
   await page.getByRole('heading', {name:'第二书库', exact:true}).waitFor()
   const card = page.locator('.volume-card .card')
   await card.first().waitFor()
-  assert.equal(await card.count(), 1)
+  const count = await card.count()
+  if (count !== 1) {
+    const view = await page.locator('main').innerText()
+    const libraryID = new URL(page.url()).hash.match(/^#\/library\/(\d+)/)?.[1]
+    const query = new URLSearchParams({page: '1'})
+    if (libraryID) query.set('library', libraryID)
+    const shelf = await page.request.get(`${base}/api/shelf?${query}`)
+    assert.equal(count, 1, `新增书库书卡数量异常：${JSON.stringify({
+      route: new URL(page.url()).hash,
+      view,
+      shelfStatus: shelf.status(),
+      shelf: (await shelf.text()).slice(0, 1600),
+    })}`)
+  }
   const newShelf = page.url()
   await checkCachedViews(2)
   await page.goto(newShelf)
