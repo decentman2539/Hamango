@@ -250,7 +250,7 @@ async function startDelayedScan(page) {
     }
   })
   await page.getByRole('button', {name:'导航菜单'}).click()
-  await page.getByRole('button', {name:'扫描全部书库'}).click()
+  await page.getByLabel('主导航').getByRole('button', {name:'扫描全部书库'}).click()
   return () => page.evaluate(() => window.releaseBookScan())
 }
 
@@ -1718,6 +1718,30 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
     await admin.getByLabel('密码', {exact: true}).fill('test-reader')
     await admin.getByText('创建并登录').click()
     await admin.locator('.volume-card .card').first().waitFor()
+    if (process.argv.includes('--scan-list-navigation')) {
+      const books = await (await admin.request.get(base + '/api/books')).json()
+      const [current, removed, remaining] = ['Moon Atlas','Fern Valley','Chapter Study']
+        .map(title => books.find(book => book.title === title))
+      const created = await admin.request.post(base + '/api/readlists', {data:{
+        name:'扫描时阅读', books:[current.id,removed.id,remaining.id]
+      }})
+      assert(created.ok())
+      const list = await created.json()
+      const releaseScan = await startDelayedScan(admin)
+      await admin.evaluate(hash => { location.hash = hash }, '/book/' + current.id + '/read?list=' + list.id)
+      await admin.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
+      await admin.keyboard.press('Escape')
+      const next = admin.getByRole('link', {name:'阅读下一本'})
+      await next.waitFor()
+      assert((await next.getAttribute('href')).includes(removed.id))
+      fs.renameSync(path.join(temp, '.local/library', removed.source), path.join(temp, 'held.cbz'))
+      await releaseScan()
+      await admin.getByRole('status').filter({hasText:'扫描完成'}).waitFor()
+      await admin.locator('.reader-bottom a[href*="' + remaining.id + '"]').click({timeout:2500})
+      await admin.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
+      assert(new URL(admin.url()).hash.includes(remaining.id))
+      return
+    }
     if (process.argv.includes('--series-volume-order')) {
       const library = path.join(temp, '.local/library')
       const series = '卷序验收'

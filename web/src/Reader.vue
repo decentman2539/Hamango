@@ -7,7 +7,7 @@ import EpubContents from './EpubContents.vue'
 import BookLoadStatus from './BookLoadStatus.vue'
 import {useBookDetail} from './bookDetail'
 import {waitForProgress,writeProgress} from './readStatus'
-import {message} from './library'
+import {completedScan,message} from './library'
 const route=useRoute(),n=ref(1)
 const {book,detail,error,refresh}=useBookDetail()
 const fileVersion = computed(() => encodeURIComponent(detail.value?.fileVersion ?? ''))
@@ -18,7 +18,7 @@ const list=ref<ListNavigation>()
 const navigationFailed=ref(false)
 const navigationAttempt=ref(0)
 const siblings = computed(() => route.query.list !== undefined ? list.value : detail.value)
-watch([()=>route.query.list,()=>route.params.id,navigationAttempt],async ([listID,bookID],_,cleanup)=>{
+watch([()=>route.query.list,()=>route.params.id,navigationAttempt,completedScan],async ([listID,bookID],_,cleanup)=>{
  const controller=new AbortController()
  cleanup(()=>controller.abort())
  list.value=undefined
