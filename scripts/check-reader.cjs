@@ -1182,14 +1182,7 @@ updated.replace(volume)
   const newShelf = page.url()
   await checkCachedViews(2)
   await page.goto(newShelf)
-  const scanStarted = page.waitForResponse(response => response.request().method() === 'POST' &&
-    new URL(response.url()).pathname === '/api/library/scan')
-  await page.getByRole('button', {name:'扫描全部书库', exact:true}).click()
-  const job = await (await scanStarted).json()
-  await page.getByRole('status').filter({hasText:'扫描完成'}).waitFor()
-  const tasks = await (await page.request.get(base + '/api/tasks')).json()
-  const report = tasks.find(task => task.id === job.id)
-  assert.equal(report.state, 'done')
+  const report = await scanFromShelf(page)
   assert.equal(report.report.opened, 0)
   await card.click()
   await page.getByRole('link', {name:/^(继续)?阅读$/}).click()
@@ -1604,6 +1597,25 @@ async function verifyPagedShelfReturn(page, base, temp) {
   await page.unroute('**/cover?*')
 }
 
+async function scanFromShelf(page) {
+  const started = page.waitForResponse(response => response.request().method() === 'POST' &&
+    new URL(response.url()).pathname === '/api/library/scan')
+  await page.getByRole('button', {name:'扫描全部书库', exact:true}).click()
+  const response = await started
+  assert(response.ok(), '书架应成功启动扫描')
+  const job = await response.json()
+  assert(Number.isSafeInteger(job.id) && job.id > 0)
+  const result = await page.waitForFunction(async id => {
+    const tasks = await (await fetch('/api/tasks')).json()
+    return tasks.find(task => task.id === id && task.state !== 'running')
+  }, job.id, {timeout:10000, polling:100})
+  const report = await result.jsonValue()
+  await result.dispose()
+  assert.equal(report.state, 'done')
+  await page.getByRole('status').filter({hasText:'扫描完成'}).waitFor()
+  return report
+}
+
 async function verify() {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'mg-reader-'))
   const executable = process.env.MG_CHECK_SERVER ? path.resolve(process.env.MG_CHECK_SERVER) : path.join(temp, 'mangagopher')
@@ -1692,7 +1704,8 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
     const checkCopy = process.argv.includes('--volume-copy')
     const checkSwap = process.argv.includes('--volume-swap')
     const reusePath = process.argv.includes('--volume-move-reuse')
-    if (checkCopy || checkSwap || reusePath || process.argv.includes('--volume-move')) {
+    const missingReuse = process.argv.includes('--volume-missing-reuse')
+    if (missingReuse || checkCopy || checkSwap || reusePath || process.argv.includes('--volume-move')) {
       const list = await (await admin.request.get(base + '/api/books')).json()
       const book = list.find(item => item.title === 'Moon Atlas')
       assert(book)
@@ -1720,6 +1733,45 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
       assert((await admin.request.put(detail + '/cover', {data:3})).ok())
       const selectedCover = await coverBytes(detail)
       assert(!defaultCover.equals(selectedCover))
+      if (missingReuse) {
+        const source = path.join(library, book.source)
+        const held = path.join(temp, 'original.cbz')
+        fs.renameSync(source, held)
+        await scanFromShelf(admin)
+        assert.equal((await admin.request.get(detail)).status(), 404)
+        fs.copyFileSync(path.join(library, other.source), source)
+        await scanFromShelf(admin)
+        const books = await (await admin.request.get(base + '/api/books')).json()
+        const copy = books.find(item => item.source === book.source)
+        assert(copy)
+        const copyURL = base + '/api/books/' + copy.id
+        const recorded = copyURL + '/progress?recorded=true'
+        const observed = {
+          independentID: ![book.id, other.id].includes(copy.id),
+          favorite: copy.tags.includes('favorite'),
+          inList: (await (await reader.request.get(membersURL)).json()).ids.includes(copy.id),
+          adminPage: await (await admin.request.get(recorded)).json(),
+          readerPage: await (await reader.request.get(recorded)).json()
+        }
+        await reader.goto(base + '/#/book/' + copy.id + '/read')
+        await reader.locator('img[alt^="第 "]').first().waitFor()
+        await reader.keyboard.press('Home')
+        await reader.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
+        await reader.keyboard.press('ArrowRight')
+        await reader.getByAltText('第 2 页', {exact:true}).evaluate(img => img.decode())
+        const saved = reader.waitForResponse(r => r.url() === copyURL + '/progress?location=true' &&
+          r.request().method() === 'PUT' && r.request().postDataJSON().page === 3)
+        await reader.keyboard.press('ArrowRight')
+        assert((await saved).ok())
+        fs.unlinkSync(source)
+        fs.renameSync(held, source)
+        await scanFromShelf(admin)
+        observed.restoredReader = (await (await reader.request.get(progress)).json()).page
+        observed.restoredAdmin = (await (await admin.request.get(progress)).json()).page
+        assert.deepEqual(observed, {independentID:true, favorite:false, inList:false, adminPage:0,
+          readerPage:0, restoredReader:5, restoredAdmin:2})
+        return
+      }
       const moved = checkSwap ? other.source : checkCopy ? path.join(path.dirname(book.source), 'Duplicate.cbz') : 'Series B/Renamed.cbz'
       if (checkSwap) {
         const staged = path.join(library, 'swap.tmp')
@@ -1732,8 +1784,7 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
         transfer(path.join(library, book.source), path.join(library, moved))
         if (reusePath) fs.copyFileSync(path.join(library, other.source), path.join(library, book.source))
       }
-      await admin.getByRole('button', {name:'扫描全部书库', exact:true}).click()
-      await admin.getByRole('status').filter({hasText:'扫描完成'}).waitFor()
+      await scanFromShelf(admin)
       const current = await (await admin.request.get(base + '/api/books')).json()
       const destination = current.find(item => item.source === moved)
       assert(destination, '新路径应已入库')
