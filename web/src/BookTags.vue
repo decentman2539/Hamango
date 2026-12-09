@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {onUnmounted, ref} from 'vue'
+import {nextTick, onUnmounted, ref} from 'vue'
 import {message, type Book} from './library'
 import {user} from './session'
 import {updateBookTags} from './bookEdits'
@@ -9,15 +9,24 @@ const emit = defineEmits<{saved: []}>()
 const editing = ref(false)
 const saving = ref(false)
 const draft = ref('')
+const editor = ref<HTMLTextAreaElement>()
+const editButton = ref<HTMLButtonElement>()
 const error = ref('')
 let original = new Set<string>()
 let active = true
 onUnmounted(() => { active = false })
-function editTags() {
+async function editTags() {
   error.value = ''
   original = new Set(props.book.tags)
   draft.value = props.book.tags.join('\n')
   editing.value = true
+  await nextTick()
+  editor.value?.focus()
+}
+async function closeEditor() {
+  editing.value = false
+  await nextTick()
+  if (document.activeElement === document.body) editButton.value?.focus()
 }
 async function saveTags() {
   const current = props.book
@@ -32,7 +41,7 @@ async function saveTags() {
     await updateBookTags(current.id, add, remove)
     if (active) {
       original = tags
-      editing.value = draft.value !== submitted
+      if (draft.value === submitted) void closeEditor()
       emit('saved')
     }
   } catch {
@@ -47,13 +56,13 @@ async function saveTags() {
 <section v-if="book.tags.length || user?.admin" class="metadata">
   <h2>标签</h2>
   <form v-if="editing" @submit.prevent="saveTags">
-    <label>每行一个标签<textarea rows="5" v-model="draft"></textarea></label>
+    <label>每行一个标签<textarea ref="editor" rows="5" v-model="draft"></textarea></label>
     <p v-if="error" role="alert">{{error}}</p>
-    <button :disabled="saving">保存</button> <button type="button" :disabled="saving" @click="editing=false">取消</button>
+    <button :disabled="saving">保存</button> <button type="button" :disabled="saving" @click="closeEditor">取消</button>
   </form>
   <template v-else>
     <span v-for="tag in book.tags" :key="tag" class="chip">{{tag}}</span>
-    <button v-if="user?.admin" @click="editTags">编辑标签</button>
+    <button ref="editButton" v-if="user?.admin" @click="editTags">编辑标签</button>
   </template>
 </section>
 </template>
