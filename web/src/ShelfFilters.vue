@@ -30,7 +30,9 @@ const selected = computed(() => filterValues('tag'))
 const excluded = computed(() => filterValues('excludeTag'))
 const stateOptions = [{value:'unread',label:'未读'},{value:'reading',label:'阅读中'},{value:'read',label:'已读'}]
 const states = computed(() => filterValues('state'))
-const selectedGenres = computed(() => filterValues('genre'))
+const genreKey = (value: string) => value.trim().toLowerCase()
+const selectedGenres = computed(() => [...new Map(filterValues('genre').map(value => [genreKey(value), value])).values()])
+const selectedGenreKeys = computed(() => new Set(selectedGenres.value.map(genreKey)))
 const selectedStatuses = computed(() => filterValues('seriesStatus'))
 const formatOptions = [
  {value:'zip', label:'CBZ / ZIP'},
@@ -105,6 +107,7 @@ watch([active, scope, () => user.value?.id, scanRevision, panel, retry], async (
  return {options, failed, retry}
 }
 const {options: genres, failed: genresFailed, retry: retryGenres} = shelfOptions('/api/shelf/genres')
+const genreOptions = computed(() => [...new Map([...selectedGenres.value, ...genres.value].map(value => [genreKey(value), value])).values()])
 const {options: languages, failed: languagesFailed, retry: retryLanguages} = shelfOptions('/api/shelf/languages')
 const {options: ageRatings, failed: ageRatingsFailed, retry: retryAgeRatings} = shelfOptions('/api/shelf/age-ratings')
 const {options: releaseYears, failed: releaseYearsFailed, retry: retryReleaseYears} = shelfOptions('/api/shelf/release-years')
@@ -226,8 +229,9 @@ function removeFilter(key: 'readList' | 'collection' | 'writer' | 'publisher' | 
 }
 function toggle(key: 'tag' | 'excludeTag' | 'state' | 'seriesStatus' | 'releaseYear' | 'genre', value: string, event?: MouseEvent) {
  const current = filterValues(key)
- const adding = !current.includes(value)
- const query = {...route.query, page: undefined, seriesPage: undefined, volumePage: undefined, [key]: adding ? [...current, value] : current.filter(item => item !== value)}
+ const matches = key === 'genre' ? (item: string) => genreKey(item) === genreKey(value) : (item: string) => item === value
+ const adding = !current.some(matches)
+ const query = {...route.query, page: undefined, seriesPage: undefined, volumePage: undefined, [key]: adding ? [...current, value] : current.filter(item => !matches(item))}
  if (adding && (key === 'tag' || key === 'excludeTag')) {
   const opposite = key === 'tag' ? 'excludeTag' : 'tag'
   query[opposite] = filterValues(opposite).filter(item => item !== value)
@@ -311,8 +315,8 @@ watch([panel, tagsLoading, tagError], () => {
   <legend>题材</legend>
   <div v-if="genresFailed"><span role="status">无法加载题材</span> <button type="button" @click="retryGenres++">重试题材</button></div>
   <div class="year-options">
-    <label v-for="genre in new Set([...genres, ...selectedGenres])" :key="genre">
-      <input type="checkbox" :checked="selectedGenres.includes(genre)" @change="toggle('genre', genre)"> {{genre}}
+    <label v-for="genre in genreOptions" :key="genre">
+      <input type="checkbox" :checked="selectedGenreKeys.has(genreKey(genre))" @change="toggle('genre', genre)"> {{genre}}
     </label>
   </div>
 </fieldset>
