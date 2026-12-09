@@ -3945,6 +3945,25 @@ for i in range(24):
       }
       assert.equal(await reader.locator(cards).filter({hasText:restrictedTitle}).count(), 0)
       if (checkExternalSeries) {
+        let releaseRefresh
+        const held = new Promise(resolve => { releaseRefresh = resolve })
+        const started = new Promise(resolve => {
+          reader.route('**/api/shelf/revision?*', async route => {
+            resolve()
+            await held
+            await route.continue()
+          }, {times:1})
+        })
+        const additional = '外部扫描样书新增系列'
+        fs.copyFileSync(path.join(folder, 'Fern Valley.cbz'), path.join(folder, additional + '.cbz'))
+        try {
+          await scanExternally()
+          await Promise.race([started, delay(6000).then(() => { throw Error('未检测到系列后台刷新') })])
+          assert(await card.isVisible(), '后台刷新期间应保留原系列卡片')
+        } finally {
+          releaseRefresh()
+        }
+        await reader.locator(cards).getByText(additional, {exact:true}).waitFor()
         assert.equal(await reader.getByRole('searchbox', {name:'系列或卷册'}).inputValue(), '未提交的搜索')
         const visible = adminBooks.find(book => book.title === '外部扫描样书')
         assert((await admin.request.patch(base + '/api/books/' + visible.id + '/tags', {data:{add:['series-filter-check']}})).ok())

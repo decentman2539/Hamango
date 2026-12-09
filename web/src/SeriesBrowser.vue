@@ -63,24 +63,34 @@ watch([query, page, library], ([value]) => {
   term.value = value
 }, {immediate: true})
 function search(){router.push({query:{...route.query,page:undefined,volumePage:undefined,q:term.value.trim() || undefined}})}
-watch([library,page,query,retry,completedScan,filterParams,sort],async ([id,p,q,,, selected,order],_,cleanup)=>{
+const requestQuery = computed(() => {
+  const params = new URLSearchParams(filterParams.value)
+  params.set('library', library.value)
+  params.set('page', String(page.value))
+  params.set('q', query.value)
+  if (sort.value) params.set('sort', sort.value)
+  return params.toString()
+})
+const userId = computed(() => user.value?.id)
+const displayedPage = ref<{query: string; userId: number}>()
+const keepVisibleDuringRefresh = computed(() => items.value.length > 0 &&
+  displayedPage.value?.query === requestQuery.value && displayedPage.value.userId === userId.value)
+
+watch([requestQuery,userId,retry,completedScan],async ([params,owner],_,cleanup)=>{
   const controller=new AbortController()
   cleanup(()=>controller.abort())
+  const requestedPage = page.value
   loading.value=true
   error.value=undefined
   try {
-    const params = new URLSearchParams(selected)
-    params.set('library', id)
-    params.set('page', String(p))
-    params.set('q', q)
-    if (order) params.set('sort', order)
-    if (!user.value) return
-    const data=await loadSeriesPage(user.value.id,params.toString(),controller.signal)
+    if (owner === undefined) return
+    const data=await loadSeriesPage(owner,params,controller.signal)
     if(controller.signal.aborted)return
     items.value=data.items
+    displayedPage.value = {query: params, userId: owner}
     total.value=data.total
     const last=Math.max(1,Math.ceil(data.total/24))
-    if(p>last)await router.replace({query:{...route.query,page:String(last)}})
+    if(requestedPage>last)await router.replace({query:{...route.query,page:String(last)}})
   } catch (cause) {
     if (!controller.signal.aborted) error.value = cause instanceof ShelfFilterError ? cause : new Error('无法加载系列')
   }
@@ -127,11 +137,11 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
   </label>
   <button v-if="randomSort" @click="reshuffle">重新打乱</button>
   <p v-if="error" role="alert">{{error.message}} <button v-if="!(error instanceof ShelfFilterError)" @click="retrySeries">重试</button></p>
-  <p v-else-if="loading">正在加载系列…</p>
+  <p v-else-if="loading && !keepVisibleDuringRefresh">正在加载系列…</p>
   <template v-else>
     <p v-if="total">{{total}} 个系列</p>
     <EmptyShelfStatus v-else :active="!!user?.admin && !library && !query && !filterParams && page === 1" fallback="没有找到系列"/>
-    <div ref="seriesGrid" class="grid" :class="{'shelf-ready': filtersReady}"><RouterLink class="card" v-for="s in items" :key="seriesPath(s)" @click.capture="rememberKeyboardLink" :to="{path:seriesPath(s), query:{...filters,q:query || undefined,filters:route.query.filters,tagSearch:route.query.tagSearch}}">
+    <div ref="seriesGrid" class="grid" :class="{'shelf-ready': filtersReady && !loading}"><RouterLink class="card" v-for="s in items" :key="seriesPath(s)" @click.capture="rememberKeyboardLink" :to="{path:seriesPath(s), query:{...filters,q:query || undefined,filters:route.query.filters,tagSearch:route.query.tagSearch}}">
       <img v-nearby-cover="seriesCoverURL(s.libraryId,s.series)" alt=""><strong class="card-title" :title="s.series">{{s.series}}</strong>
       <small>{{s.volumes}} 卷 <template v-if="!library">· {{libraries.find(l=>l.id===s.libraryId)?.name}}</template></small>
     </RouterLink></div>
