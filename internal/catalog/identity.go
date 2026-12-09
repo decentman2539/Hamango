@@ -59,6 +59,21 @@ type identityRecord struct {
 // Reconcile the complete scan before publishing any path changes. Rows remain
 // after a volume disappears, so a later scan can recover its reader state.
 func (lib *Library) assignIdentities(books []Book, edits map[string]MetadataEdit, source *Source) error {
+	// A restored path with the same digest already carries its published ID.
+	// Only consult offline volumes if at least one file needs matching.
+	for i := range books {
+		b := &books[i]
+		index, exists := lib.byID[b.ID]
+		if !exists || lib.books[index].digest != b.digest {
+			return lib.matchVolumeIdentities(books, edits, source)
+		}
+		b.Added = lib.books[index].Added
+		b.apply(edits[b.ID])
+	}
+	return nil
+}
+
+func (lib *Library) matchVolumeIdentities(books []Book, edits map[string]MetadataEdit, source *Source) error {
 	query := "SELECT id,library_id,source,digest FROM volume_identity"
 	var args []any
 	if source != nil {

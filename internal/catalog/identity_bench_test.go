@@ -1,0 +1,41 @@
+package catalog
+
+import (
+	"database/sql"
+	"fmt"
+	"path/filepath"
+	"testing"
+)
+
+func BenchmarkRestoredVolumeIdentities(b *testing.B) {
+	db, err := sql.Open("sqlite3", filepath.Join(b.TempDir(), "catalog.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { db.Close() })
+	_, err = db.Exec(identitySchema + `WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<50000)
+ INSERT INTO volume_identity SELECT printf('%064x',i),1,printf('%d.cbz',i),printf('%064x',i) FROM seq`)
+	if err != nil {
+		b.Fatal(err)
+	}
+	lib := Library{byID: make(map[string]int), db: db}
+	for i := 1; i <= 50000; i++ {
+		id := fmt.Sprintf("%064x", i)
+		lib.byID[id] = len(lib.books)
+		lib.books = append(lib.books, Book{ID: id, LibraryID: 1, Source: fmt.Sprintf("%d.cbz", i), digest: id, Added: 1})
+	}
+	staged := append([]Book(nil), lib.books...)
+	title := "修订标题"
+	first := staged[0].ID
+	edits := map[string]MetadataEdit{first: {Title: &title}}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		if err := lib.assignIdentities(staged, edits, nil); err != nil {
+			b.Fatal(err)
+		}
+		if staged[0].ID != first || staged[0].Title != title {
+			b.Fatal("lost restored identity or metadata")
+		}
+	}
+}
