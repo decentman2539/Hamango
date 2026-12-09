@@ -3895,13 +3895,25 @@ for i in range(24):
           const tasks = await (await fetch('/api/tasks')).json()
           return tasks.some(task => task.id === id && task.state === 'done')
         }, id)
+        return id
       }
       assert.equal((await fetch(base + '/api/library/version')).status, 401)
-      await scanExternally()
+      const scanID = await scanExternally()
       assert.equal((await reader.request.get(base + '/api/tasks')).status(), 403)
       const books = await reader.request.get(base + '/api/books')
-      assert((await books.json()).some(book => book.title === '外部扫描样书'))
+      assert(books.ok(), `读者书目请求失败：${books.status()}`)
+      const readerBooks = await books.json()
       const adminBooks = await (await admin.request.get(base + '/api/books')).json()
+      if (!readerBooks.some(book => book.title === '外部扫描样书')) {
+        const tasks = await (await admin.request.get(base + '/api/tasks')).json()
+        const summarize = books => books.map(({title, source, libraryId}) => ({title, source, libraryId}))
+        assert.fail(`扫描完成后读者书目缺少新增卷：${JSON.stringify({
+          task: tasks.find(task => task.id === scanID),
+          reader: summarize(readerBooks),
+          admin: summarize(adminBooks),
+          files: fs.readdirSync(folder),
+        })}`)
+      }
       const restrictedBook = adminBooks.find(book => book.title === restrictedTitle)
       assert(restrictedBook && restrictedBook.libraryId === libraryID)
       assert.equal((await reader.request.get(base + '/api/books/' + restrictedBook.id)).status(), 404)
