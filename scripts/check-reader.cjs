@@ -1725,21 +1725,26 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
     if (process.argv.includes('--restore-volume-pages')) {
       const books = await (await admin.request.get(base + '/api/books')).json()
       const original = books.find(book => book.title === 'Moon Atlas')
-      const shorter = books.find(book => book.title === 'Fern Valley')
       const detailURL = base + '/api/books/' + original.id
       assert((await admin.request.put(detailURL + '/progress', {data:7})).ok())
       const library = path.join(temp, '.local/library')
       const source = path.join(library, original.source)
       const backup = path.join(temp, 'original.cbz')
       fs.renameSync(source, backup)
-      fs.copyFileSync(path.join(library, shorter.source), source)
+      execFileSync('python3', ['-c', `
+from zipfile import ZipFile
+import sys
+with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
+    for name in ['cover.png', 'Part2/1.png', './Part2/2.png', 'Part2/10.png', 'ComicInfo.xml']:
+        shorter.writestr(name, original.read(name))
+`, backup, source])
       await scanFromShelf(admin)
       await admin.goto(base + '/#/book/' + original.id)
       await admin.getByText('已读', {exact:true}).waitFor()
       const releaseScan = await startDelayedScan(admin)
       fs.renameSync(backup, source)
       await releaseScan()
-      await admin.getByRole('heading', {name:'Moon Atlas', exact:true}).waitFor()
+      await admin.getByText('第 7.5 卷 · 10 页', {exact:true}).waitFor()
       await admin.getByText('已读至第 7 页', {exact:true}).waitFor({timeout:2500})
       await admin.getByRole('link', {name:'继续阅读', exact:true}).click()
       await admin.getByAltText('第 7 页', {exact:true}).evaluate(image => image.decode())
