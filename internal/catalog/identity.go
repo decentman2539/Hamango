@@ -127,7 +127,9 @@ func (lib *Library) matchVolumeIdentities(books []Book, edits map[string]Metadat
 		return err
 	}
 	ids := make([]string, len(books))
-	used := map[string]bool{}
+	// Every staged volume reserves an ID. Size the map once so a small
+	// change in a large library does not repeatedly grow the map.
+	used := make(map[string]bool, len(books))
 
 	assign := func(i int, id string) { ids[i] = id; used[id] = true }
 	oldContent := map[volumeContent][]string{}
