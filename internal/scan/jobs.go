@@ -7,6 +7,7 @@ import (
 	"errors"
 	"log"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -35,7 +36,20 @@ type Scope struct {
 
 var ErrBusy = errors.New("已有扫描任务，请稍后重试")
 
+type Progress struct {
+	Phase       string `json:"phase"`
+	LibraryName string `json:"libraryName,omitempty"`
+	Processed   int    `json:"processed"`
+	Total       int    `json:"total"`
+}
+
+type liveProgress struct {
+	id       int64
+	progress Progress
+}
+
 type Job struct {
+	Progress *Progress `json:"progress,omitempty"`
 	Scope
 	ID       int64  `json:"id"`
 	State    string `json:"state"`
@@ -45,8 +59,9 @@ type Job struct {
 }
 
 type Jobs struct {
+	live           atomic.Pointer[liveProgress]
 	db             *sql.DB
-	refresh        func(libraryID int64, retryFailed bool) (Report, error)
+	refresh        func(libraryID int64, retryFailed bool, update func(Progress)) (Report, error)
 	maintenance    map[Kind]func(int64) (Report, error)
 	mu             sync.Mutex
 	active         int64
@@ -55,7 +70,7 @@ type Jobs struct {
 	workers        sync.WaitGroup
 }
 
-func NewJobs(db *sql.DB, refresh func(libraryID int64, retryFailed bool) (Report, error), maintenance ...map[Kind]func(int64) (Report, error)) (*Jobs, error) {
+func NewJobs(db *sql.DB, refresh func(libraryID int64, retryFailed bool, update func(Progress)) (Report, error), maintenance ...map[Kind]func(int64) (Report, error)) (*Jobs, error) {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS scan_jobs(id INTEGER PRIMARY KEY,state TEXT NOT NULL,started INTEGER NOT NULL,finished INTEGER NOT NULL DEFAULT 0,report TEXT NOT NULL DEFAULT '{}')`)
 	if err != nil {
 		return nil, err
@@ -125,10 +140,11 @@ func (j *Jobs) Start(scope Scope, retryFailed bool) (int64, error) {
 
 func (j *Jobs) run(id int64, scope Scope, retryFailed bool) {
 	defer j.workers.Done()
+	update := func(progress Progress) { j.live.Store(&liveProgress{id, progress}) }
 	var report Report
 	var err error
 	if scope.Kind == Scan {
-		report, err = j.refresh(scope.LibraryID, retryFailed)
+		report, err = j.refresh(scope.LibraryID, retryFailed, update)
 	} else {
 		report, err = j.maintenance[scope.Kind](scope.LibraryID)
 	}
@@ -136,7 +152,7 @@ func (j *Jobs) run(id int64, scope Scope, retryFailed bool) {
 	if scope.Kind == Scan && j.retryRequested && !retryFailed {
 		j.mu.Unlock()
 		first := report
-		report, err = j.refresh(scope.LibraryID, true)
+		report, err = j.refresh(scope.LibraryID, true, update)
 		report.Opened += first.Opened
 		report.Directories += first.Directories
 		for reason, count := range first.OpenReasons {
@@ -152,6 +168,7 @@ func (j *Jobs) run(id int64, scope Scope, retryFailed bool) {
 	if _, err = j.db.Exec("UPDATE scan_jobs SET state=?,finished=?,report=? WHERE id=?", state, time.Now().UnixMilli(), string(encoded), id); err != nil {
 		log.Printf("cannot save scan job %d: %v", id, err)
 	}
+	j.live.Store(nil)
 	j.active = 0
 }
 
@@ -190,6 +207,9 @@ func (j *Jobs) Recent(ctx context.Context) ([]Job, error) {
 		}
 		if err := json.Unmarshal([]byte(report), &job.Report); err != nil {
 			return nil, err
+		}
+		if live := j.live.Load(); job.State == "running" && live != nil && live.id == job.ID {
+			job.Progress = &live.progress
 		}
 		jobs = append(jobs, job)
 	}

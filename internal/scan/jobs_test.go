@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	_ "github.com/mattn/go-sqlite3"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
@@ -18,7 +19,7 @@ func TestConcurrentRequestsShareScan(t *testing.T) {
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	release := make(chan struct{})
-	jobs, err := NewJobs(db, func(_ int64, retryFailed bool) (Report, error) {
+	jobs, err := NewJobs(db, func(_ int64, retryFailed bool, _ func(Progress)) (Report, error) {
 		<-release
 		return Report{Books: 2, Opened: 1, Errors: []string{"damaged.cbz"}}, nil
 	})
@@ -75,7 +76,7 @@ func TestRetryDuringScanRechecksFailedArchives(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	var passes []bool
 	scope := Scope{LibraryID: 2, LibraryName: "第二书库"}
-	jobs, err := NewJobs(db, func(libraryID int64, retry bool) (Report, error) {
+	jobs, err := NewJobs(db, func(libraryID int64, retry bool, _ func(Progress)) (Report, error) {
 		if libraryID != scope.LibraryID {
 			return Report{}, errors.New("unexpected library")
 		}
@@ -166,5 +167,32 @@ func TestMaintenanceKindMigratesOldHistory(t *testing.T) {
 		if history[i].Kind != want {
 			t.Fatalf("job %d kind %q, want %q", history[i].ID, history[i].Kind, want)
 		}
+	}
+}
+
+func TestRecentShowsLiveScanProgress(t *testing.T) {
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "tasks.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	published, release := make(chan struct{}), make(chan struct{})
+	jobs, err := NewJobs(db, func(_ int64, _ bool, update func(Progress)) (Report, error) {
+		update(Progress{Phase: "archives", LibraryName: "Sample", Processed: 1, Total: 3})
+		close(published)
+		<-release
+		return Report{Books: 3}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := jobs.Start(Scope{}, false); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { close(release); jobs.Wait() }()
+	<-published
+	tasks, err := jobs.Recent(context.Background())
+	if err != nil || len(tasks) != 1 || tasks[0].Progress == nil || tasks[0].Progress.Processed != 1 || tasks[0].Progress.Total != 3 {
+		t.Fatalf("live progress = %+v, %v", tasks, err)
 	}
 }

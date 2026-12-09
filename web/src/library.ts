@@ -88,6 +88,7 @@ export interface ScanJob {
  libraryRemoved?:boolean
  id:number
  state:'running'|'done'|'warning'|'failed'|'interrupted'
+ progress?:{phase:'directories'|'archives'|'commit';libraryName?:string;processed:number;total:number}
  started:number
  finished:number
  report:{openReasons?:Record<string,number>;directories?:number;books:number;opened:number;errors:string[]|null}

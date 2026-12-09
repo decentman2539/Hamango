@@ -172,14 +172,18 @@ func (lib *Library) Scan(retryFailed bool) (scan.Report, error) {
 }
 
 func (lib *Library) ScanLibrary(libraryID int64, retryFailed bool) (scan.Report, error) {
-	return lib.scanLibrary(libraryID, retryFailed, false)
+	return lib.ScanLibraryWithProgress(libraryID, retryFailed, nil)
+}
+
+func (lib *Library) ScanLibraryWithProgress(libraryID int64, retryFailed bool, update func(scan.Progress)) (scan.Report, error) {
+	return lib.scanLibrary(libraryID, retryFailed, false, update)
 }
 
 func (lib *Library) DeepScanLibrary(libraryID int64) (scan.Report, error) {
-	return lib.scanLibrary(libraryID, true, true)
+	return lib.scanLibrary(libraryID, true, true, nil)
 }
 
-func (lib *Library) scanLibrary(libraryID int64, retryFailed, force bool) (scan.Report, error) {
+func (lib *Library) scanLibrary(libraryID int64, retryFailed, force bool, update func(scan.Progress)) (scan.Report, error) {
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
 	sources, err := lib.Sources()
@@ -189,15 +193,15 @@ func (lib *Library) scanLibrary(libraryID int64, retryFailed, force bool) (scan.
 	if libraryID != 0 {
 		for _, source := range sources {
 			if source.ID == libraryID {
-				return lib.refresh([]Source{source}, retryFailed, force, nil, true, nil)
+				return lib.refresh([]Source{source}, retryFailed, force, nil, true, nil, update)
 			}
 		}
 		return scan.Report{}, sql.ErrNoRows
 	}
-	return lib.refresh(sources, retryFailed, force, nil, false, nil)
+	return lib.refresh(sources, retryFailed, force, nil, false, nil, update)
 }
 
-func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource *Source, scoped bool, validate func([]Book) error) (scan.Report, error) {
+func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource *Source, scoped bool, validate func([]Book) error, update func(scan.Progress)) (scan.Report, error) {
 	report := scan.Report{Errors: []string{}, OpenReasons: make(map[string]int)}
 	var edits map[string]MetadataEdit
 	if newSource == nil {
@@ -232,6 +236,9 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 	const maxCachedDigests = 4096
 	digestsByVersion := make(map[string]string)
 	for _, source := range sources {
+		if update != nil {
+			update(scan.Progress{Phase: "directories", LibraryName: source.Name})
+		}
 		files, directories, err := scan.Files(source.Path, previousCounts[source.ID])
 		report.Directories += directories
 		if err != nil {
@@ -277,7 +284,10 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 		reportFileError := func(relative string, err error) {
 			report.Errors = append(report.Errors, fmt.Sprintf("[%s] %s: %v", source.Name, relative, err))
 		}
-		for _, file := range files {
+		for i, file := range files {
+			if update != nil {
+				update(scan.Progress{Phase: "archives", LibraryName: source.Name, Processed: i, Total: len(files)})
+			}
 			index, exists := previousPaths[volumePath{source.ID, file.Relative}]
 			var book Book
 			if exists {
@@ -378,6 +388,9 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 	}
 	if primaryScanErr != nil && !readableSource && len(books) == 0 {
 		return report, primaryScanErr
+	}
+	if update != nil {
+		update(scan.Progress{Phase: "commit"})
 	}
 	if err := lib.assignIdentities(books, edits, newSource); err != nil {
 		return report, err

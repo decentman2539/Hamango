@@ -73,7 +73,7 @@ func (lib *Library) AddLibrary(name, path string) (Source, error) {
 		return source, err
 	}
 	source = Source{ID: lastID + 1, Name: name, Path: path}
-	_, err = lib.refresh([]Source{source}, false, false, &source, false, nil)
+	_, err = lib.refresh([]Source{source}, false, false, &source, false, nil, nil)
 	if err != nil {
 		return Source{}, err
 	}

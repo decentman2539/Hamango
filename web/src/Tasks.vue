@@ -49,6 +49,15 @@ onUnmounted(()=>{
   <div class="row"><h2>{{task.libraryName ? task.libraryName + (task.kind === 'analysis' ? ' · 分析书库' : task.kind === 'metadata' ? ' · 刷新元数据' : task.kind === 'deep' ? ' · 深度扫描' : ' · 扫描') : '书库扫描'}} #{{task.id}}</h2><strong>{{scanStateLabels[task.state]}}</strong></div>
   <p><time>{{new Date(task.started).toLocaleString()}}</time>
    <span v-if="task.finished && task.state !== 'interrupted'"> · 耗时 {{((task.finished-task.started)/1000).toFixed(2)}} 秒</span></p>
+  <p v-if="task.progress">
+   <template v-if="task.progress.libraryName">{{task.progress.libraryName}} · </template>
+   <template v-if="task.progress.phase === 'directories'">检查目录</template>
+   <template v-else-if="task.progress.phase === 'archives'">
+    归档 {{task.progress.processed}} / {{task.progress.total}}
+    <progress :value="task.progress.processed" :max="task.progress.total" aria-label="归档处理进度"/>
+   </template>
+   <template v-else>更新书目</template>
+  </p>
   <p v-if="task.state==='done'||task.state==='warning'">书库共 {{task.report.books}} 本，<template v-if="task.report.directories">检查 {{task.report.directories}} 个目录，</template>打开 {{task.report.opened}} 个归档<span v-if="task.report.openReasons">（{{openReasons(task.report)}}）</span></p>
   <ul v-if="task.report.errors?.length"><li v-for="(detail,i) in task.report.errors" :key="i">{{detail}}</li></ul>
   <p v-if="task.libraryRemoved">书库已移除</p>
