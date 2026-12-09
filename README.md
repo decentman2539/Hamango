@@ -12,7 +12,8 @@ MangaGopher 是面向私人漫画收藏的自托管书库。用标签和书名�
 python3 scripts/samples.py
 (cd web && npm ci && npm run build)
 go test ./...
-go run ./cmd/mangagopher
+./scripts/build-local.sh
+./.local/mangagopher
 ```
 
 打开 [本地书架](http://127.0.0.1:18082)，首次访问时创建本地管理员并登录。管理员可在导航菜单添加读者。选择 Moon Atlas 可连续翻到第 10 页，登录同一账号可在另一浏览器续读。无痕阅读从第一页开始，不保存页码。按 Ctrl+C 停止服务，重新运行最后一条命令即可读取原书库。样书与后来加入的漫画共用默认目录 `.local/library`。清理样书时按文件名选择 Moon Atlas.cbz、Fern Valley.cbz 和 Amber Coast.cbz。
