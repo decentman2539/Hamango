@@ -1753,12 +1753,15 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
       await login.getByRole('alert').filter({hasText:'无法连接服务，请检查网络后重试'}).waitFor({timeout:2500})
       await confirm.press('Enter')
       await login.getByRole('heading', {name:'登录 MangaGopher'}).waitFor()
+      const notice = login.getByRole('status').filter({hasText:'密码已修改，请重新登录'})
+      assert(await notice.isVisible())
       assert.equal((await admin.request.get(base + '/api/books')).status(), 401)
       await login.getByLabel('邮箱').fill('admin@example.test')
       await password.fill(replacement)
       await password.press('Enter')
       await login.getByLabel('搜索书库').waitFor()
       assert.equal((await login.request.get(base + '/api/books')).status(), 200)
+      assert.equal(await notice.count(), 0)
       return
     }
     if (process.argv.includes('--restore-volume-pages')) {

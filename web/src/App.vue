@@ -12,7 +12,10 @@ async function init() {
   try {
     await refreshSession()
     await router.isReady()
-    if (user.value) await load()
+    if (user.value) {
+      message.value = ''
+      await load()
+    }
     startup.value = 'ready'
   } catch {
     startup.value = 'failed'
