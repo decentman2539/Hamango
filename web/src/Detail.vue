@@ -88,7 +88,7 @@ watch(() => book.value?.title, () => { expandedTitle.value = false })
           <time :datetime="book.releaseDate">{{book.releaseDate}}</time>
         </RouterLink>
       </p>
-      <p v-if="book.writer">作者 · <RouterLink class="metadata-link" :to="{path:'/library/'+book.libraryId, query:{writer:book.writer}}">{{book.writer}}</RouterLink></p>
+      <p v-if="book.writer">作者 · <RouterLink v-for="name in [...new Set(book.writer.split(',').map(value => value.trim()).filter(Boolean))]" :key="name" class="metadata-link" :to="{path:'/library/'+book.libraryId, query:{writer:name}}">{{name}} </RouterLink></p>
       <template v-for="field in creatorFields" :key="field.key">
         <p v-if="book[field.key]">{{field.label}} · <RouterLink v-for="name in [...new Set(book[field.key]?.split(',').map(value => value.trim()).filter(Boolean))]" :key="name" class="metadata-link" :to="{path:'/library/'+book.libraryId, query:{creator:(field.key === 'coverArtist' ? 'cover' : field.key)+':'+name, filters:'open'}}">{{name}} </RouterLink></p>
       </template>

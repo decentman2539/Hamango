@@ -119,7 +119,6 @@ type ShelfFilter struct {
 	Sort             string
 	Format           string
 	PageImagesOnly   bool
-	AnyWriters       []string
 	AnyCreators      []archive.Creator
 	Writer           string
 	UserID           int64
@@ -368,16 +367,9 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 		}
 	}
 
-	if len(q.AnyWriters) > 0 {
-		where += " AND writer_key IN (" + strings.TrimSuffix(strings.Repeat("?,", len(q.AnyWriters)), ",") + ")"
-		for _, name := range q.AnyWriters {
-			args = append(args, writerKey(name))
-		}
-	}
-
 	if writer := writerKey(q.Writer); writer != "" {
-		where += " AND writer_key=?"
-		args = append(args, writer)
+		where += " AND (writer_key=? OR shelf.id IN (SELECT book_id FROM book_creators WHERE role='writer' AND name_key=?))"
+		args = append(args, writer, writer)
 	}
 	if q.PageImagesOnly {
 		where += " AND NOT EXISTS (SELECT 1 FROM volume_identity WHERE id=shelf.id AND lower(source) GLOB '*.epub')"
@@ -499,21 +491,12 @@ func (s *Tags) WriterSuggestions(ctx context.Context, libraries []int64, series,
 	if term == "" {
 		return items, nil
 	}
-	return s.writerOptions(ctx, libraries, series, term, " LIMIT 12")
-}
-
-func (s *Tags) ShelfWriters(ctx context.Context, libraries []int64) ([]string, error) {
-	return s.writerOptions(ctx, libraries, "", "", "")
-}
-
-func (s *Tags) writerOptions(ctx context.Context, libraries []int64, series, term, limit string) ([]string, error) {
-	items := []string{}
 	scope, args := libraryFilter(libraries)
 	if series != "" {
 		scope += " AND series=?"
 		args = append(args, series)
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT DISTINCT writer_key FROM shelf WHERE "+scope+" AND writer_key<>'' AND instr(writer_key,?)>0 ORDER BY writer_key"+limit, append(args, term)...)
+	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT c.name_key FROM book_creators c JOIN shelf s ON s.id=c.book_id WHERE `+scope+` AND c.role='writer' AND instr(c.name_key,?)>0 ORDER BY c.name_key LIMIT 12`, append(args, term)...)
 	if err != nil {
 		return nil, err
 	}

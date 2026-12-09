@@ -90,6 +90,24 @@ func TestMetadataFollowsArchiveExceptLockedFields(t *testing.T) {
 		t.Fatalf("writer must not match colorist: %+v %v", page, err)
 	}
 
+	writers := "Writer A, Writer B"
+	if _, err := lib.PatchMetadata(book.ID, map[string]*string{"writer": &writers}); err != nil {
+		t.Fatal(err)
+	}
+	for name, total := range map[string]int{"writer a": 1, "WRITER B": 1, writers: 1, "Ada": 0} {
+		page, err := store.Shelf(context.Background(), ShelfFilter{Libraries: []int64{1}, Limit: 24, Writer: name})
+		if err != nil || page.Total != total {
+			t.Fatalf("writer filter %q: %+v %v", name, page, err)
+		}
+	}
+	options, err := store.WriterSuggestions(context.Background(), []int64{1}, "", "writer")
+	if err != nil || len(options) != 2 || options[0] != "writer a" || options[1] != "writer b" {
+		t.Fatalf("writer suggestions: %v %v", options, err)
+	}
+	if _, err := lib.PatchMetadata(book.ID, map[string]*string{"writer": nil}); err != nil {
+		t.Fatal(err)
+	}
+
 	if _, err := db.Exec("DROP TRIGGER shelf_delete_creators; DROP TABLE book_creators; DROP TABLE creator_index_migration"); err != nil {
 		t.Fatal(err)
 	}
