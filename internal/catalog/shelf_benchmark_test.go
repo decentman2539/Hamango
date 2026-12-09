@@ -43,8 +43,8 @@ func BenchmarkShelf50k(b *testing.B) {
 		}
 	}
 	for i := 0; i < 3000; i++ {
-		if _, err := tx.Exec(`INSERT INTO series_metadata(library_id,series,summary,publisher,language,status,alternate_titles)
-VALUES(1,?,'','','','',json_array(?,?))`, fmt.Sprintf("Series %04d", i), fmt.Sprintf("Alias %04d", i), fmt.Sprintf("別名 %04d", i)); err != nil {
+		if _, err := tx.Exec(`INSERT INTO series_metadata(library_id,series,summary,publisher,language,status,alternate_titles,total_book_count)
+VALUES(1,?,'','','','',json_array(?,?),17)`, fmt.Sprintf("Series %04d", i), fmt.Sprintf("Alias %04d", i), fmt.Sprintf("別名 %04d", i)); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -65,6 +65,8 @@ VALUES(1,?,'','','','',json_array(?,?))`, fmt.Sprintf("Series %04d", i), fmt.Spr
 		total  int
 	}{
 		{"series-unfiltered", ShelfFilter{Libraries: []int64{1}, Limit: 24}, 3000},
+		{"series-complete", ShelfFilter{Libraries: []int64{1}, Limit: 24, Complete: "true"}, 2000},
+		{"series-incomplete", ShelfFilter{Libraries: []int64{1}, Limit: 24, Complete: "false"}, 1000},
 		{"series-filtered", ShelfFilter{Libraries: []int64{1}, Limit: 24, Offset: 240, Sort: "name-desc", Tags: []string{"A", "B"}}, 500},
 	} {
 		b.Run(sample.name, func(b *testing.B) {
