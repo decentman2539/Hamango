@@ -60,6 +60,7 @@ steps:
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --login-retry
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --startup-scan-retry
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --scan-schedule
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --empty-shelf-scan
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-spreads
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-switch-pending-resume
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --restore-volume-pages

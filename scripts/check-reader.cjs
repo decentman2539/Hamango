@@ -1917,6 +1917,17 @@ with ZipFile(sys.argv[1], 'a') as book:
     await admin.getByLabel('邮箱').fill('admin@example.test')
     await admin.getByLabel('密码', {exact: true}).fill('test-reader')
     await admin.getByText('创建并登录').click()
+    if (process.argv.includes('--empty-shelf-scan')) {
+      await admin.locator('.volume-card .card').first().waitFor()
+      await admin.route(/\/api\/shelf\?/, route => route.fulfill({json:{items:[], total:0}}))
+      await admin.route('**/api/tasks', route => route.fulfill({json:[{state:'running', id:1}]}))
+      await admin.reload()
+      await admin.getByRole('link', {name:'查看扫描进度', exact:true}).waitFor({timeout:4000})
+      await admin.unroute('**/api/tasks')
+      await admin.route('**/api/tasks', route => route.fulfill({json:[{state:'done', id:1}]}))
+      await admin.getByText('没有找到书籍', {exact:true}).waitFor({timeout:6000})
+      return
+    }
     if (process.argv.includes('--mihon-browser-links')) {
       await admin.locator('.volume-card .card').filter({hasText:'Moon Atlas'}).waitFor()
       const books = await (await admin.request.get(base + '/api/books')).json()

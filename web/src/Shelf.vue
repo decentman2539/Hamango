@@ -9,7 +9,7 @@ import VolumeActions from "./VolumeActions.vue"
 import SeriesReading from "./SeriesReading.vue"
 import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {completedScan,libraries,cardSeries,cardSubtitles,coverURL,scan,scanning} from './library'
+import {completedScan,libraries,cardSeries,cardSubtitles,coverURL,recentTasks,scan,scanning} from './library'
 import {loadShelfPage,ShelfFilterError,type ShelfCard} from './shelfPages'
 import ShelfFilters from './ShelfFilters.vue'
 import {appendShelfFilters, shelfFilters} from './shelfFilters'
@@ -90,6 +90,25 @@ watch([query,retry,scanRevision],async ([params],_,onCleanup)=>{
   }
  }
 },{immediate:true})
+const showScanStatus = computed(() => user.value?.admin && !loading.value && !error.value && total.value === 0 && query.value === 'page=1')
+const emptyShelfScanning = ref(false)
+watch([showScanStatus, user], async ([enabled], _, onCleanup) => {
+  emptyShelfScanning.value = false
+  if (!enabled) return
+  const controller = new AbortController()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  onCleanup(() => {
+    controller.abort()
+    clearTimeout(timer)
+  })
+  async function refresh() {
+    const tasks = await recentTasks(false, controller.signal).catch(() => undefined)
+    if (controller.signal.aborted) return
+    emptyShelfScanning.value = tasks?.some(task => task.state === 'running') ?? false
+    if (emptyShelfScanning.value) timer = setTimeout(refresh, 3000)
+  }
+  await refresh()
+})
 const filtersReady = ref(true)
 const layoutReady=computed(()=>!loading.value && !error.value && filtersReady.value)
 const sortSelect = ref<HTMLSelectElement>()
@@ -144,7 +163,8 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
 <label class="cover-select"><input type="checkbox" v-model="selectedBooks" :value="b.id" :aria-label="'选择 '+b.title" :disabled="savingSelection"></label>
 <RouterLink class="card" @click.capture="rememberKeyboardLink" :to="{path:'/book/'+b.id, query:{list:route.query.readList, shelf:route.fullPath}}"><img v-nearby-cover="coverURL(b)" alt=""><strong class="card-title" :title="b.title">{{b.title}}</strong><small class="card-meta"><span v-if="subtitles.get(b)" class="series-name" :title="subtitles.get(b)">{{subtitles.get(b)}}</span><span>{{subtitles.get(b) ? '· ' : ''}}{{b.pages}} 页</span></small></RouterLink></div></div>
 <template v-if="!total">
-  <p>没有找到书籍</p>
+  <p v-if="showScanStatus && emptyShelfScanning">正在扫描书库 · <RouterLink to="/tasks">查看扫描进度</RouterLink></p>
+  <p v-else>没有找到书籍</p>
 </template>
 <CatalogPagination :page="page" :pages="pages" label="书架分页"/>
 </template></div></template>
