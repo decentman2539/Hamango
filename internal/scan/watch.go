@@ -123,22 +123,23 @@ func watchTree(ctx context.Context, path string, submit func([]string) error, re
 			if archive.FilesystemMetadata(filepath.Base(event.Name)) {
 				continue
 			}
-			if event.Has(fsnotify.Create) || event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename) {
-				// Refresh registrations when a directory tree is added or moved.
-				if !archive.Supported(event.Name) {
-					if event.Has(fsnotify.Create) && !event.Has(fsnotify.Remove) && !event.Has(fsnotify.Rename) {
-						info, err := os.Lstat(event.Name)
-						if err == nil && !info.IsDir() {
-							continue
-						}
-					}
-					scheduleFlush()
-					batch.Reconcile()
-					_ = addTree(root)
-					continue
+			supported := archive.Supported(event.Name)
+			treeChanged := !supported && (event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename))
+			if event.Has(fsnotify.Create) {
+				info, err := os.Lstat(event.Name)
+				if err == nil {
+					treeChanged = treeChanged || info.IsDir()
+				} else if !supported {
+					treeChanged = true
 				}
 			}
-			if archive.Supported(event.Name) {
+			if treeChanged {
+				scheduleFlush()
+				batch.Reconcile()
+				_ = addTree(root)
+				continue
+			}
+			if supported {
 				scheduleFlush()
 				if relative, err := filepath.Rel(root, event.Name); err == nil {
 					batch.Add(filepath.ToSlash(relative))
