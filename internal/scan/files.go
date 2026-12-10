@@ -24,11 +24,11 @@ func Files(root string, previousCount int) ([]File, int, error) {
 
 // FilesInDirectory discovers a subtree and returns paths relative to the library.
 func FilesInDirectory(root, directory string, previousCount int) ([]File, int, error) {
-	relative, err := filepath.Localize(directory)
-	if err != nil {
-		return nil, 0, err
+	relative := filepath.FromSlash(directory)
+	if !fs.ValidPath(directory) || !filepath.IsLocal(relative) || filepath.ToSlash(relative) != directory {
+		return nil, 0, fmt.Errorf("无效的扫描目录: %q", directory)
 	}
-	root, err = filepath.EvalSymlinks(root)
+	root, err := filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, 0, err
 	}
