@@ -80,11 +80,35 @@ func watchTree(ctx context.Context, path string, submit func([]string) error, re
 	}
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
+	const quietPeriod = 250 * time.Millisecond
 	var batch DirectoryBatch
+	var flush *time.Timer
+	var flushAt <-chan time.Time
+	defer func() {
+		if flush != nil {
+			flush.Stop()
+		}
+	}()
+	scheduleFlush := func() {
+		if flush == nil {
+			flush = time.NewTimer(quietPeriod)
+		} else {
+			// Go 1.22 timers can leave a tick waiting on the channel.
+			if !flush.Stop() && flushAt != nil {
+				<-flush.C
+			}
+			flush.Reset(quietPeriod)
+		}
+		flushAt = flush.C
+	}
+	checkRoot := func() bool {
+		current, err := os.Stat(path)
+		return err == nil && os.SameFile(rootInfo, current)
+	}
 	if recovering {
 		batch.Reconcile()
+		scheduleFlush()
 	}
-	var lastEvent time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -102,14 +126,14 @@ func watchTree(ctx context.Context, path string, submit func([]string) error, re
 			if event.Has(fsnotify.Create) || event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename) {
 				// Refresh registrations when a directory tree is added or moved.
 				if !archive.Supported(event.Name) {
-					lastEvent = time.Now()
+					scheduleFlush()
 					batch.Reconcile()
 					_ = addTree(root)
 					continue
 				}
 			}
 			if archive.Supported(event.Name) {
-				lastEvent = time.Now()
+				scheduleFlush()
 				if relative, err := filepath.Rel(root, event.Name); err == nil {
 					batch.Add(filepath.ToSlash(relative))
 				} else {
@@ -121,14 +145,19 @@ func watchTree(ctx context.Context, path string, submit func([]string) error, re
 				return nil
 			}
 			batch.Reconcile()
+			scheduleFlush()
 			_ = addTree(root)
-		case now := <-ticker.C:
-			current, err := os.Stat(path)
-			if err != nil || !os.SameFile(rootInfo, current) {
+		case <-ticker.C:
+			if !checkRoot() {
 				return fs.ErrNotExist
 			}
-			if now.Sub(lastEvent) >= 500*time.Millisecond {
-				_ = batch.Submit(submit)
+		case <-flushAt:
+			flushAt = nil
+			if !checkRoot() {
+				return fs.ErrNotExist
+			}
+			if err := batch.Submit(submit); err != nil {
+				scheduleFlush()
 			}
 		}
 	}
