@@ -101,6 +101,15 @@ async function check(base, credentialFile, mode) {
         })
         await card(nextUnread.items[0].id).waitFor()
         assert.deepEqual(await visibleIDs(), nextUnread.items.map(item => item.id))
+        const jump = pagination.getByRole('spinbutton', {name:'跳转页码'})
+        assert.equal(await jump.inputValue(), '2')
+        await jump.fill('1')
+        await jump.press('Enter')
+        await card(unread.items[0].id).waitFor()
+        assert.deepEqual(await visibleIDs(), unread.items.map(item => item.id))
+        assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('state'), 'unread')
+        await pagination.getByRole('link', {name:'下一页', exact:true}).click()
+        await card(nextUnread.items[0].id).waitFor()
       }
       await page.getByRole('button', {name:'清除筛选', exact:true}).click()
       await page.waitForURL(url => {
