@@ -147,7 +147,7 @@ func TestWatcherIgnoresTemporaryFileCreation(t *testing.T) {
 		t.Fatalf("temporary file triggered a scan: %v", dirs)
 	case <-time.After(600 * time.Millisecond):
 	}
-	if err := os.Mkdir(filepath.Join(root, "series"), 0700); err != nil {
+	if err := os.Mkdir(filepath.Join(root, "series.cbz"), 0700); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -157,5 +157,16 @@ func TestWatcherIgnoresTemporaryFileCreation(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("new directory did not trigger reconciliation")
+	}
+	if err := os.WriteFile(filepath.Join(root, "series.cbz", "one.cbz"), []byte("sample"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case dirs := <-batches:
+		if !reflect.DeepEqual(dirs, []string{"series.cbz"}) {
+			t.Fatalf("archive batch = %v", dirs)
+		}
+	case <-ctx.Done():
+		t.Fatal("directory with archive suffix was not watched")
 	}
 }
