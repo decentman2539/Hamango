@@ -205,6 +205,7 @@ func (lib *Library) refreshIndexedBooks(id int64, analyze bool) (scan.Report, er
 	if analyze {
 		reason = "analysis"
 	}
+	var digester archiveDigester
 	books := slices.Clone(lib.books)
 	for i := range books {
 		book := &books[i]
@@ -220,7 +221,7 @@ func (lib *Library) refreshIndexedBooks(id int64, analyze bool) (scan.Report, er
 			result, err = archive.Analyze(book.Path)
 			var digest, documentID string
 			if err == nil && analyze {
-				digest, err = fileDigest(book.Path)
+				digest, err = digester.file(book.Path)
 				if err == nil {
 					documentID, err = archive.KOReaderDocumentID(book.Path)
 				}

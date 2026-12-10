@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"strings"
-	"sync"
 
 	"mangagopher/internal/scan"
 )
@@ -18,12 +17,12 @@ const identitySchema = `CREATE TABLE IF NOT EXISTS volume_identity (
 ) WITHOUT ROWID;
  CREATE INDEX IF NOT EXISTS volume_identity_digest ON volume_identity(digest);`
 
-func fileDigest(path string) (string, error) { return digestFile(context.Background(), path) }
+// A scan reuses one buffer, allocated only when it needs to hash a file.
+type archiveDigester struct{ buffer []byte }
 
-// Read large archives in larger chunks to reduce filesystem round trips.
-const digestBufferSize = 1024 * 1024
-
-var digestBuffers = sync.Pool{New: func() any { return new([digestBufferSize]byte) }}
+func (d *archiveDigester) file(path string) (string, error) {
+	return d.digest(context.Background(), path)
+}
 
 type digestReader struct {
 	ctx  context.Context
@@ -37,16 +36,17 @@ func (r digestReader) Read(p []byte) (int, error) {
 	return r.file.Read(p)
 }
 
-func digestFile(ctx context.Context, path string) (string, error) {
+func (d *archiveDigester) digest(ctx context.Context, path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
 	h := sha256.New()
-	buffer := digestBuffers.Get().(*[digestBufferSize]byte)
-	defer digestBuffers.Put(buffer)
-	if _, err = io.CopyBuffer(h, digestReader{ctx, f}, buffer[:]); err != nil {
+	if d.buffer == nil {
+		d.buffer = make([]byte, 1024*1024)
+	}
+	if _, err = io.CopyBuffer(h, digestReader{ctx, f}, d.buffer); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("%x", h.Sum(nil)), nil
@@ -206,6 +206,7 @@ func (lib *Library) BackfillDigests(ctx context.Context) error {
 	}
 	lib.mu.RUnlock()
 	var firstErr error
+	var digester archiveDigester
 	for _, id := range pending {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -214,7 +215,7 @@ func (lib *Library) BackfillDigests(ctx context.Context) error {
 		if !ok || b.digest != "" {
 			continue
 		}
-		digest, err := digestFile(ctx, b.Path)
+		digest, err := digester.digest(ctx, b.Path)
 		if err == nil {
 			err = lib.saveBackfilledDigest(ctx, b, digest)
 		}

@@ -257,6 +257,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 	}
 	var previousPaths map[volumePath]int
 	const maxCachedDigests = 4096
+	var digester archiveDigester
 	digestsByVersion := make(map[string]string)
 	for _, source := range sources {
 		if update != nil {
@@ -356,7 +357,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 				if err == nil {
 					digest = digestsByVersion[file.Stamp]
 					if digest == "" {
-						digest, err = fileDigest(path)
+						digest, err = digester.file(path)
 					}
 				}
 				infoAfter, statErr := os.Stat(path)
