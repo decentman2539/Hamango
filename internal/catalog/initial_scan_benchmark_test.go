@@ -55,6 +55,14 @@ func benchmarkInitialScan(b *testing.B, sample, extension string) {
 }
 
 func BenchmarkAddOneTo50000CBZ(b *testing.B) {
+	benchmarkAddOneTo50000CBZ(b, false)
+}
+
+func BenchmarkAddOneTo50000CBZNested(b *testing.B) {
+	benchmarkAddOneTo50000CBZ(b, true)
+}
+
+func benchmarkAddOneTo50000CBZ(b *testing.B, nested bool) {
 	const volumes = 50000
 	root := b.TempDir()
 	fixture(b, root, "00000.cbz")
@@ -62,8 +70,15 @@ func BenchmarkAddOneTo50000CBZ(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
+	folder := root
 	for i := 1; i < volumes; i++ {
-		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("%05d.cbz", i)), fmt.Appendf(append([]byte(nil), data...), "%08d", i), 0600); err != nil {
+		if nested && (i == 1 || i%100 == 0) {
+			folder = filepath.Join(root, fmt.Sprintf("series-%03d", i/100))
+			if err := os.Mkdir(folder, 0700); err != nil {
+				b.Fatal(err)
+			}
+		}
+		if err := os.WriteFile(filepath.Join(folder, fmt.Sprintf("%05d.cbz", i)), fmt.Appendf(append([]byte(nil), data...), "%08d", i), 0600); err != nil {
 			b.Fatal(err)
 		}
 	}
