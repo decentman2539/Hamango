@@ -26,7 +26,7 @@ async function submit(){
 }
 </script>
 <template><form class="account" @submit.prevent="submit">
-<h1>{{createReader?'添加读者':claim?'创建管理员账号':'登录 MangaGopher'}}</h1>
+<h1>{{createReader?'添加读者':claim?'创建管理员账号':'登录'}}</h1>
 <label>邮箱<input required type="email" autocomplete="username" v-model="email"></label>
 <label>密码<input required :minlength="createReader||claim?8:1" type="password" :autocomplete="createReader||claim?'new-password':'current-password'" v-model="password"></label>
 <small v-if="createReader||claim">密码至少 8 个字符</small>
