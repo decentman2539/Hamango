@@ -636,13 +636,19 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 		if book.Added != 0 {
 			continue
 		}
-		_, err := tx.Exec("INSERT OR IGNORE INTO discovery(book_id,added) VALUES(?,?)", book.ID, added)
+		result, err := tx.Exec("INSERT OR IGNORE INTO discovery(book_id,added) VALUES(?,?)", book.ID, added)
 		if err != nil {
 			return err
 		}
-		var discoveredAt int64
-		if err := tx.QueryRow("SELECT added FROM discovery WHERE book_id=?", book.ID).Scan(&discoveredAt); err != nil {
+		inserted, err := result.RowsAffected()
+		if err != nil {
 			return err
+		}
+		discoveredAt := added
+		if inserted == 0 {
+			if err := tx.QueryRow("SELECT added FROM discovery WHERE book_id=?", book.ID).Scan(&discoveredAt); err != nil {
+				return err
+			}
 		}
 		books[i].Added = discoveredAt
 	}
