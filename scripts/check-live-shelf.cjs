@@ -33,8 +33,16 @@ async function check(base, credentialFile, mode) {
     assert.equal(total, scan.report.books)
     const card = id => page.locator(`.shelf-ready .volume-card a.card[href^="#/book/${id}?"]`)
     const readable = item => item.pages >= 2 && /\.(cbz|zip|cbr|rar|pdf)$/i.test(item.source)
+    async function unreadComic(items) {
+      for (const item of items.filter(readable)) {
+        const position = await page.request.get(`${base}/api/books/${item.id}/progress?recorded=true`)
+        assert(position.ok(), `Unable to check saved progress for ${item.id}`)
+        if (await position.json() === 0) return item
+      }
+    }
     let shelfPage = 1
-    let book = first.items.find(readable)
+    let book
+    let secondItems = []
     let checkedItems = first.items.length
     let unreadTotal
 
@@ -43,11 +51,7 @@ async function check(base, credentialFile, mode) {
       assert(next.ok(), 'Unable to read shelf page 2')
       const second = await next.json()
       checkedItems += second.items.length
-      const secondPageBook = second.items.find(readable)
-      if (secondPageBook) {
-        book = secondPageBook
-        shelfPage = 2
-      }
+      secondItems = second.items
       assert.equal(second.total, total, 'Shelf count changed between pages')
       assert.equal(second.items.length, Math.min(first.items.length, total - first.items.length))
       const firstIDs = new Set(first.items.map(item => item.id))
@@ -108,16 +112,19 @@ async function check(base, credentialFile, mode) {
       console.log(JSON.stringify({books:total, unreadTotal, shelfMs, scanState:scan.state}))
       return
     }
+    book = await unreadComic(secondItems)
+    if (book) shelfPage = 2
+    else book = await unreadComic(first.items)
     for (let candidatePage = checkedItems > first.items.length ? 3 : 2; !book && checkedItems < total; candidatePage++) {
       const next = await page.request.get(`${base}/api/shelf?page=${candidatePage}`)
       assert(next.ok(), `Unable to read shelf page ${candidatePage}`)
       const {items} = await next.json()
       assert(items.length > 0, `Shelf page ${candidatePage} returned no books`)
       checkedItems += items.length
-      book = items.find(readable)
+      book = await unreadComic(items)
       shelfPage = candidatePage
     }
-    assert(book, 'The shelf needs a comic with at least two pages')
+    assert(book, 'The shelf needs an unread comic with at least two pages')
     const progress = `${base}/api/books/${book.id}/progress?location=true`
     const decode = (target, number) => target.getByAltText(`第 ${number} 页`, {exact:true}).evaluate(img => img.decode())
     const location = await page.request.get(`${base}/api/books/${book.id}/progress?recorded=true`)
