@@ -55,14 +55,18 @@ func benchmarkInitialScan(b *testing.B, sample, extension string) {
 }
 
 func BenchmarkAddOneTo50000CBZ(b *testing.B) {
-	benchmarkAddOneTo50000CBZ(b, false)
+	benchmarkAddOneTo50000CBZ(b, false, false)
 }
 
 func BenchmarkAddOneTo50000CBZNested(b *testing.B) {
-	benchmarkAddOneTo50000CBZ(b, true)
+	benchmarkAddOneTo50000CBZ(b, true, false)
 }
 
-func benchmarkAddOneTo50000CBZ(b *testing.B, nested bool) {
+func BenchmarkAddOneTo50000CBZNestedScoped(b *testing.B) {
+	benchmarkAddOneTo50000CBZ(b, true, true)
+}
+
+func benchmarkAddOneTo50000CBZ(b *testing.B, nested, scoped bool) {
 	const volumes = 50000
 	root := b.TempDir()
 	fixture(b, root, "00000.cbz")
@@ -91,19 +95,38 @@ func benchmarkAddOneTo50000CBZ(b *testing.B, nested bool) {
 	if err != nil {
 		b.Fatal(err)
 	}
+	directory := "."
+	if nested {
+		directory = "series-001"
+	}
+	refresh := lib.Refresh
+	expectedBooks := volumes + 1
+	expectedDirectories := 1
+	if nested {
+		expectedDirectories = 501
+	}
+	if scoped {
+		refresh = func() (scan.Report, error) { return lib.ScanDirectories(1, []string{directory}) }
+		expectedBooks = 101
+		expectedDirectories = 1
+	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	b.StopTimer()
 	for i := range b.N {
-		added := filepath.Join(root, fmt.Sprintf("added-%d.cbz", i))
+		added := filepath.Join(root, directory, fmt.Sprintf("added-%d.cbz", i))
 		if err := os.WriteFile(added, fmt.Appendf(append([]byte(nil), data...), "added-%08d", i), 0600); err != nil {
 			b.Fatal(err)
 		}
 		b.StartTimer()
-		report, err := lib.Refresh()
+		report, err := refresh()
 		b.StopTimer()
-		if err != nil || report.Books != volumes+1 || report.Opened != 1 || len(report.Errors) != 0 {
+		if err != nil || report.Books != expectedBooks || report.Directories != expectedDirectories || report.Opened != 1 || len(report.Errors) != 0 {
 			b.Fatalf("%+v %v", report, err)
+		}
+		var count int
+		if err := db.QueryRow("SELECT COUNT(*) FROM shelf").Scan(&count); err != nil || count != volumes+1 {
+			b.Fatalf("shelf contains %d volumes: %v", count, err)
 		}
 		if err := os.Remove(added); err != nil {
 			b.Fatal(err)

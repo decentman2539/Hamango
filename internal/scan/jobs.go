@@ -59,15 +59,16 @@ type Job struct {
 }
 
 type Jobs struct {
-	live           atomic.Pointer[liveProgress]
-	db             *sql.DB
-	refresh        func(libraryID int64, retryFailed bool, update func(Progress)) (Report, error)
-	maintenance    map[Kind]func(int64) (Report, error)
-	mu             sync.Mutex
-	active         int64
-	activeScope    Scope
-	retryRequested bool
-	workers        sync.WaitGroup
+	live            atomic.Pointer[liveProgress]
+	db              *sql.DB
+	refresh         func(libraryID int64, retryFailed bool, update func(Progress)) (Report, error)
+	maintenance     map[Kind]func(int64) (Report, error)
+	mu              sync.Mutex
+	active          int64
+	activeScope     Scope
+	activeExclusive bool
+	retryRequested  bool
+	workers         sync.WaitGroup
 }
 
 func NewJobs(db *sql.DB, refresh func(libraryID int64, retryFailed bool, update func(Progress)) (Report, error), maintenance ...map[Kind]func(int64) (Report, error)) (*Jobs, error) {
@@ -108,13 +109,33 @@ func NewJobs(db *sql.DB, refresh func(libraryID int64, retryFailed bool, update 
 }
 
 func (j *Jobs) Start(scope Scope, retryFailed bool) (int64, error) {
+	return j.start(scope, retryFailed, false, nil)
+}
+
+// StartDirectories runs a directory batch and reconciles the full library if the batch fails.
+func (j *Jobs) StartDirectories(scope Scope, scanBatch func() (Report, error)) (int64, error) {
+	if scope.Kind != Scan || scope.LibraryID <= 0 || scanBatch == nil || j.refresh == nil {
+		return 0, errors.New("无效的目录扫描任务")
+	}
+	return j.start(scope, false, true, scanBatch)
+}
+
+// StartReconcile requires a fresh scan because the active scan may have missed the change.
+func (j *Jobs) StartReconcile(scope Scope) (int64, error) {
+	if scope.Kind != Scan || scope.LibraryID <= 0 || j.refresh == nil {
+		return 0, errors.New("无效的书库核对任务")
+	}
+	return j.start(scope, false, true, nil)
+}
+
+func (j *Jobs) start(scope Scope, retryFailed, exclusive bool, scanBatch func() (Report, error)) (int64, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if scope.Kind != Scan && j.maintenance[scope.Kind] == nil {
 		return 0, errors.New("书库维护操作不可用")
 	}
 	if j.active != 0 {
-		if j.activeScope.LibraryID != scope.LibraryID || j.activeScope.Kind != scope.Kind {
+		if j.activeExclusive || exclusive || j.activeScope.LibraryID != scope.LibraryID || j.activeScope.Kind != scope.Kind {
 			return 0, ErrBusy
 		}
 		if retryFailed {
@@ -132,18 +153,24 @@ func (j *Jobs) Start(scope Scope, retryFailed bool) (int64, error) {
 	}
 	j.active = id
 	j.activeScope = scope
+	j.activeExclusive = exclusive
 	j.retryRequested = retryFailed
 	j.workers.Add(1)
-	go j.run(id, scope, retryFailed)
+	go j.run(id, scope, retryFailed, scanBatch)
 	return id, nil
 }
 
-func (j *Jobs) run(id int64, scope Scope, retryFailed bool) {
+func (j *Jobs) run(id int64, scope Scope, retryFailed bool, scanBatch func() (Report, error)) {
 	defer j.workers.Done()
 	update := func(progress Progress) { j.live.Store(&liveProgress{id, progress}) }
 	var report Report
 	var err error
-	if scope.Kind == Scan {
+	if scanBatch != nil {
+		report, err = scanBatch()
+		if err != nil {
+			report, err = j.refresh(scope.LibraryID, false, update)
+		}
+	} else if scope.Kind == Scan {
 		report, err = j.refresh(scope.LibraryID, retryFailed, update)
 	} else {
 		report, err = j.maintenance[scope.Kind](scope.LibraryID)
