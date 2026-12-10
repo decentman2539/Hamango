@@ -101,3 +101,56 @@ func TestScanDirectoriesCopyKeepsOriginalIdentity(t *testing.T) {
 		t.Fatalf("unexpected identities after copy: %+v", books)
 	}
 }
+
+func TestScanDirectoriesRollsBackDeletionOnWriteFailure(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "A/old.cbz")
+	fixture(t, root, "B/keep.cbz")
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := lib.List()[0]
+	if err := os.Remove(filepath.Join(root, "A", "old.cbz")); err != nil {
+		t.Fatal(err)
+	}
+	fixture(t, root, "A/new.cbz")
+	path := filepath.Join(root, "A", "new.cbz")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(data, "replacement"...), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TRIGGER fail_shelf_insert BEFORE INSERT ON shelf BEGIN SELECT RAISE(ABORT, 'test write failure'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lib.ScanDirectories(1, []string{"A"}); err == nil {
+		t.Fatal("expected write failure")
+	}
+	var count int
+	if err := db.QueryRow("SELECT COUNT(*) FROM shelf WHERE id=?", old.ID).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("old database row count=%d err=%v", count, err)
+	}
+	if _, ok := lib.Lookup(old.ID); !ok {
+		t.Fatal("failed scan removed the old volume from memory")
+	}
+	if _, err := db.Exec("DROP TRIGGER fail_shelf_insert"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lib.ScanDirectories(1, []string{"A"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT COUNT(*) FROM shelf WHERE id=?", old.ID).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("old database row count after retry=%d err=%v", count, err)
+	}
+	if books := lib.List(); len(books) != 2 || books[0].Source != "A/new.cbz" || books[1].Source != "B/keep.cbz" {
+		t.Fatalf("unexpected shelf after retry: %+v", books)
+	}
+}

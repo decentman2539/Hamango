@@ -56,3 +56,58 @@ func TestWatcherSubmitsBothMoveDirectories(t *testing.T) {
 		t.Fatal("move did not submit a batch")
 	}
 }
+
+func TestWatcherRecoversUnavailableRoot(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "library.cbz")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	batches := make(chan []string, 4)
+	done := make(chan error, 1)
+	ready := make(chan struct{})
+	go func() {
+		done <- watchDirectory(ctx, root, func(dirs []string) error {
+			batches <- dirs
+			return nil
+		}, ready)
+	}()
+	select {
+	case err := <-done:
+		t.Fatalf("watcher exited while root was offline: %v", err)
+	case dirs := <-batches:
+		t.Fatalf("scan submitted while offline: %v", dirs)
+	case <-time.After(350 * time.Millisecond):
+	}
+	for i := 0; i < 2; i++ {
+		if err := os.MkdirAll(filepath.Join(root, "series"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case dirs := <-batches:
+			if !reflect.DeepEqual(dirs, []string{"."}) {
+				t.Fatalf("recovery batch = %v", dirs)
+			}
+		case <-ctx.Done():
+			t.Fatal("missing recovery scan")
+		}
+		if err := os.WriteFile(filepath.Join(root, "series", "one.cbz"), []byte("sample"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case dirs := <-batches:
+			if !reflect.DeepEqual(dirs, []string{"series"}) {
+				t.Fatalf("change batch = %v", dirs)
+			}
+		case <-ctx.Done():
+			t.Fatal("missing directory scan after recovery")
+		}
+		if i == 0 {
+			if err := os.Rename(root, root+".offline"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
