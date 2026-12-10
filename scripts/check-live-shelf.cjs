@@ -74,22 +74,29 @@ async function check(base, credentialFile) {
     const location = await page.request.get(`${base}/api/books/${book.id}/progress?recorded=true`)
     assert(location.ok())
     assert.equal(await location.json(), 0, 'Use an account with no saved progress for this volume')
+    let pageTurnMs, resumeMs
     try {
       await page.goto(`${base}/#/library?page=${shelfPage}`)
       await card(book.id).press('Enter')
       await page.getByRole('link', {name:'阅读', exact:true}).click()
       await decode(page, 1)
       const link = page.url()
+      const progressSaved = page.waitForResponse(r => r.url() === progress && r.request().method() === 'PUT' && r.request().postDataJSON()?.page === 2)
+      const turnStarted = performance.now()
       const [saved] = await Promise.all([
-        page.waitForResponse(r => r.url() === progress && r.request().method() === 'PUT' && r.request().postDataJSON()?.page === 2),
-        page.keyboard.press('ArrowRight'),
+        progressSaved,
+        page.keyboard.press('ArrowRight').then(async () => {
+          await decode(page, 2)
+          pageTurnMs = Math.round(performance.now() - turnStarted)
+        }),
       ])
       assert(saved.ok())
-      await decode(page, 2)
       const returning = await login()
       try {
+        const resumeStarted = performance.now()
         await returning.goto(link)
         await decode(returning, 2)
+        resumeMs = Math.round(performance.now() - resumeStarted)
       } finally {
         await returning.close()
       }
@@ -106,7 +113,7 @@ async function check(base, credentialFile) {
       assert(cleared.ok())
       assert.equal(await cleared.json(), 0)
     }
-    console.log(JSON.stringify({books:total, shelfMs, scanState:scan.state, resumedPage:2, shelfPage}))
+    console.log(JSON.stringify({books:total, shelfMs, pageTurnMs, resumeMs, scanState:scan.state, resumedPage:2, shelfPage}))
   } finally {
     await browser.close()
   }
