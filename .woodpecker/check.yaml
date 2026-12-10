@@ -11,7 +11,6 @@ steps:
       - apt-get install -y --no-install-recommends poppler-utils
       - go test -count=1 ./...
       - go vet ./...
-      - sh scripts/check-promotion.sh
       - mkdir -p .local
       - go build -o .local/check-server ./cmd/mangagopher
 
@@ -74,22 +73,13 @@ steps:
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --refresh-metadata
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --analyze-library
 
-  - name: publish-dev
+  - name: build-image
     image: docker:27-cli
     depends_on: [reader]
     when:
       - event: push
         branch: main
-    network_mode: host
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - /var/lock/mangagopher:/release-lock
-    environment:
-      MG_RELEASE_USER:
-        from_secret: mg_release_user
-      MG_RELEASE_TOKEN:
-        from_secret: mg_release_token
-      MG_RELEASE_GIT_URL: http://127.0.0.1:3000/example/MangaGopher.git
-      MG_RELEASE_REPOSITORY: 127.0.0.1:3000/example/mangagopher
     commands:
-      - sh scripts/publish-dev.sh
+      - docker build --target checked-frontend --build-arg "VERSION=$(cat VERSION)-dev.$CI_PIPELINE_NUMBER" --build-arg "REVISION=$CI_COMMIT_SHA" -t "mangagopher:sha-$CI_COMMIT_SHA" .
