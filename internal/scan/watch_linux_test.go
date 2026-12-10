@@ -111,3 +111,51 @@ func TestWatcherRecoversUnavailableRoot(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestWatcherIgnoresTemporaryFileCreation(t *testing.T) {
+	root := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	ready := make(chan struct{})
+	batches := make(chan []string, 1)
+	done := make(chan error, 1)
+	go func() {
+		done <- watchDirectory(ctx, root, func(dirs []string) error {
+			select {
+			case batches <- dirs:
+			case <-ctx.Done():
+			}
+			return nil
+		}, ready, false)
+	}()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		t.Fatal("watcher did not start")
+	}
+	if err := os.WriteFile(filepath.Join(root, "download.part"), []byte("partial"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case dirs := <-batches:
+		t.Fatalf("temporary file triggered a scan: %v", dirs)
+	case <-time.After(600 * time.Millisecond):
+	}
+	if err := os.Mkdir(filepath.Join(root, "series"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case dirs := <-batches:
+		if !reflect.DeepEqual(dirs, []string{"."}) {
+			t.Fatalf("new directory batch = %v", dirs)
+		}
+	case <-ctx.Done():
+		t.Fatal("new directory did not trigger reconciliation")
+	}
+}
