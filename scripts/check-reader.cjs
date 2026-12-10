@@ -4401,7 +4401,7 @@ for i in range(24):
         await reader.locator('.shelf-ready .card').getByText('翻页系列02', {exact:true}).waitFor()
         let releaseYearRefresh
         const yearRefreshGate = new Promise(resolve => { releaseYearRefresh = resolve })
-        let yearRequests = 0
+        let holdYearRefresh = false
         let yearFailurePending = false
         let useRealYears = false
         await reader.route('**/api/shelf/release-years?*', async route => {
@@ -4410,7 +4410,7 @@ for i in range(24):
             yearFailurePending = false
             return route.fulfill({status:503})
           }
-          if (++yearRequests > 1) await yearRefreshGate
+          if (holdYearRefresh) await yearRefreshGate
           await route.fulfill({json: Array.from({length: 48}, (_, index) => String(2025 - index))})
         })
         await reader.getByRole('button', {name:'筛选', exact:true}).click()
@@ -4426,6 +4426,7 @@ for i in range(24):
         assert(scrollTop > 0)
         try {
           const refresh = reader.waitForRequest('**/api/shelf/release-years?*')
+          holdYearRefresh = true
           fs.copyFileSync(path.join(folder, 'Fern Valley.cbz'), path.join(folder, '年份选项刷新.cbz'))
           await scanExternally()
           await refresh
