@@ -1,0 +1,75 @@
+<script setup lang="ts">
+import {nextTick, ref} from 'vue'
+import {creatorFields,message,type Book,type VolumeMetadata} from './library'
+import {user} from './session'
+import {updateBookMetadata} from './bookEdits'
+
+const emit=defineEmits<{saved:[]}>()
+const props=defineProps<{book:Book}>()
+type Field=keyof VolumeMetadata
+const fields: {key:Field;label:string}[]=[
+  {key:'title',label:'书名'}, {key:'number',label:'卷号'},
+  {key:'writer',label:'作者'}, ...creatorFields, {key:'releaseDate',label:'发行日期'}, {key:'summary',label:'简介'}
+]
+const editing=ref(false)
+const editorButton = ref<HTMLButtonElement>()
+const form = ref<HTMLFormElement>()
+const saving=ref(false)
+const draft=ref<Partial<VolumeMetadata>>({})
+
+let original: Partial<VolumeMetadata> = {}
+async function openEditor(){
+  original = {...props.book.edits}
+  draft.value={...props.book.edits}
+  editing.value=true
+  await nextTick()
+  form.value?.querySelector<HTMLInputElement>('input')?.focus()
+}
+async function closeEditor() {
+  editing.value = false
+  await nextTick()
+  editorButton.value?.focus()
+}
+function toggle(key:Field, event:Event){
+  if((event.target as HTMLInputElement).checked) draft.value[key]=props.book[key] ?? ''
+  else delete draft.value[key]
+}
+async function save(){
+  if (saving.value) return
+  const submitted = {...draft.value}
+  saving.value=true
+  try{
+    const changes: Partial<Record<Field, string | null>> = {}
+    for (const {key} of fields) {
+      if (submitted[key] !== original[key]) changes[key] = submitted[key] ?? null
+    }
+    await updateBookMetadata(props.book.id, changes)
+    original = submitted
+    emit('saved')
+    if (!fields.some(({key}) => draft.value[key] !== submitted[key])) await closeEditor()
+  } catch(e){message.value=e instanceof Error?e.message:'无法保存元数据'}
+  finally{saving.value=false}
+}
+</script>
+
+<template>
+<section class="metadata">
+  <button v-if="user?.admin && !editing" ref="editorButton" @click="openEditor">编辑元数据</button>
+  <form v-if="editing" ref="form" class="metadata-form" @submit.prevent="save">
+    <h2>卷册元数据</h2>
+    <div v-for="field in fields" :key="field.key">
+      <label><input type="checkbox" :checked="field.key in draft" @change="toggle(field.key,$event)"> 手工设置{{field.label}}</label>
+      <template v-if="field.key in draft">
+        <textarea v-if="field.key==='summary'" :aria-label="field.label" v-model="draft[field.key]" rows="4"/>
+        <input v-else :type="field.key==='releaseDate' ? 'date' : 'text'" :aria-label="field.label" :required="field.key==='title'" v-model="draft[field.key]">
+      </template>
+      <small v-else>归档值 · {{book.archiveMetadata[field.key] || '未提供'}}</small>
+    </div>
+    <div class="actions"><button :disabled="saving">保存元数据</button><button type="button" :disabled="saving" @click="closeEditor">取消</button></div>
+  </form>
+</section>
+</template>
+
+<style scoped>
+.metadata-form{display:grid;gap:14px;max-width:480px}.metadata-form label,.metadata-form small{display:block;margin-bottom:6px}.metadata-form input[type=checkbox]{width:auto}.metadata-form input:not([type=checkbox]),.metadata-form textarea{width:100%}
+</style>

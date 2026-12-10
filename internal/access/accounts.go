@@ -1,0 +1,181 @@
+package access
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"errors"
+	"net/mail"
+	"strings"
+	"time"
+
+	"golang.org/x/crypto/bcrypt"
+)
+
+type User struct {
+	ID          int64          `json:"id"`
+	Email       string         `json:"email"`
+	Permissions map[int64]bool `json:"permissions,omitempty"`
+	Download    bool           `json:"download"`
+	Admin       bool           `json:"admin"`
+}
+type Accounts struct{ db, credentials *sql.DB }
+
+func New(db *sql.DB) (*Accounts, error) {
+	return NewWithCredentialReader(db, db)
+}
+
+// NewWithCredentialReader uses a separate pool for read-only request authentication.
+func NewWithCredentialReader(db, credentials *sql.DB) (*Accounts, error) {
+	_, err := db.Exec(keySchema + `CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE NOT NULL,password BLOB NOT NULL,admin INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS sessions(hash BLOB PRIMARY KEY,user_id INTEGER NOT NULL,expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS library_permissions(user_id INTEGER NOT NULL,library_id INTEGER NOT NULL,allowed INTEGER NOT NULL,PRIMARY KEY(user_id,library_id));`)
+	if err != nil {
+		return nil, err
+	}
+	var present bool
+	if err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('users') WHERE name='download')").Scan(&present); err != nil {
+		return nil, err
+	}
+	if !present {
+		if _, err = db.Exec("ALTER TABLE users ADD COLUMN download INTEGER NOT NULL DEFAULT 1"); err != nil {
+			return nil, err
+		}
+	}
+	return &Accounts{db: db, credentials: credentials}, nil
+}
+func (a *Accounts) Unclaimed() (bool, error) {
+	var empty bool
+	err := a.db.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM users)").Scan(&empty)
+	return empty, err
+}
+func validPassword(password string) bool { return len(password) >= 8 && len(password) <= 72 }
+
+func (a *Accounts) Create(email, password string, claim bool) error {
+	email = strings.ToLower(strings.TrimSpace(email))
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != email || !validPassword(password) {
+		return errors.New("邮箱或密码格式无效")
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	result, err := a.db.Exec("INSERT INTO users(email,password,admin) SELECT ?,?,? WHERE NOT ? OR NOT EXISTS(SELECT 1 FROM users)", email, hash, claim, claim)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if n != 1 {
+		return errors.New("管理员已创建")
+	}
+	return err
+}
+
+const SessionLifetime = 30 * 24 * time.Hour
+
+func (a *Accounts) Login(email, password string) (string, error) {
+	var hash []byte
+	var id int64
+	err := a.db.QueryRow("SELECT id,password FROM users WHERE email=?", strings.ToLower(strings.TrimSpace(email))).Scan(&id, &hash)
+	if err != nil || bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil {
+		return "", errors.New("邮箱或密码错误")
+	}
+	raw := make([]byte, 32)
+	if _, err = rand.Read(raw); err != nil {
+		return "", err
+	}
+	token := base64.RawURLEncoding.EncodeToString(raw)
+	digest := sha256.Sum256([]byte(token))
+	result, err := a.db.Exec("INSERT INTO sessions(hash,user_id,expires) SELECT ?,id,? FROM users WHERE id=? AND password=?", digest[:], time.Now().Add(SessionLifetime).Unix(), id, hash)
+	if err != nil {
+		return "", err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return "", err
+	}
+	if count == 0 {
+		return "", errors.New("密码已更改")
+	}
+	return token, nil
+}
+func (a *Accounts) Resolve(token string) (User, error) {
+	digest := sha256.Sum256([]byte(token))
+	return a.readUser(a.credentials.QueryRow("SELECT u.id,u.email,u.admin,u.download FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.hash=? AND s.expires>?", digest[:], time.Now().Unix()))
+}
+
+func (a *Accounts) readUser(row *sql.Row) (User, error) {
+	var u User
+	err := row.Scan(&u.ID, &u.Email, &u.Admin, &u.Download)
+	if err == nil && !u.Admin {
+		u.Permissions, err = readPermissions(a.credentials, u.ID)
+	}
+	return u, err
+}
+func (a *Accounts) Logout(token string) error {
+	digest := sha256.Sum256([]byte(token))
+	_, err := a.db.Exec("DELETE FROM sessions WHERE hash=?", digest[:])
+	return err
+}
+
+var ErrPasswordChange = errors.New("当前密码不正确，或新密码长度不符合要求")
+
+func (a *Accounts) ChangePassword(id int64, current, replacement string) error {
+	if !validPassword(replacement) {
+		return ErrPasswordChange
+	}
+	var previous []byte
+	if err := a.db.QueryRow("SELECT password FROM users WHERE id=?", id).Scan(&previous); err != nil {
+		return err
+	}
+	if bcrypt.CompareHashAndPassword(previous, []byte(current)) != nil {
+		return ErrPasswordChange
+	}
+	return a.replacePassword(id, previous, replacement)
+}
+
+var ErrPasswordLength = errors.New("新密码须为 8 至 72 字节")
+
+func (a *Accounts) ResetReaderPassword(id int64, replacement string) error {
+	if !validPassword(replacement) {
+		return ErrPasswordLength
+	}
+	var previous []byte
+	if err := a.db.QueryRow("SELECT password FROM users WHERE id=? AND admin=0", id).Scan(&previous); err != nil {
+		return err
+	}
+	return a.replacePassword(id, previous, replacement)
+}
+
+func (a *Accounts) replacePassword(id int64, previous []byte, replacement string) error {
+	hash, err := bcrypt.GenerateFromPassword([]byte(replacement), bcrypt.DefaultCost)
+	if err != nil {
+		return err
+	}
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	result, err := tx.Exec("UPDATE users SET password=? WHERE id=? AND password=?", hash, id, previous)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if count == 0 {
+		return ErrPasswordChange
+	}
+	if _, err := tx.Exec("DELETE FROM sessions WHERE user_id=?", id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (a *Accounts) RemoveLibraryPermissions(tx *sql.Tx, id int64) error {
+	_, err := tx.Exec("DELETE FROM library_permissions WHERE library_id=?", id)
+	return err
+}

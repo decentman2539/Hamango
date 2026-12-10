@@ -1,0 +1,69 @@
+package catalog
+
+import "database/sql"
+
+type BookDetail struct {
+	ReadingDirection string `json:"readingDirection"`
+	Format           string `json:"format"`
+	FileVersion      string `json:"fileVersion"`
+	Book             Book   `json:"book"`
+	Previous         string `json:"previous"`
+	Next             string `json:"next"`
+	Position         int    `json:"position"`
+}
+
+func (s *Tags) Detail(book Book) (BookDetail, error) {
+	detail := BookDetail{Book: book, Format: shelfFormat(book.Source), FileVersion: book.FileVersion()}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return detail, err
+	}
+	defer tx.Rollback()
+	if err := detail.readSeriesPosition(tx); err != nil {
+		return detail, err
+	}
+	if err := tx.QueryRow("SELECT coalesce((SELECT reading_direction FROM series_metadata WHERE library_id=? AND series=?), '')", book.LibraryID, book.Series).Scan(&detail.ReadingDirection); err != nil {
+		return detail, err
+	}
+	rows, err := tx.Query("SELECT tag FROM book_tags WHERE book_id=? ORDER BY tag", book.ID)
+	if err != nil {
+		return detail, err
+	}
+	defer rows.Close()
+	detail.Book.Tags = []string{}
+	for rows.Next() {
+		var tag string
+		if err := rows.Scan(&tag); err != nil {
+			return detail, err
+		}
+		detail.Book.Tags = append(detail.Book.Tags, tag)
+	}
+	return detail, rows.Err()
+}
+
+func (detail *BookDetail) readSeriesPosition(tx *sql.Tx) error {
+	book := detail.Book
+	rows, err := tx.Query("SELECT id FROM shelf WHERE library_id=? AND series=? ORDER BY "+volumeOrder, book.LibraryID, book.Series)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var id string
+	for rows.Next() {
+		if err := rows.Scan(&id); err != nil {
+			return err
+		}
+		detail.Position++
+		if id == book.ID {
+			if rows.Next() {
+				return rows.Scan(&detail.Next)
+			}
+			return rows.Err()
+		}
+		detail.Previous = id
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	return sql.ErrNoRows
+}

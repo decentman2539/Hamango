@@ -1,0 +1,283 @@
+<script setup lang="ts">
+import {vNearbyCover} from './nearbyCover'
+import {routePage} from './pagination'
+import {computed, ref, watch} from 'vue'
+import {useRoute, useRouter} from 'vue-router'
+import {completedScan,cardSeries,cardSubtitles,message,coverURL,type Book} from './library'
+import {user} from './session'
+import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
+import {waitForBookEdits, waitForLibraryWrites} from './bookEdits'
+import ReadListImport from './ReadListImport.vue'
+import {getSummaries,saveReadList,type ListSummary} from './readlists'
+
+const route = useRoute()
+const router = useRouter()
+const lists = ref<ListSummary[]>([])
+const loadState = ref<'loading' | 'ready' | 'error'>('loading')
+const busy = ref(false)
+const newName = ref('')
+const addition = ref('')
+const selected = computed(() => lists.value.find(list => list.id === Number(route.params.id)))
+type Card = Pick<Book,'id'|'title'|'series'|'modified'|'libraryId'> & {source?:string}
+const search=ref(''), candidatePage=ref(1)
+const total=ref<number>(), candidates=ref<Card[]>([]), cards=ref<Card[]>([])
+const candidateSubtitles = computed(() => cardSubtitles(candidates.value, cardSeries))
+const candidateError=ref(''), memberError=ref('')
+const retryCandidates = ref(0), retryMembers = ref(0)
+const candidatePrompt = computed(() => {
+  if (candidateError.value) return '搜索失败'
+  if (total.value === 0) return search.value.trim() ? '未找到卷册' : '暂无可添加的卷册'
+  return candidates.value.length ? '选择书籍' : '正在加载卷册…'
+})
+const byID=computed(()=>new Map(cards.value.map(book=>[book.id,book])))
+const memberSubtitles = computed(() => cardSubtitles(cards.value, () => undefined))
+const memberOffset=computed(()=>(memberPage.value-1)*24)
+const reading=ref<{bookId:string;page:number}>()
+const members=ref<string[]>([])
+const membersLoading=ref(false)
+const listReady = computed(() => loadState.value === 'ready' &&
+  (!route.params.id || (!!selected.value && !membersLoading.value && !memberError.value)))
+const memberList = ref<HTMLOListElement>()
+watch(listReady, ready => {
+  if (ready) {
+    restoreShelfScroll(route.fullPath)
+    if (memberList.value) restoreKeyboardLink(memberList.value)
+  }
+}, {flush: 'post'})
+const memberPages=computed(()=>Math.max(1,Math.ceil((selected.value?.count??0)/24)))
+const memberPage = computed({
+  get() {
+    return Math.min(routePage(route.query.page, Number.MAX_SAFE_INTEGER), memberPages.value)
+  },
+  set(page:number) {
+    router.push({path:route.path, query:{...route.query, page:page > 1 ? String(page) : undefined}})
+  }
+})
+watch([selected, memberPage, () => route.query.page], ([list, page, requested]) => {
+  if (!list) return
+  const canonical = page > 1 ? String(page) : undefined
+  if (requested !== canonical) {
+    router.replace({path: route.path, query: {...route.query, page: canonical}, hash: route.hash})
+  }
+})
+function readerLink(bookID:string) {
+  return {path:'/book/'+bookID+'/read', query:{list:selected.value?.id, listPage:memberPage.value > 1 ? memberPage.value : undefined}}
+}
+watch(()=>route.params.id,()=>{search.value='';candidatePage.value=1})
+watch(search,()=>{candidatePage.value=1})
+watch([selected,memberPage,retryMembers],async ([list,page],[previousList,previousPage],cleanup)=>{
+ const controller=new AbortController()
+ cleanup(()=>controller.abort())
+ if (!list || list.id !== previousList?.id || page !== previousPage) {
+  cards.value=[]
+  members.value=[]
+ }
+ membersLoading.value=Boolean(list)
+ reading.value=undefined
+ memberError.value=''
+ if(!list)return
+ try{
+  await waitForLibraryWrites()
+  controller.signal.throwIfAborted()
+  const response=await fetch('/api/readlists/'+list.id+'/members?page='+page,{signal:controller.signal})
+  if(!response.ok)throw Error()
+  const result=await response.json()
+  if(!controller.signal.aborted){cards.value=result.cards;members.value=result.ids;reading.value=result.reading}
+ }catch{
+  if(!controller.signal.aborted){
+   cards.value=[]
+   members.value=[]
+   memberError.value='无法读取书单成员'
+  }
+ }finally{if(!controller.signal.aborted)membersLoading.value=false}
+},{immediate:true})
+watch([selected,search,candidatePage,retryCandidates],async ([list,q,page],[previousList,previousQuery,previousPage],cleanup)=>{
+ const controller=new AbortController()
+ cleanup(()=>controller.abort())
+ if (list !== previousList || q !== previousQuery) total.value=undefined
+ const previousChoice = list?.id === previousList?.id && q === previousQuery && page === previousPage ? addition.value : ''
+ candidates.value=[];addition.value='';candidateError.value=''
+ if(!list || !user.value?.admin)return
+ try{
+  await waitForBookEdits()
+  controller.signal.throwIfAborted()
+  const params=new URLSearchParams({q,page:String(page),excludeList:String(list.id)})
+  const response=await fetch('/api/shelf?'+params,{signal:controller.signal})
+  if(!response.ok)throw Error()
+  const result=await response.json()
+  if(controller.signal.aborted)return
+  candidates.value=result.items
+  if (previousChoice && candidates.value.some(book => book.id === previousChoice)) addition.value=previousChoice
+  total.value=result.total
+  candidatePage.value=Math.min(candidatePage.value,Math.max(1,Math.ceil(result.total/24)))
+ }catch{if(!controller.signal.aborted)candidateError.value='无法搜索卷册'}
+},{immediate:true})
+
+let pending: AbortController | undefined
+async function refresh() {
+  pending?.abort()
+  const controller = new AbortController()
+  pending = controller
+  if (loadState.value !== 'ready') loadState.value = 'loading'
+  try {
+    const result = await getSummaries(route.params.id as string | undefined, controller.signal)
+    if (controller.signal.aborted) return
+    lists.value = result
+    loadState.value = 'ready'
+  } catch {
+    if (!controller.signal.aborted) loadState.value = 'error'
+  }
+}
+let viewRevision = 0
+watch(() => route.params.id, (_, __, cleanup) => {
+  busy.value = false
+  lists.value = []
+  loadState.value = 'loading'
+  refresh()
+  cleanup(() => {
+    viewRevision++
+    pending?.abort()
+  })
+}, {immediate: true})
+
+watch(completedScan, () => { void refresh() })
+
+async function create() {
+ if (busy.value) return
+ const revision = viewRevision
+ busy.value=true
+ try {
+  const list=await saveReadList({id:0,revision:0,name:newName.value,books:[]})
+  if (revision !== viewRevision) return
+  newName.value=''
+  await router.push('/readlists/'+list.id)
+ }catch(e){if (revision === viewRevision) message.value=e instanceof Error?e.message:'创建书单失败'}
+ finally{if (revision === viewRevision) busy.value=false}
+}
+const editMode=ref<'rename'|'delete'>()
+const editName=ref('')
+watch(() => selected.value?.id, () => { editMode.value = undefined })
+async function editList(){
+ const revision = viewRevision
+ const list=selected.value
+ if(!list || !editMode.value || busy.value)return
+ const remove=editMode.value==='delete'
+ const submittedName = editName.value
+ message.value = ''
+ busy.value=true
+ try{
+  const response=await fetch('/api/readlists/'+list.id+'?revision='+list.revision,{
+   method:remove?'DELETE':'PATCH',headers:{'Content-Type':'application/json'},
+   body:remove?undefined:JSON.stringify({name:submittedName})
+  })
+  if(!response.ok)throw Error((await response.text()).trim())
+  if (revision !== viewRevision) return
+  if (remove) await router.replace('/readlists')
+  else if (editName.value === submittedName) editMode.value = undefined
+ }catch(e){
+  if (revision === viewRevision) {
+   if (remove) editMode.value = undefined
+   message.value = e instanceof Error && e.message ? e.message : '无法修改书单'
+  }
+ }
+ finally{
+  if (revision === viewRevision) await refresh()
+  if (revision === viewRevision) busy.value=false
+ }
+}
+async function change(book:string, action:'add'|'up'|'down'|'remove'){
+ const revision = viewRevision
+ const list=selected.value
+ if(!list || busy.value)return
+ busy.value=true
+ try{
+  const response=await fetch('/api/readlists/'+list.id+'/members',{
+   method:'PATCH', headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({revision:list.revision,book,action})
+  })
+  if(!response.ok)throw Error((await response.text()).trim())
+ }catch(e){if (revision === viewRevision) message.value=e instanceof Error?e.message:'保存书单失败'}
+ finally{
+  if (revision === viewRevision) await refresh()
+  if (revision === viewRevision) busy.value=false
+ }
+}
+</script>
+
+<template>
+<div class="wrap" :class="{'shelf-ready': listReady}">
+  <p v-if="loadState==='error'" role="alert">无法加载阅读列表 <button @click="refresh">重试</button></p>
+  <p v-else-if="loadState==='loading'">正在加载阅读列表…</p>
+  <template v-else-if="!route.params.id">
+    <h1>阅读列表</h1>
+    <form v-if="user?.admin" class="actions" @submit.prevent="create">
+      <label>列表名称 <input v-model="newName" required></label>
+      <button :disabled="busy || !newName.trim()">创建列表</button>
+    </form>
+    <ReadListImport v-if="user?.admin" @created="id => router.push('/readlists/' + id)"/>
+    <ul class="lists"><li v-for="list in lists" :key="list.id">
+      <RouterLink :to="'/readlists/'+list.id">{{list.name}} · {{list.count}} 本书</RouterLink>
+    </li></ul>
+    <p v-if="!lists.length">暂无阅读列表</p>
+  </template>
+  <template v-else-if="selected">
+    <RouterLink to="/readlists">← 阅读列表</RouterLink>
+    <div class="row"><h1>{{selected.name}}</h1>
+      <RouterLink :to="{path:'/library', query:{readList:String(selected.id)}}">在书架浏览</RouterLink>
+      <a v-if="selected.count" :href="`/api/readlists/${selected.id}/cbl`" download>导出 CBL</a><div v-if="user?.admin && !editMode" class="actions">
+      <button :disabled="busy" @click="editName=selected.name;editMode='rename'">重命名</button>
+      <button :disabled="busy" @click="editMode='delete'">删除书单</button>
+    </div></div>
+    <RouterLink v-if="reading?.bookId" class="primary" :to="readerLink(reading.bookId)">
+      {{reading.page?'继续阅读':'开始阅读'}}
+    </RouterLink>
+    <form v-if="editMode" class="actions" @submit.prevent="editList">
+      <label v-if="editMode==='rename'">新书单名称 <input required v-model.trim="editName"></label>
+      <span v-else>确定删除《{{selected.name}}》？书库中的卷册会保留。</span>
+      <button :disabled="busy || (editMode==='rename' && !editName)">{{editMode==='rename'?'保存名称':'确认删除'}}</button>
+      <button type="button" :disabled="busy" @click="editMode=undefined">取消</button>
+    </form>
+    <form v-if="user?.admin" class="actions" @submit.prevent="change(addition,'add')">
+      <label>搜索卷册 <input type="search" v-model="search"></label>
+      <div class="volume-field"><label for="readlist-volume">卷册</label> <select id="readlist-volume" v-model="addition" :disabled="!candidates.length" required><option value="" disabled>{{candidatePrompt}}</option>
+        <option v-for="book in candidates" :key="book.id" :value="book.id">{{[candidateSubtitles.get(book), book.title].filter(Boolean).join(' · ')}}</option>
+      </select></div><button :disabled="busy || !addition">添加卷册</button>
+      <template v-if="total !== undefined && total>24"><button type="button" :disabled="candidatePage===1" @click="candidatePage--">上一页候选</button><span>{{candidatePage}} / {{Math.ceil(total/24)}}</span><button type="button" :disabled="candidatePage*24>=total" @click="candidatePage++">下一页候选</button></template>
+    </form>
+    <p v-if="candidateError" role="alert">{{candidateError}} <button @click="retryCandidates++">重试</button></p>
+    <p v-if="memberError" role="alert">{{memberError}} <button @click="retryMembers++">重试</button></p>
+    <ol ref="memberList" :start="memberOffset+1" class="lists"><li v-for="(id,i) in members" :key="id">
+      <div class="actions"><template v-if="byID.has(id)">
+        <img v-nearby-cover="coverURL(byID.get(id)!)" alt="" width="48" height="68">
+        <RouterLink :to="readerLink(id)" @click.capture="rememberKeyboardLink">{{byID.get(id)?.title}}<template v-if="memberSubtitles.get(byID.get(id)!)"> · {{memberSubtitles.get(byID.get(id)!)}}</template></RouterLink>
+      </template><span v-else>书籍已移出书库</span>
+      <div class="member-controls" v-if="user?.admin">
+        <button :disabled="busy || membersLoading || memberOffset+i===0" @click="change(id,'up')">上移</button>
+        <button :disabled="busy || membersLoading || memberOffset+i===selected.count-1" @click="change(id,'down')">下移</button>
+        <button :disabled="busy || membersLoading" @click="change(id,'remove')">移出</button>
+      </div></div>
+    </li></ol>
+    <nav v-if="memberPages>1"><button :disabled="memberPage===1" @click="memberPage--">上一页成员</button><span>{{memberPage}} / {{memberPages}}</span><button :disabled="memberPage===memberPages" @click="memberPage++">下一页成员</button></nav>
+    <p v-if="!selected.count">列表中暂无卷册</p>
+  </template>
+  <p v-else>阅读列表不存在</p>
+</div>
+</template>
+
+<style scoped>
+.wrap { overflow-wrap: anywhere; }
+.row { flex-wrap: wrap; gap: 8px 18px; }
+.row h1 { min-width: 0; }
+ol img { object-fit: contain; }
+.primary { display: inline-block; margin: 8px 0 16px; }
+@media (max-width: 600px) {
+  .actions, nav { gap: 8px; }
+  form.actions :is(label, .volume-field) { display: grid; gap: 4px; width: 100%; }
+  form.actions :is(select, input) { width: 100%; max-width: 100%; }
+  ol { padding-inline-start: 28px; }
+  ol .actions { display: grid; grid-template-columns: auto minmax(0, 1fr); }
+  .member-controls { grid-column: 1 / -1; }
+  nav { height: auto; flex-wrap: wrap; padding: 8px; }
+}
+.member-controls { display: flex; flex-wrap: wrap; gap: 6px; }
+</style>

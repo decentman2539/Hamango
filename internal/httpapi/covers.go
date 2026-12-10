@@ -1,0 +1,156 @@
+package httpapi
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"strconv"
+	"time"
+
+	"mangagopher/internal/catalog"
+	"mangagopher/internal/reader"
+)
+
+func registerCovers(mux *http.ServeMux, lib *catalog.Library, covers *reader.Covers) {
+	candidates := func(w http.ResponseWriter, r *http.Request) {
+		book, ok := lib.Lookup(r.PathValue("id"))
+		if !ok || !currentUser(r).CanRead(book.LibraryID) {
+			http.NotFound(w, r)
+			return
+		}
+		if !currentUser(r).Admin {
+			http.Error(w, "需要管理员权限", 403)
+			return
+		}
+		w.Header().Set("Cache-Control", "private, no-store")
+		if r.PathValue("candidate") == "" {
+			items, err := covers.Candidates(r.Context(), book.ID)
+			if err != nil {
+				http.Error(w, "无法读取封面", 500)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(items)
+			return
+		}
+		id, err := strconv.ParseInt(r.PathValue("candidate"), 10, 64)
+		if err != nil || id <= 0 {
+			http.NotFound(w, r)
+			return
+		}
+		var image []byte
+		switch r.Method {
+		case http.MethodPut:
+			err = covers.SelectCandidate(r.Context(), book.ID, id)
+		case http.MethodDelete:
+			err = covers.DeleteCandidate(r.Context(), book.ID, id)
+		default:
+			image, err = covers.CandidateImage(r.Context(), book.ID, id)
+		}
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			http.NotFound(w, r)
+		case err != nil:
+			http.Error(w, "无法访问封面", 500)
+		case image != nil:
+			w.Header().Set("Content-Type", "image/jpeg")
+			http.ServeContent(w, r, "cover.jpg", time.Time{}, bytes.NewReader(image))
+		default:
+			w.WriteHeader(204)
+		}
+	}
+	mux.HandleFunc("GET /api/books/{id}/cover-candidates", candidates)
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		mux.HandleFunc(method+" /api/books/{id}/cover-candidates/{candidate}", candidates)
+	}
+
+	serveCover := func(w http.ResponseWriter, r *http.Request) {
+		book, ok := lib.Lookup(r.PathValue("id"))
+		if !ok || !currentUser(r).CanRead(book.LibraryID) {
+			http.NotFound(w, r)
+			return
+		}
+		var data []byte
+		var err error
+		if r.URL.Query().Has("page") {
+			if !currentUser(r).Admin {
+				http.Error(w, "需要管理员权限", http.StatusForbidden)
+				return
+			}
+			page, parseErr := strconv.Atoi(r.URL.Query().Get("page"))
+			if parseErr != nil || page < 1 || page > book.Pages {
+				http.Error(w, "无效页码", http.StatusBadRequest)
+				return
+			}
+			data, err = covers.Preview(r.Context(), book.Path, page)
+		} else {
+			data, err = covers.Image(r.Context(), book.ID, book.Path, book.FileVersion(), book.Pages)
+		}
+		if err != nil {
+			http.Error(w, "无法生成封面", 500)
+			return
+		}
+		w.Header().Set("Content-Type", "image/jpeg")
+		if !r.URL.Query().Has("page") {
+			w.Header().Set("Cache-Control", "private, no-cache")
+			w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(data)))
+			http.ServeContent(w, r, "cover.jpg", time.Time{}, bytes.NewReader(data))
+			return
+		}
+		w.Write(data)
+	}
+	mux.HandleFunc("GET /api/books/{id}/cover", serveCover)
+	mux.HandleFunc("GET /api/v1/books/{id}/thumbnail", serveCover)
+	mux.HandleFunc("POST /api/books/{id}/cover", func(w http.ResponseWriter, r *http.Request) {
+		book, ok := lib.Lookup(r.PathValue("id"))
+		if !ok || !currentUser(r).CanRead(book.LibraryID) {
+			http.NotFound(w, r)
+			return
+		}
+		if !currentUser(r).Admin {
+			http.Error(w, "需要管理员权限", 403)
+			return
+		}
+		data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 10<<20))
+		if err != nil {
+			var limit *http.MaxBytesError
+			if errors.As(err, &limit) {
+				http.Error(w, "封面图片不能超过 10 MB", 413)
+				return
+			}
+			http.Error(w, "无法读取封面图片", 400)
+			return
+		}
+		err = covers.Upload(r.Context(), book.ID, data)
+		switch {
+		case errors.Is(err, reader.ErrInvalidCover):
+			http.Error(w, err.Error(), 400)
+		case err != nil:
+			http.Error(w, "无法保存封面", 500)
+		default:
+			w.WriteHeader(204)
+		}
+	})
+	mux.HandleFunc("PUT /api/books/{id}/cover", func(w http.ResponseWriter, r *http.Request) {
+		book, ok := lib.Lookup(r.PathValue("id"))
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		var page int
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&page) != nil || page < 1 || page > book.Pages {
+			http.Error(w, "无效页码", 400)
+			return
+		}
+		if err := covers.Select(book.ID, page, book.Pages); err != nil {
+			http.Error(w, "无法保存封面", 500)
+			return
+		}
+		w.WriteHeader(204)
+	})
+}

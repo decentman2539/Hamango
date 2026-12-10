@@ -1,0 +1,263 @@
+package httpapi
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"mangagopher/internal/access"
+	"mangagopher/internal/catalog"
+	"mangagopher/internal/reader"
+)
+
+type scopeKey struct{}
+
+func currentUser(r *http.Request) access.User { return r.Context().Value(scopeKey{}).(access.User) }
+
+func sessionToken(r *http.Request) string {
+	cookie, err := r.Cookie("mg_session")
+	if err != nil {
+		return ""
+	}
+	return cookie.Value
+}
+
+func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.Progress, lib *catalog.Library) http.Handler {
+	mux := http.NewServeMux()
+	registerAPIKeys(mux, accounts)
+	registerKOReader(mux, accounts, lib, progress)
+	registerMihonProgress(mux, accounts, lib, progress)
+	mux.HandleFunc("/api/me/reader-preferences", readerPreferences(accounts, progress))
+	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
+		empty, err := accounts.Unclaimed()
+		if err != nil {
+			http.Error(w, "cannot read accounts", 500)
+			return
+		}
+		state := map[string]any{"claim": empty}
+		if u, err := requestUser(accounts, r); err == nil {
+			state["user"] = u
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(state)
+	})
+	for _, action := range []string{"claim", "login", "users"} {
+		mux.HandleFunc("POST /api/"+action, func(w http.ResponseWriter, r *http.Request) {
+			if action == "users" {
+				u, err := requestUser(accounts, r)
+				if err != nil || !u.Admin {
+					http.Error(w, "需要管理员权限", 403)
+					return
+				}
+			}
+			if action == "claim" {
+				empty, err := accounts.Unclaimed()
+				if err != nil || !empty {
+					http.Error(w, "管理员已创建", 409)
+					return
+				}
+			}
+			var credentials struct {
+				Email, Password string
+				Remember        bool
+			}
+			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&credentials) != nil {
+				http.Error(w, "无效请求", 400)
+				return
+			}
+			if action != "login" {
+				if err := accounts.Create(credentials.Email, credentials.Password, action == "claim"); err != nil {
+					http.Error(w, "邮箱或密码无效，或账号已存在", 400)
+					return
+				}
+				if action == "users" {
+					w.WriteHeader(201)
+					return
+				}
+			}
+			token, err := accounts.Login(credentials.Email, credentials.Password)
+			if err != nil {
+				http.Error(w, "邮箱或密码错误", 401)
+				return
+			}
+			maxAge := 0
+			if credentials.Remember {
+				maxAge = int(access.SessionLifetime.Seconds())
+			}
+			http.SetCookie(w, &http.Cookie{Name: "mg_session", Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil, MaxAge: maxAge})
+			w.WriteHeader(204)
+		})
+	}
+	mux.HandleFunc("PUT /api/me/password", func(w http.ResponseWriter, r *http.Request) {
+		user, err := requestUser(accounts, r)
+		if err != nil {
+			http.Error(w, "请登录", 401)
+			return
+		}
+		var passwords struct{ Current, Replacement string }
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&passwords) != nil {
+			http.Error(w, "无效请求", 400)
+			return
+		}
+		err = accounts.ChangePassword(user.ID, passwords.Current, passwords.Replacement)
+		if errors.Is(err, access.ErrPasswordChange) {
+			http.Error(w, err.Error(), 400)
+			return
+		}
+		if err != nil {
+			http.Error(w, "无法修改密码", 500)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: "mg_session", Path: "/", MaxAge: -1, HttpOnly: true})
+		w.WriteHeader(204)
+	})
+	mux.HandleFunc("POST /api/logout", func(w http.ResponseWriter, r *http.Request) {
+		if err := accounts.Logout(sessionToken(r)); err != nil {
+			http.Error(w, "退出失败", 500)
+			return
+		}
+		http.SetCookie(w, &http.Cookie{Name: "mg_session", Path: "/", MaxAge: -1, HttpOnly: true})
+		w.WriteHeader(204)
+	})
+	protected := func(w http.ResponseWriter, r *http.Request) {
+		u, err := requestUser(accounts, r)
+		if err != nil {
+			if opdsCredentialRequest(r) {
+				w.Header().Set("WWW-Authenticate", `Basic realm="MangaGopher OPDS", charset="UTF-8"`)
+			}
+			http.Error(w, "请登录", 401)
+			return
+		}
+		readOnlyPost := r.Method == http.MethodPost && (r.URL.Path == mihonSeriesListPath || r.URL.Path == mihonBooksListPath)
+		if r.Method != "GET" && r.Method != "HEAD" && !readOnlyPost && !u.Admin {
+			http.Error(w, "需要管理员权限", 403)
+			return
+		}
+		app.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), scopeKey{}, u)))
+	}
+	mux.HandleFunc("/api/", protected)
+	mux.HandleFunc("/opds/", protected)
+	mux.HandleFunc("GET /api/me/history", func(w http.ResponseWriter, r *http.Request) {
+		user, err := requestUser(accounts, r)
+		if err != nil {
+			http.Error(w, "请登录", 401)
+			return
+		}
+		history, err := progress.History(user.ID)
+		if err != nil {
+			http.Error(w, "无法读取历史记录", 500)
+			return
+		}
+		visible := history[:0]
+		for _, entry := range history {
+			if book, ok := lib.Lookup(entry.BookID); ok && user.CanRead(book.LibraryID) {
+				entry.Page = min(entry.Page, book.Pages)
+				visible = append(visible, entry)
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(visible)
+	})
+	mux.HandleFunc("PUT /api/series/reading", func(w http.ResponseWriter, r *http.Request) {
+		account, err := requestUser(accounts, r)
+		if err != nil {
+			http.Error(w, "请登录", 401)
+			return
+		}
+		library, err := strconv.ParseInt(r.URL.Query().Get("library"), 10, 64)
+		series := r.URL.Query().Get("series")
+		if err != nil || library <= 0 || series == "" {
+			http.Error(w, "需要指定书库和系列", 400)
+			return
+		}
+		if !account.CanRead(library) {
+			http.NotFound(w, r)
+			return
+		}
+		var completed *bool
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 128)).Decode(&completed) != nil || completed == nil {
+			http.Error(w, "无效阅读状态", 400)
+			return
+		}
+		if err := progress.MarkSeries(account.ID, library, series, *completed); err != nil {
+			http.Error(w, "无法保存系列进度", 500)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	mux.HandleFunc("/api/books/{id}/progress", func(w http.ResponseWriter, r *http.Request) {
+		u, err := requestUser(accounts, r)
+		if err != nil {
+			http.Error(w, "请登录", 401)
+			return
+		}
+		b, ok := lib.Lookup(r.PathValue("id"))
+		if !ok || !u.CanRead(b.LibraryID) {
+			http.NotFound(w, r)
+			return
+		}
+		switch r.Method {
+		case "GET":
+			if r.URL.Query().Get("location") == "true" {
+				pos, err := progress.Location(u.ID, b.ID)
+				if err != nil {
+					http.Error(w, "无法读取进度", 500)
+					return
+				}
+				pos = pos.WithinPages(b.Pages)
+				w.Header().Set("Content-Type", "application/json")
+				json.NewEncoder(w).Encode(pos)
+				return
+			}
+			readPage := progress.Page
+			if r.URL.Query().Get("recorded") == "true" {
+				readPage = progress.RecordedPage
+			}
+			page, err := readPage(u.ID, b.ID)
+			if err != nil {
+				http.Error(w, "无法读取进度", 500)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			json.NewEncoder(w).Encode(min(page, b.Pages))
+		case "PUT":
+			var pos reader.Location
+			var payload any = &pos.Page
+			if r.URL.Query().Get("location") == "true" {
+				payload = &pos
+			}
+			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(payload) != nil || pos.Page < 1 || pos.Page > b.Pages || pos.Block < 0 {
+				http.Error(w, "无效页码", 400)
+				return
+			}
+			if err := progress.SaveLocation(u.ID, b.ID, pos); err != nil {
+				http.Error(w, "无法保存进度", 500)
+				return
+			}
+			w.WriteHeader(204)
+		case "DELETE":
+			if err := progress.Reset(u.ID, b.ID); err != nil {
+				http.Error(w, "无法清除进度", 500)
+				return
+			}
+			w.WriteHeader(http.StatusNoContent)
+		default:
+			w.Header().Set("Allow", "GET, PUT, DELETE")
+			w.WriteHeader(405)
+		}
+	})
+	mux.Handle("/", app)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/opds/") {
+			w.Header().Set("Cache-Control", "private, no-store")
+			if r.Method != "GET" && r.Method != "HEAD" && r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+				http.Error(w, "cross-site request", 403)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
+}

@@ -1,0 +1,95 @@
+when:
+  - event: [push, pull_request, tag, manual]
+
+steps:
+  - name: backend
+    image: golang:1.26-bookworm
+    environment:
+      GOPROXY: "https://goproxy.cn|https://proxy.golang.org"
+    commands:
+      - apt-get update
+      - apt-get install -y --no-install-recommends poppler-utils
+      - go test -count=1 ./...
+      - go vet ./...
+      - sh scripts/check-promotion.sh
+      - mkdir -p .local
+      - go build -o .local/check-server ./cmd/mangagopher
+
+  - name: frontend
+    image: node:22-bookworm-slim
+    commands:
+      - cd web
+      - npm ci
+      - npm run build
+
+  - name: reader
+    image: node:22-bookworm-slim
+    depends_on: [backend, frontend]
+    environment:
+      MG_CHECK_SERVER: .local/check-server
+      CHROME_BIN: /usr/bin/chromium
+    commands:
+      - apt-get update
+      - apt-get install -y --no-install-recommends chromium fonts-noto-cjk fonts-dejavu-core poppler-utils python3-pil debianutils
+      - npm install --prefix /tmp/reader-js playwright@1.62.1
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --live-shelf
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --mihon-browser-links
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --scan-list-navigation
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --library-scan-scope
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --library-scan-scope-offline
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-refresh
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --scan-checkpoint-refresh
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-search-refresh
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-series-refresh
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-dashboard-refresh
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-collection-refresh
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-readlist-refresh
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --duplicate-books
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --original-download
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --cover-upload
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-import
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --cbl-import
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --offline-cleanup
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-move-reuse
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-missing-reuse
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-ambiguous-move
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-copy
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-cross-library
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-swap
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-landscape
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-password-reset
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --login-retry
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --startup-scan-retry
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --scan-schedule
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --empty-shelf-scan
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-spreads
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-switch-pending-resume
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --restore-volume-pages
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-webtoon
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --series-metadata
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --series-volume-order
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --remove-library
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --deep-scan
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --refresh-metadata
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --analyze-library
+
+  - name: publish-dev
+    image: docker:27-cli
+    depends_on: [reader]
+    when:
+      - event: push
+        branch: main
+    network_mode: host
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /var/lock/mangagopher:/release-lock
+    environment:
+      MG_RELEASE_USER:
+        from_secret: mg_release_user
+      MG_RELEASE_TOKEN:
+        from_secret: mg_release_token
+      MG_RELEASE_GIT_URL: http://127.0.0.1:3000/example/MangaGopher.git
+      MG_RELEASE_REPOSITORY: 127.0.0.1:3000/example/mangagopher
+    commands:
+      - sh scripts/publish-dev.sh

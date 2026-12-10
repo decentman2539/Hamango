@@ -1,0 +1,232 @@
+// Package archive identifies and orders readable pages inside CBZ files.
+package archive
+
+import (
+	"archive/zip"
+	"errors"
+	"io"
+	"path"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+type memberSource interface {
+	Open() (io.ReadCloser, error)
+}
+
+type openFunc func() (io.ReadCloser, error)
+
+func (f openFunc) Open() (io.ReadCloser, error) { return f() }
+
+type member struct {
+	Name string
+	memberSource
+}
+type Volume struct {
+	bookInfo    ComicInfo
+	pageWarning error
+	EPUBCover   func() (io.ReadCloser, error)
+	closer      io.Closer
+	metadata    *member
+	Pages       []member
+}
+
+func (v *Volume) Close() error {
+	if v.closer != nil {
+		return v.closer.Close()
+	}
+	return nil
+}
+
+// FilesystemMetadata identifies macOS and Synology sidecars in slash-separated paths.
+func FilesystemMetadata(name string) bool {
+	if strings.HasPrefix(path.Base(name), "._") {
+		return true
+	}
+	for name != "" {
+		var component string
+		component, name, _ = strings.Cut(name, "/")
+		if component == "__MACOSX" || component == "@eaDir" {
+			return true
+		}
+	}
+	return false
+}
+
+func (v *Volume) add(name string, source memberSource) {
+	name = strings.ReplaceAll(name, `\`, "/")
+	if FilesystemMetadata(name) {
+		return
+	}
+	if ImageType(name) != "" {
+		v.Pages = append(v.Pages, member{name, source})
+	}
+	if v.metadata == nil && strings.EqualFold(path.Base(name), "ComicInfo.xml") {
+		v.metadata = &member{name, source}
+	}
+}
+
+// AnalysisVersion changes when a cached page count, order or archive metadata can change.
+func AnalysisVersion(name string) int {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".rar", ".cbr":
+		return 16
+	case ".cbz", ".zip":
+		return 15
+	case ".epub":
+		return 11
+	default:
+		return 10
+	}
+}
+
+func ImageType(name string) string {
+	switch strings.ToLower(path.Ext(name)) {
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg", ".jfif":
+		return "image/jpeg"
+	default:
+		return ""
+	}
+}
+
+func isPageNumber(name string) bool {
+	stem := strings.TrimSuffix(name, path.Ext(name))
+	_, rest := splitDigits(stem)
+	return stem != "" && rest == ""
+}
+
+// Compare digit runs by magnitude without converting them to machine integers.
+func naturalCompare(a, b string) int {
+	originalA, originalB := a, b
+	for len(a) > 0 && len(b) > 0 {
+		if a[0] >= '0' && a[0] <= '9' && b[0] >= '0' && b[0] <= '9' {
+			var left, right string
+			left, a = splitDigits(a)
+			right, b = splitDigits(b)
+			if len(left) != len(right) {
+				return len(left) - len(right)
+			}
+			if cmp := strings.Compare(left, right); cmp != 0 {
+				return cmp
+			}
+			continue
+		}
+		if a[0] != b[0] {
+			return int(a[0]) - int(b[0])
+		}
+		a, b = a[1:], b[1:]
+	}
+	if len(a) != len(b) {
+		return len(a) - len(b)
+	}
+	return strings.Compare(originalA, originalB)
+}
+
+func splitDigits(name string) (digits, rest string) {
+	end := 0
+	for end < len(name) && name[end] >= '0' && name[end] <= '9' {
+		end++
+	}
+	return strings.TrimLeft(name[:end], "0"), name[end:]
+}
+
+func Open(filename string) (*Volume, error) {
+	v := new(Volume)
+	switch strings.ToLower(filepath.Ext(filename)) {
+	case ".cbr", ".rar":
+		if err := v.loadRAR(filename); err != nil {
+			return nil, err
+		}
+	case ".epub":
+		return openEPUB(filename, 0)
+	default:
+		z, err := zip.OpenReader(filename)
+		if err != nil {
+			return nil, err
+		}
+		v.closer = z
+		v.Pages = make([]member, 0, min(len(z.File), 1024))
+		for _, f := range z.File {
+			if f.Mode().IsRegular() {
+				v.add(f.Name, f)
+			}
+		}
+	}
+	if len(v.Pages) == 0 {
+		v.Close()
+		return nil, errors.New("archive contains no readable pages")
+	}
+	if !pagesOrdered(v.Pages) {
+		keys := make([]pageSortKey, len(v.Pages))
+		order := make([]int, len(v.Pages))
+		for i, page := range v.Pages {
+			keys[i] = pageKey(page.Name)
+			order[i] = i
+		}
+		slices.SortFunc(order, func(i, j int) int {
+			if result := comparePageKeys(keys[i], keys[j]); result != 0 {
+				return result
+			}
+			return i - j // Preserve archive order for equivalent names.
+		})
+		// Apply each permutation cycle in place, marking finished slots as fixed.
+		for start := range order {
+			if order[start] == start {
+				continue
+			}
+			first := v.Pages[start]
+			i := start
+			for order[i] != start {
+				next := order[i]
+				v.Pages[i] = v.Pages[next]
+				order[i] = i
+				i = next
+			}
+			v.Pages[i] = first
+			order[i] = i
+		}
+	}
+	return v, nil
+}
+
+type pageSortKey struct {
+	dir, base string
+	numbered  bool
+}
+
+func pageKey(name string) pageSortKey {
+	dir, base := path.Split(strings.ToLower(path.Clean(name)))
+	return pageSortKey{dir, base, isPageNumber(base)}
+}
+
+func pagesOrdered(pages []member) bool {
+	var previous pageSortKey
+	for i, page := range pages {
+		current := pageKey(page.Name)
+		if i > 0 && comparePageKeys(previous, current) > 0 {
+			return false
+		}
+		previous = current
+	}
+	return true
+}
+
+func comparePageKeys(left, right pageSortKey) int {
+	if left.dir != right.dir {
+		return naturalCompare(left.dir, right.dir)
+	}
+	if left.numbered != right.numbered {
+		if left.numbered {
+			return -1
+		}
+		return 1
+	}
+	return naturalCompare(left.base, right.base)
+}

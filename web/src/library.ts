@@ -1,0 +1,212 @@
+import {ref, watch} from 'vue'
+import {user} from './session'
+export const creatorFields = [
+  {key: 'penciller', label: '铅笔稿'}, {key: 'inker', label: '描线'},
+  {key: 'colorist', label: '上色'}, {key: 'letterer', label: '文字'},
+  {key: 'coverArtist', label: '封面作者'}, {key: 'editor', label: '编辑'},
+] as const
+export function creatorLabel(role: string) {
+  if (role === 'writer') return '作者'
+  return creatorFields.find(field => field.key === (role === 'cover' ? 'coverArtist' : role))?.label ?? role
+}
+export interface VolumeMetadata extends Partial<Record<typeof creatorFields[number]['key'], string>> { title:string; number:string; writer:string; summary:string; releaseDate:string }
+export interface Book extends VolumeMetadata { archiveMetadata:VolumeMetadata; edits:Partial<VolumeMetadata>;id:string; libraryId:number; added:number; title:string; series:string; pages:number; source:string; modified:string; bytes:number; tags:string[]}
+export interface LibrarySource { id:number; name:string; scanHours:number }
+export const libraries=ref<LibrarySource[]>([])
+export function cardSeries(book: Pick<Book, 'series' | 'title'>) {
+  return book.series === book.title ? undefined : book.series
+}
+export function cardSubtitles<T extends {title:string; libraryId?:number; source?:string}>(
+  cards: T[], subtitle: (card:T) => string | undefined
+) {
+  const sameEdition = (card:T) => JSON.stringify([card.libraryId, card.title, subtitle(card)])
+  const editions = new Map<string, {count:number; directory:string | null}>()
+  const firstLibrary = new Map<string,number>()
+  const ambiguous = new Set<string>()
+  for (const card of cards) {
+    if (card.libraryId === undefined) continue
+    if (card.source) {
+      const key = sameEdition(card)
+      const directory = card.source.slice(0, card.source.lastIndexOf('/') + 1)
+      const group = editions.get(key)
+      if (group) {
+        group.count++
+        if (directory !== group.directory) group.directory = null
+      } else {
+        editions.set(key, {count:1, directory})
+      }
+    }
+    const previous = firstLibrary.get(card.title)
+    if (previous !== undefined && previous !== card.libraryId) ambiguous.add(card.title)
+    firstLibrary.set(card.title, card.libraryId)
+  }
+  const names = new Map(libraries.value.map(source => [source.id, source.name]))
+  return new Map(cards.map(card => {
+    const library = card.libraryId && ambiguous.has(card.title) ? names.get(card.libraryId) : undefined
+    const group = editions.get(sameEdition(card))
+    let label = subtitle(card)
+    if (card.source && group && group.count > 1) {
+      label = card.source.slice(group.directory?.length ?? 0)
+    }
+    return [card, [library, label].filter(Boolean).join(' · ')]
+  }))
+}
+export const seriesPath=(book:Pick<Book,'libraryId'|'series'>)=>'/library/'+book.libraryId+'/series/'+encodeURIComponent(book.series)
+export const message=ref('')
+export const loading=ref(true)
+export const libraryLoadFailed = ref(false)
+export const scanning=ref(false)
+export const completedScan = ref(0)
+const coverScanRevision = ref(0)
+const coverRevisions = ref<Record<string, number>>({})
+const seriesCoverRevision = ref(0)
+export function seriesCoverURL(library: number | string, series: string) {
+  return '/api/series/cover?' + new URLSearchParams({library:String(library),series,v:`${coverScanRevision.value}-${seriesCoverRevision.value}`})
+}
+export function refreshSeriesCover() { seriesCoverRevision.value++ }
+export function coverURL(book: Pick<Book,"id"|"modified">) {
+  const revision = coverRevisions.value[book.id] ?? 0
+  return '/api/books/'+book.id+'/cover?v='+encodeURIComponent(book.modified)+'-'+coverScanRevision.value+'-'+revision
+}
+export function refreshCover(book: Book) {
+  refreshSeriesCover()
+  coverRevisions.value[book.id] = (coverRevisions.value[book.id] ?? 0) + 1
+}
+
+export async function load(signal?: AbortSignal){
+ const owner = user.value
+ loading.value=true
+ try{
+ const sources=await fetch('/api/libraries', {signal})
+ if(!sources.ok)throw Error()
+ const result = await sources.json()
+ if (owner !== user.value || signal?.aborted) return false
+ libraries.value=result
+ libraryLoadFailed.value = false
+ return true
+ }catch{
+  if (owner === user.value && !signal?.aborted) libraryLoadFailed.value = true
+  return false
+ }finally{if (owner === user.value) loading.value=false}
+}
+export type MaintenanceKind = 'deep' | 'metadata' | 'analysis'
+export interface ScanJob {
+ kind?:MaintenanceKind
+ libraryId?:number
+ libraryName?:string
+ libraryRemoved?:boolean
+ id:number
+ state:'running'|'done'|'warning'|'failed'|'interrupted'
+ progress?:{phase:'directories'|'archives'|'commit';libraryName?:string;processed:number;total:number}
+ started:number
+ finished:number
+ report:{openReasons?:Record<string,number>;directories?:number;books:number;opened:number;errors:string[]|null}
+}
+
+export const scanStateLabels:Record<ScanJob['state'],string>={
+ running:'运行中',done:'已完成',warning:'部分文件失败',failed:'失败',interrupted:'服务重启时中断'
+}
+
+export async function recentTasks(retryTransient = false, signal?: AbortSignal): Promise<ScanJob[]> {
+ const owner = user.value
+ try {
+  const response = await fetch('/api/tasks', {signal})
+  if (response.ok) return response.json()
+  if (!retryTransient || response.status < 500) throw Error('无法读取任务')
+ } catch (error) {
+  if (!retryTransient || !(error instanceof TypeError)) throw error
+ }
+ await new Promise(resolve => setTimeout(resolve, 1000))
+ if (owner !== user.value) throw Error('登录会话已切换')
+ return recentTasks(false, signal)
+}
+
+let catalogVersion: string | undefined
+
+async function readCatalogVersion(signal?: AbortSignal): Promise<string> {
+ const response = await fetch('/api/library/version', {signal})
+ if (!response.ok) throw Error('无法读取书目版本')
+ const {version} = await response.json()
+ if (typeof version !== 'string') throw Error('无效的书目版本')
+ return version
+}
+
+export async function checkCatalogVersion(signal?: AbortSignal) {
+ if (!scanning.value) await refreshCatalogVersion(signal)
+}
+
+async function refreshCatalogVersion(signal?: AbortSignal) {
+ const owner = user.value
+ const version = await readCatalogVersion(signal)
+ if (signal?.aborted || owner !== user.value || version === catalogVersion) return
+ if (!await load(signal) || signal?.aborted || owner !== user.value) return
+ catalogVersion = version
+ coverScanRevision.value++
+ completedScan.value++
+}
+
+export async function initializeCatalogVersion() {
+ const owner = user.value
+ const version = await readCatalogVersion().catch(() => undefined)
+ if (owner === user.value) catalogVersion = version
+}
+
+watch(user, () => {
+ scanning.value = false
+ catalogVersion = undefined
+}, {flush:'sync'})
+
+export async function scan(retryFailed = false, libraryId?: number, kind?: MaintenanceKind){
+ const owner = user.value
+ if(scanning.value)return
+ scanning.value=true
+ let jobID: number | undefined
+ try{
+  const query = new URLSearchParams()
+  if (kind) query.set('kind', kind)
+  if (retryFailed) query.set('retryFailed', 'true')
+  if (libraryId !== undefined) query.set('library', String(libraryId))
+  const res = await fetch('/api/library/scan' + (query.size ? '?' + query : ''), {method:'POST'})
+  if (res.status === 409) {
+   if (owner === user.value) message.value = '已有扫描任务，请稍后重试'
+   return
+  }
+  if (res.status === 404 && libraryId !== undefined) {
+   if (owner === user.value) message.value = '书库已移除'
+   return
+  }
+  if(!res.ok)throw Error()
+  const job=await res.json()
+  if(!Number.isSafeInteger(job.id) || job.id<1)throw Error()
+  if (owner !== user.value) return
+  jobID=job.id
+  message.value='正在扫描书库，可在后台任务中查看结果'
+  while (owner === user.value) {
+   const task=(await recentTasks(true)).find(item=>item.id===jobID)
+   if (owner !== user.value) return
+   if(!task)throw Error()
+   if(task.state!=='running'){
+    const newArchives = task.report.openReasons?.unindexed ?? 0
+    if (task.report.opened > newArchives) coverScanRevision.value++
+    await initializeCatalogVersion()
+    if (owner !== user.value) return
+    await load()
+    if (owner !== user.value) return
+    completedScan.value++
+    if(task.state==='done'){
+     message.value='扫描完成，'+(task.libraryName || '书库')+'中有 '+task.report.books+' 本书'
+    }else{
+     message.value='书库扫描：'+scanStateLabels[task.state]+'，请在后台任务中查看详情'
+    }
+    return
+   }
+   await refreshCatalogVersion().catch(() => {})
+   await new Promise(resolve=>setTimeout(resolve,1000))
+  }
+ }catch{
+  if (owner !== user.value) return
+  message.value=jobID===undefined
+    ? '无法确认扫描是否启动，请查看后台任务'
+    : '无法读取扫描任务 #'+jobID+' 的进度，请查看后台任务'
+ }finally{if (owner === user.value) scanning.value=false}
+}

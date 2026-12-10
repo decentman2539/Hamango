@@ -1,0 +1,49 @@
+<script setup lang="ts">
+import {ref, watch} from 'vue'
+import {useRoute, useRouter} from 'vue-router'
+
+const props = defineProps<{page: number; pages: number; label: string}>()
+const route = useRoute()
+const router = useRouter()
+const target = ref(String(props.page))
+
+watch(() => route.fullPath, () => { target.value = String(props.page) })
+
+function pageQuery(page: number) {
+  return {...route.query, page: String(page)}
+}
+
+function jump() {
+  const page = Number(target.value)
+  if (Number.isSafeInteger(page) && page >= 1 && page <= props.pages) {
+    router.push({query: pageQuery(page)})
+  }
+}
+</script>
+
+<template>
+  <nav v-if="pages > 1" :aria-label="label" class="catalog-pagination">
+    <RouterLink v-if="page > 1" :to="{query: pageQuery(page - 1)}">上一页</RouterLink>
+    <span>第 {{page}} / {{pages}} 页</span>
+    <RouterLink v-if="page < pages" :to="{query: pageQuery(page + 1)}">下一页</RouterLink>
+    <form @submit.prevent="jump">
+      <input v-model="target" type="number" aria-label="跳转页码" min="1" :max="pages" required>
+      <button>跳转</button>
+    </form>
+  </nav>
+</template>
+
+<style scoped>
+.catalog-pagination, form {
+  display: flex;
+  align-items: center;
+  gap: .5rem;
+  flex-wrap: wrap;
+}
+.catalog-pagination {
+  height: auto;
+  min-height: 64px;
+  padding: 12px;
+}
+input { width: 5rem; }
+</style>

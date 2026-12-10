@@ -1,0 +1,82 @@
+*{box-sizing:border-box}body{margin:0;background:#121212;color:#fff;font:16px Roboto,system-ui,sans-serif}a{color:inherit;text-decoration:none}a:hover{text-decoration:underline}header,nav,footer,.row,.actions{display:flex;align-items:center;gap:18px}header,nav{height:64px;padding:0 24px;background:#272727}header{position:sticky;top:0;z-index:2}.brand{font-size:20px;font-weight:600}input{width:min(36vw,480px);background:#404040;color:white;padding:10px 14px;border:0;border-radius:5px}nav{background:#212121;justify-content:space-between}button,.primary{cursor:pointer;background:#363636;color:white;border:0;padding:9px 14px;border-radius:4px;font:inherit}.primary{background:#efad37;color:#161616;font-weight:600}button:disabled{opacity:.45}.notice{background:#303030;padding:16px;display:flex;gap:20px;align-items:center}.wrap,.detail{max-width:1440px;margin:auto;padding:32px}.row{justify-content:space-between}h1{font-size:clamp(24px,3vw,36px);margin:10px 0}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,185px));gap:20px}.card{display:grid;gap:6px}.card img,.cover{width:100%;border-radius:4px}.card small,p,dt{color:#bdbdbd}.detail{display:grid;grid-template-columns:minmax(160px,260px) 1fr;gap:32px}.actions{flex-wrap:wrap}.cover{align-self:start}dl{display:grid;grid-template-columns:max-content 1fr;gap:14px 24px;margin:32px 0}dd{margin:0;overflow-wrap:anywhere}.page{display:block;margin:auto;max-width:100%;height:calc(100dvh - 192px);object-fit:contain}footer{justify-content:center;padding:12px}button:focus-visible,a:focus-visible{outline:2px solid #ffc15c}@media(max-width:600px){.detail{grid-template-columns:1fr;padding:16px}.cover{width:130px}.wrap{padding:16px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}header{padding:0 10px;gap:8px}}
+.metadata{margin-top:24px}.metadata h2{font-size:18px}.metadata textarea{display:block;width:min(100%,420px);background:#242424;color:inherit;border:1px solid #777;padding:8px;margin:6px 0 12px}.chip{display:inline-block;border-radius:16px;background:#373737;padding:5px 12px;margin:3px}fieldset{border:1px solid #666;border-radius:4px;margin:16px 0;padding:12px}fieldset label{display:inline-flex;align-items:center;gap:5px;margin-right:14px}fieldset input{width:auto}
+.account{max-width:380px;margin:8vh auto;background:#242424;border-radius:6px;padding:28px;display:grid;gap:16px}.account h1{font-size:24px}.account label{display:grid;gap:6px}.account input{width:100%}
+.lists li{margin:14px 0}.lists .actions{flex-wrap:wrap}select{max-width:60vw;background:#343434;color:inherit;border:0;border-radius:4px;padding:9px}
+.home-section{margin:28px 0}.home-section h2{font-size:22px;font-weight:500}.carousel{display:flex;gap:18px;overflow:auto;padding:4px 0 12px}.carousel .card{flex:0 0 clamp(128px,14vw,185px);align-content:start}.history{padding:0;list-style:none}.history li,.history a{display:flex;align-items:center;gap:16px}.history li{justify-content:space-between;border-bottom:1px solid #333;padding:12px 0}.history img{width:54px}.history small{display:block;margin-top:8px;color:#bbb}.history time{font-size:14px;color:#bbb}
+.library-form{display:grid;gap:16px;max-width:480px}.library-form label{display:grid;gap:6px}.library-form input{width:100%}.library-form button{justify-self:start}
+
+#site-menu {
+  position: fixed;
+  inset: 64px auto auto 0;
+  margin: 0;
+  width: min(272px, 100vw);
+  height: auto;
+  max-height: calc(100dvh - 64px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px;
+  border: 1px solid #454545;
+  border-radius: 0 0 10px 0;
+  background: #242424;
+  color: inherit;
+  box-shadow: 0 8px 24px #0006;
+  display: none;
+}
+#site-menu:popover-open { display: grid; gap: 2px; justify-content: stretch; }
+#site-menu > * {
+  display: block;
+  padding: 10px 14px;
+  text-align: start;
+  overflow-wrap: anywhere;
+  border-radius: 6px;
+  background: transparent;
+}
+#site-menu > :is(:hover,:focus-visible) { background: #373737; }
+#site-menu > [aria-current="page"] { background: #383129; color: #ffd38b; }
+
+header > form {min-width:0}
+header > form input {max-width:100%}
+
+.card {
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
+}
+
+.card img {
+  display: block;
+  aspect-ratio: 2 / 3;
+  object-fit: contain;
+  background: #202020;
+}
+
+#app:has(.reader-view) > :is(header, #site-menu, .notice) {
+  display: none;
+}
+
+.card-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  align-self: start;
+}
+
+.cover-select {
+  position: absolute;
+  z-index: 1;
+  inset: 0 auto auto 0;
+  width: 44px;
+  height: 44px;
+  padding: 4px;
+  box-sizing: border-box;
+  display: flex;
+  cursor: pointer;
+}
+.cover-select input {
+  width: 22px;
+  height: 22px;
+  margin: 0;
+  cursor: inherit;
+  accent-color: #efad37;
+}

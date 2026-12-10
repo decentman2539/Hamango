@@ -1,0 +1,48 @@
+import {computed, ref, watch} from 'vue'
+import {useRoute} from 'vue-router'
+import {completedScan, type Book} from './library'
+
+import {waitForBookEdits} from './bookEdits'
+
+interface Detail {
+  readingDirection: '' | 'ltr' | 'rtl' | 'vertical' | 'webtoon'
+  format: string
+  fileVersion: string
+  book: Book
+  previous: string
+  next: string
+  position: number
+}
+
+export function useBookDetail() {
+  const route = useRoute()
+  const detail = ref<Detail>()
+  const error = ref('')
+  const revision = ref(0)
+  const refresh = () => { revision.value++ }
+  watch([() => route.params.id, revision, completedScan], async ([id], _, cleanup) => {
+    const request = new AbortController()
+    cleanup(() => request.abort())
+    if (detail.value?.book.id !== id) detail.value = undefined
+    error.value = ''
+    try {
+      await waitForBookEdits(String(id))
+      if (request.signal.aborted) return
+      const response = await fetch('/api/books/' + encodeURIComponent(String(id)), {signal: request.signal})
+      if (!response.ok) {
+        if (!request.signal.aborted) {
+          if (response.status < 500) detail.value = undefined
+          error.value = response.status === 404 ? '书籍不存在' : '无法加载卷册'
+        }
+        return
+      }
+      const result: Detail = await response.json()
+      if (!request.signal.aborted) detail.value = result
+    } catch {
+      if (!request.signal.aborted) {
+        error.value = '无法加载卷册'
+      }
+    }
+  }, {immediate:true})
+  return {detail, book: computed(() => detail.value?.book), error, refresh}
+}
