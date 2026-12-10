@@ -311,8 +311,8 @@ watch([panel, tagsLoading, tagError], () => {
     <option v-for="list in readLists" :key="list.id" :value="String(list.id)">{{list.name}}</option>
   </select>
 </fieldset>
-<fieldset v-if="panel" class="shelf-filter"><legend>阅读状态</legend><label v-for="option in stateOptions" :key="option.value"><input type="checkbox" :checked="states.includes(option.value)" @change="toggle('state',option.value)">{{option.label}}</label></fieldset>
-<fieldset v-if="panel" class="shelf-filter">
+<fieldset v-if="panel" class="shelf-filter status-filter"><legend>阅读状态</legend><label v-for="option in stateOptions" :key="option.value"><input type="checkbox" :checked="states.includes(option.value)" @change="toggle('state',option.value)">{{option.label}}</label></fieldset>
+<fieldset v-if="panel" class="shelf-filter status-filter">
   <legend>出版状态</legend>
   <label v-for="(label, value) in seriesStatuses" :key="value">
     <input type="checkbox" :checked="selectedStatuses.includes(value)" @change="toggle('seriesStatus', value)">{{label}}
@@ -432,5 +432,6 @@ watch([panel, tagsLoading, tagError], () => {
   .row, .actions { gap: 8px; }
   .row :slotted(h1) { flex-basis: 100%; }
   .shelf-filter { padding: 8px; }
+  .status-filter > label { min-height: 36px; }
 }
 </style>
