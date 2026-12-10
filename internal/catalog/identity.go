@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"fmt"
 	"io"
 	"os"
@@ -16,6 +17,41 @@ const identitySchema = `CREATE TABLE IF NOT EXISTS volume_identity (
  id TEXT PRIMARY KEY, library_id INTEGER NOT NULL, source TEXT NOT NULL, digest TEXT NOT NULL
 ) WITHOUT ROWID;
  CREATE INDEX IF NOT EXISTS volume_identity_digest ON volume_identity(digest);`
+
+const identityInsert = "INSERT OR REPLACE INTO volume_identity VALUES"
+const identityRow = "(?,?,?,?)"
+const identityBatchSize = 64
+
+var identityBatchSQL = identityInsert + strings.Repeat(identityRow+",", identityBatchSize-1) + identityRow
+
+func (lib *Library) writeScanIdentities(tx *sql.Tx, books []Book) error {
+	var args []any
+	batch := scanWrite{query: identityBatchSQL}
+	for i := range books {
+		book := &books[i]
+		if old, ok := lib.lookup(book.ID); ok && old.digest == book.digest && old.Source == book.Source {
+			continue
+		}
+		if args == nil {
+			args = make([]any, 0, identityBatchSize*4)
+		}
+		args = append(args, book.ID, book.LibraryID, book.Source, book.digest)
+		if len(args) == cap(args) {
+			if _, err := batch.exec(tx, args...); err != nil {
+				return err
+			}
+			args = args[:0]
+		}
+	}
+	if len(args) > 0 {
+		rows := len(args) / 4
+		query := identityBatchSQL[:len(identityInsert)+rows*(len(identityRow)+1)-1]
+		if _, err := tx.Exec(query, args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // A scan reuses one buffer, allocated only when it needs to hash a file.
 type archiveDigester struct{ buffer []byte }
@@ -240,7 +276,7 @@ func (lib *Library) saveBackfilledDigest(ctx context.Context, b Book, digest str
 	if info.Size() != b.version.Size || !info.ModTime().Equal(b.version.Modified) || scan.FileVersion(info) != b.version.Stamp {
 		return fmt.Errorf("计算摘要期间文件发生变化")
 	}
-	if _, err := lib.db.ExecContext(ctx, "INSERT OR REPLACE INTO volume_identity VALUES(?,?,?,?)", b.ID, b.LibraryID, b.Source, digest); err != nil {
+	if _, err := lib.db.ExecContext(ctx, identityInsert+identityRow, b.ID, b.LibraryID, b.Source, digest); err != nil {
 		return err
 	}
 	lib.mu.Lock()

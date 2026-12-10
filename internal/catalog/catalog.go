@@ -618,7 +618,6 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 		}
 		previousIDs = nil
 	}
-	identityWrite := scanWrite{query: "INSERT OR REPLACE INTO volume_identity VALUES(?,?,?,?)"}
 	analysisWrite := scanWrite{query: analysisWriteSQL}
 	discoveryWrite := scanWrite{query: "INSERT OR IGNORE INTO discovery(book_id,added) VALUES(?,?)"}
 	indexWriter := newBookIndexWriter()
@@ -633,12 +632,10 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 			}
 		}
 	}
+	if err := lib.writeScanIdentities(tx, books); err != nil {
+		return err
+	}
 	for i, book := range books {
-		if old, ok := lib.lookup(book.ID); !ok || old.digest != book.digest || old.Source != book.Source {
-			if _, err := identityWrite.exec(tx, book.ID, book.LibraryID, book.Source, book.digest); err != nil {
-				return err
-			}
-		}
 		if old, exists := lib.lookup(book.ID); !exists || old.analysisVersion != book.analysisVersion || old.version != book.version || old.Path != book.Path || old.documentID != book.documentID || old.metadataWarning != book.metadataWarning || old.ArchiveMetadata != book.ArchiveMetadata {
 			if err := cacheAnalysis(tx, &analysisWrite, book); err != nil {
 				return err
