@@ -234,3 +234,33 @@ func TestDirectoryJobFallsBackAndDoesNotAbsorbManualScan(t *testing.T) {
 		t.Fatalf("history: %+v %v", recent, err)
 	}
 }
+
+func TestWatcherReconcileWaitsForActiveScan(t *testing.T) {
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "jobs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	release := make(chan struct{})
+	jobs, err := NewJobs(db, func(_ int64, _ bool, _ func(Progress)) (Report, error) { <-release; return Report{}, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	scope := Scope{LibraryID: 1}
+	first, err := jobs.Start(scope, false)
+	if err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	_, busy := jobs.StartReconcile(scope)
+	close(release)
+	jobs.Wait()
+	if !errors.Is(busy, ErrBusy) {
+		t.Fatalf("expected busy, got %v", busy)
+	}
+	second, err := jobs.StartReconcile(scope)
+	jobs.Wait()
+	if err != nil || second == first {
+		t.Fatalf("expected new job, got %d, %v", second, err)
+	}
+}

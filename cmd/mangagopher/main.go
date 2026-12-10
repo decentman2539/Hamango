@@ -146,7 +146,7 @@ func main() {
 				scope := scan.Scope{LibraryID: source.ID, LibraryName: source.Name}
 				err := scan.WatchDirectory(stopping, source.Path, func(dirs []string) error {
 					if len(dirs) == 1 && dirs[0] == "." {
-						_, err := jobs.Start(scope, false)
+						_, err := jobs.StartReconcile(scope)
 						return err
 					}
 					_, err := jobs.StartDirectories(scope, func() (scan.Report, error) { return lib.ScanDirectories(source.ID, dirs) })
