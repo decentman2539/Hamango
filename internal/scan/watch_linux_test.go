@@ -31,7 +31,7 @@ func TestWatcherSubmitsBothMoveDirectories(t *testing.T) {
 			case <-ctx.Done():
 			}
 			return nil
-		}, ready)
+		}, ready, false)
 	}()
 	defer func() {
 		cancel()
@@ -68,7 +68,7 @@ func TestWatcherRecoversUnavailableRoot(t *testing.T) {
 		done <- watchDirectory(ctx, root, func(dirs []string) error {
 			batches <- dirs
 			return nil
-		}, ready)
+		}, ready, false)
 	}()
 	select {
 	case err := <-done:

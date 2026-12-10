@@ -12,7 +12,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"sync"
 	"syscall"
 	"time"
 )
@@ -133,31 +132,25 @@ func main() {
 		case <-stopping.Done():
 			return
 		}
-		sources, err := lib.Sources()
-		if err != nil {
-			log.Printf("读取监视书库: %v", err)
-			return
-		}
-		var watchers sync.WaitGroup
-		for _, source := range sources {
-			watchers.Add(1)
-			go func(source catalog.Source) {
-				defer watchers.Done()
-				scope := scan.Scope{LibraryID: source.ID, LibraryName: source.Name}
-				err := scan.WatchDirectory(stopping, source.Path, func(dirs []string) error {
-					if len(dirs) == 1 && dirs[0] == "." {
-						_, err := jobs.StartReconcile(scope)
-						return err
-					}
-					_, err := jobs.StartDirectories(scope, func() (scan.Report, error) { return lib.ScanDirectories(source.ID, dirs) })
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		watchSources(stopping, ticker.C, lib.Sources, func(ctx context.Context, source catalog.Source, reconcile bool) {
+			scope := scan.Scope{LibraryID: source.ID, LibraryName: source.Name}
+			err := scan.WatchDirectory(ctx, source.Path, reconcile, func(dirs []string) error {
+				if err := ctx.Err(); err != nil {
 					return err
-				})
-				if err != nil {
-					log.Printf("监视书库 %s: %v", source.Name, err)
 				}
-			}(source)
-		}
-		watchers.Wait()
+				if len(dirs) == 1 && dirs[0] == "." {
+					_, err := jobs.StartReconcile(scope)
+					return err
+				}
+				_, err := jobs.StartDirectories(scope, func() (scan.Report, error) { return lib.ScanDirectories(source.ID, dirs) })
+				return err
+			})
+			if err != nil {
+				log.Printf("监视书库 %s: %v", source.Name, err)
+			}
+		})
 	}()
 
 	select {
