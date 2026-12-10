@@ -53,7 +53,19 @@ func epubXML(file *zip.File) ([]byte, error) {
 		return nil, err
 	}
 	defer stream.Close()
-	return io.ReadAll(io.LimitReader(stream, maxSize+1))
+	// Read past the declared size to let the ZIP reader check the checksum.
+	data := make([]byte, int(file.UncompressedSize64)+1)
+	for n := 0; n < len(data); {
+		read, err := stream.Read(data[n:])
+		n += read
+		if err == io.EOF && n == len(data)-1 {
+			return data[:n], nil
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	return nil, zip.ErrFormat
 }
 
 func epubPath(document, href string) (string, error) {
