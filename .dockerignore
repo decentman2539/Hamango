@@ -14,3 +14,5 @@
 !web/src/**
 !web/dist/
 !web/dist/**
+!.local/
+!.local/check-server

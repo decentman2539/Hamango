@@ -30,6 +30,10 @@ HEALTHCHECK --interval=30s --timeout=4s CMD curl -fsS http://127.0.0.1:8080/heal
 ENTRYPOINT ["mangagopher"]
 CMD ["-listen", ":8080", "-library", "/books", "-database", "/data/catalog.sqlite"]
 
+FROM configured AS checked-application
+COPY web/dist ./web/dist
+COPY .local/check-server /usr/local/bin/mangagopher
+
 FROM configured AS checked-frontend
 COPY web/dist ./web/dist
 COPY --from=backend /out/mangagopher /usr/local/bin/mangagopher

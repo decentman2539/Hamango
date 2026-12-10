@@ -15,7 +15,7 @@ steps:
       - go test -count=1 ./...
       - go vet ./...
       - mkdir -p .local
-      - go build -o .local/check-server ./cmd/mangagopher
+      - CGO_ENABLED=1 go build -trimpath -ldflags "-X main.version=$(cat VERSION)-dev.$CI_PIPELINE_NUMBER -X main.revision=$CI_COMMIT_SHA" -o .local/check-server ./cmd/mangagopher
 
   - name: frontend
     image: node:22-bookworm-slim
@@ -81,7 +81,7 @@ steps:
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --analyze-library
 
   - name: build-image
-    image: docker:27-cli
+    image: docker.m.daocloud.io/library/docker:27-cli
     depends_on: [reader]
     when:
       - event: push
@@ -90,5 +90,5 @@ steps:
       - /var/run/docker.sock:/var/run/docker.sock
       - mangagopher-promotion:/promotion
     commands:
-      - docker build --label "io.mangagopher.pipeline=$CI_PIPELINE_NUMBER" --target checked-frontend --build-arg "VERSION=$(cat VERSION)-dev.$CI_PIPELINE_NUMBER" --build-arg "REVISION=$CI_COMMIT_SHA" -t "mangagopher:sha-$CI_COMMIT_SHA" .
+      - docker build --label "io.mangagopher.pipeline=$CI_PIPELINE_NUMBER" --target checked-application --build-arg "VERSION=$(cat VERSION)-dev.$CI_PIPELINE_NUMBER" --build-arg "REVISION=$CI_COMMIT_SHA" -t "mangagopher:sha-$CI_COMMIT_SHA" .
       - sh scripts/promote-local.sh
