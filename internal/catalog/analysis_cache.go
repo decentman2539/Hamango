@@ -93,12 +93,13 @@ func (lib *Library) backfillCreatorIndex() error {
 		return err
 	}
 	defer tx.Rollback()
+	writer := newBookIndexWriter()
 	for _, book := range lib.books {
 		info := book.ComicInfo
 		if book.analysisVersion == 0 && book.Edits.Writer == nil {
 			info.Writer = lib.restoredIndex[book.ID].writerKey
 		}
-		if err := indexCreators(tx, book.ID, info.Creators()); err != nil {
+		if err := writer.indexCreators(tx, book.ID, info.Creators()); err != nil {
 			return err
 		}
 	}

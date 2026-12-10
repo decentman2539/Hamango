@@ -621,7 +621,7 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 	identityWrite := scanWrite{query: "INSERT OR REPLACE INTO volume_identity VALUES(?,?,?,?)"}
 	analysisWrite := scanWrite{query: analysisWriteSQL}
 	discoveryWrite := scanWrite{query: "INSERT OR IGNORE INTO discovery(book_id,added) VALUES(?,?)"}
-	var shelfWrite *sql.Stmt
+	indexWriter := newBookIndexWriter()
 	added := time.Now().UnixMilli()
 	for id := range previousIDs {
 		if _, exists := byID[id]; !exists {
@@ -643,13 +643,7 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 			if err := cacheAnalysis(tx, &analysisWrite, book); err != nil {
 				return err
 			}
-			if shelfWrite == nil {
-				shelfWrite, err = tx.Prepare(indexBookSQL)
-				if err != nil {
-					return err
-				}
-			}
-			if err := indexBookWith(tx, book, shelfWrite.Exec); err != nil {
+			if err := indexWriter.indexBook(tx, book); err != nil {
 				return err
 			}
 		}
