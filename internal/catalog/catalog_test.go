@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-func fixture(t *testing.T, dir, name string) {
+func fixture(t testing.TB, dir, name string) {
 	t.Helper()
 	path := filepath.Join(dir, name)
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
