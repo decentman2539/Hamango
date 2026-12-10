@@ -33,6 +33,7 @@ steps:
       - apt-get install -y --no-install-recommends chromium fonts-noto-cjk fonts-dejavu-core poppler-utils python3-pil debianutils
       - npm install --prefix /tmp/reader-js playwright@1.62.1
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --live-shelf
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --mihon-browser-links
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --scan-list-navigation
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --library-scan-scope

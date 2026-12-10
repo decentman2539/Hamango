@@ -1922,8 +1922,14 @@ with ZipFile(sys.argv[1], 'a') as book:
       }
     }
     const startupRetry = process.argv.includes('--startup-scan-retry')
+    const liveShelf = process.argv.includes('--live-shelf')
     const libraryPath = path.join(temp, '.local/library')
     const unavailablePath = path.join(temp, '.local/unavailable-library')
+    if (liveShelf) {
+      for (let index = 1; index <= 26; index++) {
+        fs.copyFileSync(path.join(libraryPath, 'Fern Valley.cbz'), path.join(libraryPath, `Sample ${index}.cbz`))
+      }
+    }
     if (startupRetry) fs.renameSync(libraryPath, unavailablePath)
     await start()
     browser = await chromium.launch({executablePath: process.env.CHROME_BIN})
@@ -1932,6 +1938,14 @@ with ZipFile(sys.argv[1], 'a') as book:
     await admin.getByLabel('邮箱').fill('admin@example.test')
     await admin.getByLabel('密码', {exact: true}).fill('test-reader')
     await admin.getByText('创建并登录').click()
+    if (liveShelf) {
+      await admin.locator('.shelf-ready .volume-card .card').first().waitFor()
+      const credentialFile = path.join(temp, 'shelf-credentials.json')
+      fs.writeFileSync(credentialFile, JSON.stringify({email:'admin@example.test', password:'test-reader'}), {mode:0o600})
+      execFileSync(process.execPath, [path.join(root, 'scripts/check-live-shelf.cjs'), base, credentialFile],
+        {cwd:root, stdio:'inherit'})
+      return
+    }
     if (process.argv.includes('--empty-shelf-scan')) {
       await admin.locator('.volume-card .card').first().waitFor()
       await admin.route(/\/api\/shelf\?/, route => route.fulfill({json:{items:[], total:0}}))
