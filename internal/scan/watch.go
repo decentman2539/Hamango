@@ -2,7 +2,9 @@ package scan
 
 import (
 	"context"
+	"errors"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -20,7 +22,26 @@ func watchDirectory(ctx context.Context, root string, submit func([]string) erro
 	if err != nil {
 		return err
 	}
-	root, err = filepath.EvalSymlinks(root)
+	recovering := false
+	for {
+		err := watchTree(ctx, root, submit, &ready, recovering)
+		if ctx.Err() != nil {
+			return nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		recovering = true
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-time.After(250 * time.Millisecond):
+		}
+	}
+}
+
+func watchTree(ctx context.Context, path string, submit func([]string) error, ready *chan<- struct{}, recovering bool) error {
+	root, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return err
 	}
@@ -43,15 +64,26 @@ func watchDirectory(ctx context.Context, root string, submit func([]string) erro
 			return watcher.Add(path)
 		})
 	}
+	rootInfo, err := os.Stat(root)
+	if err != nil {
+		return err
+	}
+	if !rootInfo.IsDir() {
+		return fs.ErrNotExist
+	}
 	if err := addTree(root); err != nil {
 		return err
 	}
-	if ready != nil {
-		close(ready)
+	if *ready != nil {
+		close(*ready)
+		*ready = nil
 	}
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 	var batch DirectoryBatch
+	if recovering {
+		batch.Reconcile()
+	}
 	var lastEvent time.Time
 	for {
 		select {
@@ -60,6 +92,9 @@ func watchDirectory(ctx context.Context, root string, submit func([]string) erro
 		case event, ok := <-watcher.Events:
 			if !ok {
 				return nil
+			}
+			if event.Name == root && (event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename)) {
+				return fs.ErrNotExist
 			}
 			if archive.FilesystemMetadata(filepath.Base(event.Name)) {
 				continue
@@ -88,6 +123,10 @@ func watchDirectory(ctx context.Context, root string, submit func([]string) erro
 			batch.Reconcile()
 			_ = addTree(root)
 		case now := <-ticker.C:
+			current, err := os.Stat(path)
+			if err != nil || !os.SameFile(rootInfo, current) {
+				return fs.ErrNotExist
+			}
 			if now.Sub(lastEvent) >= 500*time.Millisecond {
 				_ = batch.Submit(submit)
 			}
