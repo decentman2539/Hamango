@@ -1953,6 +1953,25 @@ with ZipFile(sys.argv[1], 'a') as book:
       execFileSync(process.execPath, [...args, '--all-read'], options)
       return
     }
+    if (process.argv.includes('--scan-checkpoint-refresh')) {
+      await admin.locator('.shelf-ready .volume-card .card').first().waitFor()
+      const title = '分批入库样书'
+      fs.copyFileSync(path.join(libraryPath, 'Fern Valley.cbz'), path.join(libraryPath, title + '.cbz'))
+      let holdCompletion = true
+      await admin.route('**/api/tasks', async route => {
+        const response = await route.fetch()
+        const tasks = await response.json()
+        if (holdCompletion && tasks[0]) tasks[0].state = 'running'
+        await route.fulfill({response, json:tasks})
+      })
+      const scanButton = admin.getByRole('button', {name:'扫描全部书库', exact:true})
+      await scanButton.click()
+      await admin.locator('.shelf-ready .volume-card .card').filter({hasText:title}).waitFor({timeout:6000})
+      assert(await scanButton.isDisabled(), 'The scan should still be running when the new card appears')
+      holdCompletion = false
+      await admin.getByText(/扫描完成，/).waitFor({timeout:6000})
+      return
+    }
     if (process.argv.includes('--empty-shelf-scan')) {
       await admin.locator('.volume-card .card').first().waitFor()
       await admin.route(/\/api\/shelf\?/, route => route.fulfill({json:{items:[], total:0}}))

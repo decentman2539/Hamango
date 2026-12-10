@@ -224,6 +224,16 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 			return report, err
 		}
 	}
+	checkpoint := 0
+	if update != nil && !scoped && newSource == nil && len(sources) == 1 && len(lib.books) == 0 {
+		var hasHistory bool
+		if err := lib.db.QueryRow("SELECT EXISTS(SELECT 1 FROM volume_identity)").Scan(&hasHistory); err != nil {
+			return report, err
+		}
+		if !hasHistory {
+			checkpoint = 1
+		}
+	}
 	books := []Book{}
 	invalidZIP := make(map[string]scan.File)
 	if newSource != nil {
@@ -397,6 +407,13 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 				}
 			}
 			books = append(books, book)
+			if len(books) == checkpoint && i+1 < len(files) {
+				if err := lib.publishInitialCheckpoint(books, edits); err != nil {
+					return report, err
+				}
+				// Geometric checkpoints keep total index work linear.
+				checkpoint = max(64, checkpoint*2)
+			}
 		}
 	}
 	if primaryScanErr != nil && !readableSource && len(books) == 0 {
@@ -444,6 +461,22 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 		report.Books = bookCount
 	}
 	return report, nil
+}
+
+func (lib *Library) publishInitialCheckpoint(books []Book, edits map[string]MetadataEdit) error {
+	if err := lib.assignIdentities(books, edits, nil); err != nil {
+		return err
+	}
+	byID := make(map[string]int, len(books))
+	for i, book := range books {
+		byID[book.ID] = i
+	}
+	if err := lib.recordDiscoveries(books, byID, nil); err != nil {
+		return err
+	}
+	// Subsequent checkpoints and the final commit update the staging slice.
+	lib.publishBooks(slices.Clone(books), byID, false)
+	return nil
 }
 
 // publishBooks requires scanMu.

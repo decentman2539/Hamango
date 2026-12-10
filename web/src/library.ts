@@ -132,10 +132,14 @@ async function readCatalogVersion(signal?: AbortSignal): Promise<string> {
 }
 
 export async function checkCatalogVersion(signal?: AbortSignal) {
+ if (!scanning.value) await refreshCatalogVersion(signal)
+}
+
+async function refreshCatalogVersion(signal?: AbortSignal) {
  const owner = user.value
  const version = await readCatalogVersion(signal)
- if (signal?.aborted || owner !== user.value || scanning.value || version === catalogVersion) return
- if (!await load(signal) || signal?.aborted || owner !== user.value || scanning.value) return
+ if (signal?.aborted || owner !== user.value || version === catalogVersion) return
+ if (!await load(signal) || signal?.aborted || owner !== user.value) return
  catalogVersion = version
  coverScanRevision.value++
  completedScan.value++
@@ -196,6 +200,7 @@ export async function scan(retryFailed = false, libraryId?: number, kind?: Maint
     }
     return
    }
+   await refreshCatalogVersion().catch(() => {})
    await new Promise(resolve=>setTimeout(resolve,1000))
   }
  }catch{

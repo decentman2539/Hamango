@@ -20,7 +20,10 @@ const identitySchema = `CREATE TABLE IF NOT EXISTS volume_identity (
 
 func fileDigest(path string) (string, error) { return digestFile(context.Background(), path) }
 
-var digestBuffers = sync.Pool{New: func() any { return new([32 * 1024]byte) }}
+// Read large archives in larger chunks to reduce filesystem round trips.
+const digestBufferSize = 1024 * 1024
+
+var digestBuffers = sync.Pool{New: func() any { return new([digestBufferSize]byte) }}
 
 type digestReader struct {
 	ctx  context.Context
@@ -41,7 +44,7 @@ func digestFile(ctx context.Context, path string) (string, error) {
 	}
 	defer f.Close()
 	h := sha256.New()
-	buffer := digestBuffers.Get().(*[32 * 1024]byte)
+	buffer := digestBuffers.Get().(*[digestBufferSize]byte)
 	defer digestBuffers.Put(buffer)
 	if _, err = io.CopyBuffer(h, digestReader{ctx, f}, buffer[:]); err != nil {
 		return "", err

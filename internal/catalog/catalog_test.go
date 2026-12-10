@@ -1127,3 +1127,101 @@ func TestLibraryScanIntervalPersists(t *testing.T) {
 		t.Fatalf("saved: %#v, %v", sources, err)
 	}
 }
+
+func TestInitialScanPublishesReadableVolumeBeforeCompletion(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "01.cbz")
+	fixture(t, root, "02.cbz")
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Open(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var firstID string
+	report, err := lib.ScanLibraryWithProgress(0, false, func(p scan.Progress) {
+		if p.Phase != "archives" || p.Processed != 1 {
+			return
+		}
+		books := lib.List()
+		if len(books) != 1 || books[0].Pages != 1 || books[0].digest == "" {
+			t.Fatalf("expected first verified volume before scan completes, got %d", len(books))
+		}
+		firstID = books[0].ID
+		var persisted int
+		if err := db.QueryRow("SELECT count(*) FROM shelf WHERE id=?", firstID).Scan(&persisted); err != nil || persisted != 1 {
+			t.Fatalf("checkpoint did not persist %s: %d, %v", firstID, persisted, err)
+		}
+		restored, err := Open(root, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if book, ok := restored.Lookup(firstID); !ok || book.Source != "01.cbz" {
+			t.Fatalf("checkpoint could not be restored: %+v", book)
+		}
+	})
+	if err != nil || report.Books != 2 {
+		t.Fatalf("scan: %+v, %v", report, err)
+	}
+	if firstID == "" {
+		t.Fatal("first checkpoint was not observed")
+	}
+	if book, ok := lib.Lookup(firstID); !ok || book.Source != "01.cbz" {
+		t.Fatalf("checkpoint identity changed: %+v", book)
+	}
+}
+
+func TestInitialScanResumesFromCommittedVolume(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "01.cbz")
+	fixture(t, root, "02.cbz")
+	database := filepath.Join(t.TempDir(), "catalog.db")
+	open := func() (*Library, *sql.DB) {
+		t.Helper()
+		db, err := sql.Open("sqlite3", database)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Close() })
+		lib, err := Open(root, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return lib, db
+	}
+	lib, db := open()
+	var firstID string
+	interrupted := new(int)
+	func() {
+		defer func() {
+			if value := recover(); value != interrupted {
+				panic(value)
+			}
+		}()
+		_, err := lib.ScanLibraryWithProgress(0, false, func(p scan.Progress) {
+			if p.Phase == "archives" && p.Processed == 1 {
+				books := lib.List()
+				if len(books) != 1 {
+					t.Fatalf("expected one committed volume, got %d", len(books))
+				}
+				firstID = books[0].ID
+				panic(interrupted)
+			}
+		})
+		t.Fatalf("scan unexpectedly returned: %v", err)
+	}()
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	restored, _ := open()
+	report, err := restored.Refresh()
+	if err != nil || report.Books != 2 || report.Opened != 1 || report.OpenReasons["unindexed"] != 1 {
+		t.Fatalf("resume should only open the second volume: %+v, %v", report, err)
+	}
+	if book, ok := restored.Lookup(firstID); !ok || book.Source != "01.cbz" {
+		t.Fatalf("first volume identity changed: %+v", book)
+	}
+}

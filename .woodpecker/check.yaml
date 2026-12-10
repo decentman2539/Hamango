@@ -39,6 +39,7 @@ steps:
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --library-scan-scope
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --library-scan-scope-offline
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-refresh
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --scan-checkpoint-refresh
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-search-refresh
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-series-refresh
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-dashboard-refresh
