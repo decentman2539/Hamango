@@ -3,6 +3,7 @@ package archive
 import (
 	"archive/zip"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -156,4 +157,23 @@ func TestMissingEPUBImagePagePreservesOtherPages(t *testing.T) {
 	if err != nil || !strings.Contains(string(data), "Still readable") {
 		t.Fatal(string(data), err)
 	}
+}
+
+func TestEPUBXMLRejectsInvalidChecksum(t *testing.T) {
+	archive, err := zip.OpenReader("testdata/panels.epub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer archive.Close()
+	for _, file := range archive.File {
+		if file.Name != "META-INF/container.xml" {
+			continue
+		}
+		file.CRC32 ^= 1
+		if _, err := epubXML(file); !errors.Is(err, zip.ErrChecksum) {
+			t.Fatalf("expected checksum error, got %v", err)
+		}
+		return
+	}
+	t.Fatal("fixture is missing container.xml")
 }
