@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -20,6 +21,7 @@ func main() {
 	dir := flag.String("library", ".local/library", "local CBZ directory")
 	addr := flag.String("listen", "127.0.0.1:18082", "HTTP listen address")
 	state := flag.String("database", ".local/catalog.sqlite", "SQLite application database")
+	watch := flag.Bool("watch-library", false, "scan library directories after filesystem changes")
 	flag.Parse()
 	if _, err := os.Stat("web/dist/index.html"); err != nil {
 		log.Printf("无法读取前端首页：%v。从仓库根目录运行 npm --prefix web run build，再启动服务。", err)
@@ -120,6 +122,44 @@ func main() {
 		defer ticker.Stop()
 		runScanSchedule(stopping, lib, jobs, ticker.C)
 	}()
+	watcherDone := make(chan struct{})
+	go func() {
+		defer close(watcherDone)
+		if !*watch {
+			return
+		}
+		select {
+		case <-startupDone:
+		case <-stopping.Done():
+			return
+		}
+		sources, err := lib.Sources()
+		if err != nil {
+			log.Printf("读取监视书库: %v", err)
+			return
+		}
+		var watchers sync.WaitGroup
+		for _, source := range sources {
+			watchers.Add(1)
+			go func(source catalog.Source) {
+				defer watchers.Done()
+				scope := scan.Scope{LibraryID: source.ID, LibraryName: source.Name}
+				err := scan.WatchDirectory(stopping, source.Path, func(dirs []string) error {
+					if len(dirs) == 1 && dirs[0] == "." {
+						_, err := jobs.Start(scope, false)
+						return err
+					}
+					_, err := jobs.StartDirectories(scope, func() (scan.Report, error) { return lib.ScanDirectories(source.ID, dirs) })
+					return err
+				})
+				if err != nil {
+					log.Printf("监视书库 %s: %v", source.Name, err)
+				}
+			}(source)
+		}
+		watchers.Wait()
+	}()
+
 	select {
 	case err := <-served:
 		log.Fatal(err)
@@ -129,6 +169,7 @@ func main() {
 			log.Printf("HTTP shutdown: %v", err)
 		}
 		<-schedulerDone
+		<-watcherDone
 		jobs.Wait()
 		<-backfilled
 	}

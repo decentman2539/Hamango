@@ -7,6 +7,7 @@ import (
 	"mangagopher/internal/archive"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -18,7 +19,16 @@ type File struct {
 }
 
 func Files(root string, previousCount int) ([]File, int, error) {
-	root, err := filepath.EvalSymlinks(root)
+	return FilesInDirectory(root, ".", previousCount)
+}
+
+// FilesInDirectory discovers a subtree and returns paths relative to the library.
+func FilesInDirectory(root, directory string, previousCount int) ([]File, int, error) {
+	relative, err := filepath.Localize(directory)
+	if err != nil {
+		return nil, 0, err
+	}
+	root, err = filepath.EvalSymlinks(root)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -29,10 +39,33 @@ func Files(root string, previousCount int) ([]File, int, error) {
 	if !info.IsDir() {
 		return nil, 0, fmt.Errorf("书库路径不是目录: %s", root)
 	}
+	start := root
+	if directory != "." {
+		for _, component := range strings.Split(directory, "/") {
+			if archive.FilesystemMetadata(component) {
+				return nil, 0, fmt.Errorf("目录属于文件系统元数据: %s", directory)
+			}
+		}
+		start = filepath.Join(root, relative)
+		resolved, err := filepath.EvalSymlinks(start)
+		if err != nil {
+			return nil, 0, err
+		}
+		if resolved != start {
+			return nil, 0, fmt.Errorf("扫描目录经过符号链接: %s", directory)
+		}
+		info, err := os.Stat(start)
+		if err != nil {
+			return nil, 0, err
+		}
+		if !info.IsDir() {
+			return nil, 0, fmt.Errorf("扫描路径不是目录: %s", directory)
+		}
+	}
 	// Leave room for the usual incremental scan after a few volumes arrive.
 	files := make([]File, 0, previousCount+min(24, previousCount))
 	directories := 0
-	err = filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+	err = filepath.WalkDir(start, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}

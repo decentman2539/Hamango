@@ -196,3 +196,41 @@ func TestRecentShowsLiveScanProgress(t *testing.T) {
 		t.Fatalf("live progress = %+v, %v", tasks, err)
 	}
 }
+
+func TestDirectoryJobFallsBackAndDoesNotAbsorbManualScan(t *testing.T) {
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "jobs.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	fallback := 0
+	jobs, err := NewJobs(db, func(id int64, _ bool, _ func(Progress)) (Report, error) {
+		fallback++
+		if id != 1 {
+			t.Errorf("unexpected library %d", id)
+		}
+		return Report{Books: 4}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	id, err := jobs.StartDirectories(Scope{LibraryID: 1}, func() (Report, error) {
+		<-release
+		return Report{}, errors.New("directory disappeared")
+	})
+	if err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	_, busy := jobs.Start(Scope{LibraryID: 1}, false)
+	close(release)
+	jobs.Wait()
+	if !errors.Is(busy, ErrBusy) || fallback != 1 {
+		t.Fatalf("manual scan error=%v fallback runs=%d", busy, fallback)
+	}
+	recent, err := jobs.Recent(context.Background())
+	if err != nil || len(recent) != 1 || recent[0].ID != id || recent[0].State != "done" || recent[0].Report.Books != 4 {
+		t.Fatalf("history: %+v %v", recent, err)
+	}
+}

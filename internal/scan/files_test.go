@@ -41,3 +41,23 @@ func TestFilesSkipFilesystemMetadata(t *testing.T) {
 		t.Fatal(files, directories, err)
 	}
 }
+
+func TestFilesInDirectory(t *testing.T) {
+	root := t.TempDir()
+	for _, path := range []string{"A/inner/1.cbz", "B/2.cbz"} {
+		full := filepath.Join(root, filepath.FromSlash(path))
+		if err := os.MkdirAll(filepath.Dir(full), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(full, nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	files, dirs, err := FilesInDirectory(root, "A", 0)
+	if err != nil || dirs != 2 || len(files) != 1 || files[0].Relative != "A/inner/1.cbz" {
+		t.Fatalf("files=%v dirs=%d err=%v", files, dirs, err)
+	}
+	if _, _, err := FilesInDirectory(root, "../A", 0); err == nil {
+		t.Fatal("accepted a directory outside the library")
+	}
+}

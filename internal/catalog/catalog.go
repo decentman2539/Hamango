@@ -214,7 +214,40 @@ func (lib *Library) scanLibrary(libraryID int64, retryFailed, force bool, update
 	return lib.refresh(sources, retryFailed, force, nil, false, nil, update)
 }
 
-func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource *Source, scoped bool, validate func([]Book) error, update func(scan.Progress)) (scan.Report, error) {
+// ScanDirectories reconciles a batch of relative directory trees in one library.
+func (lib *Library) ScanDirectories(libraryID int64, directories []string) (scan.Report, error) {
+	if len(directories) == 0 {
+		return scan.Report{}, errors.New("缺少扫描目录")
+	}
+	for _, dir := range directories {
+		if !fs.ValidPath(dir) {
+			return scan.Report{}, fmt.Errorf("无效的扫描目录: %q", dir)
+		}
+	}
+	lib.scanMu.Lock()
+	defer lib.scanMu.Unlock()
+	sources, err := lib.Sources()
+	if err != nil {
+		return scan.Report{}, err
+	}
+	for _, source := range sources {
+		if source.ID == libraryID {
+			return lib.refresh([]Source{source}, false, false, nil, true, nil, nil, directories...)
+		}
+	}
+	return scan.Report{}, sql.ErrNoRows
+}
+
+func inScanDirectories(path string, directories []string) bool {
+	for _, dir := range directories {
+		if dir == "." || strings.HasPrefix(path, dir+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource *Source, scoped bool, validate func([]Book) error, update func(scan.Progress), directories ...string) (scan.Report, error) {
 	report := scan.Report{Errors: []string{}, OpenReasons: make(map[string]int)}
 	var edits map[string]MetadataEdit
 	if newSource == nil {
@@ -235,6 +268,9 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 		}
 	}
 	books := []Book{}
+	if len(directories) != 0 {
+		books = make([]Book, 0, len(lib.books)+min(24, len(lib.books)))
+	}
 	invalidZIP := make(map[string]scan.File)
 	if newSource != nil {
 		// Stage new volumes separately until the database transaction commits.
@@ -242,7 +278,16 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 	}
 	if scoped {
 		for path, version := range lib.invalidZIP {
-			if !slices.ContainsFunc(sources, func(source Source) bool { return containsLibraryPath(source.Path, path) }) {
+			if !slices.ContainsFunc(sources, func(source Source) bool {
+				if !containsLibraryPath(source.Path, path) {
+					return false
+				}
+				if len(directories) == 0 {
+					return true
+				}
+				rel, err := filepath.Rel(source.Path, path)
+				return err == nil && inScanDirectories(filepath.ToSlash(rel), directories)
+			}) {
 				invalidZIP[path] = version
 			}
 		}
@@ -263,8 +308,30 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 		if update != nil {
 			update(scan.Progress{Phase: "directories", LibraryName: source.Name})
 		}
-		files, directories, err := scan.Files(source.Path, previousCounts[source.ID])
-		report.Directories += directories
+		var files []scan.File
+		var count int
+		var err error
+		if len(directories) == 0 {
+			files, count, err = scan.Files(source.Path, previousCounts[source.ID])
+		} else {
+			visited := make(map[string]bool)
+			for _, dir := range directories {
+				if visited[dir] {
+					continue
+				}
+				visited[dir] = true
+				if inScanDirectories(dir, directories) && dir != "." {
+					continue
+				}
+				found, n, walkErr := scan.FilesInDirectory(source.Path, dir, 0)
+				if walkErr != nil {
+					return report, walkErr
+				}
+				files = append(files, found...)
+				count += n
+			}
+		}
+		report.Directories += count
 		if err != nil {
 			if newSource != nil {
 				return report, err
@@ -423,11 +490,24 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 	if update != nil {
 		update(scan.Progress{Phase: "commit"})
 	}
+	bookCount := len(books)
+	if len(directories) != 0 {
+		for _, book := range lib.books {
+			if book.LibraryID != sources[0].ID || !inScanDirectories(book.Source, directories) {
+				books = append(books, book)
+			}
+		}
+		slices.SortStableFunc(books, func(a, b Book) int {
+			if order := cmp.Compare(a.LibraryID, b.LibraryID); order != 0 {
+				return order
+			}
+			return cmp.Compare(a.Source, b.Source)
+		})
+	}
 	if err := lib.assignIdentities(books, edits, newSource); err != nil {
 		return report, err
 	}
-	bookCount := len(books)
-	if scoped {
+	if scoped && len(directories) == 0 {
 		for _, book := range lib.books {
 			if !slices.ContainsFunc(sources, func(source Source) bool { return book.LibraryID == source.ID }) {
 				books = append(books, book)
