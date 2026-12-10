@@ -17,8 +17,12 @@ from PIL import Image
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--server", type=Path, required=True)
-parser.add_argument("--scan-sample", type=Path, help="scan 50,000 hard links to this CBZ during page turns")
+parser.add_argument("--scan-sample", type=Path, help="scan 50,000 instances of this CBZ during page turns")
+parser.add_argument("--scan-copy", action="store_true",
+                    help="use independent copies of the scan sample instead of hard links")
 args = parser.parse_args()
+if args.scan_copy and not args.scan_sample:
+    parser.error("--scan-copy requires --scan-sample")
 
 browser_check = """
 const {renameSync} = require('node:fs')
@@ -114,11 +118,12 @@ with tempfile.TemporaryDirectory() as folder:
         sample = dest / "scan-sample.cbz"
         shutil.copyfile(args.scan_sample, sample)
         staging.mkdir()
+        stage_archive = shutil.copyfile if args.scan_copy else os.link
         for index in range(2500):
             series = staging / f"series-{index:04}"
             series.mkdir()
             for volume in range(20):
-                os.link(sample, series / f"{volume:02}.cbz")
+                stage_archive(sample, series / f"{volume:02}.cbz")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         address = f"127.0.0.1:{sock.getsockname()[1]}"
