@@ -64,26 +64,37 @@ func volumeKey(number string) sql.NullString {
 
 const indexBookSQL = "INSERT OR REPLACE INTO shelf(id,library_id,series,title,search,pages,modified,volume_key,writer_key,release_date) VALUES(?,?,?,?,?,?,?,?,?,?)"
 
-func indexBook(tx *sql.Tx, b Book) error {
-	return indexBookWith(tx, b, func(args ...any) (sql.Result, error) {
-		return tx.Exec(indexBookSQL, args...)
-	})
+type bookIndexWriter struct {
+	shelf, deleteCreators, insertCreator scanWrite
 }
 
-func indexBookWith(tx *sql.Tx, b Book, writeShelf func(...any) (sql.Result, error)) error {
-	_, err := writeShelf(b.ID, b.LibraryID, b.Series, b.Title, searchText(b), b.Pages, b.Modified, volumeKey(b.Number), writerKey(b.Writer), b.ReleaseDate)
+func newBookIndexWriter() bookIndexWriter {
+	return bookIndexWriter{
+		shelf:          scanWrite{query: indexBookSQL},
+		deleteCreators: scanWrite{query: "DELETE FROM book_creators WHERE book_id=?"},
+		insertCreator:  scanWrite{query: "INSERT INTO book_creators(book_id,role,name_key,name) VALUES(?,?,?,?)"},
+	}
+}
+
+func indexBook(tx *sql.Tx, b Book) error {
+	writer := newBookIndexWriter()
+	return writer.indexBook(tx, b)
+}
+
+func (w *bookIndexWriter) indexBook(tx *sql.Tx, b Book) error {
+	_, err := w.shelf.exec(tx, b.ID, b.LibraryID, b.Series, b.Title, searchText(b), b.Pages, b.Modified, volumeKey(b.Number), writerKey(b.Writer), b.ReleaseDate)
 	if err != nil {
 		return err
 	}
-	return indexCreators(tx, b.ID, b.Creators())
+	return w.indexCreators(tx, b.ID, b.Creators())
 }
 
-func indexCreators(tx *sql.Tx, id string, creators []archive.Creator) error {
-	if _, err := tx.Exec("DELETE FROM book_creators WHERE book_id=?", id); err != nil {
+func (w *bookIndexWriter) indexCreators(tx *sql.Tx, id string, creators []archive.Creator) error {
+	if _, err := w.deleteCreators.exec(tx, id); err != nil {
 		return err
 	}
 	for _, creator := range creators {
-		if _, err := tx.Exec("INSERT INTO book_creators(book_id,role,name_key,name) VALUES(?,?,?,?)", id, creator.Role, writerKey(creator.Name), creator.Name); err != nil {
+		if _, err := w.insertCreator.exec(tx, id, creator.Role, writerKey(creator.Name), creator.Name); err != nil {
 			return err
 		}
 	}
