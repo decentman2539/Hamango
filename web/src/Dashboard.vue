@@ -85,15 +85,15 @@ watch([()=>props.historyOnly,page,retry,completedScan],async ([historyOnly,curre
  }
 },{immediate:true})
 const sections=computed(()=>[
-  {name:'继续阅读',items:ongoing.value.map(e=>({book:e.book,title:e.book.title,link:'/book/'+e.book.id+'/read?from=home',progress:e.page,note:'第 '+e.page+' 页 / '+e.book.pages+' 页'}))},
-  {name:'最近添加的书籍',items:newest.value.map(b=>({book:b,title:b.title,link:'/book/'+b.id,note:cardSeries(b)}))},
-  {name:'最近添加的系列',items:series.value.map(b=>({book:b,title:b.series,link:seriesPath(b),note:''}))},
-  {name:'最近阅读的书籍',items:history.value.map(e=>({book:e.book,title:e.book.title,link:'/book/'+e.book.id,note:e.page>=e.book.pages?'已读完':'第 '+e.page+' 页'}))}
+  {id:'continue-reading',name:'继续阅读',items:ongoing.value.map(e=>({book:e.book,title:e.book.title,link:'/book/'+e.book.id+'/read?from=home',progress:e.page,note:'第 '+e.page+' 页 / '+e.book.pages+' 页'}))},
+  {id:'recent-books',name:'新增卷册',items:newest.value.map(b=>({book:b,title:b.title,link:'/book/'+b.id,note:cardSeries(b)}))},
+  {id:'recent-series',name:'新增系列',items:series.value.map(b=>({book:b,title:b.series,link:seriesPath(b),note:''}))},
+  {id:'recently-read',name:'最近阅读',items:history.value.map(e=>({book:e.book,title:e.book.title,link:'/book/'+e.book.id,note:e.page>=e.book.pages?'已读完':'第 '+e.page+' 页'}))}
 ].filter(section => section.items.length > 0))
 </script>
 <template>
 <div ref="dashboard" class="wrap" :class="{'shelf-ready':!loading && !error}">
-  <div class="row"><h1 ref="heading" tabindex="-1">{{props.historyOnly?'历史记录':'主页'}}</h1><RouterLink to="/library">我的书库 →</RouterLink></div>
+  <div class="row"><h1 ref="heading" tabindex="-1">{{props.historyOnly?'历史记录':'主页'}}</h1><RouterLink to="/library">书库</RouterLink></div>
   <p v-if="error" role="alert">{{error}} <button @click="refresh">重试</button></p>
   <template v-if="historyOnly">
     <p v-if="loading" role="status">正在加载阅读记录…</p>
@@ -107,9 +107,9 @@ const sections=computed(()=>[
   <template v-else>
     <p v-if="loading">正在加载书库…</p>
     <p v-else-if="!error && !sections.length">书库中还没有书籍</p>
-    <section v-for="section in sections" :key="section.name" class="home-section">
+    <section v-for="section in sections" :key="section.id" class="home-section">
     <h2>{{section.name}}</h2>
-    <div class="carousel" :data-home-row="section.name"><RouterLink v-for="item in section.items" :key="item.link" :to="item.link" class="card" @click="rememberKeyboardLink">
+    <div class="carousel" :data-home-row="section.id"><RouterLink v-for="item in section.items" :key="item.link" :to="item.link" class="card" @click="rememberKeyboardLink">
       <div class="card-cover">
         <img v-nearby-cover="item.link.startsWith('/library/') ? seriesCoverURL(item.book.libraryId,item.book.series) : coverURL(item.book)" alt="">
         <progress v-if="'progress' in item" :value="Number(item.progress)" :max="item.book.pages" :aria-label="item.title+' 阅读进度'"></progress>
