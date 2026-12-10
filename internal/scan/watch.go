@@ -126,6 +126,12 @@ func watchTree(ctx context.Context, path string, submit func([]string) error, re
 			if event.Has(fsnotify.Create) || event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename) {
 				// Refresh registrations when a directory tree is added or moved.
 				if !archive.Supported(event.Name) {
+					if event.Has(fsnotify.Create) && !event.Has(fsnotify.Remove) && !event.Has(fsnotify.Rename) {
+						info, err := os.Lstat(event.Name)
+						if err == nil && !info.IsDir() {
+							continue
+						}
+					}
 					scheduleFlush()
 					batch.Reconcile()
 					_ = addTree(root)
