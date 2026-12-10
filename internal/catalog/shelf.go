@@ -379,9 +379,15 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 		where += " AND (shelf.library_id,shelf.series) IN (SELECT library_id,series FROM series_metadata WHERE status IN (" + strings.Join(placeholders, ",") + "))"
 	}
 	if q.Search != "" {
-		where += " AND (instr(search,?)>0 OR (shelf.library_id,shelf.series) IN (" + seriesAliasMatches + "))"
 		term := strings.ToLower(q.Search)
-		args = append(args, term, term)
+		if len(q.Libraries) == 1 {
+			// The outer shelf filter already fixes the library for this search.
+			where += " AND (instr(search,?)>0 OR shelf.series IN (SELECT series FROM (" + seriesAliasMatches + " AND m.library_id=?)))"
+			args = append(args, term, term, q.Libraries[0])
+		} else {
+			where += " AND (instr(search,?)>0 OR (shelf.library_id,shelf.series) IN (" + seriesAliasMatches + "))"
+			args = append(args, term, term)
+		}
 	}
 	if len(q.AnyCreators) > 0 {
 		pairs := strings.TrimSuffix(strings.Repeat("(?,?),", len(q.AnyCreators)), ",")
