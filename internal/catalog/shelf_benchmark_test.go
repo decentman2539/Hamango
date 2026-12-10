@@ -48,6 +48,14 @@ VALUES(1,?,'','','','',json_array(?,?),17)`, fmt.Sprintf("Series %04d", i), fmt.
 			b.Fatal(err)
 		}
 	}
+	for i := range 32 {
+		id := fmt.Sprintf("small-%02d", i)
+		book := Book{ID: id, LibraryID: 2, Series: "Series 0001"}
+		book.Title = "Volume " + id
+		if err := indexBook(tx, book); err != nil {
+			b.Fatal(err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		b.Fatal(err)
 	}
@@ -88,6 +96,26 @@ VALUES(1,?,'','','','',json_array(?,?),17)`, fmt.Sprintf("Series %04d", i), fmt.
 			}
 		}
 	})
+	for _, sample := range []struct {
+		name      string
+		libraries []int64
+		search    string
+		total     int
+	}{
+		{"volume-search-broad", []int64{1}, "Volume", 50000},
+		{"volume-search-small-library", []int64{2}, "Volume", 32},
+		{"volume-search-alias-outside-library", []int64{2}, "別名 0001", 0},
+	} {
+		b.Run(sample.name, func(b *testing.B) {
+			filter := ShelfFilter{Libraries: sample.libraries, Search: sample.search, Limit: 24}
+			for range b.N {
+				page, err := store.Shelf(context.Background(), filter)
+				if err != nil || page.Total != sample.total || len(page.Items) != min(sample.total, filter.Limit) {
+					b.Fatalf("total %d, rows %d, error %v", page.Total, len(page.Items), err)
+				}
+			}
+		})
+	}
 	b.Run("title-deep", func(b *testing.B) {
 		q := ShelfFilter{Libraries: []int64{1}, Sort: "title", Limit: 24, Offset: 48000}
 		for i := 0; i < b.N; i++ {
