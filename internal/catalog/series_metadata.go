@@ -43,7 +43,9 @@ const seriesMetadataSchema = `CREATE TABLE IF NOT EXISTS series_metadata (
 
 // Match whole alias values independently so JSON punctuation never becomes searchable.
 const seriesAliasMatches = `SELECT m.library_id,m.series FROM series_metadata m
- JOIN json_each(m.alternate_titles) alias WHERE instr(unicode_lower(alias.value),?)>0`
+ JOIN json_each(m.alternate_titles) alias WHERE instr(CASE
+ WHEN length(CAST(alias.value AS BLOB))=length(alias.value) THEN lower(alias.value)
+ ELSE unicode_lower(alias.value) END,?)>0`
 
 var ErrSeriesTotalBookCount = errors.New("预计总卷数必须是正整数")
 
