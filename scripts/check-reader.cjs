@@ -5447,6 +5447,11 @@ with sqlite3.connect(sys.argv[1]) as db:
     await summary.fill('扫描期间填写的简介')
     const detailEndpoint = base + '/api/books/' + new URL(admin.url()).hash.split('?')[0].split('/').pop()
     assert((await admin.request.put(detailEndpoint + '/metadata', {data:{writer:'同期编辑的作者'}})).ok())
+    // Keep intermediate checkpoint refreshes from consuming the injected failure.
+    const versionEndpoint = base + '/api/library/version'
+    const versionBeforeScan = await (await admin.request.get(versionEndpoint)).json()
+    const holdVersion = route => route.fulfill({json:versionBeforeScan})
+    await admin.route(versionEndpoint, holdVersion)
     await admin.route(detailEndpoint, route => route.fulfill({status:503}), {times:1})
     await admin.getByRole('button', {name:'导航菜单'}).click()
     await admin.getByRole('button', {name:'扫描全部书库'}).click()
@@ -5456,6 +5461,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     assert.equal(await summary.inputValue({timeout:2000}), '扫描期间填写的简介')
     await refreshError.getByRole('button', {name:'重试'}).click()
     await refreshError.waitFor({state:'hidden'})
+    await admin.unroute(versionEndpoint, holdVersion)
     assert.equal(await summary.inputValue({timeout:2000}), '扫描期间填写的简介')
     const manualNumber = admin.getByLabel('手工设置卷号')
     await manualNumber.check()
