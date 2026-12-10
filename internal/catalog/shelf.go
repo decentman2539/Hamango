@@ -62,8 +62,16 @@ func volumeKey(number string) sql.NullString {
 	return sql.NullString{String: fmt.Sprintf("%020d%s.%s", len(integer), integer, strings.TrimRight(fraction, "0")), Valid: true}
 }
 
+const indexBookSQL = "INSERT OR REPLACE INTO shelf(id,library_id,series,title,search,pages,modified,volume_key,writer_key,release_date) VALUES(?,?,?,?,?,?,?,?,?,?)"
+
 func indexBook(tx *sql.Tx, b Book) error {
-	_, err := tx.Exec("INSERT OR REPLACE INTO shelf(id,library_id,series,title,search,pages,modified,volume_key,writer_key,release_date) VALUES(?,?,?,?,?,?,?,?,?,?)", b.ID, b.LibraryID, b.Series, b.Title, searchText(b), b.Pages, b.Modified, volumeKey(b.Number), writerKey(b.Writer), b.ReleaseDate)
+	return indexBookWith(tx, b, func(args ...any) (sql.Result, error) {
+		return tx.Exec(indexBookSQL, args...)
+	})
+}
+
+func indexBookWith(tx *sql.Tx, b Book, writeShelf func(...any) (sql.Result, error)) error {
+	_, err := writeShelf(b.ID, b.LibraryID, b.Series, b.Title, searchText(b), b.Pages, b.Modified, volumeKey(b.Number), writerKey(b.Writer), b.ReleaseDate)
 	if err != nil {
 		return err
 	}

@@ -600,6 +600,7 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 		}
 		previousIDs = nil
 	}
+	var shelfWrite *sql.Stmt
 	added := time.Now().UnixMilli()
 	for id := range previousIDs {
 		if _, exists := byID[id]; !exists {
@@ -621,7 +622,13 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 			if err := cacheAnalysis(tx, book); err != nil {
 				return err
 			}
-			if err := indexBook(tx, book); err != nil {
+			if shelfWrite == nil {
+				shelfWrite, err = tx.Prepare(indexBookSQL)
+				if err != nil {
+					return err
+				}
+			}
+			if err := indexBookWith(tx, book, shelfWrite.Exec); err != nil {
 				return err
 			}
 		}
