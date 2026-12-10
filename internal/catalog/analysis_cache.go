@@ -23,12 +23,14 @@ type cachedMetadata struct {
 	Info       archive.ComicInfo
 }
 
-func cacheAnalysis(tx *sql.Tx, b Book) error {
+const analysisWriteSQL = "INSERT OR REPLACE INTO archive_analysis VALUES(?,?,?,?,?,?)"
+
+func cacheAnalysis(tx *sql.Tx, write *scanWrite, b Book) error {
 	metadata, err := json.Marshal(cachedMetadata{Stamp: b.version.Stamp, Warning: b.metadataWarning, DocumentID: b.documentID, Version: b.analysisVersion, Info: b.ArchiveMetadata})
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec("INSERT OR REPLACE INTO archive_analysis VALUES(?,?,?,?,?,?)", b.ID, b.Path, b.Source, b.Bytes, b.version.Modified.UnixNano(), metadata)
+	_, err = write.exec(tx, b.ID, b.Path, b.Source, b.Bytes, b.version.Modified.UnixNano(), metadata)
 	return err
 }
 

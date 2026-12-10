@@ -576,6 +576,24 @@ func (lib *Library) lookup(id string) (Book, bool) {
 	return lib.books[i], true
 }
 
+// scanWrite prepares a statement when the scan first has a row to write.
+// The transaction closes the statement on commit or rollback.
+type scanWrite struct {
+	query string
+	stmt  *sql.Stmt
+}
+
+func (w *scanWrite) exec(tx *sql.Tx, args ...any) (sql.Result, error) {
+	if w.stmt == nil {
+		stmt, err := tx.Prepare(w.query)
+		if err != nil {
+			return nil, err
+		}
+		w.stmt = stmt
+	}
+	return w.stmt.Exec(args...)
+}
+
 func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSource *Source) error {
 	tx, err := lib.db.Begin()
 	if err != nil {
@@ -600,6 +618,9 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 		}
 		previousIDs = nil
 	}
+	identityWrite := scanWrite{query: "INSERT OR REPLACE INTO volume_identity VALUES(?,?,?,?)"}
+	analysisWrite := scanWrite{query: analysisWriteSQL}
+	discoveryWrite := scanWrite{query: "INSERT OR IGNORE INTO discovery(book_id,added) VALUES(?,?)"}
 	var shelfWrite *sql.Stmt
 	added := time.Now().UnixMilli()
 	for id := range previousIDs {
@@ -614,12 +635,12 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 	}
 	for i, book := range books {
 		if old, ok := lib.lookup(book.ID); !ok || old.digest != book.digest || old.Source != book.Source {
-			if _, err := tx.Exec("INSERT OR REPLACE INTO volume_identity VALUES(?,?,?,?)", book.ID, book.LibraryID, book.Source, book.digest); err != nil {
+			if _, err := identityWrite.exec(tx, book.ID, book.LibraryID, book.Source, book.digest); err != nil {
 				return err
 			}
 		}
 		if old, exists := lib.lookup(book.ID); !exists || old.analysisVersion != book.analysisVersion || old.version != book.version || old.Path != book.Path || old.documentID != book.documentID || old.metadataWarning != book.metadataWarning || old.ArchiveMetadata != book.ArchiveMetadata {
-			if err := cacheAnalysis(tx, book); err != nil {
+			if err := cacheAnalysis(tx, &analysisWrite, book); err != nil {
 				return err
 			}
 			if shelfWrite == nil {
@@ -643,7 +664,7 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 		if book.Added != 0 {
 			continue
 		}
-		result, err := tx.Exec("INSERT OR IGNORE INTO discovery(book_id,added) VALUES(?,?)", book.ID, added)
+		result, err := discoveryWrite.exec(tx, book.ID, added)
 		if err != nil {
 			return err
 		}
