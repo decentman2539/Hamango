@@ -13,16 +13,16 @@ import (
 )
 
 // WatchDirectory batches notifications for a library until ctx is canceled.
-func WatchDirectory(ctx context.Context, root string, submit func([]string) error) error {
-	return watchDirectory(ctx, root, submit, nil)
+func WatchDirectory(ctx context.Context, root string, reconcile bool, submit func([]string) error) error {
+	return watchDirectory(ctx, root, submit, nil, reconcile)
 }
 
-func watchDirectory(ctx context.Context, root string, submit func([]string) error, ready chan<- struct{}) error {
+func watchDirectory(ctx context.Context, root string, submit func([]string) error, ready chan<- struct{}, reconcile bool) error {
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return err
 	}
-	recovering := false
+	recovering := reconcile
 	for {
 		err := watchTree(ctx, root, submit, &ready, recovering)
 		if ctx.Err() != nil {
