@@ -606,10 +606,11 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 		if err != nil {
 			return err
 		}
-		if err := tx.QueryRow("SELECT added FROM discovery WHERE book_id=?", book.ID).Scan(&book.Added); err != nil {
+		var discoveredAt int64
+		if err := tx.QueryRow("SELECT added FROM discovery WHERE book_id=?", book.ID).Scan(&discoveredAt); err != nil {
 			return err
 		}
-		books[i] = book
+		books[i].Added = discoveredAt
 	}
 	if err := tx.Commit(); err != nil {
 		return err

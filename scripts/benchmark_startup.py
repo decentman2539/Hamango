@@ -11,6 +11,13 @@ import tempfile
 import time
 from urllib.request import HTTPCookieProcessor, ProxyHandler, Request, build_opener
 
+
+def memory(pid):
+    fields = Path(f"/proc/{pid}/status").read_text().splitlines()
+    return {line.split(":")[0]: int(line.split()[1]) / 1024
+            for line in fields if line.startswith(("VmRSS:", "VmHWM:"))}
+
+
 if len(sys.argv) < 2:
     sys.exit("usage: python3 scripts/benchmark_startup.py BINARY [BINARY ...]")
 
@@ -55,9 +62,11 @@ with tempfile.TemporaryDirectory() as directory:
                         raise
                     time.sleep(.05)
             healthy = time.monotonic() - start
+            healthy_rss = memory(server.pid)["VmRSS"]
             request("/api/login" if initialized else "/api/claim",
                     {"email": "startup@example.test", "password": "startup-benchmark"})
             initial_count = json.loads(request("/api/shelf"))["total"]
+            shelf_rss = memory(server.pid)["VmRSS"]
             while True:
                 tasks = json.loads(request("/api/tasks"))
                 task = next((job for job in tasks if job["id"] > last_task_id), None)
@@ -73,11 +82,11 @@ with tempfile.TemporaryDirectory() as directory:
                 raise RuntimeError("Published shelf count differs from the scan report")
             last_task_id = task["id"]
             elapsed = time.monotonic() - start
-            status = Path(f"/proc/{server.pid}/status").read_text().splitlines()
-            peak_kib = next(int(row.split()[1]) for row in status if row.startswith("VmHWM:"))
+            final_memory = memory(server.pid)
             print(f"{binary} healthy {healthy:.3f}s scan {last_task_id} verified {elapsed:.3f}s "
                   f"initial shelf {initial_count} opened {report['opened']} "
-                  f"peak {peak_kib / 1024:.1f} MiB", flush=True)
+                  f"RSS healthy/shelf/final {healthy_rss:.1f}/{shelf_rss:.1f}/"
+                  f"{final_memory['VmRSS']:.1f} MiB peak {final_memory['VmHWM']:.1f} MiB", flush=True)
         finally:
             server.terminate()
             server.wait()

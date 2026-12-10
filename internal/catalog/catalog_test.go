@@ -810,11 +810,13 @@ func BenchmarkKOReaderDuplicateLookup(b *testing.B) {
 	}
 }
 
-func BenchmarkUnchangedLibraryScan(b *testing.B) { benchmarkUnchangedScan(b, false) }
+func BenchmarkUnchangedLibraryScan(b *testing.B) { benchmarkUnchangedScan(b, false, false) }
 
-func BenchmarkUnchangedEditedLibraryScan(b *testing.B) { benchmarkUnchangedScan(b, true) }
+func BenchmarkUnchangedEditedLibraryScan(b *testing.B) { benchmarkUnchangedScan(b, true, false) }
 
-func benchmarkUnchangedScan(b *testing.B, edited bool) {
+func BenchmarkRestoredLibraryScan(b *testing.B) { benchmarkUnchangedScan(b, true, true) }
+
+func benchmarkUnchangedScan(b *testing.B, edited, restored bool) {
 	root := b.TempDir()
 	data, err := os.ReadFile("../archive/testdata/panels.epub")
 	if err != nil {
@@ -848,6 +850,14 @@ func benchmarkUnchangedScan(b *testing.B, edited bool) {
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
+		if restored {
+			b.StopTimer()
+			lib, err = Open(root, db)
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.StartTimer()
+		}
 		report, err := lib.Refresh()
 		if err != nil || report.Books != 1000 || report.Opened != 0 || len(report.Errors) > 0 {
 			b.Fatalf("%+v %v", report, err)
