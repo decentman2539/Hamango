@@ -6,6 +6,9 @@ steps:
     image: golang:1.26-bookworm
     environment:
       GOPROXY: "https://goproxy.cn|https://proxy.golang.org"
+    volumes:
+      - mangagopher-gomod-${CI_PIPELINE_EVENT}:/go/pkg/mod
+      - mangagopher-go-build-${CI_PIPELINE_EVENT}:/root/.cache/go-build
     commands:
       - apt-get update
       - apt-get install -y --no-install-recommends poppler-utils
@@ -16,6 +19,8 @@ steps:
 
   - name: frontend
     image: node:22-bookworm-slim
+    volumes:
+      - mangagopher-npm-${CI_PIPELINE_EVENT}:/root/.npm
     commands:
       - cd web
       - npm ci
@@ -27,6 +32,8 @@ steps:
     environment:
       MG_CHECK_SERVER: .local/check-server
       CHROME_BIN: /usr/bin/chromium
+    volumes:
+      - mangagopher-npm-${CI_PIPELINE_EVENT}:/root/.npm
     commands:
       - apt-get update
       - apt-get install -y --no-install-recommends chromium fonts-noto-cjk fonts-dejavu-core poppler-utils python3-pil debianutils
@@ -81,5 +88,7 @@ steps:
         branch: main
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
+      - mangagopher-promotion:/promotion
     commands:
-      - docker build --target checked-frontend --build-arg "VERSION=$(cat VERSION)-dev.$CI_PIPELINE_NUMBER" --build-arg "REVISION=$CI_COMMIT_SHA" -t "mangagopher:sha-$CI_COMMIT_SHA" .
+      - docker build --label "io.mangagopher.pipeline=$CI_PIPELINE_NUMBER" --target checked-frontend --build-arg "VERSION=$(cat VERSION)-dev.$CI_PIPELINE_NUMBER" --build-arg "REVISION=$CI_COMMIT_SHA" -t "mangagopher:sha-$CI_COMMIT_SHA" .
+      - sh scripts/promote-local.sh

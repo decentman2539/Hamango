@@ -1,7 +1,7 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>MangaGopher</Name>
-  <Repository>mangagopher:sha-REPLACE_WITH_COMMIT</Repository>
+  <Repository>mangagopher:latest</Repository>
   <Network>bridge</Network>
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
@@ -9,5 +9,7 @@
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
   <Config Name="Web UI" Target="8080" Default="18082" Mode="tcp" Type="Port" Display="always" Required="true" Mask="false">18082</Config>
   <Config Name="Appdata" Target="/data" Default="" Mode="rw" Type="Path" Display="always" Required="true" Mask="false"></Config>
-  <Config Name="Books" Target="/books" Default="" Mode="ro" Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="Books" Target="/books" Default="" Mode="ro" Type="Path" Display="always" Required="true" Mask="false"></Config>
+  <Config Name="Watchtower enable" Target="com.centurylinklabs.watchtower.enable" Default="true" Mode="" Type="Label" Display="advanced" Required="true" Mask="false">true</Config>
+  <Config Name="Watchtower no-pull" Target="com.centurylinklabs.watchtower.no-pull" Default="true" Mode="" Type="Label" Display="advanced" Required="true" Mask="false">true</Config>
 </Container>
