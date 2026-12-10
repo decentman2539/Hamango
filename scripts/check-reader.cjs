@@ -1942,8 +1942,15 @@ with ZipFile(sys.argv[1], 'a') as book:
       await admin.locator('.shelf-ready .volume-card .card').first().waitFor()
       const credentialFile = path.join(temp, 'shelf-credentials.json')
       fs.writeFileSync(credentialFile, JSON.stringify({email:'admin@example.test', password:'test-reader'}), {mode:0o600})
-      execFileSync(process.execPath, [path.join(root, 'scripts/check-live-shelf.cjs'), base, credentialFile],
-        {cwd:root, stdio:'inherit'})
+      const args = [path.join(root, 'scripts/check-live-shelf.cjs'), base, credentialFile]
+      const options = {cwd:root, stdio:'inherit'}
+      execFileSync(process.execPath, args, options)
+      const response = await admin.request.get(base + '/api/books')
+      assert(response.ok())
+      for (const {id, pages} of await response.json()) {
+        assert((await admin.request.put(`${base}/api/books/${id}/progress`, {data:pages})).ok())
+      }
+      execFileSync(process.execPath, [...args, '--all-read'], options)
       return
     }
     if (process.argv.includes('--empty-shelf-scan')) {
