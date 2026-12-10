@@ -29,7 +29,7 @@ func (lib *Library) writeScanIdentities(tx *sql.Tx, books []Book) error {
 	batch := scanWrite{query: identityBatchSQL}
 	for i := range books {
 		book := &books[i]
-		if old, ok := lib.lookup(book.ID); ok && old.digest == book.digest && old.Source == book.Source {
+		if old, ok := lib.byID[book.ID]; ok && lib.books[old].digest == book.digest && lib.books[old].Source == book.Source {
 			continue
 		}
 		if args == nil {
@@ -178,14 +178,13 @@ func (lib *Library) matchVolumeIdentities(books []Book, edits map[string]Metadat
 	assign := func(i int, id string) { ids[i] = id; used[id] = true }
 	oldContent := map[volumeContent][]string{}
 	newContent := map[volumeContent][]int{}
-	for i, b := range books {
-		path := volumePath{b.LibraryID, b.Source}
-		if old, exists := lib.lookup(b.ID); exists {
-			if old.digest == b.digest {
-				assign(i, old.ID)
-				continue
-			}
+	for i := range books {
+		b := &books[i]
+		if old, exists := lib.byID[b.ID]; exists && lib.books[old].digest == b.digest {
+			assign(i, b.ID)
+			continue
 		}
+		path := volumePath{b.LibraryID, b.Source}
 		if matches := same[exact{path, b.digest}]; len(matches) == 1 && b.digest != "" {
 			assign(i, matches[0])
 			continue
@@ -220,8 +219,8 @@ func (lib *Library) matchVolumeIdentities(books []Book, edits map[string]Metadat
 			assign(i, id)
 		}
 		b.ID = ids[i]
-		if old, ok := lib.lookup(b.ID); ok {
-			b.Added = old.Added
+		if old, ok := lib.byID[b.ID]; ok {
+			b.Added = lib.books[old].Added
 		} else {
 			b.Added = 0
 		}

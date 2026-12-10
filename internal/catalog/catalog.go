@@ -635,17 +635,23 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 	if err := lib.writeScanIdentities(tx, books); err != nil {
 		return err
 	}
-	for i, book := range books {
-		if old, exists := lib.lookup(book.ID); !exists || old.analysisVersion != book.analysisVersion || old.version != book.version || old.Path != book.Path || old.documentID != book.documentID || old.metadataWarning != book.metadataWarning || old.ArchiveMetadata != book.ArchiveMetadata {
-			if err := cacheAnalysis(tx, &analysisWrite, book); err != nil {
+	for i := range books {
+		book := &books[i]
+		index, exists := lib.byID[book.ID]
+		var old *Book
+		if exists {
+			old = &lib.books[index]
+		}
+		if old == nil || old.analysisVersion != book.analysisVersion || old.version != book.version || old.Path != book.Path || old.documentID != book.documentID || old.metadataWarning != book.metadataWarning || old.ArchiveMetadata != book.ArchiveMetadata {
+			if err := cacheAnalysis(tx, &analysisWrite, *book); err != nil {
 				return err
 			}
-			if err := indexWriter.indexBook(tx, book); err != nil {
+			if err := indexWriter.indexBook(tx, *book); err != nil {
 				return err
 			}
 		}
 		if indexed, restored := lib.restoredIndex[book.ID]; restored {
-			search, key, writer := searchText(book), volumeKey(book.Number), writerKey(book.Writer)
+			search, key, writer := searchText(*book), volumeKey(book.Number), writerKey(book.Writer)
 			if indexed.search != search || indexed.volumeKey != key || indexed.writerKey != writer || indexed.releaseDate != book.ReleaseDate {
 				if _, err := tx.Exec("UPDATE shelf SET search=?,volume_key=?,writer_key=?,release_date=? WHERE id=? AND (search<>? OR volume_key IS NOT ? OR writer_key<>? OR release_date<>?)", search, key, writer, book.ReleaseDate, book.ID, search, key, writer, book.ReleaseDate); err != nil {
 					return err

@@ -53,3 +53,48 @@ func benchmarkInitialScan(b *testing.B, sample, extension string) {
 		}
 	}
 }
+
+func BenchmarkAddOneTo50000CBZ(b *testing.B) {
+	const volumes = 50000
+	root := b.TempDir()
+	fixture(b, root, "00000.cbz")
+	data, err := os.ReadFile(filepath.Join(root, "00000.cbz"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	for i := 1; i < volumes; i++ {
+		if err := os.WriteFile(filepath.Join(root, fmt.Sprintf("%05d.cbz", i)), fmt.Appendf(append([]byte(nil), data...), "%08d", i), 0600); err != nil {
+			b.Fatal(err)
+		}
+	}
+	db, err := sql.Open("sqlite3", filepath.Join(b.TempDir(), "catalog.sqlite"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	b.StopTimer()
+	for i := range b.N {
+		added := filepath.Join(root, fmt.Sprintf("added-%d.cbz", i))
+		if err := os.WriteFile(added, fmt.Appendf(append([]byte(nil), data...), "added-%08d", i), 0600); err != nil {
+			b.Fatal(err)
+		}
+		b.StartTimer()
+		report, err := lib.Refresh()
+		b.StopTimer()
+		if err != nil || report.Books != volumes+1 || report.Opened != 1 || len(report.Errors) != 0 {
+			b.Fatalf("%+v %v", report, err)
+		}
+		if err := os.Remove(added); err != nil {
+			b.Fatal(err)
+		}
+		if report, err := lib.Refresh(); err != nil || report.Books != volumes || report.Opened != 0 || len(report.Errors) != 0 {
+			b.Fatalf("reset: %+v %v", report, err)
+		}
+	}
+}
