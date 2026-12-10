@@ -37,13 +37,29 @@ function jump() {
 .catalog-pagination, form {
   display: flex;
   align-items: center;
-  gap: .5rem;
+  gap: 10px;
   flex-wrap: wrap;
 }
 .catalog-pagination {
   height: auto;
-  min-height: 64px;
-  padding: 12px;
+  min-height: 56px;
+  margin-top: 28px;
+  padding: 12px 18px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  justify-content: center;
 }
-input { width: 5rem; }
+.catalog-pagination a {
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-subtle);
+  font-size: 14px;
+}
+.catalog-pagination a:hover {
+  background: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+input { width: 5.2rem; text-align: center; }
 </style>

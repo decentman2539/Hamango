@@ -93,16 +93,29 @@ const sections=computed(()=>[
 </script>
 <template>
 <div ref="dashboard" class="wrap" :class="{'shelf-ready':!loading && !error}">
-  <div class="row"><h1 ref="heading" tabindex="-1">{{props.historyOnly?'历史记录':'主页'}}</h1><RouterLink to="/library">书库</RouterLink></div>
+  <span ref="heading" tabindex="-1" class="sr-only">{{props.historyOnly?'历史记录':'主页'}}</span>
   <p v-if="error" role="alert">{{error}} <button @click="refresh">重试</button></p>
   <template v-if="historyOnly">
     <p v-if="loading" role="status">正在加载阅读记录…</p>
     <p v-else-if="!error && !history.length">暂无阅读记录</p>
-    <ol class="history"><li v-for="entry in history" :key="entry.book.id">
-      <RouterLink :to="{path:'/book/'+entry.book.id+'/read', query:{from:'history', historyPage:page > 1 ? page : undefined}}" @click="rememberKeyboardLink"><img v-nearby-cover="coverURL(entry.book)" alt="" width="54" height="81"><span><strong class="card-title" :title="entry.book.title">{{entry.book.title}}</strong><small>{{entry.page>=entry.book.pages?'已读完':'第 '+entry.page+' 页'}} · {{entry.book.pages}} 页</small></span></RouterLink>
-      <time v-if="entry.readAt">{{new Date(entry.readAt).toLocaleString()}}</time>
-    </li></ol>
-    <nav v-if="page>1 || hasNext" aria-label="历史分页"><RouterLink v-if="page>1" :to="{query:{page:String(page-1)}}">上一页</RouterLink><span>第 {{page}} 页</span><RouterLink v-if="hasNext" :to="{query:{page:String(page+1)}}">下一页</RouterLink></nav>
+    <div v-else class="grid history-grid">
+      <RouterLink
+        v-for="entry in history"
+        :key="entry.book.id"
+        class="card"
+        :to="{path:'/book/'+entry.book.id+'/read', query:{from:'history', historyPage:page > 1 ? page : undefined}}"
+        @click="rememberKeyboardLink"
+      >
+        <div class="card-cover">
+          <img v-nearby-cover="coverURL(entry.book)" alt="">
+          <progress :value="entry.page" :max="entry.book.pages" :aria-label="entry.book.title+' 阅读进度'"></progress>
+        </div>
+        <strong class="card-title" :title="entry.book.title">{{entry.book.title}}</strong>
+        <small class="history-meta">{{entry.page>=entry.book.pages?'已读完':'第 '+entry.page+' / '+entry.book.pages+' 页'}}</small>
+        <small v-if="entry.readAt" class="history-time">{{new Date(entry.readAt).toLocaleString()}}</small>
+      </RouterLink>
+    </div>
+    <nav v-if="page>1 || hasNext" class="pager-nav" aria-label="历史分页"><RouterLink v-if="page>1" :to="{query:{page:String(page-1)}}">上一页</RouterLink><span>第 {{page}} 页</span><RouterLink v-if="hasNext" :to="{query:{page:String(page+1)}}">下一页</RouterLink></nav>
   </template>
   <template v-else>
     <p v-if="loading">正在加载书库…</p>
@@ -121,8 +134,36 @@ const sections=computed(()=>[
 </template>
 
 <style scoped>
-.history a {min-width: 0; overflow-wrap: anywhere}
-.history img {aspect-ratio: 2 / 3; object-fit: contain; flex-shrink: 0}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+.history-grid {
+  margin-top: 0;
+}
+.history-meta {
+  font-size: 12px;
+  color: var(--accent-hover);
+}
+.history-time {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.pager-nav {
+  margin-top: 24px;
+  background: transparent;
+  border: 0;
+  height: auto;
+  justify-content: center;
+  gap: 16px;
+}
 @media (max-width: 600px) {
   .home-section {margin-block: 20px}
   .home-section h2 {margin-block: 0 10px}
@@ -135,19 +176,24 @@ const sections=computed(()=>[
   .history li {display: grid; gap: 4px; justify-content: stretch}
   .history time {margin-inline-start: 70px}
 }
-.card-cover {position: relative}
+.card-cover {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--bg-input);
+}
 .card-cover img {display: block}
 .card-cover progress {
   position: absolute;
   inset: auto 0 0;
   width: 100%;
-  height: 5px;
+  height: 4px;
   border: 0;
-  border-radius: 0 0 4px 4px;
+  border-radius: 0;
   overflow: hidden;
-  background: #424242;
+  background: rgba(15, 17, 23, 0.72);
 }
-progress::-webkit-progress-bar {background: #424242}
-progress::-webkit-progress-value {background: #efad37}
-progress::-moz-progress-bar {background: #efad37}
+progress::-webkit-progress-bar {background: rgba(15, 17, 23, 0.72)}
+progress::-webkit-progress-value {background: var(--accent)}
+progress::-moz-progress-bar {background: var(--accent)}
 </style>

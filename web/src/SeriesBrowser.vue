@@ -121,7 +121,8 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
     <template #heading><h1>{{libraries.find(l=>String(l.id)===library)?.name || '全部书库'}} · 系列</h1></template>
     <template #before><RouterLink :to="{path:shelf, query:{...filters,q:query || undefined,filters:route.query.filters,tagSearch:route.query.tagSearch,sort:route.query.volumeSort,seriesSort:sort || undefined,seriesInitial:initial || undefined,page:route.query.volumePage,seriesPage:route.query.page}}">按卷册浏览</RouterLink></template>
   </ShelfFilters>
-  <form @submit.prevent="search"><label>系列或卷册 <input type="search" v-model="term"></label> <button>搜索系列</button></form>
+  <form class="actions" style="margin: 12px 0;" @submit.prevent="search"><label>系列或卷册 <input type="search" v-model="term"></label> <button>搜索系列</button></form>
+  <div class="actions" style="margin: 12px 0;">
   <label>系列排序
     <select ref="sortSelect" :value="randomSort ? 'random' : sort" @change="changeSort">
       <option v-for="option in sortOptions" :key="option.value" :value="option.value">{{option.label}}</option>
@@ -136,6 +137,7 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
     </select>
   </label>
   <button v-if="randomSort" @click="reshuffle">重新打乱</button>
+  </div>
   <p v-if="error" role="alert">{{error.message}} <button v-if="!(error instanceof ShelfFilterError)" @click="retrySeries">重试</button></p>
   <p v-else-if="loading && !keepVisibleDuringRefresh">正在加载系列…</p>
   <template v-else>

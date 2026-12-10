@@ -3,6 +3,7 @@ import {createRouter,createWebHashHistory,type RouteLocationNormalized} from 'vu
 import Search from './Search.vue'
 import App from './App.vue'
 import AccountForm from './AccountForm.vue'
+import Users from './Users.vue'
 import ChangePassword from './ChangePassword.vue'
 import ApiKeys from './ApiKeys.vue'
 import Collections from './Collections.vue'
@@ -23,7 +24,7 @@ const router=createRouter({history:createWebHashHistory(),routes:[
  {path:'/search',component:Search,meta:{...watchedCatalog, volumeShelf:true}},
  {path:'/manage/duplicates',component:Duplicates,meta:watchedCatalog},
  {path:'/account/password',name:'change-password',component:ChangePassword,meta:{keepMountedDuringLibraryRefresh:true}},
- {path:'/manage/readers/new',name:'add-reader',component:AccountForm,meta:{keepMountedDuringLibraryRefresh:true}},
+ {path:'/manage/readers/new',name:'add-reader',component:Users,meta:{keepMountedDuringLibraryRefresh:true}},
  {path:'/account/api-keys',component:ApiKeys,meta:{keepMountedDuringLibraryRefresh:true}},
  {path:'/browse-series/:library?',component:SeriesBrowser,meta:watchedCatalog},
  {path:'/collections/:id?',component:Collections,meta:watchedCatalog},{path:'/readlists/:id?',component:ReadLists,meta:watchedCatalog},{path:'/',component:Dashboard,meta:watchedCatalog},{path:'/history',component:Dashboard,props:{historyOnly:true},meta:watchedCatalog},{path:'/manage/libraries',component:Libraries,meta:{keepMountedDuringLibraryRefresh:true}},{path:'/tasks',component:Tasks},{path:'/library/:library?',component:Shelf,meta:{...watchedCatalog, volumeShelf:true}},{path:'/library/:library/series/:series',component:Shelf,meta:{...watchedCatalog, volumeShelf:true}},{path:'/series/:series',component:Shelf,meta:{...watchedCatalog, volumeShelf:true}},

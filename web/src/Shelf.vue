@@ -119,7 +119,7 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
 </template>
 <template v-if="route.params.library && route.params.series">
   <SeriesVolumeImport v-if="user?.admin && current" :key="route.path" :library="current.id" :series="String(route.params.series)"/>
-  <a v-if="user?.download && current" :href="seriesFile" download>下载系列</a>
+  <div v-if="user?.download && current" class="actions" style="margin: 10px 0;"><a :href="seriesFile" download>下载系列</a></div>
 </template>
 </ShelfFilters>
 <RouterLink v-if="route.query.q" class="chip search-filter" :to="{query: {...route.query, q: undefined, page: undefined, seriesPage: undefined}}"
