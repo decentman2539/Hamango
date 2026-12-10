@@ -777,7 +777,7 @@ async function verifyListNavigation(page, base) {
 
 async function verifyDashboardRename(page, base) {
   await page.goto(base + '/#/')
-  const recent = page.locator('[data-home-row="最近添加的书籍"]')
+  const recent = page.locator('[data-home-row="recent-books"]')
   await recent.getByRole('link', {name:'Fern Valley', exact:true}).click()
   await saveTitleWhileLeaving(page, '林谷手记', async () => {
     await page.goBack()
@@ -833,13 +833,13 @@ async function verifyFinishFromDashboard(page, base) {
   assert((await page.request.put(base + '/api/books/' + book.id + '/progress?location=true',
     {data:{page:2, block:0}})).ok())
   await page.goto(base + '/#/')
-  const ongoing = page.locator('[data-home-row="继续阅读"]').getByRole('link', {name:/Moon Atlas/})
+  const ongoing = page.locator('[data-home-row="continue-reading"]').getByRole('link', {name:/Moon Atlas/})
   await ongoing.press('Enter')
   await page.getByAltText('第 2 页', {exact:true}).evaluate(img => img.decode())
   await page.keyboard.press('Escape')
   await page.getByRole('link', {name:'返回主页', exact:true}).press('Enter')
   await ongoing.waitFor()
-  await page.waitForFunction(() => document.activeElement?.closest('[data-home-row="继续阅读"]') !== null &&
+  await page.waitForFunction(() => document.activeElement?.closest('[data-home-row="continue-reading"]') !== null &&
     document.activeElement?.textContent?.includes('Moon Atlas'), null, {timeout:3000})
   await ongoing.click()
   await page.getByAltText('第 2 页', {exact:true}).evaluate(img => img.decode())
@@ -851,7 +851,7 @@ async function verifyFinishFromDashboard(page, base) {
   await page.keyboard.press('Escape')
   await page.getByRole('link', {name:'返回主页', exact:true}).click({timeout:3000})
   await page.waitForURL(url => url.hash === '#/')
-  const recent = page.locator('[data-home-row="最近阅读的书籍"]').getByRole('link', {name:/Moon Atlas/})
+  const recent = page.locator('[data-home-row="recently-read"]').getByRole('link', {name:/Moon Atlas/})
   await recent.getByText('已读完', {exact:true}).waitFor()
   assert.equal(await ongoing.count(), 0)
 }
@@ -953,7 +953,7 @@ async function verifyReaderConnection(page, base, email, temp) {
   const webReader = await page.context().browser().newPage({storageState:await page.context().storageState()})
   try {
     await webReader.goto(base + '/#/')
-    const resume = webReader.locator('[data-home-row="继续阅读"]').getByRole('link', {name:/Amber Coast/})
+    const resume = webReader.locator('[data-home-row="continue-reading"]').getByRole('link', {name:/Amber Coast/})
     assert.match(await resume.innerText(), /第 2 页/)
     await resume.click()
     await webReader.getByAltText('第 2 页', {exact:true}).evaluate(img => img.decode())
@@ -3973,7 +3973,7 @@ for i in range(24):
       const restrictedBook = adminBooks.find(book => book.title === restrictedTitle)
       assert(restrictedBook && restrictedBook.libraryId === libraryID)
       assert.equal((await reader.request.get(base + '/api/books/' + restrictedBook.id)).status(), 404)
-      const cards = checkExternalDashboard ? '[data-home-row="最近添加的书籍"] .card' : checkExternalSearch ? '[data-results="/api/shelf"] .card' : '.card'
+      const cards = checkExternalDashboard ? '[data-home-row="recent-books"] .card' : checkExternalSearch ? '[data-results="/api/shelf"] .card' : '.card'
       const card = reader.locator(cards).filter({has:reader.getByText('外部扫描样书', {exact:true})})
       try {
         await card.waitFor({timeout:4000})
@@ -5705,7 +5705,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     console.log('通过：重启后从第 3 页续读，另一账号独立读至第 2 页。')
     await admin.setViewportSize({width:375, height:640})
     await admin.goto(base + '/#/')
-    const recent = admin.locator('section').filter({has:admin.getByRole('heading', {name:'最近添加的书籍'})})
+    const recent = admin.locator('section').filter({has:admin.getByRole('heading', {name:'新增卷册'})})
     const card = recent.locator('.card').last()
     await card.scrollIntoViewIfNeeded()
     const previousTop = await admin.evaluate(() => window.scrollY)
