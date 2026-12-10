@@ -49,7 +49,7 @@ onUnmounted(()=>{
   <div class="row"><h2>{{task.libraryName ? task.libraryName + (task.kind === 'analysis' ? ' · 分析书库' : task.kind === 'metadata' ? ' · 刷新元数据' : task.kind === 'deep' ? ' · 深度扫描' : ' · 扫描') : '书库扫描'}} #{{task.id}}</h2><strong>{{scanStateLabels[task.state]}}</strong></div>
   <p><time>{{new Date(task.started).toLocaleString()}}</time>
    <span v-if="task.finished && task.state !== 'interrupted'"> · 耗时 {{((task.finished-task.started)/1000).toFixed(2)}} 秒</span></p>
-  <p v-if="task.progress">
+  <p v-if="task.progress" class="scan-progress">
    <template v-if="task.progress.libraryName">{{task.progress.libraryName}} · </template>
    <template v-if="task.progress.phase === 'directories'">检查目录</template>
    <template v-else-if="task.progress.phase === 'archives'">
@@ -69,6 +69,8 @@ onUnmounted(()=>{
 .scan-job {padding: 16px 0; border-bottom: 1px solid #393939}
 .scan-job h2 {font-size: 18px; margin: 0}
 .scan-job li {overflow-wrap: anywhere}
+.scan-progress {overflow-wrap: anywhere}
+.scan-progress progress {display: block; width: min(100%, 24rem); margin-top: 6px}
 @media (max-width: 600px) {
   .row {flex-wrap: wrap; gap: 8px}
   .scan-job h2 {overflow-wrap: anywhere}
