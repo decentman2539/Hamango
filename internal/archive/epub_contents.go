@@ -41,7 +41,7 @@ func EPUBContents(filename string) ([]ContentsEntry, error) {
 			}
 		}
 	}
-	pages, count := book.spinePages(document)
+	pages, count := book.spinePages(book.manifestPaths(document))
 	for _, source := range []struct {
 		path  string
 		links func([]byte, string, map[string]int) ([]ContentsEntry, error)
