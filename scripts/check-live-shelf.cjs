@@ -3,8 +3,9 @@ const {readFileSync} = require('node:fs')
 const {performance} = require('node:perf_hooks')
 const {chromium} = require('playwright')
 
-async function check(base, credentialFile) {
-  assert(base && credentialFile, 'Usage: node scripts/check-live-shelf.cjs BASE_URL CREDENTIAL_FILE')
+async function check(base, credentialFile, mode) {
+  assert(base && credentialFile && (mode === undefined || mode === '--all-read'),
+    'Usage: node scripts/check-live-shelf.cjs BASE_URL CREDENTIAL_FILE [--all-read]')
   const credentials = JSON.parse(readFileSync(credentialFile, 'utf8'))
   const browser = await chromium.launch({executablePath: process.env.CHROME_BIN})
   try {
@@ -35,6 +36,7 @@ async function check(base, credentialFile) {
     let shelfPage = 1
     let book = first.items.find(readable)
     let checkedItems = first.items.length
+    let unreadTotal
 
     if (total > first.items.length) {
       const next = await page.request.get(`${base}/api/shelf?page=2`)
@@ -58,6 +60,53 @@ async function check(base, credentialFile) {
       assert.equal(await card(first.items[0].id).count(), 0)
       await pagination.getByRole('link', {name:'上一页', exact:true}).click()
       await card(first.items[0].id).waitFor()
+
+      const unreadResponse = await page.request.get(`${base}/api/shelf?state=unread`)
+      assert(unreadResponse.ok(), 'Unable to read the unread shelf')
+      const unread = await unreadResponse.json()
+      unreadTotal = unread.total
+      const visibleIDs = () => page.locator('.shelf-ready .volume-card a.card').evaluateAll(
+        links => links.map(link => link.hash.split('?')[0].split('/').at(-1))
+      )
+      await page.getByRole('button', {name:'筛选', exact:true}).click()
+      await page.getByRole('checkbox', {name:'未读', exact:true}).check()
+      await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('state') === 'unread')
+      if (unread.items.length) {
+        await card(unread.items[0].id).waitFor()
+        assert.deepEqual(await visibleIDs(), unread.items.map(item => item.id))
+      } else {
+        assert.equal(unread.total, 0)
+        await page.getByText('没有找到书籍', {exact:true}).waitFor()
+        assert.equal(await pagination.count(), 0)
+      }
+      if (unread.total > unread.items.length) {
+        const nextUnreadResponse = await page.request.get(`${base}/api/shelf?state=unread&page=2`)
+        assert(nextUnreadResponse.ok(), 'Unable to read unread shelf page 2')
+        const nextUnread = await nextUnreadResponse.json()
+        assert.equal(nextUnread.total, unread.total)
+        assert.equal(nextUnread.items.length, Math.min(unread.items.length, unread.total - unread.items.length))
+        const unreadIDs = new Set(unread.items.map(item => item.id))
+        assert(nextUnread.items.every(item => !unreadIDs.has(item.id)), 'Unread shelf pages overlap')
+        await pagination.getByRole('link', {name:'下一页', exact:true}).click()
+        await page.waitForURL(url => {
+          const query = new URLSearchParams(url.hash.split('?')[1])
+          return query.get('state') === 'unread' && query.get('page') === '2'
+        })
+        await card(nextUnread.items[0].id).waitFor()
+        assert.deepEqual(await visibleIDs(), nextUnread.items.map(item => item.id))
+      }
+      await page.getByRole('button', {name:'清除筛选', exact:true}).click()
+      await page.waitForURL(url => {
+        const query = new URLSearchParams(url.hash.split('?')[1])
+        return !query.has('state') && (query.get('page') ?? '1') === '1'
+      })
+      await card(first.items[0].id).waitFor()
+      assert.deepEqual(await visibleIDs(), first.items.map(item => item.id))
+    }
+    if (mode === '--all-read') {
+      assert.equal(unreadTotal, 0, 'Use a shelf with multiple pages and every volume marked read')
+      console.log(JSON.stringify({books:total, unreadTotal, shelfMs, scanState:scan.state}))
+      return
     }
     for (let candidatePage = checkedItems > first.items.length ? 3 : 2; !book && checkedItems < total; candidatePage++) {
       const next = await page.request.get(`${base}/api/shelf?page=${candidatePage}`)
@@ -113,7 +162,7 @@ async function check(base, credentialFile) {
       assert(cleared.ok())
       assert.equal(await cleared.json(), 0)
     }
-    console.log(JSON.stringify({books:total, shelfMs, pageTurnMs, resumeMs, scanState:scan.state, resumedPage:2, shelfPage}))
+    console.log(JSON.stringify({books:total, unreadTotal, shelfMs, pageTurnMs, resumeMs, scanState:scan.state, resumedPage:2, shelfPage}))
   } finally {
     await browser.close()
   }
