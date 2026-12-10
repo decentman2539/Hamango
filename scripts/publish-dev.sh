@@ -14,7 +14,8 @@ printf '%s' "$MG_RELEASE_TOKEN" |
 
 version="$(cat VERSION)-dev.$CI_PIPELINE_NUMBER+g$(git rev-parse --short=12 HEAD)"
 image="$MG_RELEASE_REPOSITORY:sha-$CI_COMMIT_SHA"
-docker build --build-arg "VERSION=$version" --build-arg "REVISION=$CI_COMMIT_SHA" \
+test -s web/dist/index.html
+docker build --target checked-frontend --build-arg "VERSION=$version" --build-arg "REVISION=$CI_COMMIT_SHA" \
   --build-arg 'GOPROXY=https://goproxy.cn|https://proxy.golang.org' --tag "$image" .
 docker push "$image"
 

@@ -12,3 +12,5 @@
 !web/vite.config.*
 !web/src/
 !web/src/**
+!web/dist/
+!web/dist/**
