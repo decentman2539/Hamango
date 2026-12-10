@@ -20,9 +20,7 @@ FROM debian:bookworm-slim AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends curl poppler-utils && rm -rf /var/lib/apt/lists/* && install -d -o 65532 -g 65532 /data /books
 WORKDIR /app
 
-FROM runtime AS application
-COPY --from=frontend /src/web/dist ./web/dist
-COPY --from=backend /out/mangagopher /usr/local/bin/mangagopher
+FROM runtime AS configured
 ARG VERSION
 ARG REVISION
 LABEL org.opencontainers.image.version=$VERSION org.opencontainers.image.revision=$REVISION
@@ -31,3 +29,11 @@ EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=4s CMD curl -fsS http://127.0.0.1:8080/healthz || exit 1
 ENTRYPOINT ["mangagopher"]
 CMD ["-listen", ":8080", "-library", "/books", "-database", "/data/catalog.sqlite"]
+
+FROM configured AS checked-frontend
+COPY web/dist ./web/dist
+COPY --from=backend /out/mangagopher /usr/local/bin/mangagopher
+
+FROM configured AS application
+COPY --from=frontend /src/web/dist ./web/dist
+COPY --from=backend /out/mangagopher /usr/local/bin/mangagopher
