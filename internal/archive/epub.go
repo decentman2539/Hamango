@@ -80,7 +80,7 @@ func epubPath(document, href string) (string, error) {
 	return name, nil
 }
 
-func (book *epubPackage) spinePages(document string) (map[string]int, int) {
+func (book *epubPackage) manifestPaths(document string) map[string]string {
 	paths := make(map[string]string)
 	for _, item := range book.Manifest {
 		name, err := epubPath(document, item.Href)
@@ -88,6 +88,10 @@ func (book *epubPackage) spinePages(document string) (map[string]int, int) {
 			paths[item.ID] = name
 		}
 	}
+	return paths
+}
+
+func (book *epubPackage) spinePages(paths map[string]string) (map[string]int, int) {
 	pages := make(map[string]int)
 	count := 0
 	for _, entry := range book.SpineInfo.Entries {
@@ -413,29 +417,37 @@ func (v *Volume) loadEPUB(files []*zip.File, page int) error {
 	if err != nil {
 		return err
 	}
-	manifest := make(map[string]epubItem, len(book.Manifest))
-	setCover := func(item epubItem) {
-		name, err := epubPath(document, item.Href)
-		if err == nil && index[name] != nil && ImageType(name) != "" {
+	type resolvedItem struct {
+		name, media string
+		err         error
+	}
+	manifest := make(map[string]resolvedItem, len(book.Manifest))
+	paths := make(map[string]string, len(book.Manifest))
+	setCover := func(name string) {
+		if index[name] != nil && ImageType(name) != "" {
 			v.EPUBCover = index[name].Open
 		}
 	}
 	for _, item := range book.Manifest {
-		manifest[item.ID] = item
+		name, err := epubPath(document, item.Href)
+		manifest[item.ID] = resolvedItem{name, item.Media, err}
+		if err == nil {
+			paths[item.ID] = name
+		}
 		for _, property := range strings.Fields(item.Properties) {
 			if property == "cover-image" {
-				setCover(item)
+				setCover(name)
 			}
 		}
 	}
 	if v.EPUBCover == nil {
 		for _, meta := range book.Meta {
 			if meta.Name == "cover" {
-				setCover(manifest[meta.Content])
+				setCover(manifest[meta.Content].name)
 			}
 		}
 	}
-	pages, _ := book.spinePages(document)
+	pages, _ := book.spinePages(paths)
 	ordinal := 0
 	missingImages := 0
 	for _, entry := range book.SpineInfo.Entries {
@@ -446,13 +458,16 @@ func (v *Volume) loadEPUB(files []*zip.File, page int) error {
 		if page > 0 && ordinal != page {
 			continue
 		}
-		item := manifest[entry.Ref]
-		name, err := epubPath(document, item.Href)
-		if err != nil {
-			return err
+		item, exists := manifest[entry.Ref]
+		if !exists {
+			return errors.New("EPUB 资源位置无效")
 		}
-		if item.Media == "application/xhtml+xml" || item.Media == "image/svg+xml" {
-			blocks, err := epubBlocks(index[name], item.Media == "image/svg+xml", false, pages)
+		if item.err != nil {
+			return item.err
+		}
+		name := item.name
+		if item.media == "application/xhtml+xml" || item.media == "image/svg+xml" {
+			blocks, err := epubBlocks(index[name], item.media == "image/svg+xml", false, pages)
 			if err != nil {
 				return err
 			}
