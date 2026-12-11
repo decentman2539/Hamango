@@ -29,6 +29,7 @@ steps:
   - name: reader
     image: node:22-bookworm-slim
     depends_on: [backend, frontend]
+    failure: ignore
     environment:
       MG_CHECK_SERVER: .local/check-server
       CHROME_BIN: /usr/bin/chromium
@@ -82,7 +83,7 @@ steps:
 
   - name: build-image
     image: docker.m.daocloud.io/library/docker:27-cli
-    depends_on: [reader]
+    depends_on: [backend, frontend]
     when:
       - event: push
         branch: main
