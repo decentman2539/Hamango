@@ -120,6 +120,46 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			Version string `json:"version"`
 		}{lib.Version()})
 	})
+	mux.HandleFunc("GET /api/filesystem", func(w http.ResponseWriter, r *http.Request) {
+		if !currentUser(r).Admin {
+			http.Error(w, "需要管理员权限", http.StatusForbidden)
+			return
+		}
+		prefix := strings.TrimSpace(r.URL.Query().Get("prefix"))
+		if prefix == "" || !strings.HasPrefix(prefix, "/") {
+			prefix = "/"
+		}
+		var dir, base string
+		if strings.HasSuffix(prefix, "/") {
+			dir = filepath.Clean(prefix)
+			base = ""
+		} else {
+			dir = filepath.Dir(prefix)
+			base = strings.ToLower(filepath.Base(prefix))
+		}
+		entries, err := os.ReadDir(dir)
+		dirs := make([]string, 0, 16)
+		if err == nil {
+			for _, entry := range entries {
+				if !entry.IsDir() {
+					continue
+				}
+				name := entry.Name()
+				if strings.HasPrefix(name, ".") && !strings.HasPrefix(base, ".") {
+					continue
+				}
+				if base != "" && !strings.HasPrefix(strings.ToLower(name), base) {
+					continue
+				}
+				dirs = append(dirs, filepath.Join(dir, name))
+				if len(dirs) >= 50 {
+					break
+				}
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(dirs)
+	})
 	mux.HandleFunc("GET /api/libraries", func(w http.ResponseWriter, r *http.Request) {
 		sources, err := lib.Sources()
 		if err != nil {

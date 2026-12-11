@@ -137,7 +137,7 @@ async function submit(remove=false){
      <div v-if="total>24" class="actions"><button type="button" :disabled="page===1" @click="turnSeriesPage(page - 1)">上一页</button><span>第 {{page}} / {{Math.ceil(total/24)}} 页</span><button type="button" :disabled="page*24>=total" @click="turnSeriesPage(page + 1)">下一页</button></div>
     </template>
    </fieldset>
-   <details v-if="draft.series.length"><summary>已选系列</summary><p v-for="member in draft.series" :key="seriesPath(member)">{{label(member)}} <button type="button" @click="toggle(member)">移出</button></p></details>
+   <div v-if="draft.series.length" class="actions" style="margin: 8px 0;"><span v-for="member in draft.series" :key="seriesPath(member)" class="chip">{{label(member)}} <button type="button" @click="toggle(member)" style="padding:0 4px;border:0;background:transparent">×</button></span></div>
    <button :disabled="busy">保存合集</button> <button type="button" :disabled="busy" @click="draft=undefined">取消</button>
    <button v-if="draft.id" type="button" :disabled="busy" @click="submit(true)">删除合集</button>
   </form>

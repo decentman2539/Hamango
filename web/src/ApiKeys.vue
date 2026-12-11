@@ -135,15 +135,15 @@ onMounted(load)
       </li>
     </ul>
   </template>
-  <details class="connection">
-    <summary>连接阅读器</summary>
+  <section class="connection">
+    <h2>连接阅读器</h2>
     <dl>
       <dt>OPDS 2.0</dt><dd><a :href="catalogURL">{{catalogURL}}</a><p>用户名用账号邮箱，密码用 API 密钥。</p></dd>
       <dt>KOReader</dt><dd><code>{{syncURL}}</code><p>用户名用 API 密钥，密码可填任意值。文档匹配选“文件内容”。</p></dd>
       <dt>Mihon</dt><dd><code>{{serverURL}}</code><p>在 Komga 扩展中填写此地址和 API 密钥。</p></dd>
       <dt>API 请求头</dt><dd><code>X-API-Key</code></dd>
     </dl>
-  </details>
+  </section>
 </section>
 </template>
 <style scoped>

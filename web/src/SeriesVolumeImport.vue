@@ -16,16 +16,13 @@ function submit(event: SubmitEvent) {
 
 <template>
   <label>导入到此系列 <input type="file" multiple accept=".cbz,.zip,.cbr,.rar,.pdf,.epub" :disabled="!!importing" @change="importVolume(library, $event, series)"></label>
-  <details>
-    <summary>从服务器导入</summary>
-    <form @submit.prevent="submit">
-      <label>服务器文件路径 <textarea v-model="serverFile" rows="2" placeholder="每行一个绝对路径" required :disabled="!!importing"></textarea></label>
-      <label v-if="sources.length <= 1">目标文件名 <input v-model="destinationName" placeholder="留空沿用原名，不含扩展名" :disabled="!!importing"></label>
-      <button :disabled="!!importing || !sources.length">复制并导入</button>
-      <button value="move" :disabled="!!importing || !sources.length">移动并导入</button>
-      <button value="hardlink" :disabled="!!importing || !sources.length">硬链接并导入</button>
-    </form>
-  </details>
+  <form class="actions" style="margin-top: 8px;" @submit.prevent="submit">
+    <label>从服务器导入 <input v-model="serverFile" placeholder="服务器文件绝对路径" required :disabled="!!importing"></label>
+    <label v-if="sources.length <= 1">目标文件名 <input v-model="destinationName" placeholder="留空沿用原名" :disabled="!!importing"></label>
+    <button :disabled="!!importing || !sources.length">复制并导入</button>
+    <button value="move" :disabled="!!importing || !sources.length">移动并导入</button>
+    <button value="hardlink" :disabled="!!importing || !sources.length">硬链接并导入</button>
+  </form>
   <span v-if="importing" role="status">{{activeFile ? activeFile + '：' : ''}}{{uploadPercent === 100 ? '正在检查并入库…' : '正在上传…'}}
     <progress v-if="uploadPercent !== 100" :value="uploadPercent" max="100" aria-label="上传进度"/>
   </span>

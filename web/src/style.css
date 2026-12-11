@@ -364,7 +364,7 @@ h2 {
 
 .card {
   display: grid;
-  gap: 8px;
+  gap: 3px;
   min-width: 0;
   grid-template-columns: minmax(0, 1fr);
   overflow-wrap: anywhere;
@@ -402,9 +402,10 @@ h2 {
 }
 
 .card strong {
-  font-size: 14px;
+  font-size: 13.5px;
   font-weight: 600;
-  line-height: 1.35;
+  line-height: 1.25;
+  margin-top: 3px;
   color: var(--text-primary);
 }
 
@@ -415,7 +416,8 @@ dt {
 }
 
 .card small {
-  font-size: 12.5px;
+  font-size: 12px;
+  line-height: 1.2;
 }
 
 .card-title {
@@ -953,7 +955,8 @@ button.nav-item {
 #app:has(.reader-view) .sidebar,
 #app:has(.reader-view) .topbar,
 #app:has(.reader-view) .notice,
-#app:has(.reader-view) .sidebar-backdrop {
+#app:has(.reader-view) .sidebar-backdrop,
+.app-shell:not(.has-user) .topbar {
   display: none;
 }
 

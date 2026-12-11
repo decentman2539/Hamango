@@ -24,12 +24,28 @@ async function submit(){
   finally{busy.value=false}
 }
 </script>
-<template><form class="account" @submit.prevent="submit">
-  <h2>{{reader?'重置密码':'修改密码'}}</h2>
+<template><form :class="reader ? 'inline-pw-form' : 'account'" @submit.prevent="submit">
+  <h2 v-if="!reader">修改密码</h2>
   <label v-if="!reader">当前密码<input required type="password" autocomplete="current-password" v-model="current"></label>
   <label>新密码<input required minlength="8" type="password" autocomplete="new-password" v-model="replacement"></label>
   <label>确认新密码<input required type="password" autocomplete="new-password" v-model="confirm"></label>
   <small>修改成功后，所有设备都需要重新登录。</small>
   <p v-if="error" role="alert">{{error}}</p>
-  <button :disabled="busy">保存新密码</button><button type="button" :disabled="busy" @click="emit('cancel')">取消</button>
+  <div class="actions"><button class="primary" :disabled="busy">保存新密码</button><button type="button" :disabled="busy" @click="emit('cancel')">取消</button></div>
 </form></template>
+
+<style scoped>
+.inline-pw-form {
+  display: grid;
+  gap: 14px;
+}
+.inline-pw-form label {
+  display: grid;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--text-secondary);
+}
+.inline-pw-form input {
+  width: 100%;
+}
+</style>

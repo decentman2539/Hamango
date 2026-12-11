@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {onMounted, ref} from 'vue'
+import ChangePassword from './ChangePassword.vue'
 import {libraries, message} from './library'
 import {accountError, connectionError, user} from './session'
 
@@ -7,13 +8,14 @@ type Reader = {
   id: number
   email: string
   download?: boolean
-  libraries: number[]
+  permissions?: Record<number, boolean>
 }
 
 const readers = ref<Reader[]>([])
 const loading = ref(true)
 const loadError = ref('')
 const busyKey = ref('')
+const resetTarget = ref<Reader>()
 
 // Add reader modal
 const showAddModal = ref(false)
@@ -22,13 +24,18 @@ const newPassword = ref('')
 const addError = ref('')
 const adding = ref(false)
 
+function hasLibraryAccess(reader: Reader, libId: number): boolean {
+  return reader.permissions?.[libId] ?? (libId === 1)
+}
+
 async function loadReaders() {
   loading.value = true
   loadError.value = ''
   try {
     const res = await fetch('/api/readers')
     if (!res.ok) throw Error()
-    readers.value = await res.json()
+    const data = await res.json()
+    readers.value = Array.isArray(data) ? data : []
   } catch {
     loadError.value = '无法加载用户列表'
   } finally {
@@ -62,9 +69,14 @@ async function createReader() {
   }
 }
 
-async function togglePermission(reader: Reader, target: 'download' | number, allowed: boolean) {
+async function togglePermission(reader: Reader, target: 'download' | number, event: Event) {
+  const input = event.target as HTMLInputElement
+  const allowed = input.checked
   const key = `${reader.id}:${target}`
-  if (busyKey.value) return
+  if (busyKey.value) {
+    input.checked = !allowed
+    return
+  }
   busyKey.value = key
   try {
     const url = target === 'download'
@@ -79,11 +91,10 @@ async function togglePermission(reader: Reader, target: 'download' | number, all
     if (target === 'download') {
       reader.download = allowed
     } else {
-      reader.libraries = allowed
-        ? [...new Set([...reader.libraries, target])]
-        : reader.libraries.filter(id => id !== target)
+      reader.permissions = {...reader.permissions, [target]: allowed}
     }
   } catch {
+    input.checked = !allowed
     message.value = '权限更新失败，请重试'
   } finally {
     busyKey.value = ''
@@ -115,6 +126,7 @@ onMounted(loadReaders)
               <th>角色</th>
               <th>可访问书库</th>
               <th>下载权限</th>
+              <th>操作</th>
             </tr>
           </thead>
           <tbody>
@@ -124,6 +136,7 @@ onMounted(loadReaders)
               <td><span class="role-badge role-admin">管理员</span></td>
               <td class="muted">全部书库</td>
               <td class="muted">允许</td>
+              <td class="muted">—</td>
             </tr>
             <!-- Readers -->
             <tr v-for="r in readers" :key="r.id">
@@ -134,9 +147,9 @@ onMounted(loadReaders)
                   <label v-for="lib in libraries" :key="lib.id" class="check-pill">
                     <input
                       type="checkbox"
-                      :checked="r.libraries.includes(lib.id)"
+                      :checked="hasLibraryAccess(r, lib.id)"
                       :disabled="busyKey === `${r.id}:${lib.id}`"
-                      @change="togglePermission(r, lib.id, ($event.target as HTMLInputElement).checked)"
+                      @change="togglePermission(r, lib.id, $event)"
                     >
                     <span>{{ lib.name }}</span>
                   </label>
@@ -148,10 +161,13 @@ onMounted(loadReaders)
                     type="checkbox"
                     :checked="!!r.download"
                     :disabled="busyKey === `${r.id}:download`"
-                    @change="togglePermission(r, 'download', ($event.target as HTMLInputElement).checked)"
+                    @change="togglePermission(r, 'download', $event)"
                   >
                   <span>{{ r.download ? '允许' : '禁止' }}</span>
                 </label>
+              </td>
+              <td>
+                <button type="button" class="btn-xs" @click="resetTarget = r">重置密码</button>
               </td>
             </tr>
           </tbody>
@@ -185,6 +201,21 @@ onMounted(loadReaders)
         </form>
       </div>
     </Teleport>
+
+    <!-- Reset Reader Password Modal -->
+    <Teleport to="body">
+      <div v-if="resetTarget" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="重置读者密码" @click.self="resetTarget = undefined">
+        <div class="modal-dialog">
+          <div class="modal-header">
+            <h2>重置密码 · {{ resetTarget.email }}</h2>
+            <button type="button" class="modal-close" aria-label="关闭" @click="resetTarget = undefined">×</button>
+          </div>
+          <div class="modal-body">
+            <ChangePassword :reader="resetTarget" @cancel="resetTarget = undefined" @done="resetTarget = undefined; message = '读者密码已重置'"/>
+          </div>
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -193,7 +224,7 @@ onMounted(loadReaders)
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 16px;
+  margin-bottom: 14px;
 }
 
 .users-count {
@@ -211,14 +242,15 @@ onMounted(loadReaders)
 .users-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 14px;
+  font-size: 13.5px;
 }
 
 .users-table th,
 .users-table td {
-  padding: 12px 16px;
+  padding: 11px 16px;
   text-align: left;
   border-bottom: 1px solid var(--border-subtle);
+  vertical-align: middle;
 }
 
 .users-table th {
@@ -235,7 +267,7 @@ onMounted(loadReaders)
 }
 
 .users-table tbody tr:hover {
-  background: rgba(255, 255, 255, 0.02);
+  background: rgba(255, 255, 255, 0.025);
 }
 
 .user-email {
@@ -267,7 +299,7 @@ onMounted(loadReaders)
 .lib-checks {
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 10px;
 }
 
 .check-pill {
@@ -285,6 +317,11 @@ onMounted(loadReaders)
   accent-color: var(--accent);
 }
 
+.btn-xs {
+  padding: 4px 10px;
+  font-size: 12.5px;
+}
+
 /* Modal */
 .modal-backdrop {
   position: fixed;
@@ -298,7 +335,7 @@ onMounted(loadReaders)
 }
 
 .modal-dialog {
-  width: min(420px, 100%);
+  width: min(440px, 100%);
   background: var(--bg-surface);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-lg);
@@ -315,7 +352,7 @@ onMounted(loadReaders)
 }
 .modal-header h2 {
   margin: 0;
-  font-size: 16px;
+  font-size: 15.5px;
 }
 .modal-close {
   width: 28px;

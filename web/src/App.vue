@@ -89,6 +89,16 @@ onUnmounted(() => {
   document.removeEventListener('click', onGlobalClick)
 })
 
+let toastTimer: ReturnType<typeof setTimeout> | undefined
+watch(message, (val) => {
+  clearTimeout(toastTimer)
+  if (val) {
+    toastTimer = setTimeout(() => {
+      if (message.value === val) message.value = ''
+    }, 3500)
+  }
+})
+
 watch(() => route.fullPath, () => {
   closeSidebarOnMobile()
   closeLibMenu()
