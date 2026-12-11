@@ -1,6 +1,11 @@
 when:
   - event: [push, pull_request, tag, manual]
 
+clone:
+  - name: clone
+    image: quay.io/woodpeckerci/plugin-git:2.9.2
+    pull: false
+
 steps:
   - name: backend
     image: golang:1.26-bookworm
