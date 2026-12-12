@@ -34,7 +34,7 @@ func (c *Covers) ReadingImage(ctx context.Context, path string, page int, versio
 	if size < 256<<10 || (kind != "image/jpeg" && kind != "image/png") {
 		return nil, nil
 	}
-	return c.budget.run(ctx, version, foreground, func() ([]byte, error) {
+	return c.budget.run(ctx, version, readingPage, func() ([]byte, error) {
 		if data, ok := c.reading.get(version); ok {
 			return data, nil
 		}

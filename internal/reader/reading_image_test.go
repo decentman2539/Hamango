@@ -17,9 +17,7 @@ import (
 
 func TestSmallReadingPageSkipsBusyRenderer(t *testing.T) {
 	c := testCovers(t)
-	c.budget = newRenderBudget(1)
-	c.budget.slots <- struct{}{}
-	defer func() { <-c.budget.slots }()
+	c.budget = newRenderBudget(0)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	if data, err := c.ReadingImage(ctx, "testdata/jpeg-orientation.cbz", 1, "small"); err != nil || data != nil {

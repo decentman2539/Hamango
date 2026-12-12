@@ -14,8 +14,11 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"os"
 	"testing"
 	"testing/iotest"
+
+	"github.com/disintegration/imaging"
 )
 
 func TestAVIFConfigOnlyUsesHeader(t *testing.T) {
@@ -99,7 +102,7 @@ func TestPNGThumbnailWithTransparencyAndMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := DecodeThumbnail(&file, "png", cfg, 2, 2)
+	got, err := DecodeThumbnail(&file, "png", cfg, 2, 2, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,7 +134,7 @@ func TestScaledComicImages(t *testing.T) {
 				t.Fatal(err)
 			}
 			decode := func(data []byte) (image.Image, error) {
-				return DecodeThumbnail(bytes.NewReader(data), format, cfg, 320, 213)
+				return DecodeThumbnail(bytes.NewReader(data), format, cfg, 320, 213, nil)
 			}
 			got, err := decode(buf.Bytes())
 			if err != nil {
@@ -157,6 +160,80 @@ func TestScaledComicImages(t *testing.T) {
 			cfg.Width++
 			if _, err := decode(buf.Bytes()); err == nil {
 				t.Fatal("accepted a changed source header")
+			}
+		})
+	}
+}
+
+func TestJPEGFinalResize(t *testing.T) {
+	data, err := os.ReadFile("testdata/blocks-444.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Compare the streamed resize with the previous two-pass box filter.
+	// Include shared boundary pixels, one-axis resizing and odd dimensions.
+	full, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, cfg.Width, cfg.Height, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range []image.Point{{38, 33}, {57, 30}, {29, 49}, {49, 48}} {
+		want := imaging.Resize(full, size.X, size.Y, imaging.Box)
+		got, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, size.X, size.Y, nil)
+		if err != nil || got.Bounds().Size() != size || !bytes.Equal(got.(*image.RGBA).Pix, want.Pix) {
+			t.Fatalf("wrong streamed pixels at %v: %v", size, err)
+		}
+	}
+}
+
+func TestProgressivePreview(t *testing.T) {
+	// Each pair shares the same quantized coefficients. The progressive
+	// encoding has ten scans, with AC refinement in the last scan.
+	for _, sampling := range []string{"444", "420"} {
+		t.Run(sampling, func(t *testing.T) {
+			read := func(suffix string) []byte {
+				data, err := os.ReadFile("testdata/blocks-" + sampling + suffix + ".jpg")
+				if err != nil {
+					t.Fatal(err)
+				}
+				return data
+			}
+			data, reference := read(""), read("-sequential")
+			cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, scale := range []int{8, 4, 2, 1} {
+				w, h := cfg.Width/scale, cfg.Height/scale
+				want, err := DecodeThumbnail(bytes.NewReader(reference), "jpeg", cfg, w, h, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var cost int64
+				got, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, w, h, func(n int64) error {
+					cost = n
+					return nil
+				})
+				if err != nil || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) {
+					t.Fatalf("1/%d pixel mismatch: %v", scale, err)
+				}
+				if cost <= 0 || (cost < int64(cfg.Width*cfg.Height*6)) != (sampling == "444" && scale == 8) {
+					t.Fatalf("unexpected 1/%d decode estimate %d", scale, cost)
+				}
+			}
+			cut := bytes.LastIndex(data, []byte{0xff, 0xda})
+			partial := append(bytes.Clone(data[:cut+40]), 0xff, 0xd9)
+			for _, scale := range []int{8, 2} {
+				if _, err := DecodeThumbnail(bytes.NewReader(partial), "jpeg", cfg, cfg.Width/scale, cfg.Height/scale, nil); err == nil {
+					t.Fatalf("accepted damage in the final refinement scan at 1/%d", scale)
+				}
+			}
+			busy := errors.New("canceled while waiting for memory")
+			if _, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, 7, 6, func(int64) error { return busy }); !errors.Is(err, busy) {
+				t.Fatalf("lost admission error: %v", err)
 			}
 		})
 	}

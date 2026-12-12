@@ -99,6 +99,61 @@ func TestPreviewReusesWarmedPage(t *testing.T) {
 	}
 }
 
+func TestReadingOvertakesPreviewsWithoutStarvingThem(t *testing.T) {
+	b := newRenderBudget(1)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	started := make(chan string, 8)
+	unblock := make(chan struct{})
+	var wg sync.WaitGroup
+	queue := func(key string, priority renderPriority) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := b.run(ctx, key, priority, func() ([]byte, error) {
+				started <- key
+				if key == "running" {
+					select {
+					case <-unblock:
+					case <-ctx.Done():
+					}
+				}
+				return nil, nil
+			})
+			if err != nil {
+				t.Error(err)
+			}
+		}()
+		for {
+			b.mu.Lock()
+			queued := b.jobs[key] != nil
+			b.mu.Unlock()
+			if queued {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				t.Fatalf("%s never queued", key)
+			case <-time.After(time.Millisecond):
+			}
+		}
+	}
+	queue("running", foreground)
+	queue("preview1", foreground)
+	queue("preview2", foreground)
+	for _, key := range []string{"read1", "read2", "read3", "read4"} {
+		queue(key, readingPage)
+	}
+	close(unblock)
+	wg.Wait()
+	close(started)
+	for _, want := range []string{"running", "read1", "read2", "read3", "preview1", "read4", "preview2"} {
+		if got := <-started; got != want {
+			t.Fatalf("started %q, want %q", got, want)
+		}
+	}
+}
+
 func TestAVIFWaitsForLargeJPEG(t *testing.T) {
 	b := newRenderBudget(2)
 	b.decodeBytes = 144 << 20

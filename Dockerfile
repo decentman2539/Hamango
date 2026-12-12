@@ -22,8 +22,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl poppler-ut
 WORKDIR /app
 
 FROM runtime AS configured
-# Return large codec buffers to the OS between pages, even after repeated frees.
-ENV MALLOC_MMAP_THRESHOLD_=262144
+# Keep small codec allocations in two reusable arenas as Go moves work
+# between threads. Return large buffers to the OS between pages.
+ENV MALLOC_MMAP_THRESHOLD_=262144 MALLOC_ARENA_MAX=2
 ARG VERSION
 ARG REVISION
 LABEL org.opencontainers.image.version=$VERSION org.opencontainers.image.revision=$REVISION

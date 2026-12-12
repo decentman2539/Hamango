@@ -3,11 +3,13 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <setjmp.h>
 #include <jpeglib.h>
 #include <jerror.h>
 #include <png.h>
 #include "_cgo_export.h"
+#include "jpeg_blocks.h"
 
 // Feed libjpeg from the open page, including for ZIP entries using deflate.
 typedef struct {
@@ -50,6 +52,45 @@ static void jpeg_skip(j_decompress_ptr d, long n) {
     d->src->bytes_in_buffer -= n;
 }
 
+// For a reduction of at most 2:1, a box covers one or two pixel centers
+// per axis. Include exact boundary ties, as in imaging.Box.
+typedef struct { int first, last; } span;
+
+static span contributors(int dst, double scale, int size) {
+    double center = (dst + 0.5) * scale - 0.5;
+    int left = (int)center;
+    int right = left + 1;
+    if ((center - left) / scale > 0.5) left++;
+    if (right == size || (right - center) / scale > 0.5) right--;
+    return (span){left, right};
+}
+
+// JPEG output is opaque. Round after each axis to match the two-pass
+// filter, keeping just the two horizontal rows used by this output row.
+static int resize_jpeg(j_decompress_ptr d, uint8_t *pixels, int width, int height) {
+    int sw = d->output_width, sh = d->output_height;
+    if (sw < width || sh < height || sw > 2*width || sh > 2*height) return 0;
+    j_common_ptr common = (j_common_ptr)d;
+    JSAMPARRAY rows = d->mem->alloc_sarray(common, JPOOL_IMAGE, sw * 4, 3);
+    span *cols = d->mem->alloc_large(common, JPOOL_IMAGE, width * sizeof(span));
+    for (int x = 0; x < width; ++x) cols[x] = contributors(x, (double)sw / width, sw);
+    for (int y = 0; y < height; ++y) {
+        span ys = contributors(y, (double)sh / height, sh);
+        while (d->output_scanline <= ys.last) {
+            JSAMPROW out = rows[d->output_scanline % 2];
+            if (jpeg_read_scanlines(d, rows + 2, 1) != 1) return 0;
+            for (int x = 0; x < width; ++x) {
+                const uint8_t *a = rows[2] + cols[x].first * 4;
+                const uint8_t *b = rows[2] + cols[x].last * 4;
+                for (int i = 0; i < 4; ++i) out[x*4+i] = (a[i] + b[i] + 1) >> 1;
+            }
+        }
+        const uint8_t *a = rows[ys.first % 2], *b = rows[ys.last % 2];
+        for (int i = 0; i < width*4; ++i) *pixels++ = (a[i] + b[i] + 1) >> 1;
+    }
+    return 1;
+}
+
 static int read_jpeg(struct jpeg_decompress_struct *d, uintptr_t input, uint8_t *pixels,
                      int w, int h, int width, int height, int denom, int singleScan) {
     jpeg_failure failure;
@@ -71,8 +112,20 @@ static int read_jpeg(struct jpeg_decompress_struct *d, uintptr_t input, uint8_t 
     d->scale_num = 1;
     d->scale_denom = denom;
     d->out_color_space = JCS_EXT_RGBA;
+    jpeg_calc_output_dimensions(d);
+    int64_t cost = (int64_t)w * h * 6;
+    if (compact_blocks(d)) {
+        d->mem->request_virt_barray = request_blocks;
+        d->mem->access_virt_barray = access_blocks;
+        // At most three 10-byte records per 8x8 block, plus the output
+        // and scratch rows. Allow one byte per pixel for normal page sizes.
+        if (denom == 8) cost = (int64_t)w * h;
+    }
+    if (!mgReserveJPEG(input, cost)) return 0;
     jpeg_start_decompress(d);
-    if (d->output_width != width || d->output_height != height || d->output_components != 4) return 0;
+    if (d->output_components != 4) return 0;
+    if (d->output_width != width || d->output_height != height)
+        return resize_jpeg(d, pixels, width, height) && jpeg_finish_decompress(d);
     while (d->output_scanline < d->output_height) {
         JSAMPROW row = pixels + d->output_scanline * width * 4;
         if (jpeg_read_scanlines(d, &row, 1) != 1) return 0;
@@ -82,7 +135,10 @@ static int read_jpeg(struct jpeg_decompress_struct *d, uintptr_t input, uint8_t 
 
 int mgJPEG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height, int denom, int singleScan) {
     struct jpeg_decompress_struct d = {0};
+    block_store store = {0};
+    d.client_data = &store;
     int ok = read_jpeg(&d, input, pixels, w, h, width, height, denom, singleScan);
+    free_blocks(&store);
     jpeg_destroy_decompress(&d);
     return ok;
 }

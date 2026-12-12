@@ -24,7 +24,12 @@ func encodeRGBA(img *image.RGBA, quality int) ([]byte, error) { return encodeGoJ
 
 func CompactAVIF(*bufio.Reader) bool { return false }
 
-func DecodeThumbnail(r io.Reader, _ string, _ image.Config, _, _ int) (image.Image, error) {
+func DecodeThumbnail(r io.Reader, format string, cfg image.Config, _, _ int, reserveJPEG func(int64) error) (image.Image, error) {
+	if format == "jpeg" && reserveJPEG != nil {
+		if err := reserveJPEG(int64(cfg.Width) * int64(cfg.Height) * 6); err != nil {
+			return nil, err
+		}
+	}
 	img, _, err := image.Decode(r)
 	return img, err
 }

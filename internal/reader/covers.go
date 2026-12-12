@@ -269,22 +269,32 @@ func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadClos
 		}
 		pixels = stream
 	}
-	if reading || format == "jpeg" || format == "avif" {
-		// Budget three 16-bit planes for progressive JPEG or high-depth AVIF.
-		// For 8-bit 4:2:0 allow 1.5 bytes/pixel plus one for decoder scratch.
-		area := int64(config.Width * config.Height)
-		cost := area * 6
+	var reserved int64
+	reserve := func(cost int64) error {
 		if reading {
 			cost += 24 << 20 // resize buffers and encoded output
 		}
+		if err := b.acquireDecode(ctx, cost); err != nil {
+			return err
+		}
+		reserved = cost
+		return nil
+	}
+	defer func() {
+		if reserved != 0 {
+			b.releaseDecode(reserved)
+		}
+	}()
+	if format == "avif" || (reading && format == "png") {
+		area := int64(config.Width * config.Height)
+		cost := area * 6
 		if format == "avif" && !reopen && b.decodeBytes > 0 && archive.CompactAVIF(buffered) {
 			cost = area * 5 / 2
 		}
-		if err := b.acquireDecode(ctx, cost); err != nil {
+		if err := reserve(cost); err != nil {
 			stream.Close()
 			return nil, err
 		}
-		defer b.releaseDecode(cost)
 	}
 	if format == "jpeg" && orientation == 0 {
 		orientation = archive.JPEGOrientation(pixels)
@@ -312,7 +322,7 @@ func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadClos
 	case "webp":
 		source, err = archive.DecodeWebP(pixels, w, h, size)
 	case "jpeg", "png":
-		source, err = archive.DecodeThumbnail(pixels, format, config, w, h)
+		source, err = archive.DecodeThumbnail(pixels, format, config, w, h, reserve)
 	default:
 		source, _, err = image.Decode(pixels)
 		if err == nil {

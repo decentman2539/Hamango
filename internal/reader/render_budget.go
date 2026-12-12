@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"container/list"
 	"context"
 	"errors"
 	"os"
@@ -12,7 +13,8 @@ import (
 type renderPriority int
 
 const (
-	foreground renderPriority = iota
+	readingPage renderPriority = iota
+	foreground
 	backfill
 	speculative
 )
@@ -26,7 +28,10 @@ type renderJob struct {
 }
 
 type renderBudget struct {
-	slots       chan struct{}
+	available   int
+	readers     list.List
+	previews    list.List
+	readBurst   int
 	mu          sync.Mutex
 	jobs        map[string]*renderJob
 	pending     int
@@ -37,7 +42,7 @@ type renderBudget struct {
 }
 
 func newRenderBudget(n int) *renderBudget {
-	return &renderBudget{slots: make(chan struct{}, n), jobs: make(map[string]*renderJob), decodeBytes: decodeBudget()}
+	return &renderBudget{available: n, jobs: make(map[string]*renderJob), decodeBytes: decodeBudget()}
 }
 
 // Reserve a quarter of the container for other work. Without a container
@@ -95,7 +100,58 @@ func (b *renderBudget) releaseDecode(bytes int64) {
 	}
 }
 
-// Only foreground work queues for slots. Background work starts when idle,
+// A released slot passes directly to one waiter. After three reading pages
+// under contention, give the oldest preview a turn.
+func (b *renderBudget) releaseSlot() {
+	if b.readers.Len() == 0 && b.previews.Len() == 0 {
+		b.available++
+		b.readBurst = 0
+		return
+	}
+	queue := &b.readers
+	if b.previews.Len() > 0 && (b.readers.Len() == 0 || b.readBurst >= 3) {
+		queue = &b.previews
+		b.readBurst = 0
+	} else if b.previews.Len() > 0 {
+		b.readBurst++
+	} else {
+		b.readBurst = 0
+	}
+	close(queue.Remove(queue.Front()).(chan struct{}))
+}
+
+// Enter and return with mu locked. A cancellation racing with handoff
+// returns the slot instead of leaving the next waiter blocked.
+func (b *renderBudget) acquireSlot(ctx context.Context, priority renderPriority) error {
+	if b.available > 0 {
+		b.available--
+		return nil
+	}
+	queue := &b.previews
+	if priority == readingPage {
+		queue = &b.readers
+	}
+	ready := make(chan struct{})
+	entry := queue.PushBack(ready)
+	b.mu.Unlock()
+	select {
+	case <-ready:
+	case <-ctx.Done():
+	}
+	b.mu.Lock()
+	if err := ctx.Err(); err != nil {
+		select {
+		case <-ready:
+			b.releaseSlot()
+		default:
+			queue.Remove(entry)
+		}
+		return err
+	}
+	return nil
+}
+
+// Only online work queues for slots. Background work starts when idle,
 // one image at a time. Empty keys are unversioned and cannot share results.
 func (b *renderBudget) run(ctx context.Context, key string, priority renderPriority, generate func() ([]byte, error)) ([]byte, error) {
 	for {
@@ -103,7 +159,7 @@ func (b *renderBudget) run(ctx context.Context, key string, priority renderPrior
 			return nil, err
 		}
 		b.mu.Lock()
-		if b.pending > 0 && priority != foreground {
+		if b.pending > 0 && (priority == backfill || priority == speculative) {
 			idle := b.idle
 			b.mu.Unlock()
 			if priority == speculative {
@@ -137,9 +193,14 @@ func (b *renderBudget) run(ctx context.Context, key string, priority renderPrior
 			b.idle = make(chan struct{})
 		}
 		b.pending++
+		job.err = b.acquireSlot(ctx, priority)
+		acquired := job.err == nil
 		b.mu.Unlock()
 		defer func() {
 			b.mu.Lock()
+			if acquired {
+				b.releaseSlot()
+			}
 			delete(b.jobs, key)
 			close(job.done)
 			b.pending--
@@ -148,12 +209,8 @@ func (b *renderBudget) run(ctx context.Context, key string, priority renderPrior
 			}
 			b.mu.Unlock()
 		}()
-		select {
-		case b.slots <- struct{}{}:
-			defer func() { <-b.slots }()
+		if acquired {
 			job.data, job.err = generate()
-		case <-ctx.Done():
-			job.err = ctx.Err()
 		}
 		return job.data, job.err
 	}

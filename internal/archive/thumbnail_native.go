@@ -25,6 +25,27 @@ import (
 	"unsafe"
 )
 
+type thumbnailInput struct {
+	io.Reader
+	reserveJPEG func(int64) error
+	err         error
+}
+
+// Only libjpeg knows the scan type and sampling factors of this stream.
+// Reserve memory after header validation but before allocating coefficients.
+//
+//export mgReserveJPEG
+func mgReserveJPEG(input C.uintptr_t, bytes C.int64_t) C.int {
+	in := cgo.Handle(input).Value().(*thumbnailInput)
+	if in.reserveJPEG != nil {
+		in.err = in.reserveJPEG(int64(bytes))
+		if in.err != nil {
+			return 0
+		}
+	}
+	return 1
+}
+
 // The codecs borrow the handle and output pixels only for the synchronous call.
 // Read from the archive in chunks without retaining a copy of the encoded page.
 //
@@ -59,9 +80,9 @@ func encodeRGBA(img *image.RGBA, quality int) ([]byte, error) {
 	return C.GoBytes(unsafe.Pointer(output), C.int(n)), nil
 }
 
-// DecodeThumbnail reduces JPEG during IDCT and PNG as rows arrive. JPEG may
-// return a slightly larger intermediate for a final box filter in the reader.
-func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height int) (image.Image, error) {
+// DecodeThumbnail reduces JPEG during IDCT and finishes modest reductions
+// as rows arrive. The reader handles larger residual reductions.
+func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height int, reserveJPEG func(int64) error) (image.Image, error) {
 	w, h := cfg.Width, cfg.Height
 	if width < 1 || height < 1 || w < width || h < height || w > MaxPageJPEGPixels/h {
 		return nil, errors.New("invalid thumbnail dimensions")
@@ -80,12 +101,20 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 	switch format {
 	case "jpeg":
 		if fullJPEG {
+			if reserveJPEG != nil {
+				if err := reserveJPEG(int64(w) * int64(h) * 6); err != nil {
+					return nil, err
+				}
+			}
 			return jpeg.Decode(r)
 		}
 		for denom < 8 && w/(2*denom) >= width && h/(2*denom) >= height {
 			denom *= 2
 		}
-		width, height = (w+denom-1)/denom, (h+denom-1)/denom
+		sw, sh := (w+denom-1)/denom, (h+denom-1)/denom
+		if sw > 2*width || sh > 2*height {
+			width, height = sw, sh
+		}
 	case "png":
 		buffer := bufio.NewReader(r)
 		header, err := buffer.Peek(29)
@@ -101,12 +130,16 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 		return nil, errors.New("unsupported thumbnail format")
 	}
 	out := image.NewRGBA(image.Rect(0, 0, width, height))
-	input := cgo.NewHandle(r)
+	in := &thumbnailInput{Reader: r, reserveJPEG: reserveJPEG}
+	input := cgo.NewHandle(in)
 	defer input.Delete()
 	pixels := (*C.uint8_t)(&out.Pix[0])
 	var ok C.int
 	if format == "jpeg" {
 		ok = C.mgJPEG(C.uintptr_t(input), pixels, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), singleScan)
+		if in.err != nil {
+			return nil, in.err
+		}
 	} else {
 		ok = C.mgPNG(C.uintptr_t(input), pixels, C.int(w), C.int(h), C.int(width), C.int(height))
 	}
