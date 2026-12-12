@@ -152,7 +152,7 @@ func OpenPage(ctx context.Context, path string, page int) (io.ReadCloser, string
 		volume, err = openEPUB(path, page)
 		page = 1 // openEPUB returned just the selected spine entry.
 	} else {
-		volume, err = Open(path)
+		volume, err = OpenForReading(ctx, path)
 	}
 	if err != nil {
 		return nil, "", err

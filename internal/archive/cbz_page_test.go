@@ -8,7 +8,68 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
+
+// Use a fresh test process and -benchtime=1x to include the first directory read.
+func BenchmarkReadingSession(b *testing.B) {
+	path := os.Getenv("MG_BENCH_BOOK")
+	if path == "" {
+		b.Skip("set MG_BENCH_BOOK to a readable ZIP or CBZ")
+	}
+	book, err := Open(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	count := len(book.Pages)
+	book.Close()
+	ctx := context.Background()
+	for _, stride := range []int{1, 733} {
+		b.Run(fmt.Sprintf("stride%d", stride), func(b *testing.B) {
+			b.ReportAllocs()
+			var open, total time.Duration
+			b.ResetTimer()
+			for i := range b.N * 100 {
+				start := time.Now()
+				r, _, err := OpenPage(ctx, path, i*stride%count+1)
+				if err != nil {
+					b.Fatal(err)
+				}
+				open += time.Since(start)
+				_, err = io.Copy(io.Discard, r)
+				if closeErr := r.Close(); err != nil || closeErr != nil {
+					b.Fatalf("read %v, close %v", err, closeErr)
+				}
+				total += time.Since(start)
+			}
+			b.ReportMetric(float64(open.Microseconds())/float64(100*b.N), "open-us/page")
+			b.ReportMetric(float64(total.Microseconds())/float64(100*b.N), "total-us/page")
+		})
+	}
+	b.Run("sizes", func(b *testing.B) {
+		b.ReportAllocs()
+		var first, repeat time.Duration
+		for range b.N {
+			for _, elapsed := range []*time.Duration{&first, &repeat} {
+				start := time.Now()
+				sizes, err := PageSizes(ctx, path, count)
+				*elapsed += time.Since(start)
+				if err != nil || len(sizes) != count {
+					b.Fatal(err)
+				}
+				var unknown int
+				for _, s := range sizes {
+					if s.Width == 0 || s.Height == 0 {
+						unknown++
+					}
+				}
+				b.ReportMetric(float64(unknown), "unknown")
+			}
+		}
+		b.ReportMetric(float64(first.Microseconds())/float64(b.N), "first-us")
+		b.ReportMetric(float64(repeat.Microseconds())/float64(b.N), "repeat-us")
+	})
+}
 
 func BenchmarkOpenCBZPage(b *testing.B) {
 	benchmarkOpenCBZPage(b, 37)

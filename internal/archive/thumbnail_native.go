@@ -6,7 +6,7 @@ package archive
 #cgo LDFLAGS: -ljpeg -lpng
 #include <stdint.h>
 #include <jmorecfg.h>
-int mgJPEG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height, int denom);
+int mgJPEG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height, int denom, int singleScan);
 int mgPNG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height);
 */
 import "C"
@@ -33,17 +33,30 @@ func mgReadImage(input C.uintptr_t, buf *C.uint8_t, size C.size_t) C.size_t {
 	return C.size_t(n)
 }
 
+// MaxPageJPEGPixels only applies to single-scan pages decoded at reduced scale.
+const MaxPageJPEGPixels = 64_000_000
+
 // DecodeThumbnail reduces JPEG during IDCT and PNG as rows arrive. JPEG may
 // return a slightly larger intermediate for a final box filter in the reader.
 func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height int) (image.Image, error) {
 	w, h := cfg.Width, cfg.Height
-	if width < 1 || height < 1 || w < width || h < height || w > 32000000/h {
+	if width < 1 || height < 1 || w < width || h < height || w > MaxPageJPEGPixels/h {
 		return nil, errors.New("invalid thumbnail dimensions")
+	}
+	var singleScan C.int
+	fullJPEG := cfg.ColorModel == color.CMYKModel || w > C.JPEG_MAX_DIMENSION || h > C.JPEG_MAX_DIMENSION
+	if w > MaxThumbnailPixels/h {
+		// Large pages must never fall back to a full frame or require a
+		// full coefficient buffer. Verify the scan count in libjpeg.
+		if format != "jpeg" || w/4 < width || h/4 < height || fullJPEG {
+			return nil, errors.New("image too large for full-frame decoding")
+		}
+		singleScan = 1
 	}
 	denom := 1
 	switch format {
 	case "jpeg":
-		if cfg.ColorModel == color.CMYKModel || w > C.JPEG_MAX_DIMENSION || h > C.JPEG_MAX_DIMENSION {
+		if fullJPEG {
 			return jpeg.Decode(r)
 		}
 		for denom < 8 && w/(2*denom) >= width && h/(2*denom) >= height {
@@ -70,7 +83,7 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 	pixels := (*C.uint8_t)(&out.Pix[0])
 	var ok C.int
 	if format == "jpeg" {
-		ok = C.mgJPEG(C.uintptr_t(input), pixels, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom))
+		ok = C.mgJPEG(C.uintptr_t(input), pixels, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), singleScan)
 	} else {
 		ok = C.mgPNG(C.uintptr_t(input), pixels, C.int(w), C.int(h), C.int(width), C.int(height))
 	}

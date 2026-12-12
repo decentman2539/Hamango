@@ -51,7 +51,7 @@ static void jpeg_skip(j_decompress_ptr d, long n) {
 }
 
 static int read_jpeg(struct jpeg_decompress_struct *d, uintptr_t input, uint8_t *pixels,
-                     int w, int h, int width, int height, int denom) {
+                     int w, int h, int width, int height, int denom, int singleScan) {
     jpeg_failure failure;
     d->err = jpeg_std_error(&failure.err);
     failure.err.error_exit = jpeg_fail;
@@ -67,6 +67,7 @@ static int read_jpeg(struct jpeg_decompress_struct *d, uintptr_t input, uint8_t 
     d->src = &s.src;
     jpeg_read_header(d, TRUE);
     if (d->image_width != w || d->image_height != h) return 0;
+    if (singleScan && jpeg_has_multiple_scans(d)) return 0;
     d->scale_num = 1;
     d->scale_denom = denom;
     d->out_color_space = JCS_EXT_RGBA;
@@ -79,9 +80,9 @@ static int read_jpeg(struct jpeg_decompress_struct *d, uintptr_t input, uint8_t 
     return jpeg_finish_decompress(d);
 }
 
-int mgJPEG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height, int denom) {
+int mgJPEG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height, int denom, int singleScan) {
     struct jpeg_decompress_struct d = {0};
-    int ok = read_jpeg(&d, input, pixels, w, h, width, height, denom);
+    int ok = read_jpeg(&d, input, pixels, w, h, width, height, denom, singleScan);
     jpeg_destroy_decompress(&d);
     return ok;
 }

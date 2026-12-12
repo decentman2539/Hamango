@@ -3,6 +3,7 @@
 package archive
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
@@ -11,8 +12,64 @@ import (
 	"image/color"
 	"image/jpeg"
 	"image/png"
+	"io"
 	"testing"
 )
+
+func TestAVIFConfigOnlyUsesHeader(t *testing.T) {
+	v, err := Open("../reader/testdata/colors-avif.cbz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	f, err := v.Pages[0].Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A large trailing free box is irrelevant to the primary image.
+	extra := make([]byte, 1<<20)
+	binary.BigEndian.PutUint32(extra, uint32(len(extra)))
+	copy(extra[4:], "free")
+	r := &measuredPage{Reader: bytes.NewReader(append(data, extra...))}
+	got, _, err := image.DecodeConfig(r)
+	if err != nil || got != want || r.bytes > 8192 {
+		t.Fatalf("got %+v want %+v read %d: %v", got, want, r.bytes, err)
+	}
+	// Move the metadata past the initial probe and fix this fixture's
+	// single 32-bit item offset. Reading it must still skip the large tail.
+	pad := make([]byte, 8192)
+	binary.BigEndian.PutUint32(pad, uint32(len(pad)))
+	copy(pad[4:], "free")
+	start := int(binary.BigEndian.Uint32(data))
+	long := append(bytes.Clone(data[:start]), pad...)
+	long = append(long, data[start:]...)
+	offset := bytes.Index(long, []byte("iloc")) + 18
+	binary.BigEndian.PutUint32(long[offset:], uint32(bytes.Index(long, []byte("mdat"))+4))
+	r = &measuredPage{Reader: bytes.NewReader(append(long, extra...))}
+	got, _, err = image.DecodeConfig(r)
+	if err != nil || got != want || r.bytes > 64<<10 {
+		t.Fatalf("long header: got %+v want %+v read %d: %v", got, want, r.bytes, err)
+	}
+	// The fixture has opaque 8-bit 4:2:0 planes. A damaged header must not
+	// receive the same discount when estimating decoder memory.
+	for _, sample := range []struct {
+		data    []byte
+		compact bool
+	}{{data, true}, {data[:20], false}} {
+		if got := CompactAVIF(bufio.NewReader(bytes.NewReader(sample.data))); got != sample.compact {
+			t.Fatalf("compact AVIF = %v for %d bytes", got, len(sample.data))
+		}
+	}
+}
 
 func TestPNGThumbnailWithTransparencyAndMetadata(t *testing.T) {
 	// A palette with tRNS and a text chunk that does not affect the pixels.

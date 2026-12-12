@@ -24,6 +24,7 @@ type member struct {
 	memberSource
 }
 type Volume struct {
+	dimensions  *pageDimensions
 	bookInfo    ComicInfo
 	pageWarning error
 	EPUBCover   func() (io.ReadCloser, error)
@@ -154,13 +155,22 @@ func Open(filename string) (*Volume, error) {
 			return nil, err
 		}
 		v.closer = z
-		v.Pages = make([]member, 0, min(len(z.File), 1024))
-		for _, f := range z.File {
-			if f.Mode().IsRegular() {
-				v.add(f.Name, f)
-			}
+		v.addZIP(&z.Reader)
+	}
+	return v.ordered()
+}
+
+func (v *Volume) addZIP(z *zip.Reader) {
+	configureReading(z)
+	v.Pages = make([]member, 0, min(len(z.File), 1024))
+	for _, f := range z.File {
+		if f.Mode().IsRegular() {
+			v.add(f.Name, f)
 		}
 	}
+}
+
+func (v *Volume) ordered() (*Volume, error) {
 	if len(v.Pages) == 0 {
 		v.Close()
 		return nil, errors.New("archive contains no readable pages")

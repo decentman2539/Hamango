@@ -93,7 +93,7 @@ func FilesInDirectory(root, directory string, previousCount int) ([]File, int, e
 		if err != nil {
 			return err
 		}
-		files = append(files, File{filepath.ToSlash(relative), info.Size(), info.ModTime(), FileVersion(info)})
+		files = append(files, File{filepath.ToSlash(relative), info.Size(), info.ModTime(), archive.FileVersion(info)})
 		return nil
 	})
 	return files, directories, err

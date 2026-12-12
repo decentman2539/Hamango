@@ -10,14 +10,16 @@ Go 服务通过 HTTP 提供书库 API 和构建后的 Vue 前端，SQLite 保存
 
 扫描发布的书目版本由 catalog 维护，HTTP 将版本提供给已登录用户。Vue 在书架和搜索中检查版本并复用现有刷新流程。
 
-catalog.FileChanges 合并启动、添加书库和扫描发布的文件 ID。cmd/mangagopher 启动单个后台消费者，按最新快照调用 reader.Covers。Reader.vue 在页面显示并停留后请求附近预览，HTTP 检查权限和文件版本。封面选页与内页预览共用缓存键。reader 统一分配渲染名额，按容器内存和 JPEG 像素数限制并发。archive 在 nativeimages 构建中调用 libavif、libwebp、libjpeg-turbo 和 libpng，解码与缩放策略。
+catalog.FileChanges 合并启动、添加书库和扫描发布的文件 ID。cmd/mangagopher 启动单个后台消费者，按最新快照调用 reader.Covers。Reader.vue 在页面显示并停留后请求附近预览，HTTP 检查权限和文件版本。封面选页与内页预览共用缓存键。reader 统一分配渲染名额，按容器内存和预计的 JPEG、AVIF 解码开销限制并发。archive 在 nativeimages 构建中调用 libavif、libwebp、libjpeg-turbo 和 libpng。
+
+ZIP/CBZ 的原图、尺寸、在线封面、预览和 Mihon 页列表共用 archive.OpenForReading。Linux 下按 archive.FileVersion 复用只读目录和完整尺寸，最后一个读者关闭文件，空闲索引按最近使用顺序淘汰。扫描和后台补封面走 archive.Open，复用页序规则，不占阅读缓存。nativeimages 使用 zlib 流式解压 Deflate 条目，archive/zip 继续负责条目边界、长度与 CRC。
 
 | 位置 | 负责的规则与数据 | 谁来调用 |
 | --- | --- | --- |
 | `scripts/samples.py` | 用固定标题和页数绘制 PNG，打包为本地 CBZ | 开发者在启动前运行 |
 | `internal/catalog/` | 书库、系列、稳定的书籍 ID、按书库和完整 SHA-256 唯一匹配移动文件，持久化卷册最后路径与摘要、按完整摘要分组重复卷册、手工标签、有序阅读列表、按书库区分系列的合集。缓存文档标识并按书库权限匹配设备文件。维护书目写入、标签补全、筛选、排序、分页、计数及相应的存储查询 | 基准命令和 HTTP 查询书目，扫描模块调用其写入入口 |
 | `internal/scan/` | 目录变化、后台扫描调度、任务合并、重试和 SQLite 任务记录 | 扫描入口或后台任务调用，文件变化通过 catalog 登记 |
-| `internal/archive/` | 分析 ZIP、CBZ、RAR、CBR、PDF 和含图像或正文章节的 EPUB，确定页序和页面方向、计算 KOReader 文档标识、读取原图或渲染 PDF 页面 | 扫描分析与阅读共用归档读取行为 |
+| `internal/archive/` | 文件版本、阅读目录与尺寸缓存，分析 ZIP、CBZ、RAR、CBR、PDF 和含图像或正文章节的 EPUB，确定页序和页面方向、计算 KOReader 文档标识、读取原图或渲染 PDF 页面 | scan、catalog、HTTP 和阅读流程共用文件版本规则，扫描分析与阅读共用归档读取行为 |
 | `internal/reader/` | 页面与封面交付、缩略图缓存失效、按用户和书籍保存进度、按用户保存阅读设置 | 阅读接口调用，书籍身份取自 catalog，页面取自 archive |
 | `web/src/ComicPage.vue` | 单页漫画的解码、换帧与单页预取 | Reader 提供版本化 URL 和目标页，显示成功后由 Reader 记录进度 |
 | `web/src/PageExplorer.vue`、`PageThumbnail.vue` | PageExplorer 管理缩略图网格和分组，每张图由 PageThumbnail 管理重试和取消 | Reader 提供页数与 URL，只有选页才通知 Reader 跳转 |

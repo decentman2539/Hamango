@@ -59,7 +59,7 @@ func registerMihonPages(mux *http.ServeMux, lib *catalog.Library, servePage http
 				pages = append(pages, mihonPage{Number: n, FileName: strconv.Itoa(n) + ".jpg", MediaType: "image/jpeg"})
 			}
 		} else {
-			volume, err := archive.Open(book.Path)
+			volume, err := archive.OpenForReading(r.Context(), book.Path)
 			if err != nil {
 				http.Error(w, "无法读取卷册页列表", http.StatusInternalServerError)
 				return

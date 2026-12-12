@@ -85,7 +85,7 @@ func (c *Covers) image(ctx context.Context, id, path, version string, total int,
 		if page > total {
 			page = 1
 		}
-		data, err := c.budget.renderCover(ctx, path, page)
+		data, err := c.budget.renderCover(ctx, path, page, priority)
 		if err != nil {
 			return nil, err
 		}
@@ -150,7 +150,7 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 		if hit, err := cached(); err != nil || hit != nil {
 			return hit, err
 		}
-		data, err := c.budget.renderCover(ctx, path, page)
+		data, err := c.budget.renderCover(ctx, path, page, priority)
 		if err == nil && version != "" {
 			// A failed cache write need not fail an online image.
 			_, _ = c.db.ExecContext(ctx, `INSERT OR IGNORE INTO page_previews VALUES(?,?);
@@ -160,14 +160,21 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 	})
 }
 
-func (b *renderBudget) renderCover(ctx context.Context, path string, page int) ([]byte, error) {
+func (b *renderBudget) renderCover(ctx context.Context, path string, page int, priority renderPriority) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if archive.IsPDF(path) {
 		return archive.RenderPDF(ctx, path, page, 320)
 	}
-	volume, err := archive.Open(path)
+	var volume *archive.Volume
+	var err error
+	if priority == backfill {
+		// One-off scans should not evict the reader's active books.
+		volume, err = archive.Open(path)
+	} else {
+		volume, err = archive.OpenForReading(ctx, path)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -193,7 +200,7 @@ func (b *renderBudget) renderCover(ctx context.Context, path string, page int) (
 			return result.Bytes(), err
 		}
 	}
-	return b.renderCoverImage(ctx, open)
+	return b.renderCoverImage(ctx, open, archive.MaxPageJPEGPixels)
 }
 
 var ErrInvalidCover = errors.New("无效的封面图片")
@@ -221,7 +228,7 @@ func (c *Covers) UploadThumbnail(ctx context.Context, image []byte) ([]byte, err
 	return c.budget.run(ctx, "", foreground, func() ([]byte, error) {
 		thumbnail, err := c.budget.renderCoverImage(ctx, func() (io.ReadCloser, error) {
 			return io.NopCloser(bytes.NewReader(image)), nil
-		})
+		}, archive.MaxThumbnailPixels)
 		if err != nil {
 			return nil, ErrInvalidCover
 		}
@@ -229,44 +236,49 @@ func (c *Covers) UploadThumbnail(ctx context.Context, image []byte) ([]byte, err
 	})
 }
 
-func (b *renderBudget) renderCoverImage(ctx context.Context, open func() (io.ReadCloser, error)) ([]byte, error) {
+func (b *renderBudget) renderCoverImage(ctx context.Context, open func() (io.ReadCloser, error), jpegLimit int) ([]byte, error) {
 	stream, err := open()
 	if err != nil {
 		return nil, err
 	}
 	buffered := bufio.NewReader(stream)
-	header, _ := buffered.Peek(buffered.Size())
-	config, format, err := image.DecodeConfig(bytes.NewReader(header))
-	reopen := err != nil
-	if reopen {
-		// Long headers need the complete stream to validate dimensions.
-		config, format, err = image.DecodeConfig(buffered)
+	config, format, orientation, reopen, err := archive.ImageHeader(buffered)
+	if err != nil {
 		stream.Close()
-		if err != nil {
-			return nil, err
-		}
+		return nil, err
 	}
-	if config.Width < 1 || config.Height < 1 || int64(config.Width) > 32000000/int64(config.Height) {
-		if !reopen {
-			stream.Close()
-		}
+	limit := archive.MaxThumbnailPixels
+	if format == "jpeg" {
+		limit = jpegLimit
+	}
+	if config.Width < 1 || config.Height < 1 || config.Width > limit/config.Height {
+		stream.Close()
 		return nil, errors.New("封面图像尺寸过大")
 	}
 	var pixels io.Reader = buffered
 	if reopen {
+		stream.Close()
 		stream, err = open()
 		if err != nil {
 			return nil, err
 		}
 		pixels = stream
 	}
-	orientation := 1
-	if format == "jpeg" {
-		if err := b.acquireJPEG(ctx, config.Width*config.Height); err != nil {
+	if format == "jpeg" || format == "avif" {
+		// Budget three 16-bit planes for progressive JPEG or high-depth AVIF.
+		// For 8-bit 4:2:0 allow 1.5 bytes/pixel plus one for decoder scratch.
+		area := int64(config.Width * config.Height)
+		cost := area * 6
+		if format == "avif" && !reopen && b.decodeBytes > 0 && archive.CompactAVIF(buffered) {
+			cost = area * 5 / 2
+		}
+		if err := b.acquireDecode(ctx, cost); err != nil {
 			stream.Close()
 			return nil, err
 		}
-		defer b.releaseJPEG(config.Width * config.Height)
+		defer b.releaseDecode(cost)
+	}
+	if format == "jpeg" && orientation == 0 {
 		orientation = archive.JPEGOrientation(pixels)
 		stream.Close()
 		stream, err = open()
@@ -304,7 +316,13 @@ func (b *renderBudget) renderCoverImage(ctx context.Context, open func() (io.Rea
 		target = imaging.Resize(source, w, h, imaging.Box)
 	}
 	var output bytes.Buffer
-	err = jpeg.Encode(&output, orientCover(target, orientation), &jpeg.Options{Quality: 85})
+	target = orientCover(target, orientation)
+	// imaging returns NRGBA. Opaque pixels have the same layout as RGBA,
+	// letting image/jpeg use its direct encoder instead of boxing every pixel.
+	if img, ok := target.(*image.NRGBA); ok && img.Opaque() {
+		target = &image.RGBA{Pix: img.Pix, Stride: img.Stride, Rect: img.Rect}
+	}
+	err = jpeg.Encode(&output, target, &jpeg.Options{Quality: 85})
 	return output.Bytes(), err
 }
 

@@ -1,16 +1,22 @@
 package archive
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	_ "golang.org/x/image/webp"
-	"image"
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"slices"
 	"strconv"
 	"strings"
 )
+
+type pageDimensions struct {
+	busy  chan struct{}
+	pages []PageSize
+}
 
 // PageSize holds the displayed dimensions after applying page rotation.
 // A zero value marks a page whose image header could not be read.
@@ -24,7 +30,7 @@ func PageSizes(ctx context.Context, path string, count int) ([]PageSize, error) 
 	if IsPDF(path) {
 		return pdfPageSizes(ctx, path, count)
 	}
-	volume, err := Open(path)
+	volume, err := OpenForReading(ctx, path)
 	if err != nil {
 		return nil, err
 	}
@@ -32,30 +38,59 @@ func PageSizes(ctx context.Context, path string, count int) ([]PageSize, error) 
 	if len(volume.Pages) != count {
 		return nil, errors.New("page count changed")
 	}
+	cache := volume.dimensions
+	if cache != nil {
+		select {
+		case cache.busy <- struct{}{}:
+			defer func() { <-cache.busy }()
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+		if cache.pages != nil {
+			return slices.Clone(cache.pages), nil
+		}
+	}
+	complete := true
 	sizes := make([]PageSize, count)
+	buffer := bufio.NewReader(nil)
 	for i, page := range volume.Pages {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		stream, err := page.Open()
 		if err != nil {
+			complete = false
 			continue
 		}
-		size, format, err := image.DecodeConfig(stream)
+		buffer.Reset(stream)
+		size, format, orientation, _, err := ImageHeader(buffer)
 		stream.Close()
 		if err != nil {
+			complete = false
 			continue
 		}
 		if format == "jpeg" && size.Width != size.Height {
-			stream, err = page.Open()
-			if err == nil {
-				if JPEGOrientation(stream) >= 5 {
-					size.Width, size.Height = size.Height, size.Width
+			if orientation == 0 {
+				stream, err = page.Open()
+				if err == nil {
+					orientation = JPEGOrientation(stream)
+					stream.Close()
 				}
-				stream.Close()
+				if orientation == 0 {
+					complete = false
+				}
+			}
+			if orientation >= 5 {
+				size.Width, size.Height = size.Height, size.Width
 			}
 		}
 		sizes[i] = PageSize{Width: float64(size.Width), Height: float64(size.Height)}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if cache != nil && complete {
+		cache.pages = slices.Clone(sizes)
 	}
 	return sizes, nil
 }

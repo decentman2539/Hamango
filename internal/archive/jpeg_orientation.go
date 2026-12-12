@@ -2,9 +2,38 @@ package archive
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/binary"
+	"image"
 	"io"
 )
+
+// MaxThumbnailPixels limits uploaded images and decoders that may need a full frame.
+const MaxThumbnailPixels = 32_000_000
+
+// ImageHeader leaves the page ready for decoding when its header fits in
+// the buffer. For longer headers, the caller must reopen before decoding.
+func ImageHeader(r *bufio.Reader) (cfg image.Config, format string, orientation int, consumed bool, err error) {
+	header, peekErr := r.Peek(r.Size())
+	if peekErr != nil && peekErr != io.EOF {
+		err = peekErr
+		return
+	}
+	cfg, format, err = image.DecodeConfig(bytes.NewReader(header))
+	if err != nil {
+		cfg, format, err = image.DecodeConfig(r)
+		consumed = true
+		return // The backing array of header is no longer valid.
+	}
+	if format == "jpeg" {
+		orientation = JPEGOrientation(bytes.NewReader(header))
+		if orientation == 0 {
+			orientation = JPEGOrientation(r)
+			consumed = true
+		}
+	}
+	return
+}
 
 // JPEG may contain multiple APP1 segments. Read only EXIF records, stopping
 // at the first scan so compressed pixels are never searched as metadata.
@@ -23,7 +52,10 @@ func JPEGOrientation(stream io.Reader) int {
 		for marker == 0xff && err == nil {
 			marker, err = r.ReadByte()
 		}
-		if err != nil || marker == 0xda || marker == 0xd9 {
+		if err == nil && marker == 0xda {
+			return 1 // The complete header has no orientation tag.
+		}
+		if err != nil || marker == 0xd9 {
 			return 0
 		}
 		var length [2]byte

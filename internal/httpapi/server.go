@@ -715,7 +715,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 
 func pageStamp(path string) string {
 	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-		return scan.FileVersion(info)
+		return archive.FileVersion(info)
 	}
 	return ""
 }

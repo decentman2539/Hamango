@@ -10,7 +10,7 @@ import (
 	"os"
 	"strings"
 
-	"mangagopher/internal/scan"
+	"mangagopher/internal/archive"
 )
 
 const identitySchema = `CREATE TABLE IF NOT EXISTS volume_identity (
@@ -272,7 +272,7 @@ func (lib *Library) saveBackfilledDigest(ctx context.Context, b Book, digest str
 	if err != nil {
 		return err
 	}
-	if info.Size() != b.version.Size || !info.ModTime().Equal(b.version.Modified) || scan.FileVersion(info) != b.version.Stamp {
+	if info.Size() != b.version.Size || !info.ModTime().Equal(b.version.Modified) || archive.FileVersion(info) != b.version.Stamp {
 		return fmt.Errorf("计算摘要期间文件发生变化")
 	}
 	if _, err := lib.db.ExecContext(ctx, identityInsert+identityRow, b.ID, b.LibraryID, b.Source, digest); err != nil {

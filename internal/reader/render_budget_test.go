@@ -99,27 +99,47 @@ func TestPreviewReusesWarmedPage(t *testing.T) {
 	}
 }
 
+func TestAVIFWaitsForLargeJPEG(t *testing.T) {
+	b := newRenderBudget(2)
+	b.decodeBytes = 144 << 20
+	ctx := context.Background()
+	if err := b.acquireDecode(ctx, 5000*5100*6); err != nil {
+		t.Fatal(err)
+	}
+	short, stop := context.WithTimeout(ctx, 100*time.Millisecond)
+	defer stop()
+	const path = "testdata/colors-avif.cbz"
+	_, err := b.renderCover(short, path, 1, foreground)
+	b.releaseDecode(5000 * 5100 * 6)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("AVIF bypassed exhausted decode budget: %v", err)
+	}
+	if _, err := b.renderCover(ctx, path, 1, foreground); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLargeJPEGAdmission(t *testing.T) {
 	b := newRenderBudget(2)
-	b.jpegBytes = 144 << 20
+	b.decodeBytes = 144 << 20
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if err := b.acquireJPEG(ctx, 3840*5495); err != nil {
+	if err := b.acquireDecode(ctx, 3840*5495*6); err != nil {
 		t.Fatal(err)
 	}
 	short, stop := context.WithTimeout(ctx, 20*time.Millisecond)
 	defer stop()
-	if err := b.acquireJPEG(short, 3840*5495); !errors.Is(err, context.DeadlineExceeded) {
+	if err := b.acquireDecode(short, 3840*5495*6); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("second large JPEG should wait until canceled: %v", err)
 	}
-	if err := b.acquireJPEG(ctx, 1200*1800); err != nil {
+	if err := b.acquireDecode(ctx, 1200*1800*6); err != nil {
 		t.Fatal(err)
 	}
-	b.releaseJPEG(1200 * 1800)
-	b.releaseJPEG(3840 * 5495)
-	b.jpegBytes = 1024 << 20
+	b.releaseDecode(1200 * 1800 * 6)
+	b.releaseDecode(3840 * 5495 * 6)
+	b.decodeBytes = 1024 << 20
 	for range 2 {
-		if err := b.acquireJPEG(ctx, 3840*5495); err != nil {
+		if err := b.acquireDecode(ctx, 3840*5495*6); err != nil {
 			t.Fatal(err)
 		}
 	}

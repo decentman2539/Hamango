@@ -234,14 +234,14 @@ func (lib *Library) refreshIndexedBooks(id int64, analyze bool) (scan.Report, er
 				switch {
 				case statErr != nil:
 					err = statErr
-				case !os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) || scan.FileVersion(before) != scan.FileVersion(after):
+				case !os.SameFile(before, after) || before.Size() != after.Size() || !before.ModTime().Equal(after.ModTime()) || archive.FileVersion(before) != archive.FileVersion(after):
 					err = errors.New("读取期间文件发生变化")
 				default:
 					if analyze {
 						modified := after.ModTime().UTC()
 						book.Pages, book.Bytes = result.Pages, after.Size()
 						book.Modified = modified.Format(time.RFC3339Nano)
-						book.version = scan.File{Relative: book.Source, Size: after.Size(), Modified: modified, Stamp: scan.FileVersion(after)}
+						book.version = scan.File{Relative: book.Source, Size: after.Size(), Modified: modified, Stamp: archive.FileVersion(after)}
 						book.digest, book.documentID = digest, documentID
 						book.analysisVersion = archive.AnalysisVersion(book.Path)
 					}

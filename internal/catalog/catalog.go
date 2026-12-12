@@ -429,7 +429,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 					}
 				}
 				infoAfter, statErr := os.Stat(path)
-				unstable := statErr != nil || infoAfter.Size() != file.Size || !infoAfter.ModTime().Equal(file.Modified) || scan.FileVersion(infoAfter) != file.Stamp
+				unstable := statErr != nil || infoAfter.Size() != file.Size || !infoAfter.ModTime().Equal(file.Modified) || archive.FileVersion(infoAfter) != file.Stamp
 				if unstable {
 					err = errors.New("分析期间文件发生变化，请重新扫描")
 					if statErr != nil {

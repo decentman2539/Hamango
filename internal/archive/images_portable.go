@@ -3,12 +3,20 @@
 package archive
 
 import (
+	"archive/zip"
+	"bufio"
 	"image"
 	"io"
 
 	"github.com/gen2brain/avif"
 	"golang.org/x/image/webp"
 )
+
+func configureReading(*zip.Reader) {}
+
+const MaxPageJPEGPixels = MaxThumbnailPixels
+
+func CompactAVIF(*bufio.Reader) bool { return false }
 
 func DecodeThumbnail(r io.Reader, _ string, _ image.Config, _, _ int) (image.Image, error) {
 	img, _, err := image.Decode(r)

@@ -26,24 +26,23 @@ type renderJob struct {
 }
 
 type renderBudget struct {
-	slots     chan struct{}
-	mu        sync.Mutex
-	jobs      map[string]*renderJob
-	pending   int
-	idle      chan struct{}
-	jpegBytes int64
-	jpegUsed  int64
-	jpegReady chan struct{}
+	slots       chan struct{}
+	mu          sync.Mutex
+	jobs        map[string]*renderJob
+	pending     int
+	idle        chan struct{}
+	decodeBytes int64
+	decodeUsed  int64
+	decodeReady chan struct{}
 }
 
 func newRenderBudget(n int) *renderBudget {
-	return &renderBudget{slots: make(chan struct{}, n), jobs: make(map[string]*renderJob), jpegBytes: jpegBudget()}
+	return &renderBudget{slots: make(chan struct{}, n), jobs: make(map[string]*renderJob), decodeBytes: decodeBudget()}
 }
 
-// Native progressive JPEG may keep three planes of 16-bit DCT coefficients
-// even when decoding at 1/8 scale. Leave a quarter of the container for the
-// application. With no container limit, the normal renderer slots suffice.
-func jpegBudget() int64 {
+// Reserve a quarter of the container for other work. Without a container
+// limit, the normal renderer slots suffice.
+func decodeBudget() int64 {
 	for _, path := range []string{"/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"} {
 		data, err := os.ReadFile(path)
 		if err == nil {
@@ -55,22 +54,25 @@ func jpegBudget() int64 {
 	return 0
 }
 
-func (b *renderBudget) acquireJPEG(ctx context.Context, pixels int) error {
-	if b.jpegBytes == 0 {
+func (b *renderBudget) acquireDecode(ctx context.Context, bytes int64) error {
+	if b.decodeBytes == 0 {
 		return ctx.Err()
 	}
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		b.mu.Lock()
 		// Always allow a single page to make progress.
-		if b.jpegUsed == 0 || b.jpegUsed+int64(pixels)*6 <= b.jpegBytes {
-			b.jpegUsed += int64(pixels) * 6
+		if b.decodeUsed == 0 || b.decodeUsed+bytes <= b.decodeBytes {
+			b.decodeUsed += bytes
 			b.mu.Unlock()
 			return nil
 		}
-		if b.jpegReady == nil {
-			b.jpegReady = make(chan struct{})
+		if b.decodeReady == nil {
+			b.decodeReady = make(chan struct{})
 		}
-		ready := b.jpegReady
+		ready := b.decodeReady
 		b.mu.Unlock()
 		select {
 		case <-ctx.Done():
@@ -80,16 +82,16 @@ func (b *renderBudget) acquireJPEG(ctx context.Context, pixels int) error {
 	}
 }
 
-func (b *renderBudget) releaseJPEG(pixels int) {
-	if b.jpegBytes == 0 {
+func (b *renderBudget) releaseDecode(bytes int64) {
+	if b.decodeBytes == 0 {
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.jpegUsed -= int64(pixels) * 6
-	if b.jpegReady != nil {
-		close(b.jpegReady)
-		b.jpegReady = nil
+	b.decodeUsed -= bytes
+	if b.decodeReady != nil {
+		close(b.decodeReady)
+		b.decodeReady = nil
 	}
 }
 
