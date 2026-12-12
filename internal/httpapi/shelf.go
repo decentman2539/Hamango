@@ -27,7 +27,7 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 		}
 		if r.URL.Path == "/api/series" || r.URL.Path == "/api/shelf/revision" || (r.URL.Path == "/api/shelf" && !query.Has("excludeList")) {
 			user := currentUser(r).ID
-			revision, e := store.ShelfRevision(user, len(query["state"]) > 0 || catalog.IsReadTimeSort(query.Get("sort")))
+			revision, e := store.ShelfRevision(user, true)
 			if e != nil {
 				http.Error(w, "无法读取书架版本", 500)
 				return
@@ -51,9 +51,9 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 				Continue []catalog.ReadingCard `json:"continue"`
 			}
 			user := currentUser(r).ID
-			dashboard.Books, err = store.RecentCards(allowed, false)
+			dashboard.Books, err = store.RecentCards(user, allowed, false)
 			if err == nil {
-				dashboard.Series, err = store.RecentCards(allowed, true)
+				dashboard.Series, err = store.RecentCards(user, allowed, true)
 			}
 			if err == nil {
 				dashboard.Recent, err = store.ReadingCards(user, allowed, false, 12, 0)
@@ -121,7 +121,8 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 			}
 
 			filter := catalog.ShelfFilter{
-				Initial: initial, Complete: complete, AnyGenres: query["genre"], ReleaseYears: query["releaseYear"], AgeRating: query.Get("ageRating"), Language: query.Get("language"), Publisher: query.Get("publisher"),
+				IncludeProgress: true,
+				Initial:         initial, Complete: complete, AnyGenres: query["genre"], ReleaseYears: query["releaseYear"], AgeRating: query.Get("ageRating"), Language: query.Get("language"), Publisher: query.Get("publisher"),
 				SeriesStatuses: query["seriesStatus"], Sort: query.Get("sort"), Format: query.Get("format"), Writer: query.Get("writer"),
 				Libraries: allowed, Search: query.Get("q"), UserID: currentUser(r).ID,
 				States: query["state"], Tags: query["tag"], ExcludedTags: query["excludeTag"], Limit: 24, Offset: (page - 1) * 24,

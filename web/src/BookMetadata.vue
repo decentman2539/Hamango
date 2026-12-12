@@ -56,14 +56,13 @@ async function save(){
 <section class="metadata">
   <button v-if="user?.admin && !editing" ref="editorButton" @click="openEditor">编辑元数据</button>
   <form v-if="editing" ref="form" class="metadata-form" @submit.prevent="save">
-    <h2>卷册元数据</h2>
     <div v-for="field in fields" :key="field.key">
       <label><input type="checkbox" :checked="field.key in draft" @change="toggle(field.key,$event)"> 手工设置{{field.label}}</label>
       <template v-if="field.key in draft">
         <textarea v-if="field.key==='summary'" :aria-label="field.label" v-model="draft[field.key]" rows="4"/>
         <input v-else :type="field.key==='releaseDate' ? 'date' : 'text'" :aria-label="field.label" :required="field.key==='title'" v-model="draft[field.key]">
       </template>
-      <small v-else>归档值 · {{book.archiveMetadata[field.key] || '未提供'}}</small>
+      <small v-else-if="book.archiveMetadata[field.key]">{{book.archiveMetadata[field.key]}}</small>
     </div>
     <div class="actions"><button :disabled="saving">保存元数据</button><button type="button" :disabled="saving" @click="closeEditor">取消</button></div>
   </form>

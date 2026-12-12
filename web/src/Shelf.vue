@@ -3,7 +3,9 @@ import {vNearbyCover} from "./nearbyCover"
 import CatalogPagination from './CatalogPagination.vue'
 import {routePage} from './pagination'
 import {user} from "./session"
-import {ArrowDownUp, Pencil} from '@lucide/vue'
+import ReadBadge from './ReadBadge.vue'
+import ShelfSort from './ShelfSort.vue'
+import { Pencil} from '@lucide/vue'
 import ShelfMode from './ShelfMode.vue'
 import ShelfScan from './ShelfScan.vue'
 import SeriesMetadata from "./SeriesMetadata.vue"
@@ -11,7 +13,7 @@ import VolumeActions from "./VolumeActions.vue"
 import SeriesReading from "./SeriesReading.vue"
 import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {completedScan,libraries,cardSeries,cardSubtitles,coverURL,seriesCoverURL} from './library'
+import {completedScan,libraries,cardSeries,seriesVolumeTitle,cardSubtitles,coverURL,seriesCoverURL} from './library'
 import {loadShelfPage,ShelfFilterError,type ShelfCard} from './shelfPages'
 import EmptyShelfStatus from './EmptyShelfStatus.vue'
 import ShelfFilters from './ShelfFilters.vue'
@@ -21,7 +23,6 @@ const route=useRoute()
 const router=useRouter()
 const current=computed(()=>libraries.value.find(lib=>lib.id===Number(route.params.library)))
 const series=computed(()=>String(route.params.series || ''))
-const orderSlot=computed(()=>series.value ? 'summary' : 'before')
 const library=computed(()=>String(route.params.library || ''))
 const seriesMetadata=ref<InstanceType<typeof SeriesMetadata>>()
 const seriesView=computed(()=>({
@@ -39,7 +40,7 @@ const sort=computed({
 const page=computed(() => routePage(route.query.page))
 
 const results=ref<ShelfCard[]>([]), total=ref(0)
-const subtitles=computed(() => cardSubtitles(results.value, cardSeries))
+const subtitles=computed(() => cardSubtitles(results.value, b => series.value ? undefined : cardSeries(b)))
 const loading=ref(true), error=ref<Error>(), retry=ref(0)
 const displayedPage = ref<{query:string; userId:number}>()
 const pages=computed(()=>Math.max(1,Math.ceil(total.value/24)))
@@ -107,9 +108,9 @@ const filtersReady = ref(true)
 const layoutReady=computed(()=>!loading.value && !error.value && filtersReady.value)
 const keepVisibleDuringRefresh = computed(() => results.value.length > 0 &&
   displayedPage.value?.query === query.value && displayedPage.value.userId === user.value?.id)
-const sortSelect = ref<HTMLSelectElement>()
+const sortSelect = ref<InstanceType<typeof ShelfSort>>()
 function retryShelf(event: MouseEvent) {
- if (event.detail === 0) sortSelect.value?.focus({preventScroll: true})
+ if (event.detail === 0) sortSelect.value?.focus()
  retry.value++
 }
 const shelfGrid = ref<HTMLElement>()
@@ -131,37 +132,19 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
     <h1>{{series || current?.name || (route.query.q ? '搜索结果' : '全部书库')}}</h1>
     <button v-if="series && user?.admin" class="edit-series" :disabled="!seriesMetadata?.ready"
       aria-label="编辑系列资料" title="编辑系列资料" @click="seriesMetadata?.edit()"><Pencil :size="17" aria-hidden="true"/></button>
-    <span v-if="!series && !error && (!loading || keepVisibleDuringRefresh)" class="shelf-count">{{total}} 本书</span>
+    <span v-if="!error && (!loading || keepVisibleDuringRefresh)" class="shelf-count">{{total}} 本书</span>
   </template>
-  <template #[orderSlot]>
+  <template #before>
+    <ShelfMode v-if="!series" :to="seriesView" volumes/>
+    <ShelfSort ref="sortSelect" v-model="sort"/>
+  </template>
+  <template v-if="series" #summary>
+    <div class="series-row">
     <SeriesReading v-if="series" :key="JSON.stringify([route.path, scanRevision])" ref="seriesReading"
       :library="library" :series="series" @changed="afterSeriesProgressChange"/>
-    <ShelfMode v-else :to="seriesView" volumes/>
-    <div class="volume-order">
-      <label class="shelf-sort"><ArrowDownUp :size="16" aria-hidden="true"/>
-        <select ref="sortSelect" aria-label="排序" v-model="sort">
-          <option value="series">默认系列顺序</option>
-          <option value="title">书名升序</option>
-          <option value="title-desc">书名降序</option>
-          <option value="newest">最近入库优先</option>
-          <option value="oldest">最早入库优先</option>
-          <option value="updated-desc">最近更新优先</option>
-          <option value="updated-asc">最早更新优先</option>
-          <option value="read-desc">最近阅读优先</option>
-          <option value="read-asc">最早阅读优先</option>
-          <option value="release-desc">最近发行优先</option>
-          <option value="release-asc">最早发行优先</option>
-          <option value="pages-desc">页数从多到少</option>
-          <option value="pages-asc">页数从少到多</option>
-          <option value="file-name-asc">文件名升序</option>
-          <option value="file-name-desc">文件名降序</option>
-          <option value="file-size-desc">文件从大到小</option>
-          <option value="file-size-asc">文件从小到大</option>
-        </select>
-      </label>
-      <span v-if="series && !error && (!loading || keepVisibleDuringRefresh)" class="shelf-count">{{total}} 本书</span>
+    <CatalogPagination v-if="!error && (!loading || keepVisibleDuringRefresh)" top :page="page" :pages="pages" label="书架分页"/>
     </div>
-    <SeriesMetadata v-if="series" ref="seriesMetadata" :key="route.path" :library="library" :series="series" :revision="scanRevision"/>
+    <SeriesMetadata ref="seriesMetadata" :key="route.path" :library="library" :series="series" :revision="scanRevision"/>
   </template>
   <template #after><ShelfScan/></template>
 </ShelfFilters>
@@ -170,9 +153,11 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
 <VolumeActions select-all-label="全选本页" :key="query" v-model="selectedBooks" v-model:saving="savingSelection" :books="results" @changed="afterVolumeProgressChange"/>
 <p v-if="error" role="alert">{{error.message}} <button v-if="!(error instanceof ShelfFilterError)" @click="retryShelf">重试</button></p>
 <p v-else-if="loading && !keepVisibleDuringRefresh">正在加载书架…</p>
-<template v-else><div ref="shelfGrid" class="grid" :class="{'shelf-ready':layoutReady}"><div class="volume-card" v-for="b in results" :key="b.id">
+<template v-else>
+<CatalogPagination v-if="!series" top :page="page" :pages="pages" label="书架分页"/>
+<div ref="shelfGrid" class="grid" :class="{'shelf-ready':layoutReady}"><div class="volume-card" v-for="b in results" :key="b.id">
 <label class="cover-select"><input type="checkbox" v-model="selectedBooks" :value="b.id" :aria-label="'选择 '+b.title" :disabled="savingSelection"></label>
-<RouterLink class="card" @click.capture="rememberKeyboardLink" :to="{path:'/book/'+b.id, query:{list:route.query.readList, shelf:route.fullPath}}"><img v-nearby-cover="coverURL(b)" alt=""><strong class="card-title" :title="b.title">{{b.title}}</strong><small class="card-meta"><span v-if="subtitles.get(b)" class="series-name" :title="subtitles.get(b)">{{subtitles.get(b)}}</span><span>{{subtitles.get(b) ? '· ' : ''}}{{b.pages}} 页</span></small></RouterLink></div></div>
+<RouterLink class="card" @click.capture="rememberKeyboardLink" :to="{path:'/book/'+b.id, query:{list:route.query.readList, shelf:route.fullPath}}"><div class="card-cover"><img v-nearby-cover="coverURL(b)" alt=""><ReadBadge v-if="b.completed"/></div><strong class="card-title" :title="b.title">{{series ? seriesVolumeTitle(b) : b.title}}</strong><small class="card-meta"><span v-if="subtitles.get(b)" class="series-name" :title="subtitles.get(b)">{{subtitles.get(b)}}</span><span>{{subtitles.get(b) ? '· ' : ''}}{{b.pages}} 页</span></small></RouterLink></div></div>
 <template v-if="!total">
   <EmptyShelfStatus :active="!!showScanStatus" fallback="没有找到书籍"/>
 </template>
@@ -180,20 +165,17 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
 </template></div></template>
 
 <style scoped>
-.series-cover { display:block; width:128px; aspect-ratio:2/3; object-fit:cover; border-radius:var(--radius-sm); box-shadow:var(--shadow-sm); }
+.series-row { display:flex; align-items:flex-end; justify-content:space-between; flex-wrap:wrap; gap:8px; }
+.series-row .catalog-pagination { margin:0; }
+.series-cover { display:block; width:100px; aspect-ratio:2/3; object-fit:cover; border-radius:var(--radius-sm); box-shadow:var(--shadow-sm); }
 .edit-series { padding:8px; color:var(--text-secondary); flex:none; }
 .search-filter { display:table; max-width:100%; overflow-wrap:anywhere; }
-.volume-order, .shelf-sort { display:flex; align-items:center; gap:8px; min-width:0; }
-.volume-order { flex-wrap:wrap; }
-.shelf-sort { position:relative; color:var(--text-secondary); }
-.shelf-sort svg { position:absolute; left:10px; pointer-events:none; }
-.shelf-sort select { padding-left:32px; min-width:0; max-width:100%; }
 .card-meta { display:flex; align-items:baseline; gap:4px; min-width:0; }
 .series-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .card-meta > :last-child { flex:none; }
 .volume-card { position:relative; min-width:0 }
 @media (max-width:600px) {
+  .series-row .catalog-pagination { margin-inline:auto; }
   .series-cover { width:clamp(72px,22vw,96px); }
-  .shelf-sort select { font-size:13px; }
 }
 </style>

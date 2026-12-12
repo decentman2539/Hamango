@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import {ArrowDownUp, Layers, Search} from '@lucide/vue'
+import ReadBadge from './ReadBadge.vue'
+import ShelfSort from './ShelfSort.vue'
+import { Layers, Search} from '@lucide/vue'
 import ShelfMode from './ShelfMode.vue'
 import ShelfScan from './ShelfScan.vue'
 import EmptyShelfStatus from './EmptyShelfStatus.vue'
@@ -21,28 +23,11 @@ const shelf=computed(()=>library.value ? '/library/'+library.value+'/volumes' : 
 const counts=ref('')
 const page=computed(()=>routePage(route.query.page))
 const query=computed(()=>String(route.query.q || ''))
-const sortOptions = [
-  {value: '', label: '默认排序'},
-  {value: 'name-asc', label: '系列名升序'},
-  {value: 'name-desc', label: '系列名降序'},
-  {value: 'read-desc', label: '最近阅读优先'},
-  {value: 'read-asc', label: '最早阅读优先'},
-  {value: 'release-desc', label: '最近发行优先'},
-  {value: 'release-asc', label: '最早发行优先'},
-  {value: 'added-desc', label: '最近入库优先'},
-  {value: 'added-asc', label: '最早入库优先'},
-  {value: 'updated-desc', label: '最近更新优先'},
-  {value: 'updated-asc', label: '最早更新优先'},
-  {value: 'volumes-desc', label: '卷数从多到少'},
-  {value: 'volumes-asc', label: '卷数从少到多'},
-  {value: 'random', label: '随机排序'}
-]
+
 const randomSort = computed(() => typeof route.query.sort === 'string' && /^random-[0-9a-f]{8}$/i.test(route.query.sort))
-const sort = computed(() => randomSort.value ? String(route.query.sort) :
-  sortOptions.find(option => option.value !== 'random' && option.value === route.query.sort)?.value ?? '')
+const sort = computed(() => typeof route.query.sort==='string' ? route.query.sort : '')
 const term=ref('')
-function changeSort(event: Event) {
-  const value = (event.target as HTMLSelectElement).value
+function changeSort(value:string) {
   if (value === 'random') reshuffle()
   else router.push({query: {...route.query, sort: value || undefined, page: undefined}})
 }
@@ -109,9 +94,9 @@ watch([requestQuery,userId,retry,completedScan],async ([params,owner],_,cleanup)
     }
   }
 },{immediate:true})
-const sortSelect = ref<HTMLSelectElement>()
+const sortSelect = ref<InstanceType<typeof ShelfSort>>()
 function retrySeries(event: MouseEvent) {
-  if (event.detail === 0) sortSelect.value?.focus({preventScroll: true})
+  if (event.detail === 0) sortSelect.value?.focus()
   retry.value++
 }
 const seriesGrid = ref<HTMLElement>()
@@ -131,12 +116,7 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
     </template>
     <template #before>
       <ShelfMode :to="{path:shelf, query:{...filters,q:query || undefined,filters:route.query.filters,tagSearch:route.query.tagSearch,sort:route.query.volumeSort,seriesSort:sort || undefined,seriesInitial:initial || undefined,page:route.query.volumePage,seriesPage:route.query.page}}"/>
-      <label class="shelf-sort">
-        <ArrowDownUp :size="16" aria-hidden="true"/>
-        <select ref="sortSelect" aria-label="系列排序" :value="randomSort ? 'random' : sort" @change="changeSort">
-          <option v-for="option in sortOptions" :key="option.value" :value="option.value">{{option.label}}</option>
-        </select>
-      </label>
+      <ShelfSort ref="sortSelect" series :model-value="randomSort ? 'random' : sort" @update:model-value="changeSort"/>
       <button v-if="randomSort" @click="reshuffle">重新打乱</button>
     </template>
     <template #after><ShelfScan/></template>
@@ -161,8 +141,9 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
   <p v-else-if="loading && !keepVisibleDuringRefresh">正在加载书架…</p>
   <template v-else>
     <EmptyShelfStatus v-if="!total" :active="!!user?.admin && !library && !query && !filterParams && page === 1" fallback="没有找到系列"/>
+    <CatalogPagination top :page="page" :pages="Math.ceil(total/24)" label="系列分页"/>
     <div ref="seriesGrid" class="grid" :class="{'shelf-ready': filtersReady && !loading}"><RouterLink class="card" v-for="s in items" :key="s.bookId || seriesPath(s)" @click.capture="rememberKeyboardLink" :to="s.bookId ? {path:'/book/'+s.bookId,query:{list:route.query.readList,shelf:route.fullPath}} : {path:seriesPath(s), query:{...filters,q:query || undefined,filters:route.query.filters,tagSearch:route.query.tagSearch}}">
-      <img v-nearby-cover="s.bookId ? coverURL({id:s.bookId,modified:s.modified}) : seriesCoverURL(s.libraryId,s.series)" alt="">
+      <div class="card-cover"><img v-nearby-cover="s.bookId ? coverURL({id:s.bookId,modified:s.modified}) : seriesCoverURL(s.libraryId,s.series)" alt=""><ReadBadge v-if="s.completed"/></div>
       <strong class="card-title" :title="s.title || s.series">{{s.title || s.series}}</strong>
       <small><template v-if="s.bookId">{{s.pages}} 页</template><template v-else><Layers :size="14" aria-hidden="true"/> {{s.volumes}} 卷</template> <template v-if="!library">· {{libraries.find(l=>l.id===s.libraryId)?.name}}</template></small>
     </RouterLink></div>
@@ -174,8 +155,5 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
 <style scoped>
 .library-search {grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; gap:8px}
 .library-search input {flex:1; min-width:140px; max-width:420px}
-.shelf-sort {position:relative;display:flex;align-items:center}
-.shelf-sort svg {position:absolute;left:10px;pointer-events:none;color:var(--text-secondary)}
-.shelf-sort select {padding-left:32px}
 small {display:flex;align-items:center;gap:5px}
 </style>

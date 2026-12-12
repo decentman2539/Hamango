@@ -30,9 +30,8 @@ async function submit(){
   <label v-if="!reader">当前密码<input required type="password" autocomplete="current-password" v-model="current"></label>
   <label>新密码<input :autofocus="!!reader" required minlength="8" type="password" autocomplete="new-password" v-model="replacement"></label>
   <label>确认新密码<input required type="password" autocomplete="new-password" v-model="confirm"></label>
-  <small>修改成功后，所有设备都需要重新登录。</small>
   <p v-if="error" role="alert">{{error}}</p>
-  <div class="actions"><button class="primary" :disabled="busy">保存新密码</button><button type="button" :disabled="busy" @click="emit('cancel')">取消</button></div>
+  <div class="actions"><button class="primary" title="保存后所有设备需重新登录" :disabled="busy">保存新密码</button><button type="button" :disabled="busy" @click="emit('cancel')">取消</button></div>
 </form></template>
 
 <style scoped>

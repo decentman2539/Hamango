@@ -419,10 +419,11 @@ watch([panel, tagsLoading, tagError], () => {
 .active-filters > button { max-inline-size: 100%; overflow-wrap: anywhere; }
 .active-filters .chip { margin: 0; max-width: 100%; overflow-wrap: anywhere; }
 .shelf-header {display:grid; gap:12px; align-items:start}
-.has-cover {grid-template-columns:auto minmax(0,1fr); column-gap:24px; align-content:start}
+.has-cover {grid-template-columns:auto minmax(0,1fr); grid-template-rows:auto 1fr; column-gap:18px; align-content:start}
 .has-cover > :slotted(img) {grid-row:1/3}
 .shelf-heading,.shelf-tools,.actions {display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0}
-.shelf-heading {flex:1 1 auto}
+.shelf-heading {flex:1 1 auto;align-items:baseline}
+.shelf-heading :slotted(button){align-self:center}
 .shelf-heading :slotted(h1) {margin:0; min-width:0; overflow-wrap:anywhere}
 .shelf-heading :slotted(.shelf-count) {margin-left:4px}
 .shelf-summary {min-width:0; display:grid; gap:12px; align-self:start}

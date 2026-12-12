@@ -376,6 +376,7 @@ h2 {
 }
 
 /* Cards & Grid */
+.catalog-pagination.top + .grid { margin-top:0; }
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
@@ -407,6 +408,7 @@ h2 {
 }
 
 }
+.card-cover { position:relative; min-width:0; }
 .card img,
 .cover {
   width: 100%;

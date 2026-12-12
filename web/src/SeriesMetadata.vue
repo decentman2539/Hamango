@@ -3,6 +3,7 @@ import {languageLabel} from './languageLabel'
 import {computed, nextTick, ref, watch} from 'vue'
 import {seriesStatuses as statuses} from './seriesStatuses'
 import {seriesCoverURL} from './library'
+import MetadataValues from './MetadataValues.vue'
 import SeriesCoverButton from './SeriesCoverButton.vue'
 import {X, Save} from '@lucide/vue'
 
@@ -13,8 +14,6 @@ interface Metadata {genres:string[]|null;links:SeriesLink[]|null;alternateTitles
 const readingDirections = {ltr:'从左到右', rtl:'从右到左', vertical:'竖向翻页', webtoon:'连续滚动'}
 const stored = ref<Metadata>()
 const draft = ref<Metadata>()
-const alternateTitles = ref('')
-const genres = ref('')
 const dialog = ref<HTMLDialogElement>()
 const expanded = ref(false)
 const longSummary = computed(() => (stored.value?.summary.length ?? 0) > 90 || /\n.*\n/.test(stored.value?.summary ?? ''))
@@ -22,8 +21,6 @@ async function edit() {
   const metadata=stored.value
   if (!metadata) return
   draft.value = {...metadata, links: metadata.links?.map(link => ({...link})) ?? []}
-  genres.value = metadata.genres?.join('\n') ?? ''
-  alternateTitles.value = metadata.alternateTitles?.join('\n') ?? ''
   await nextTick()
   dialog.value?.showModal()
 }
@@ -44,7 +41,7 @@ async function load() {
 }
 async function save() {
   if (busy.value || !draft.value) return
-  const submitted = JSON.stringify({...draft.value, alternateTitles: alternateTitles.value.split('\n'), genres: genres.value.split('\n')})
+  const submitted = JSON.stringify(draft.value)
   busy.value = true
   error.value = ''
   try {
@@ -55,7 +52,7 @@ async function save() {
     }
     if (!response.ok) throw Error()
     stored.value = await response.json()
-    if (JSON.stringify({...draft.value, alternateTitles: alternateTitles.value.split('\n'), genres: genres.value.split('\n')}) === submitted) dialog.value?.close()
+    if (JSON.stringify(draft.value) === submitted) dialog.value?.close()
   } catch { error.value = '无法保存系列资料' }
   finally { busy.value = false }
 }
@@ -67,14 +64,14 @@ watch(()=>props.revision, () => { if (!draft.value) void load() }, {immediate:tr
     <header><h2>编辑系列资料</h2><button aria-label="关闭" title="关闭" :disabled="busy" @click="dialog?.close()"><X :size="18" aria-hidden="true"/></button></header>
     <div class="cover-tools">
       <img :src="seriesCoverURL(library,series)" alt="当前系列封面">
-      <div><strong>系列封面</strong> <small>更改立即生效</small>
+      <div><strong>系列封面</strong>
         <SeriesCoverButton :library="Number(library)" :series="series" book-id=""/>
       </div>
     </div>
     <form @submit.prevent="save">
-    <label class="wide">简介<textarea v-model="draft.summary" rows="4"></textarea></label>
-    <label>题材<textarea v-model="genres" rows="2" placeholder="每行一个题材"></textarea></label>
-    <label>别名<textarea v-model="alternateTitles" rows="2" placeholder="每行一个别名"></textarea></label>
+    <label class="wide">简介<textarea v-model="draft.summary" rows="2"></textarea></label>
+    <MetadataValues label="题材" v-model="draft.genres"/>
+    <MetadataValues label="别名" v-model="draft.alternateTitles"/>
     <label>出版社<input v-model.trim="draft.publisher"></label>
     <label>语言<input v-model.trim="draft.language"></label>
     <label>年龄分级<input type="number" min="0" step="1" :value="draft.ageRating ?? ''" @input="draft.ageRating = optionalNumber($event)"></label>
@@ -129,14 +126,14 @@ h2 { font-size:19px; margin:0; }
 .cover-tools { padding-top:0; align-items:flex-start; }
 .cover-tools > div { min-width:0; }
 .cover-tools img { width:76px; aspect-ratio:2/3; object-fit:cover; border-radius:var(--radius-sm); }
-form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
+form { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
 form label { display:grid; gap:5px; min-width:0; flex:1 1 160px; }
 form :is(input,select,textarea) { width:100%; min-width:0; }
 .wide,fieldset,footer { grid-column:1/-1; }
 fieldset { border:1px solid var(--border-strong); border-radius:var(--radius-sm); }
 dl { display:flex; flex-wrap:wrap; align-items:baseline; gap:4px 8px; font-size:14px; }
 dl,dd,.series-link-list,.series-summary { margin:0; }
-dt,small,.description { color:var(--text-secondary); }
+dt,.description { color:var(--text-secondary); }
 dt:not(:first-child) { margin-left:8px; }
 dd { overflow-wrap:anywhere; }
 .description { max-width:76ch; font-size:14px; }

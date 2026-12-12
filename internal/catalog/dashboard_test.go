@@ -15,7 +15,7 @@ func TestDashboardFiltersBeforeLimiting(t *testing.T) {
 	}
 	defer store.Close()
 	root := t.TempDir()
-	for _, name := range []string{"A/one.cbz", "A/two.cbz", "B/one.cbz"} {
+	for _, name := range []string{"A/one.cbz", "A/two.cbz", "B/one.cbz", "Loose.cbz"} {
 		fixture(t, root, name)
 	}
 	lib, err := Load(root, store.db)
@@ -46,9 +46,23 @@ func TestDashboardFiltersBeforeLimiting(t *testing.T) {
 			t.Fatalf("shortened volume has %d pages, history reports page %d", books[0].Pages, got[0].Page)
 		}
 	}
-	series, err := store.RecentCards([]int64{1}, true)
+	recent, err := store.RecentCards(7, []int64{1}, false)
+	if err != nil || len(recent) != len(books) {
+		t.Fatalf("recent %+v %v", recent, err)
+	}
+	for _, card := range recent {
+		if card.Completed != (card.ID == books[0].ID) {
+			t.Fatalf("wrong reader progress %+v", card)
+		}
+	}
+	series, err := store.RecentCards(7, []int64{1}, true)
 	if err != nil || len(series) != 2 {
 		t.Fatalf("series %+v %v", series, err)
+	}
+	for _, card := range series {
+		if card.Series == "Loose" || card.Completed {
+			t.Fatalf("unexpected series card %+v", card)
+		}
 	}
 }
 
@@ -157,7 +171,7 @@ func TestSeriesCoverSelectionAndFallback(t *testing.T) {
 		if err != nil || len(page.Items) != 1 || page.Items[0].CoverID != id {
 			t.Fatal(page, err)
 		}
-		cards, err := store.RecentCards([]int64{1}, true)
+		cards, err := store.RecentCards(7, []int64{1}, true)
 		if err != nil {
 			t.Fatal(err)
 		}

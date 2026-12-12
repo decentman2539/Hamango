@@ -94,7 +94,7 @@ async function removeTag(tag: string) {
         v-model="draft"
         type="text"
         class="tag-inline-input"
-        placeholder="输入标签，逗号分隔，回车保存"
+        aria-label="标签名称" placeholder="逗号分隔"
         :disabled="saving"
         @keydown.esc.prevent="closeEditor"
       >
@@ -184,12 +184,14 @@ async function removeTag(tag: string) {
 
 .tag-inline-form {
   display: inline-flex;
+  max-width:100%;
+  flex-wrap:wrap;
   align-items: center;
   gap: 6px;
 }
 
 .tag-inline-input {
-  width: 210px;
+  width: min(100%,210px);
   padding: 3px 10px;
   font-size: 12.5px;
   border-radius: 999px;

@@ -1,5 +1,9 @@
 <script setup lang="ts">
-import {creatorFields, type Book} from './library'
+import {creatorFields, cardSeries, isStandalone, coverURL, seriesPath} from './library'
+import {ArrowLeft, BookOpen, ChevronLeft, ChevronRight, Download, EyeOff, Pencil, Play, X} from '@lucide/vue'
+import {recordedPage} from './readStatus'
+import {loadShelfPage, type ShelfCard} from './shelfPages'
+import ReadBadge from './ReadBadge.vue'
 import {useShelfReturn} from './shelfScroll'
 import SeriesCoverButton from "./SeriesCoverButton.vue"
 import CoverPicker from './CoverPicker.vue'
@@ -10,7 +14,6 @@ import {useDownloadPermission, user} from "./session"
 import BookTags from './BookTags.vue'
 import BookLoadStatus from './BookLoadStatus.vue'
 import {useBookDetail} from './bookDetail'
-import {coverURL, seriesPath} from './library'
 
 const {detail, book, error, refresh} = useBookDetail()
 const route = useRoute()
@@ -29,7 +32,7 @@ const duplicates = computed(() => {
 const backTarget = computed(() => {
   if (duplicates.value) return duplicates.value
   if (returnShelf.value) return returnShelf.value
-  if (book.value) return seriesPath(book.value)
+  if (book.value) return isStandalone(book.value) ? '/library/'+book.value.libraryId : seriesPath(book.value)
   return '/library'
 })
 const readTarget = computed(() => ({
@@ -38,51 +41,18 @@ const readTarget = computed(() => ({
 }))
 
 useDownloadPermission()
+const fileSize = computed(() => {
+  const bytes = book.value?.bytes ?? 0
+  const unit = bytes >= 2**30 ? 3 : bytes >= 2**20 ? 2 : 1
+  return (bytes / 1024**unit).toFixed(1) + ' ' + ['B','KiB','MiB','GiB'][unit]
+})
 const titleElement = ref<HTMLHeadingElement>()
 const expandedTitle = ref(false)
 const titleOverflows = ref(false)
 const showManage = ref(false)
-const inProgress = ref(false)
-
-async function loadProgress(b: Book) {
-  try {
-    const res = await fetch('/api/progress/' + encodeURIComponent(b.id))
-    if (res.ok) {
-      const p = await res.json()
-      inProgress.value = Boolean(p && p.page > 0 && !p.completed)
-    } else {
-      inProgress.value = false
-    }
-  } catch {
-    inProgress.value = false
-  }
-}
-
-// Recommended manga (reserved backend endpoint `/api/books/:id/recommendations`
-// for future author/tag-based recommendations, with graceful fallback to same library)
-const recommendations = ref<Book[]>([])
-
-async function loadRecommendations(current: Book) {
-  try {
-    const recRes = await fetch(`/api/books/${encodeURIComponent(current.id)}/recommendations?limit=8`)
-    if (recRes.ok) {
-      const data = await recRes.json()
-      const items: Book[] = Array.isArray(data) ? data : (data.items || [])
-      recommendations.value = items.filter(b => b.id !== current.id).slice(0, 8)
-      return
-    }
-    const shelfRes = await fetch(`/api/shelf?library=${current.libraryId}&limit=12`)
-    if (shelfRes.ok) {
-      const data = await shelfRes.json()
-      const items: Book[] = data.items || []
-      recommendations.value = items.filter(b => b.id !== current.id).slice(0, 8)
-    } else {
-      recommendations.value = []
-    }
-  } catch {
-    recommendations.value = []
-  }
-}
+const progress = ref(0)
+const inProgress = computed(() => !!book.value && progress.value > 0 && progress.value < book.value.pages)
+const recommendations = ref<ShelfCard[]>([])
 
 function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape' && showManage.value) showManage.value = false
@@ -102,14 +72,22 @@ watch([titleElement, () => book.value?.title], ([element], _, cleanup) => {
   cleanup(() => observer.disconnect())
 }, {flush: 'post'})
 
-watch(() => book.value?.id, () => {
+watch(book, (current, _, cleanup) => {
   expandedTitle.value = false
   showManage.value = false
-  if (book.value) {
-    void loadProgress(book.value)
-    void loadRecommendations(book.value)
-  }
-}, {immediate: true})
+  progress.value = 0
+  recommendations.value = []
+  if (!current || !user.value) return
+  const controller = new AbortController()
+  const {signal} = controller
+  cleanup(() => controller.abort())
+  recordedPage(current.id, signal).then(page => {
+    if (!signal.aborted) progress.value = page
+  }).catch(() => {})
+  loadShelfPage(user.value.id, 'library='+current.libraryId+'&page=1', signal).then(({items}) => {
+    if (!signal.aborted) recommendations.value = items.filter(b => b.id !== current.id).slice(0,8)
+  }).catch(() => {})
+}, {immediate:true})
 </script>
 
 <template>
@@ -128,15 +106,15 @@ watch(() => book.value?.id, () => {
         <div class="hero-toolbar">
           <div class="hero-toolbar-left">
             <RouterLink :to="backTarget" class="hero-icon-btn" aria-label="返回" title="返回">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m12 19-7-7 7-7"/><path d="M19 12H5"/></svg>
+              <ArrowLeft :size="18" aria-hidden="true"/>
             </RouterLink>
             <button v-if="user?.admin" type="button" class="hero-icon-btn" :class="{active: showManage}" aria-label="编辑元数据与封面" title="编辑元数据与封面" @click="showManage = true">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+              <Pencil :size="18" aria-hidden="true"/>
             </button>
           </div>
           <div v-if="detail?.previous || detail?.next" class="hero-toolbar-right">
-            <RouterLink v-if="detail?.previous" class="hero-nav-pill" :to="{path:'/book/'+detail.previous, query:volumeQuery}">← 上一卷</RouterLink>
-            <RouterLink v-if="detail?.next" class="hero-nav-pill" :to="{path:'/book/'+detail.next, query:volumeQuery}">下一卷 →</RouterLink>
+            <RouterLink v-if="detail?.previous" class="hero-icon-btn" aria-label="上一卷" title="上一卷" :to="{path:'/book/'+detail.previous, query:volumeQuery}"><ChevronLeft :size="18"/></RouterLink>
+            <RouterLink v-if="detail?.next" class="hero-icon-btn" aria-label="下一卷" title="下一卷" :to="{path:'/book/'+detail.next, query:volumeQuery}"><ChevronRight :size="18"/></RouterLink>
           </div>
         </div>
 
@@ -144,14 +122,15 @@ watch(() => book.value?.id, () => {
         <div class="book-hero-grid">
           <RouterLink :to="readTarget" class="book-cover-frame" :title="inProgress ? '点击继续阅读' : '点击开始阅读'">
             <img class="book-cover" :src="coverURL(book)" :alt="book.title">
+            <ReadBadge v-if="progress>=book.pages"/>
             <span class="cover-read-overlay" aria-hidden="true">
-              <svg width="26" height="26" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              <Play :size="18" aria-hidden="true"/>
             </span>
           </RouterLink>
 
           <div class="book-meta-col">
             <!-- Hierarchy 1: Clean series link -->
-            <div class="book-eyebrow">
+            <div v-if="cardSeries(book)" class="book-eyebrow">
               <RouterLink class="series-name" :to="seriesPath(book)">{{book.series}}</RouterLink>
             </div>
 
@@ -161,8 +140,10 @@ watch(() => book.value?.id, () => {
               <button v-if="titleOverflows" class="title-toggle" aria-controls="volume-title"
                 :aria-expanded="expandedTitle" @click="expandedTitle = !expandedTitle">{{expandedTitle ? '收起书名' : '展开书名'}}</button>
               <div class="book-submeta">
-                <span>第 {{book.number || detail?.position}} 卷</span>
-                <span class="meta-dot">·</span>
+                <template v-if="!isStandalone(book)">
+                  <span>第 {{book.number || detail?.position}} 卷</span>
+                  <span class="meta-dot">·</span>
+                </template>
                 <span>{{book.pages}} 页</span>
                 <span class="meta-dot">·</span>
                 <RouterLink v-if="detail?.format" class="format-pill" :to="{path:'/library/'+book.libraryId, query:{format:detail.format}}">
@@ -170,7 +151,7 @@ watch(() => book.value?.id, () => {
                 </RouterLink>
                 <span v-else class="format-pill">{{book.source.split('.').pop()?.toUpperCase()}}</span>
                 <span class="meta-dot">·</span>
-                <span>{{(book.bytes / 1024).toFixed(1)}} KiB</span>
+                <span>{{fileSize}}</span>
                 <template v-if="book.releaseDate">
                   <span class="meta-dot">·</span>
                   <RouterLink class="meta-inline-link" :to="{path:'/library/'+book.libraryId, query:{releaseYear:book.releaseDate.slice(0, 4)}}">
@@ -183,15 +164,15 @@ watch(() => book.value?.id, () => {
             <!-- Hierarchy 3: Primary Actions -->
             <div class="book-actions">
               <RouterLink class="primary action-btn" :to="readTarget">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+                <BookOpen :size="18" aria-hidden="true"/>
                 {{inProgress ? '继续阅读' : '阅读'}}
               </RouterLink>
               <RouterLink class="secondary-btn action-btn" :to="{path:'/book/'+book.id+'/read', query:{list:route.query.list, shelf:route.query.shelf, incognito:'true'}}">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg>
+                <EyeOff :size="18" aria-hidden="true"/>
                 无痕阅读
               </RouterLink>
               <a v-if="user?.download" class="secondary-btn action-btn" :href="'/api/books/'+book.id+'/file'" download>
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <Download :size="18" aria-hidden="true"/>
                 下载
               </a>
             </div>
@@ -215,10 +196,11 @@ watch(() => book.value?.id, () => {
             <!-- Hierarchy 5: Compact Inline Tags + Compact File Details -->
             <div class="meta-footer">
               <BookTags :key="book.id" :book="book" @saved="refresh"/>
-              <div class="compact-file-meta">
+              <details class="compact-file-meta" :key="book.id">
+                <summary>文件信息</summary>
                 <span><span class="meta-k">来源</span> <span class="mono-path">{{book.source}}</span></span>
                 <span><span class="meta-k">更新</span> {{new Date(book.modified).toLocaleString()}}</span>
-              </div>
+              </details>
             </div>
           </div>
         </div>
@@ -236,9 +218,9 @@ watch(() => book.value?.id, () => {
             class="card"
             :to="{path: '/book/' + rec.id, query: {shelf: returnShelf}}"
           >
-            <img :src="coverURL(rec)" :alt="rec.title" loading="lazy">
+            <div class="card-cover"><img :src="coverURL(rec)" alt="" loading="lazy"><ReadBadge v-if="rec.completed"/></div>
             <strong class="card-title" :title="rec.title">{{rec.title}}</strong>
-            <small>{{rec.series}} · {{rec.pages}} 页</small>
+            <small><template v-if="cardSeries(rec)">{{rec.series}} · </template>{{rec.pages}} 页</small>
           </RouterLink>
         </div>
       </section>
@@ -251,13 +233,13 @@ watch(() => book.value?.id, () => {
           <div class="modal-dialog" :key="book.id">
             <div class="modal-header">
               <h2>编辑卷册</h2>
-              <button type="button" class="modal-close" aria-label="关闭" @click="showManage = false">×</button>
+              <button type="button" class="modal-close" aria-label="关闭" title="关闭" @click="showManage = false"><X :size="18"/></button>
             </div>
             <div class="modal-body">
               <BookMetadata @saved="refresh(); showManage = false" :book="book"/>
               <div class="actions cover-actions">
                 <CoverPicker :book="book"/>
-                <SeriesCoverButton :library="book.libraryId" :series="book.series" :book-id="book.id"/>
+                <SeriesCoverButton v-if="!isStandalone(book)" :library="book.libraryId" :series="book.series" :book-id="book.id"/>
               </div>
             </div>
           </div>
@@ -342,20 +324,6 @@ watch(() => book.value?.id, () => {
   background: rgba(255, 255, 255, 0.18);
   border-color: rgba(255, 255, 255, 0.25);
   color: #ffffff;
-}
-
-.hero-nav-pill {
-  padding: 5px 12px;
-  border-radius: 999px;
-  font-size: 12.5px;
-  font-weight: 500;
-  background: rgba(255, 255, 255, 0.08);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  color: var(--text-primary);
-  backdrop-filter: blur(10px);
-}
-.hero-nav-pill:hover {
-  background: rgba(255, 255, 255, 0.16);
 }
 
 .book-hero-grid {
@@ -542,10 +510,10 @@ watch(() => book.value?.id, () => {
   border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
+.compact-file-meta summary { cursor:pointer; width:fit-content; }
+.compact-file-meta summary:hover { color:var(--accent); }
+.compact-file-meta > span { display:block; margin-top:4px; }
 .compact-file-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 20px;
   font-size: 12px;
   color: var(--text-muted);
 }
@@ -667,7 +635,10 @@ watch(() => book.value?.id, () => {
 }
 
 @media (max-width: 720px) {
-  h1 {font-size:22px; overflow-wrap:anywhere}
+  .book-title {font-size:21px; overflow-wrap:anywhere}
+  .book-meta-col { gap:10px; }
+  .book-actions {gap:6px}
+  .book-actions .action-btn {padding:8px 10px;gap:5px}
   .book-hero {
     padding: 14px 16px 24px;
   }

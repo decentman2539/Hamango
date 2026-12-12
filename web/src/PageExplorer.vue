@@ -41,14 +41,14 @@ onMounted(()=>{
 })
 </script>
 <template>
-<dialog ref="dialog" aria-label="页面缩略图" @close="emit('close')" @keydown="key" @click.self="dialog?.close()">
+<dialog ref="dialog" :class="{large:size===4}" aria-label="页面缩略图" @close="emit('close')" @keydown="key" @click.self="dialog?.close()">
   <header>
     <strong>页面缩略图</strong>
     <span aria-live="polite">{{start}}–{{end}} / {{count}}</span>
     <select v-model.number="size" aria-label="每组数量"><option v-for="s in sizes" :key="s" :value="s">{{s}} 张</option></select>
     <button autofocus aria-label="关闭" title="关闭" @click="dialog?.close()"><X/></button>
   </header>
-  <div ref="grid" class="preview-grid" :style="{'--cols':size===4?2:size===8?4:size===12?5:6}">
+  <div ref="grid" class="preview-grid" :style="{'--cols':size===4?2:size<=12?4:6}">
     <button v-for="p in pages" :key="p" :aria-current="p===page?'page':undefined" @click="choose(p)">
       <span v-if="failures.has(p)" class="retry">重新加载</span>
       <img v-else :src="url(p)+'&thumbnail=1'+(retries[p]?'&retry='+retries[p]:'')" alt="" loading="lazy" decoding="async" @error="failures.add(p)">
@@ -66,7 +66,8 @@ onMounted(()=>{
 </dialog>
 </template>
 <style scoped>
-dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto;width:min(96vw,1680px);height:94dvh;max-width:none;max-height:none;padding:0;border:1px solid var(--border-subtle);border-radius:10px;background:var(--bg-surface);color:inherit;overflow:hidden}
+dialog[open]{display:grid;grid-template-rows:auto minmax(0,1fr) auto;width:min(96vw,1680px);height:auto;max-width:none;max-height:94dvh;padding:0;border:1px solid var(--border-subtle);border-radius:10px;background:var(--bg-surface);color:inherit;overflow:hidden}
+dialog.large{width:min(96vw,1000px)}
 dialog::backdrop{background:#07090de6}
 header,footer{position:static;background:inherit;padding:8px 16px;gap:10px;height:auto;white-space:nowrap}
 header span,footer span{font-variant-numeric:tabular-nums;color:#adb4c1;font-size:14px}
@@ -75,19 +76,18 @@ footer input{width:74px;text-align:center}
 footer{border-top:1px solid var(--border-subtle)}
 button{background:transparent;border:0;display:grid;place-items:center;padding:0;width:40px;height:40px}
 button:hover,button[aria-current]{color:var(--accent);background:var(--accent-soft)}
-.preview-grid{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));overflow:auto;align-content:start;gap:14px;padding:16px;background:#101217}
-.preview-grid button{width:100%;height:auto;gap:6px;padding:6px;font-variant-numeric:tabular-nums}
-.retry{display:grid;place-items:center}
-.preview-grid img,.retry{width:100%;height:clamp(230px,calc(47dvh - 116px),480px);object-fit:contain;background:#090a0d;border-radius:4px}
+.preview-grid{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));overflow:auto;align-content:start;align-items:start;gap:8px;padding:10px;overscroll-behavior:contain;background:#101217}
+.preview-grid button{width:100%;height:auto;min-width:0;grid-template-columns:minmax(0,1fr);gap:4px;padding:4px;font-size:13px;font-variant-numeric:tabular-nums}
+.preview-grid img,.retry{width:100%;display:block;height:auto;aspect-ratio:auto 2/3;object-fit:contain;background:#090a0d;border-radius:4px}
+.preview-grid .retry{display:grid;place-items:center}
 .preview-grid button[aria-current]{outline:2px solid var(--accent)}
-@media(max-width:900px){.preview-grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(max-width:900px){.preview-grid{grid-template-columns:repeat(min(3,var(--cols)),minmax(0,1fr))}}
 @media(max-width:600px){
-dialog[open]{height:100dvh;width:100vw;border:0;border-radius:0}
+dialog[open]{height:100dvh;max-height:100dvh;width:100vw;border:0;border-radius:0}
 header,footer{gap:4px;padding:6px;font-size:14px}
 header select{padding:6px}
 header span{font-size:12px}
 .preview-grid{grid-template-columns:repeat(2,minmax(0,1fr));padding:8px;gap:6px}
-.preview-grid img,.retry{height:62vw}
 footer{padding-bottom:max(6px,env(safe-area-inset-bottom))}
 }
 </style>

@@ -13,9 +13,10 @@ import {loadShelfPage, loadSeriesPage} from './shelfPages'
 import {user} from './session'
 import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
 import {vNearbyCover} from "./nearbyCover"
+import ReadBadge from './ReadBadge.vue'
 import VolumeActions from './VolumeActions.vue'
 
-interface Card {source?:string; libraryId?:number; book?:{id:string;pages:number}; title:string; path:string; image?:string; subtitle?:string}
+interface Card {source?:string; libraryId?:number; book?:{id:string;pages:number;completed?:boolean}; title:string; path:string; image?:string; subtitle?:string}
 const groups=[
   {name:'系列',endpoint:'/api/series'},
   {name:'卷册',endpoint:'/api/shelf'},
@@ -74,7 +75,7 @@ async function load(row:Row) {
       const data = await loadShelfPage(user.value.id, params.toString(), request)
       if (request.aborted) return
       for (const item of data.items) {
-        row.cards.push({source:item.source,libraryId:item.libraryId,book:{id:item.id,pages:item.pages},title:item.title,path:'/book/'+item.id,subtitle:cardSeries(item),image:coverURL(item)})
+        row.cards.push({source:item.source,libraryId:item.libraryId,book:item,title:item.title,path:'/book/'+item.id,subtitle:cardSeries(item),image:coverURL(item)})
       }
       row.more = row.page * 24 < data.total
     } else {
@@ -110,11 +111,12 @@ async function loadResults(row: Row) {
   }
   row.restore = undefined
 }
+const refresh = ref(0)
 const scanRevision = ref(completedScan.value)
 watch([completedScan, saving], ([revision, busy]) => {
   if (!busy) scanRevision.value = revision
 })
-watch([()=>route.fullPath, scanRevision],async ([path], [previousPath], cleanup)=>{
+watch([()=>route.fullPath, scanRevision, refresh],async ([path], [previousPath], cleanup)=>{
   const refreshing = path === previousPath
   if (refreshing) remember()
   const controller=new AbortController()
@@ -156,7 +158,7 @@ watch([()=>route.fullPath, scanRevision],async ([path], [previousPath], cleanup)
             <label v-if="card.book" class="cover-select"><input type="checkbox" v-model="selected" :value="card.book.id"
               :disabled="saving" :aria-label="'选择 '+card.title"></label>
             <RouterLink :to="{path: card.path, query: row.endpoint === '/api/series' ? {q: query} : card.book ? {shelf: route.fullPath} : undefined}" @click.capture="rememberKeyboardLink">
-            <img v-if="card.image" v-nearby-cover="card.image" alt="">
+            <div v-if="card.image" class="card-cover"><img v-nearby-cover="card.image" alt=""><ReadBadge v-if="card.book?.completed"/></div>
             <strong class="card-title" :title="card.title">{{card.title}}</strong><small v-if="subtitles.get(card.path)">{{subtitles.get(card.path)}}</small>
           </RouterLink>
           </div>

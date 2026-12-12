@@ -13,8 +13,17 @@ export interface VolumeMetadata extends Partial<Record<typeof creatorFields[numb
 export interface Book extends VolumeMetadata { archiveMetadata:VolumeMetadata; edits:Partial<VolumeMetadata>;id:string; libraryId:number; added:number; title:string; series:string; pages:number; source:string; modified:string; bytes:number; tags:string[]}
 export interface LibrarySource { id:number; name:string; scanHours:number }
 export const libraries=ref<LibrarySource[]>([])
-export function cardSeries(book: Pick<Book, 'series' | 'title'>) {
-  return book.series === book.title ? undefined : book.series
+export function isStandalone(book: {source?:string}) {
+  return !!book.source && !book.source.includes('/')
+}
+export function cardSeries(book: Pick<Book, 'series' | 'title'> & {source?:string}) {
+  return isStandalone(book) || book.series === book.title ? undefined : book.series
+}
+export function seriesVolumeTitle(book: Pick<Book, 'series' | 'title'>) {
+  const series = book.series.replace(/^\[(.+)\]$/, '$1')
+  const prefix = book.title.match(/^\[([^\]]+)\]\s*/)
+  if (!prefix || prefix[1].toLowerCase() !== series.toLowerCase()) return book.title
+  return book.title.slice(prefix[0].length) || book.title
 }
 export function cardSubtitles<T extends {title:string; libraryId?:number; source?:string}>(
   cards: T[], subtitle: (card:T) => string | undefined

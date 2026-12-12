@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {ChevronLeft as PageBack, ChevronRight as PageNext} from '@lucide/vue'
+import CatalogPagination from './CatalogPagination.vue'
 import {computed, nextTick, ref, watch} from 'vue'
 import {completedScan, libraries} from './library'
 import {useRoute, useRouter} from 'vue-router'
@@ -54,7 +54,9 @@ watch([completedScan, retry, () => user.value?.admin, page, groupID], async ([,,
     <p v-else-if="state === 'loading'" role="status">正在查找重复卷册…</p>
     <p v-else-if="state === 'error'" role="alert">无法读取重复卷册 <button @click="retry++">重试</button></p>
     <p v-else-if="!groups.length">{{ groupID ? '此组已无重复卷册' : '没有重复卷册' }}</p>
-    <ol v-else class="duplicate-groups">
+    <template v-else>
+    <CatalogPagination top :page="page" :pages="pages" label="重复卷册分页"/>
+    <ol class="duplicate-groups">
       <li v-for="(group, index) in groups" :key="group[0].id">
         <ul>
           <li v-for="book in group" :key="book.id">
@@ -65,11 +67,8 @@ watch([completedScan, retry, () => user.value?.admin, page, groupID], async ([,,
         <RouterLink v-if="!groupID && sizes[index] > group.length" :to="{query: {group: keys[index], overview: route.query.page}}">查看全部 {{ sizes[index] }} 份</RouterLink>
       </li>
     </ol>
-    <nav v-if="state === 'ready' && pages > 1" aria-label="重复卷册分页">
-      <RouterLink v-if="page > 1" :to="{query: {...route.query, page: page > 2 ? String(page - 1) : undefined}}" aria-label="上一页" title="上一页" data-page-step><PageBack :size="19" aria-hidden="true"/></RouterLink>
-      <span>第 {{ page }} / {{ pages }} 页</span>
-      <RouterLink v-if="page < pages" :to="{query: {...route.query, page: String(page + 1)}}" aria-label="下一页" title="下一页" data-page-step><PageNext :size="19" aria-hidden="true"/></RouterLink>
-    </nav>
+    <CatalogPagination :page="page" :pages="pages" label="重复卷册分页"/>
+    </template>
   </div>
 </template>
 
@@ -77,6 +76,5 @@ watch([completedScan, retry, () => user.value?.admin, page, groupID], async ([,,
 .duplicate-groups, .duplicate-groups ul { list-style: none; padding: 0; }
 .duplicate-groups > li { border-top: 1px solid currentColor; padding: 12px 0; }
 .duplicate-groups ul { display: grid; gap: 8px; overflow-wrap: anywhere; }
-nav { display: flex; gap: 16px; flex-wrap: wrap; }
 .duplicate-groups small { display: block; }
 </style>

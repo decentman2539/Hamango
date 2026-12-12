@@ -29,6 +29,44 @@ func TestSeriesWithLooseNamesake(t *testing.T) {
 	}
 	ctx := context.Background()
 	loose := books["A.cbz"]
+	t.Run("per-reader completion", func(t *testing.T) {
+		progress, err := reader.New(store.db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := progress.Save(7, loose.ID, loose.Pages); err != nil {
+			t.Fatal(err)
+		}
+		check := func(user int64, want bool) {
+			t.Helper()
+			q := ShelfFilter{Libraries: []int64{1}, Limit: 10, Mixed: true, UserID: user, IncludeProgress: true}
+			mixed, err := store.FilteredSeriesPage(ctx, q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			q.Mixed = false
+			flat, err := store.Shelf(ctx, q)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, card := range flat.Items {
+				if card.Completed != (want && card.ID == loose.ID) {
+					t.Errorf("flat: %+v", card)
+				}
+			}
+			for _, card := range mixed.Items {
+				if card.Completed != (want && card.BookID == loose.ID) {
+					t.Errorf("mixed: %+v", card)
+				}
+			}
+		}
+		check(7, true)
+		check(8, false)
+		if err := progress.Reset(7, loose.ID); err != nil {
+			t.Fatal(err)
+		}
+		check(7, false)
+	})
 	filter := ShelfFilter{Libraries: []int64{1}, Limit: 2, Mixed: true, Sort: "name-asc"}
 	first, err := store.FilteredSeriesPage(ctx, filter)
 	if err != nil || first.Total != 4 || first.MixedTotals == nil || first.SeriesTotal != 2 || first.BookTotal != 2 || len(first.Items) != 2 || first.Items[0].Volumes != 2 || first.Items[0].BookID != "" || first.Items[1].BookID != loose.ID || first.Items[1].Title != "A" || first.Items[1].Pages != 1 || first.Items[1].CoverID != loose.ID {

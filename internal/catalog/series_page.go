@@ -11,12 +11,13 @@ const mixedName = "CASE WHEN shelf.id IN loose_books THEN shelf.title ELSE shelf
 
 type SeriesCard struct {
 	SeriesRef
-	Volumes  int    `json:"volumes"`
-	CoverID  string `json:"coverId"`
-	Modified string `json:"modified"`
-	BookID   string `json:"bookId,omitempty"`
-	Title    string `json:"title,omitempty"`
-	Pages    int    `json:"pages,omitempty"`
+	Volumes   int    `json:"volumes"`
+	CoverID   string `json:"coverId"`
+	Modified  string `json:"modified"`
+	BookID    string `json:"bookId,omitempty"`
+	Completed bool   `json:"completed,omitempty"`
+	Title     string `json:"title,omitempty"`
+	Pages     int    `json:"pages,omitempty"`
 }
 
 type MixedTotals struct {
@@ -133,15 +134,21 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 		term := strings.ToLower(seriesName)
 		args = append(args, term, term)
 	}
+	args = append(args, limit, offset)
+	completed := "0"
+	if filter.Mixed && filter.IncludeProgress {
+		completed = "EXISTS(SELECT 1 FROM progress r WHERE r.book_id=visible.loose_id AND r.user_id=? AND r.page>=cover.pages)"
+		args = append(args, filter.UserID)
+	}
 	query := `WITH grouped AS MATERIALIZED (` + groups + `),
  visible AS (SELECT * FROM grouped visible ORDER BY ` + order + ` LIMIT ? OFFSET ?),
  totals AS (SELECT count(*) AS total,count(loose_id) AS books FROM grouped)
  SELECT totals.total, totals.books, cover.id IS NOT NULL, coalesce(visible.library_id,0),
  coalesce(visible.loose_id,''),iif(visible.loose_id IS NULL,'',cover.title),iif(visible.loose_id IS NULL,0,cover.pages),
- coalesce(visible.series,''), coalesce(visible.volumes,0), coalesce(cover.id,''), coalesce(cover.modified,'')
+ coalesce(visible.series,''), coalesce(visible.volumes,0), coalesce(cover.id,''), coalesce(cover.modified,''),` + completed + `
  FROM totals LEFT JOIN visible ON true LEFT JOIN shelf cover ON cover.id=coalesce(visible.loose_id,` + seriesCoverID + `)
  ORDER BY ` + order
-	rows, err := tx.QueryContext(ctx, query, append(args, limit, offset)...)
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return page, err
 	}
@@ -150,7 +157,7 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 		var series SeriesCard
 		var hasCard bool
 		var books int
-		if err := rows.Scan(&page.Total, &books, &hasCard, &series.LibraryID, &series.BookID, &series.Title, &series.Pages, &series.Series, &series.Volumes, &series.CoverID, &series.Modified); err != nil {
+		if err := rows.Scan(&page.Total, &books, &hasCard, &series.LibraryID, &series.BookID, &series.Title, &series.Pages, &series.Series, &series.Volumes, &series.CoverID, &series.Modified, &series.Completed); err != nil {
 			return page, err
 		}
 		if filter.Mixed {

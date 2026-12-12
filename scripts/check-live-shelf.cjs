@@ -58,14 +58,16 @@ async function check(base, credentialFile, mode) {
       assert(second.items.every(item => !firstIDs.has(item.id)), 'Shelf pages overlap')
       await page.goto(`${base}/#/library`)
       await card(first.items[0].id).waitFor()
-      const pagination = page.getByRole('navigation', {name:'书架分页'})
+      const pagination = page.getByRole('navigation', {name:'书架分页', exact:true})
+      const top = page.getByRole('navigation', {name:'书架分页（顶部）'})
+      assert((await top.boundingBox()).y < (await card(first.items[0].id).boundingBox()).y)
       await pagination.scrollIntoViewIfNeeded()
       assert(await page.evaluate(() => window.scrollY > 0), 'Expected pagination below the first viewport')
       await pagination.getByRole('link', {name:'下一页', exact:true}).click()
       await card(second.items[0].id).waitFor()
       await page.waitForFunction(() => window.scrollY === 0)
       assert.equal(await card(first.items[0].id).count(), 0)
-      await pagination.getByRole('link', {name:'上一页', exact:true}).click()
+      await top.getByRole('link', {name:'上一页', exact:true}).click()
       await card(first.items[0].id).waitFor()
 
       const unreadResponse = await page.request.get(`${base}/api/shelf?state=unread`)
@@ -120,6 +122,7 @@ async function check(base, credentialFile, mode) {
       assert.deepEqual(await visibleIDs(), first.items.map(item => item.id))
     }
     if (mode === '--all-read') {
+      assert.equal(await page.locator('.shelf-ready .read-badge').count(),first.items.length)
       assert.equal(unreadTotal, 0, 'Use a shelf with multiple pages and every volume marked read')
       console.log(JSON.stringify({books:total, unreadTotal, shelfMs, scanState:scan.state}))
       return

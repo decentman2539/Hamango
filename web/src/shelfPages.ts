@@ -2,8 +2,8 @@ import {waitForLibraryProgress} from './readStatus'
 import {waitForBookEdits} from './bookEdits'
 import type {Book} from './library'
 
-export type ShelfCard = Pick<Book,'id'|'libraryId'|'series'|'title'|'pages'|'modified'> & {source?:string}
-export interface SeriesCard { libraryId:number; series:string; coverId:string; modified:string; volumes:number; bookId?:string; title?:string; pages?:number }
+export type ShelfCard = Pick<Book,'id'|'libraryId'|'series'|'title'|'pages'|'modified'> & {source?:string; completed?:boolean}
+export interface SeriesCard { libraryId:number; series:string; coverId:string; modified:string; volumes:number; bookId?:string; title?:string; pages?:number; completed?:boolean }
 interface Page<T> { items:T[]; total:number; seriesTotal?:number; bookTotal?:number }
 
 export class ShelfFilterError extends Error {}
@@ -11,11 +11,7 @@ export class ShelfFilterError extends Error {}
 function pageLoader<T>(endpoint:string) {
   const pages = new Map<string,{revision:string; page:Page<T>}>()
   return async (user:number, query:string, signal:AbortSignal):Promise<Page<T>> => {
-    const params = new URLSearchParams(query)
-    const sort = params.get('sort')
-    if (params.has('state') || sort === 'read-asc' || sort === 'read-desc') {
-      await waitForLibraryProgress()
-    }
+    await waitForLibraryProgress()
     await waitForBookEdits()
     signal.throwIfAborted()
     const key = user + ':' + query

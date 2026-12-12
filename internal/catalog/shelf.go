@@ -152,6 +152,7 @@ type ShelfFilter struct {
 	AnyCreators      []archive.Creator
 	Writer           string
 	UserID           int64
+	IncludeProgress  bool
 	States           []string
 	ExcludeList      int64
 	CollectionID     int64
@@ -164,6 +165,7 @@ type ShelfFilter struct {
 	Limit, Offset    int
 }
 type ShelfItem struct {
+	Completed bool   `json:"completed,omitempty"`
 	Source    string `json:"source,omitempty"`
 	ID        string `json:"id"`
 	LibraryID int64  `json:"libraryId"`
@@ -187,6 +189,9 @@ func libraryFilter(libraries []int64) (string, []any) {
 	}
 	return "library_id IN (" + strings.TrimSuffix(strings.Repeat("?,", len(args)), ",") + ")", args
 }
+
+const completedVolume = "EXISTS(SELECT 1 FROM progress r WHERE r.book_id=shelf.id AND r.user_id=? AND r.page>=shelf.pages)"
+
 func (s *Tags) Shelf(ctx context.Context, q ShelfFilter) (ShelfPage, error) {
 	result := ShelfPage{Items: []ShelfItem{}}
 	if q.Limit < 1 || q.Limit > 100 || q.Offset < 0 {
@@ -245,14 +250,19 @@ func (s *Tags) Shelf(ctx context.Context, q ShelfFilter) (ShelfPage, error) {
 	if q.Offset >= result.Total {
 		return result, nil
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT id,library_id,title,series,pages,modified"+where+" ORDER BY "+order+" LIMIT ? OFFSET ?", append(args, q.Limit, q.Offset)...)
+	completed := "0"
+	if q.IncludeProgress {
+		completed = completedVolume
+		args = append([]any{q.UserID}, args...)
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT "+cardColumns+","+completed+where+" ORDER BY "+order+" LIMIT ? OFFSET ?", append(args, q.Limit, q.Offset)...)
 	if err != nil {
 		return result, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var b ShelfItem
-		if err := rows.Scan(&b.ID, &b.LibraryID, &b.Title, &b.Series, &b.Pages, &b.Modified); err != nil {
+		if err := rows.Scan(&b.ID, &b.LibraryID, &b.Title, &b.Series, &b.Pages, &b.Modified, &b.Completed); err != nil {
 			return result, err
 		}
 		result.Items = append(result.Items, b)

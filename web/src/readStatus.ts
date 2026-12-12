@@ -6,6 +6,13 @@ export function waitForProgress(id: string) {
   return Promise.all([pendingSeriesWrite, pendingWrites.get(id)])
 }
 
+export async function recordedPage(id:string, signal?:AbortSignal):Promise<number> {
+  await waitForProgress(id)
+  const response = await fetch('/api/books/' + encodeURIComponent(id) + '/progress?recorded=true', {signal})
+  if (!response.ok) throw Error('无法读取阅读状态')
+  return response.json()
+}
+
 export function waitForLibraryProgress() {
   return Promise.all([pendingSeriesWrite, ...pendingWrites.values()])
 }

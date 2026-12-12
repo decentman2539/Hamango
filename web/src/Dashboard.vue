@@ -4,7 +4,8 @@ const positions = historyPositions<Record<string, number>>()
 </script>
 
 <script setup lang="ts">
-import {ChevronLeft as PageBack, ChevronRight as PageNext} from '@lucide/vue'
+import CatalogPagination from './CatalogPagination.vue'
+import ReadBadge from './ReadBadge.vue'
 import {vNearbyCover} from './nearbyCover'
 import {routePage} from './pagination'
 import {computed,nextTick,watch,ref} from 'vue'
@@ -16,7 +17,7 @@ import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter} from 'vue-
 const route=useRoute()
 const router=useRouter()
 const props=defineProps<{historyOnly?:boolean}>()
-type Card=Pick<Book,'id'|'title'|'series'|'pages'|'libraryId'|'modified'>
+type Card=Pick<Book,'id'|'title'|'series'|'pages'|'libraryId'|'modified'> & {completed?:boolean}
 interface HistoryEntry {book:Card;page:number;readAt:number}
 const history=ref<HistoryEntry[]>([]), ongoing=ref<HistoryEntry[]>([])
 const newest=ref<Card[]>([]),series=ref<Card[]>([])
@@ -85,11 +86,12 @@ watch([()=>props.historyOnly,page,retry,completedScan],async ([historyOnly,curre
   }
  }
 },{immediate:true})
+const shortDate = new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})
 const sections=computed(()=>[
   {id:'continue-reading',name:'继续阅读',items:ongoing.value.map(e=>({book:e.book,title:e.book.title,link:'/book/'+e.book.id+'/read?from=home',progress:e.page,note:'第 '+e.page+' 页 / '+e.book.pages+' 页'}))},
-  {id:'recent-books',name:'新增卷册',items:newest.value.map(b=>({book:b,title:b.title,link:'/book/'+b.id,note:cardSeries(b)}))},
+  {id:'recent-books',name:'新增卷册',items:newest.value.map(b=>({book:b,title:b.title,link:'/book/'+b.id,note:cardSeries(b),completed:b.completed}))},
   {id:'recent-series',name:'新增系列',items:series.value.map(b=>({book:b,title:b.series,link:seriesPath(b),note:''}))},
-  {id:'recently-read',name:'最近阅读',items:history.value.map(e=>({book:e.book,title:e.book.title,link:'/book/'+e.book.id,note:e.page>=e.book.pages?'已读完':'第 '+e.page+' 页'}))}
+  {id:'recently-read',name:'最近阅读',items:history.value.map(e=>({book:e.book,title:e.book.title,link:'/book/'+e.book.id,completed:e.page>=e.book.pages,note:e.page>=e.book.pages?'':e.page+' / '+e.book.pages+' 页'}))}
 ].filter(section => section.items.length > 0))
 </script>
 <template>
@@ -99,7 +101,9 @@ const sections=computed(()=>[
   <template v-if="historyOnly">
     <p v-if="loading" role="status">正在加载阅读记录…</p>
     <p v-else-if="!error && !history.length" class="empty-state">暂无阅读记录</p>
-    <div v-else-if="!error" class="grid history-grid">
+    <template v-else-if="!error">
+    <CatalogPagination top :page="page" :has-next="hasNext" label="历史分页"/>
+    <div class="grid history-grid">
       <RouterLink
         v-for="entry in history"
         :key="entry.book.id"
@@ -109,14 +113,18 @@ const sections=computed(()=>[
       >
         <div class="card-cover">
           <img v-nearby-cover="coverURL(entry.book)" alt="">
-          <progress :value="entry.page" :max="entry.book.pages" :aria-label="entry.book.title+' 阅读进度'"></progress>
+          <ReadBadge v-if="entry.page>=entry.book.pages"/>
+          <progress v-else :value="entry.page" :max="entry.book.pages" :aria-label="entry.book.title+' 阅读进度'"></progress>
         </div>
         <strong class="card-title" :title="entry.book.title">{{entry.book.title}}</strong>
-        <small class="history-meta">{{entry.page>=entry.book.pages?'已读完':'第 '+entry.page+' / '+entry.book.pages+' 页'}}</small>
-        <small v-if="entry.readAt" class="history-time">{{new Date(entry.readAt).toLocaleString()}}</small>
+        <small class="history-meta">
+          <span>{{entry.page}}/{{entry.book.pages}} 页</span>
+          <time v-if="entry.readAt" :datetime="new Date(entry.readAt).toISOString()" :title="new Date(entry.readAt).toLocaleString()">{{shortDate.format(entry.readAt)}}</time>
+        </small>
       </RouterLink>
     </div>
-    <nav v-if="page>1 || hasNext" class="pager-nav" aria-label="历史分页"><RouterLink v-if="page>1" :to="{query:{page:String(page-1)}}" aria-label="上一页" title="上一页" data-page-step><PageBack :size="19" aria-hidden="true"/></RouterLink><span>第 {{page}} 页</span><RouterLink v-if="hasNext" :to="{query:{page:String(page+1)}}" aria-label="下一页" title="下一页" data-page-step><PageNext :size="19" aria-hidden="true"/></RouterLink></nav>
+    <CatalogPagination :page="page" :has-next="hasNext" label="历史分页"/>
+    </template>
   </template>
   <template v-else>
     <p v-if="loading" role="status">正在加载书库…</p>
@@ -126,6 +134,7 @@ const sections=computed(()=>[
     <div class="carousel" :data-home-row="section.id"><RouterLink v-for="item in section.items" :key="item.link" :to="item.link" class="card" @click="rememberKeyboardLink">
       <div class="card-cover">
         <img v-nearby-cover="item.link.startsWith('/library/') ? seriesCoverURL(item.book.libraryId,item.book.series) : coverURL(item.book)" alt="">
+        <ReadBadge v-if="'completed' in item && item.completed"/>
         <progress v-if="'progress' in item" :value="Number(item.progress)" :max="item.book.pages" :aria-label="item.title+' 阅读进度'"></progress>
       </div>
       <strong class="card-title" :title="item.title">{{item.title}}</strong><small v-if="item.note">{{item.note}}</small>
@@ -149,21 +158,12 @@ const sections=computed(()=>[
 .home-section:first-of-type, .history-grid {
   margin-top: 0;
 }
-.history-meta {
-  font-size: 12px;
-  color: var(--accent-hover);
-}
-.history-time {
-  font-size: 11.5px;
-  color: var(--text-muted);
-}
-.pager-nav {
-  margin-top: 24px;
-  background: transparent;
-  border: 0;
-  height: auto;
-  justify-content: center;
-  gap: 16px;
+.history-meta { display:flex; align-items:baseline; justify-content:space-between; gap:4px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.history-meta span { color:var(--accent-hover); }
+.history-meta time { font-size:11px; color:var(--text-muted); }
+.history-grid .card { container-type:inline-size; }
+@container (max-width:145px) {
+  .card .history-meta, .history-meta time { font-size:10px; }
 }
 @media (max-width: 600px) {
   .home-section {margin-block: 20px}

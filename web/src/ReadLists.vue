@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CatalogPagination from './CatalogPagination.vue'
 import {ChevronLeft as PageBack, ChevronRight as PageNext} from '@lucide/vue'
 import {vNearbyCover} from './nearbyCover'
 import {routePage} from './pagination'
@@ -65,14 +66,7 @@ watch(listReady, ready => {
   }
 }, {flush: 'post'})
 const memberPages=computed(()=>Math.max(1,Math.ceil((selected.value?.count??0)/24)))
-const memberPage = computed({
-  get() {
-    return Math.min(routePage(route.query.page, Number.MAX_SAFE_INTEGER), memberPages.value)
-  },
-  set(page:number) {
-    router.push({path:route.path, query:{...route.query, page:page > 1 ? String(page) : undefined}})
-  }
-})
+const memberPage = computed(() => Math.min(routePage(route.query.page, Number.MAX_SAFE_INTEGER), memberPages.value))
 watch([selected, memberPage, () => route.query.page], ([list, page, requested]) => {
   if (!list) return
   const canonical = page > 1 ? String(page) : undefined
@@ -275,6 +269,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
     </form>
     <p v-if="candidateError" role="alert">{{candidateError}} <button @click="retryCandidates++">重试</button></p>
     <p v-if="memberError" role="alert">{{memberError}} <button @click="retryMembers++">重试</button></p>
+    <CatalogPagination top :page="memberPage" :pages="memberPages" label="书单分页"/>
     <ol ref="memberList" :start="memberOffset+1" class="lists"><li v-for="(id,i) in members" :key="id">
       <div class="actions"><template v-if="byID.has(id)">
         <img v-nearby-cover="coverURL(byID.get(id)!)" alt="" width="48" height="68">
@@ -286,7 +281,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
         <button :disabled="busy || membersLoading" @click="change(id,'remove')">移出</button>
       </div></div>
     </li></ol>
-    <nav v-if="memberPages>1"><button :disabled="memberPage===1" @click="memberPage--" aria-label="上一页成员" title="上一页成员" data-page-step><PageBack :size="19" aria-hidden="true"/></button><span>{{memberPage}} / {{memberPages}}</span><button :disabled="memberPage===memberPages" @click="memberPage++" aria-label="下一页成员" title="下一页成员" data-page-step><PageNext :size="19" aria-hidden="true"/></button></nav>
+    <CatalogPagination :page="memberPage" :pages="memberPages" label="书单分页"/>
     <p v-if="!selected.count">列表中暂无卷册</p>
   </template>
   <p v-else>阅读列表不存在</p>

@@ -42,7 +42,6 @@ async function submit() {
       <div class="auth-header">
         <img src="/logo.png" alt="MangaGopher" class="auth-logo">
         <h1 class="auth-title">{{ createReader ? '添加读者' : claim ? '欢迎使用 MangaGopher' : 'MangaGopher' }}</h1>
-        <p class="auth-sub">{{ createReader ? '创建新的读者账号' : claim ? '创建本地管理员账号以开始使用' : '登录您的私人漫画书库' }}</p>
       </div>
 
       <div class="auth-fields">
@@ -58,10 +57,9 @@ async function submit() {
           <span>密码</span>
           <div class="input-wrap">
             <LockKeyhole class="field-icon" :size="16" aria-hidden="true"/>
-            <input required :aria-describedby="createReader || claim ? 'password-hint' : undefined" :minlength="createReader || claim ? 8 : 1" type="password" :autocomplete="createReader || claim ? 'new-password' : 'current-password'" v-model="password" placeholder="输入密码">
+            <input required :minlength="createReader || claim ? 8 : 1" type="password" :autocomplete="createReader || claim ? 'new-password' : 'current-password'" v-model="password" :placeholder="createReader || claim ? '至少 8 个字符' : '输入密码'">
           </div>
         </label>
-        <small v-if="createReader || claim" id="password-hint" class="field-hint">密码至少 8 个字符</small>
 
         <label v-if="!createReader" class="remember-login">
           <input type="checkbox" v-model="remember">
@@ -131,11 +129,6 @@ async function submit() {
   color: #ffffff;
 }
 
-.auth-sub {
-  margin: 0;
-  font-size: 13.5px;
-  color: var(--text-secondary);
-}
 
 .auth-fields {
   display: grid;
@@ -177,10 +170,6 @@ async function submit() {
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
-.field-hint {
-  font-size: 12px;
-  color: var(--text-muted);
-}
 
 .remember-login {
   display: inline-flex;
