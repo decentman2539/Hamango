@@ -4,6 +4,7 @@ const positions = historyPositions<Record<string, number>>()
 </script>
 
 <script setup lang="ts">
+import {ChevronLeft as PageBack, ChevronRight as PageNext} from '@lucide/vue'
 import {vNearbyCover} from './nearbyCover'
 import {routePage} from './pagination'
 import {computed,nextTick,watch,ref} from 'vue'
@@ -115,7 +116,7 @@ const sections=computed(()=>[
         <small v-if="entry.readAt" class="history-time">{{new Date(entry.readAt).toLocaleString()}}</small>
       </RouterLink>
     </div>
-    <nav v-if="page>1 || hasNext" class="pager-nav" aria-label="历史分页"><RouterLink v-if="page>1" :to="{query:{page:String(page-1)}}">上一页</RouterLink><span>第 {{page}} 页</span><RouterLink v-if="hasNext" :to="{query:{page:String(page+1)}}">下一页</RouterLink></nav>
+    <nav v-if="page>1 || hasNext" class="pager-nav" aria-label="历史分页"><RouterLink v-if="page>1" :to="{query:{page:String(page-1)}}" aria-label="上一页" title="上一页" data-page-step><PageBack :size="19" aria-hidden="true"/></RouterLink><span>第 {{page}} 页</span><RouterLink v-if="hasNext" :to="{query:{page:String(page+1)}}" aria-label="下一页" title="下一页" data-page-step><PageNext :size="19" aria-hidden="true"/></RouterLink></nav>
   </template>
   <template v-else>
     <p v-if="loading" role="status">正在加载书库…</p>

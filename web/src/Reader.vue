@@ -1,6 +1,7 @@
 <script setup lang="ts">
+import PageExplorer from './PageExplorer.vue'
 import ComicPage from './ComicPage.vue'
-import {ChevronLeft, ChevronRight, SkipBack, SkipForward, Images, Keyboard, Maximize, Minimize, Settings2, EyeOff} from '@lucide/vue'
+import {X, ChevronLeft, ChevronRight, SkipBack, SkipForward, Images, Keyboard, Maximize, Minimize, Settings2, EyeOff} from '@lucide/vue'
 import {computed,nextTick,ref,watch,onMounted,onUnmounted} from 'vue'
 import {onBeforeRouteLeave,onBeforeRouteUpdate,useRoute,useRouter,type RouteLocationRaw} from 'vue-router'
 import {useShelfReturn} from './shelfScroll'
@@ -144,13 +145,13 @@ function record(block=0, page=activeSpread.value?.last ?? n.value){
  })
 }
 type Direction = 'ltr' | 'rtl' | 'vertical'
-type Scale = 'screen' | 'width' | 'original'
+type Scale = 'screen' | 'width' | 'height' | 'original'
 const pagedLayouts = ['single', 'cover', 'paired'] as const
 type Layout = typeof pagedLayouts[number] | 'webtoon'
 const sidePaddings = [0, 5, 10, 15, 20, 25, 30, 35, 40]
 const pageGaps = [0, 5, 10, 15]
-interface Preferences { pageGap: number; sidePadding: number; layout: Layout; pagedLayout: typeof pagedLayouts[number]; background:'black'|'gray'|'white'; direction: Direction; scale: Scale; continuousScale: Exclude<Scale, 'screen'>; swipe: boolean }
-const preferences = ref<Preferences>({ layout: 'single', pagedLayout: 'single', direction: 'ltr', scale: 'screen', continuousScale: 'width', pageGap: 0, sidePadding: 0, swipe: false, background:'black' })
+interface Preferences { animate:boolean; alwaysFullscreen:boolean; pageGap: number; sidePadding: number; layout: Layout; pagedLayout: typeof pagedLayouts[number]; background:'black'|'gray'|'white'; direction: Direction; scale: Scale; continuousScale: 'width' | 'original'; swipe: boolean }
+const preferences = ref<Preferences>({ animate:false, alwaysFullscreen:false, layout: 'single', pagedLayout: 'single', direction: 'ltr', scale: 'screen', continuousScale: 'width', pageGap: 0, sidePadding: 0, swipe: false, background:'black' })
 const settings = ref(false)
 const settingsButton = ref<HTMLButtonElement>()
 
@@ -216,6 +217,7 @@ async function readPreferences() {
     if (!response.ok) throw Error()
     preferences.value = await response.json()
     preferencesState.value = 'ready'
+    if (preferences.value.alwaysFullscreen && viewport.value && !document.fullscreenElement && navigator.userActivation.isActive) void fullscreen()
   } catch {
     preferencesState.value = 'failed'
   }
@@ -293,7 +295,7 @@ function spreadLoaded(page: number) {
 }
 
 const scaleOptions = [
-  {value:'screen', label:'适应屏幕'}, {value:'width', label:'适应宽度'}, {value:'original', label:'原始尺寸'}
+  {value:'screen', label:'适应屏幕'}, {value:'width', label:'适应宽度'}, {value:'height', label:'适应高度'}, {value:'original', label:'原始尺寸'}
 ] as const
 
 async function changeLayout(layout: Layout) {
@@ -306,11 +308,12 @@ async function changePreference(key: keyof Preferences, event: Event) {
   const input = event.target as HTMLInputElement | HTMLSelectElement
   const value = input instanceof HTMLInputElement ? input.checked : input.value
   const hadFocus = document.activeElement === input
+  if (key === 'alwaysFullscreen' && Boolean(value) !== !!document.fullscreenElement) void fullscreen()
   if (key === 'direction') await changeDirection(value as Direction)
   else if (key === 'layout') await changeLayout(value as Layout)
   else if (key === 'pageGap' || key === 'sidePadding') await savePreferences({[key]: Number(value)})
   else await savePreferences({[key]: value})
-  if (input instanceof HTMLInputElement) input.checked = preferences.value.swipe
+  if (input instanceof HTMLInputElement) input.checked = Boolean(preferences.value[key])
   else input.value = String(key === 'direction' ? readingDirection.value : key === 'layout' ? readingLayout.value : preferences.value[key])
   await nextTick()
   if (hadFocus && input.isConnected && document.activeElement === document.body) {
@@ -404,32 +407,15 @@ function tap(event: MouseEvent) {
   else toggleControls()
 }
 
-const explorer = ref<HTMLDialogElement>()
 const explorerOpen = ref(false)
-const previewStart = ref(1)
-const previewBatch = 8
-const previewPages = computed(() => Array.from({length: Math.max(0,
-  Math.min(previewBatch, (book.value?.pages ?? 0) - previewStart.value + 1))}, (_, index) => previewStart.value + index))
-
-async function toggleExplorer() {
-  if (explorer.value?.open) {
-    explorer.value.close()
-    return
-  }
-  if (!canRender.value || isEpub.value) return
-  previewStart.value = Math.floor((n.value - 1) / previewBatch) * previewBatch + 1
-  if (explorerOpen.value) return
-  explorerOpen.value = true
-  await nextTick()
-  explorer.value?.showModal()
+function toggleExplorer() {
+  if (canRender.value && !isEpub.value) explorerOpen.value = !explorerOpen.value
 }
-
-function selectPreview(page: number) {
-  explorer.value?.close()
+function selectPreview(page:number) {
+  explorerOpen.value = false
   goToPage(page)
 }
-
-watch(() => route.params.id, () => explorer.value?.close())
+watch(() => route.params.id, () => { explorerOpen.value = false })
 
 const shortcutHelp = ref<HTMLDialogElement>()
 const shortcuts = computed(() => [
@@ -488,7 +474,7 @@ function key(event: KeyboardEvent) {
     if (pressed === 'h' && !event.repeat) shortcutHelp.value.close()
     return
   }
-  if (explorer.value?.open) {
+  if (explorerOpen.value) {
     if (pressed === 't' && !event.repeat) toggleExplorer()
     return
   }
@@ -579,6 +565,11 @@ function key(event: KeyboardEvent) {
   }
   event.preventDefault()
 }
+function enterPreferredFullscreen() {
+  if (preferencesState.value !== 'ready') return
+  window.removeEventListener('pointerup', enterPreferredFullscreen)
+  if (preferences.value.alwaysFullscreen && !document.fullscreenElement) void fullscreen()
+}
 const isFullscreen = ref(false)
 function updateFullscreen() {
   isFullscreen.value = !!viewport.value && document.fullscreenElement === viewport.value
@@ -614,12 +605,14 @@ function saveWhenHidden() {
 }
 onMounted(() => {
   readPreferences()
+  window.addEventListener('pointerup', enterPreferredFullscreen)
   window.addEventListener('keydown', key)
   window.addEventListener('pagehide', flushScroll)
   document.addEventListener('visibilitychange', saveWhenHidden)
   document.addEventListener('fullscreenchange', updateFullscreen)
 })
 onUnmounted(() => {
+  window.removeEventListener('pointerup', enterPreferredFullscreen)
   window.removeEventListener('keydown', key)
   window.removeEventListener('pagehide', flushScroll)
   document.removeEventListener('visibilitychange', saveWhenHidden)
@@ -628,7 +621,7 @@ onUnmounted(() => {
 </script>
 <template>
   <section v-if="book" ref="viewport" class="reader-view" tabindex="-1" :style="{'--toolbar-inset': chapterInset + 'px', '--footer-inset': bottomInset + 'px'}">
-    <div ref="stage" class="reader-stage" :data-background="preferences.background" :class="['scale-'+preferences.scale, {'with-controls':controls}]" @click="tap" @touchstart.passive="startSwipe" @touchmove="trackSwipe" @touchcancel="touchStart=undefined" @touchend="finishSwipe" @scrollend="recordScroll">
+    <div ref="stage" class="reader-stage" :data-background="preferences.background" :class="['scale-'+preferences.scale, {'with-controls':controls,'animate-turn':preferences.animate}]" @click="tap" @touchstart.passive="startSwipe" @touchmove="trackSwipe" @touchcancel="touchStart=undefined" @touchend="finishSwipe" @scrollend="recordScroll">
       <div v-if="resumeFailed" class="page-error" @click.stop>
         <p role="alert">无法读取阅读进度</p>
         <button @click="resumeAttempt++">重新读取进度</button>
@@ -668,24 +661,7 @@ onUnmounted(() => {
         </template>
       </dl>
     </dialog>
-    <dialog v-if="!isEpub" ref="explorer" class="page-explorer" aria-label="页面缩略图" @close="explorerOpen = false">
-      <template v-if="explorerOpen">
-        <header>
-          <strong>页面缩略图</strong>
-          <button autofocus @click="toggleExplorer">关闭</button>
-        </header>
-        <div class="preview-grid">
-          <button v-for="page in previewPages" :key="page" :aria-current="page === n ? 'page' : undefined" @click="selectPreview(page)">
-            <img :src="imageURL(page)+'&thumbnail=1'" alt="" loading="lazy" decoding="async">
-            <span>第 {{page}} 页</span>
-          </button>
-        </div>
-        <footer>
-          <button :disabled="previewStart === 1" @click="previewStart -= previewBatch">上一组</button>
-          <button :disabled="previewStart + previewBatch > book.pages" @click="previewStart += previewBatch">下一组</button>
-        </footer>
-      </template>
-    </dialog>
+    <PageExplorer v-if="explorerOpen" :page="n" :count="book.pages" :url="imageURL" @close="explorerOpen=false" @select="selectPreview"/>
     <button ref="controlsButton" class="show-controls" v-if="!controls" aria-keyshortcuts="M" @click="toggleControls">显示工具栏</button>
     <template v-if="controls">
       <nav ref="toolbar" class="reader-top" aria-label="阅读工具栏">
@@ -708,11 +684,17 @@ onUnmounted(() => {
         </div>
         <div v-if="settings" class="reader-options" @keydown.esc.stop="dismissSettings">
           <p v-if="preferencesState === 'failed'" role="alert">无法读取阅读设置 <button @click="readPreferences">重新读取设置</button></p>
+          <div class="options-title"><strong>阅读设置</strong><button aria-label="关闭阅读设置" title="关闭" @click="dismissSettings"><X :size="20"/></button></div>
+          <strong>常规</strong>
           <label v-if="!continuous">阅读方向
             <select :value="readingDirection" :disabled="saving || preferencesState !== 'ready'" @change="changePreference('direction',$event)">
               <option value="ltr">从左到右</option><option value="rtl">从右到左</option><option v-if="!isEpub" value="vertical">竖向翻页</option>
             </select>
           </label>
+          <label v-if="!continuous && !isEpub">页面过渡动画<input type="checkbox" :checked="preferences.animate" :disabled="saving" @change="changePreference('animate',$event)"></label>
+          <label v-if="!continuous && !isEpub">滑动翻页 <input type="checkbox" :checked="preferences.swipe" :disabled="saving" @change="changePreference('swipe',$event)"></label>
+          <label>始终全屏<input type="checkbox" :checked="preferences.alwaysFullscreen" :disabled="saving" @change="changePreference('alwaysFullscreen',$event)"></label>
+          <strong>显示</strong>
           <label v-if="!isEpub">页面布局
             <select :value="readingLayout" :disabled="saving || preferencesState !== 'ready'" @change="changePreference('layout',$event)">
               <option value="single">单页</option>
@@ -723,7 +705,7 @@ onUnmounted(() => {
           </label>
           <label>缩放
             <select :value="continuous ? preferences.continuousScale : preferences.scale" :disabled="saving || preferencesState !== 'ready'" @change="changePreference(continuous ? 'continuousScale' : 'scale',$event)">
-              <option v-for="option in (continuous ? scaleOptions.slice(1) : scaleOptions)" :key="option.value" :value="option.value">{{option.label}}</option>
+              <option v-for="option in (continuous ? scaleOptions.filter(option=>option.value==='width'||option.value==='original') : scaleOptions)" :key="option.value" :value="option.value">{{option.label}}</option>
             </select>
           </label>
           <label v-if="continuous">两侧留白
@@ -741,7 +723,6 @@ onUnmounted(() => {
               <option value="white">白色</option><option value="gray">深灰色</option><option value="black">黑色</option>
             </select>
           </label>
-          <label>滑动翻页 <input type="checkbox" :checked="preferences.swipe" :disabled="saving || preferencesState !== 'ready'" @change="changePreference('swipe',$event)"></label>
         </div>
       </nav>
       <footer ref="footer" v-if="ready" class="reader-bottom">
@@ -784,10 +765,6 @@ onUnmounted(() => {
 .page-explorer header{position:sticky;top:0;height:auto;background:inherit;padding-bottom:.5rem}
 .shortcut-list{display:grid;grid-template-columns:minmax(0,max-content) 1fr;gap:.6rem 1rem;margin-bottom:0}
 .shortcut-list dd{margin:0}
-.preview-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(6rem,1fr));gap:.5rem;margin:.75rem 0}
-.preview-grid button{display:grid;gap:.25rem;justify-items:center;min-width:0}
-.preview-grid button[aria-current]{outline:2px solid currentColor;outline-offset:-2px}
-.preview-grid img{width:100%;height:7rem;object-fit:contain}
 .reader-stage img{vertical-align:top}
 .page-error{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);text-align:center}
 .scale-screen img{width:100%;height:100%;object-fit:contain}
@@ -830,7 +807,21 @@ onUnmounted(() => {
   overscroll-behavior:contain;
   z-index:1;
 }
-.reader-options input[type=checkbox]{width:auto}
+.reader-options{width:min(420px,calc(100vw - 24px));border:1px solid var(--border-subtle);border-radius:8px;box-shadow:0 14px 44px #0008;gap:12px}
+.options-title{display:flex;justify-content:space-between;align-items:center;font-size:18px}
+.options-title button{background:transparent;padding:6px;border:none}
+.reader-options>strong{color:var(--accent);font-size:14px;border-top:1px solid var(--border-subtle);padding-top:12px}
+.reader-options select{width:60%;min-width:0}
+.reader-options input[type=checkbox]{appearance:none;width:40px;height:24px;padding:3px;border:0;border-radius:18px;background:#505664;cursor:pointer}
+.reader-options input[type=checkbox]:before{display:block;content:"";background:white;width:18px;height:18px;border-radius:50%}
+.reader-options input:checked{background:var(--accent)}
+.reader-options input:checked:before{transform:translateX(16px)}
+.scale-height .spread{height:100%;width:max-content;min-width:100%}
+.scale-height .spread-slot :deep(img),.scale-height :deep(.comic-frame img),.scale-height :deep(> img){height:100%;width:auto;max-width:none}
+@media(prefers-reduced-motion:no-preference){
+.animate-turn :deep(.comic-frame img),.animate-turn .spread,.animate-turn>img{animation:turn 145ms ease-out}
+@keyframes turn{from{opacity:.7;transform:translateY(5px)}}
+}
 .reader-options label{display:flex;align-items:center;justify-content:space-between;gap:18px}
 .reader-message{left:10px;max-width:calc(100% - 20px);overflow-wrap:anywhere;bottom:max(8px,var(--footer-inset));margin:0;padding:8px}
 .boundary-prompt{pointer-events:none}

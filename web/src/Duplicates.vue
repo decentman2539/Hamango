@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {ChevronLeft as PageBack, ChevronRight as PageNext} from '@lucide/vue'
 import {computed, nextTick, ref, watch} from 'vue'
 import {completedScan, libraries} from './library'
 import {useRoute, useRouter} from 'vue-router'
@@ -65,9 +66,9 @@ watch([completedScan, retry, () => user.value?.admin, page, groupID], async ([,,
       </li>
     </ol>
     <nav v-if="state === 'ready' && pages > 1" aria-label="重复卷册分页">
-      <RouterLink v-if="page > 1" :to="{query: {...route.query, page: page > 2 ? String(page - 1) : undefined}}">上一页</RouterLink>
+      <RouterLink v-if="page > 1" :to="{query: {...route.query, page: page > 2 ? String(page - 1) : undefined}}" aria-label="上一页" title="上一页" data-page-step><PageBack :size="19" aria-hidden="true"/></RouterLink>
       <span>第 {{ page }} / {{ pages }} 页</span>
-      <RouterLink v-if="page < pages" :to="{query: {...route.query, page: String(page + 1)}}">下一页</RouterLink>
+      <RouterLink v-if="page < pages" :to="{query: {...route.query, page: String(page + 1)}}" aria-label="下一页" title="下一页" data-page-step><PageNext :size="19" aria-hidden="true"/></RouterLink>
     </nav>
   </div>
 </template>

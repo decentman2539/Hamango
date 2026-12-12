@@ -626,7 +626,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 				http.NotFound(w, r)
 				return
 			}
-			data, err := covers.Preview(r.Context(), book.Path, n)
+			data, err := covers.Preview(r.Context(), book.Path, n, validator)
 			if err != nil {
 				http.Error(w, "cannot render page thumbnail", http.StatusInternalServerError)
 				return

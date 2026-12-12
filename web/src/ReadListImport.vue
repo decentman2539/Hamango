@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {ChevronLeft as PageBack, ChevronRight as PageNext} from '@lucide/vue'
 import {computed, nextTick, onBeforeUnmount, ref} from 'vue'
 import {libraries} from './library'
 import {saveReadList} from './readlists'
@@ -123,9 +124,9 @@ async function confirm() {
       跳过 {{ unmatched.length }} 个未匹配条目
     </button>
     <div v-if="pages > 1" class="actions import-pagination" role="group" aria-label="导入预览分页">
-      <button type="button" :disabled="busy" :aria-disabled="page === 1" @click="turnPage(-1)">上一页</button>
+      <button type="button" :disabled="busy" :aria-disabled="page === 1" @click="turnPage(-1)" aria-label="上一页" title="上一页" data-page-step><PageBack :size="19" aria-hidden="true"/></button>
       <span role="status">第 {{ page }} / {{ pages }} 页</span>
-      <button type="button" :disabled="busy" :aria-disabled="page === pages" @click="turnPage(1)">下一页</button>
+      <button type="button" :disabled="busy" :aria-disabled="page === pages" @click="turnPage(1)" aria-label="下一页" title="下一页" data-page-step><PageNext :size="19" aria-hidden="true"/></button>
     </div>
     <ol :start="firstIndex + 1">
       <li v-for="{entry, index} in visibleRows" :key="index">

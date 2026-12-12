@@ -25,15 +25,17 @@ import (
 type Covers struct {
 	db       *sql.DB
 	generate chan struct{}
+	previews chan struct{}
 }
 
 func NewCovers(db *sql.DB) (*Covers, error) {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS covers (
  book_id TEXT PRIMARY KEY, page INTEGER NOT NULL DEFAULT 1,
  version TEXT NOT NULL DEFAULT '', thumbnail BLOB) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS page_previews (version TEXT UNIQUE NOT NULL, thumbnail BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS cover_candidates(id INTEGER PRIMARY KEY AUTOINCREMENT, book_id TEXT NOT NULL, thumbnail BLOB NOT NULL, UNIQUE(book_id,thumbnail));
  INSERT OR IGNORE INTO cover_candidates(book_id,thumbnail) SELECT book_id,thumbnail FROM covers WHERE version='uploaded';`)
-	return &Covers{db: db, generate: make(chan struct{}, 1)}, err
+	return &Covers{db: db, generate: make(chan struct{}, 1), previews: make(chan struct{}, 2)}, err
 }
 
 func (c *Covers) Select(id string, page, total int) error {
@@ -95,12 +97,36 @@ func (c *Covers) acquire(ctx context.Context) error {
 	}
 }
 
-func (c *Covers) Preview(ctx context.Context, path string, page int) ([]byte, error) {
-	if err := c.acquire(ctx); err != nil {
-		return nil, err
+func (c *Covers) Preview(ctx context.Context, path string, page int, version string) ([]byte, error) {
+	cached := func() []byte {
+		if version == "" {
+			return nil
+		}
+		var data []byte
+		if c.db.QueryRowContext(ctx, "SELECT thumbnail FROM page_previews WHERE version=?", version).Scan(&data) != nil {
+			return nil
+		}
+		return data
 	}
-	defer func() { <-c.generate }()
-	return renderCover(ctx, path, page)
+	if hit := cached(); hit != nil {
+		return hit, nil
+	}
+	select {
+	case c.previews <- struct{}{}:
+		defer func() { <-c.previews }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if hit := cached(); hit != nil {
+		return hit, nil
+	}
+	data, err := renderCover(ctx, path, page)
+	if err == nil && version != "" {
+		// Bound disk use even when exploring large libraries. A failed cache write need not fail the image.
+		_, _ = c.db.ExecContext(ctx, `INSERT OR IGNORE INTO page_previews VALUES(?,?);
+ DELETE FROM page_previews WHERE rowid <= (SELECT max(rowid)-2048 FROM page_previews)`, version, data)
+	}
+	return data, err
 }
 
 func renderCover(ctx context.Context, path string, page int) ([]byte, error) {

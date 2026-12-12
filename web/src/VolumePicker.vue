@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {ChevronLeft as PageBack, ChevronRight as PageNext} from '@lucide/vue'
 import type {LocationQueryRaw} from 'vue-router'
 import {computed, nextTick, ref, watch} from 'vue'
 import {cardSubtitles, completedScan, type Book} from './library'
@@ -81,13 +82,13 @@ watch([opened, page, attempt, completedScan], async ([visible, currentPage], _, 
       </li>
     </ul>
     <div v-if="total > pageSize" class="paging">
-      <button :disabled="page===1" @click="turnPage(page - 1)">上一页</button>
+      <button :disabled="page===1" @click="turnPage(page - 1)" aria-label="上一页" title="上一页" data-page-step><PageBack :size="19" aria-hidden="true"/></button>
       <select ref="rangeSelect" v-model.number="page" aria-label="卷册范围">
         <option v-for="range in Math.ceil(total/pageSize)" :key="range" :value="range">
           {{ rangeLabel(range) }}
         </option>
       </select>
-      <button :disabled="page*pageSize>=total" @click="turnPage(page + 1)">下一页</button>
+      <button :disabled="page*pageSize>=total" @click="turnPage(page + 1)" aria-label="下一页" title="下一页" data-page-step><PageNext :size="19" aria-hidden="true"/></button>
     </div>
   </section>
 </template>

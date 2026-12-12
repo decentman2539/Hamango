@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {ChevronLeft as PageBack, ChevronRight as PageNext} from '@lucide/vue'
 import {computed,nextTick,ref,watch} from 'vue'
 import {Folders, Plus} from '@lucide/vue'
 import {useRoute,useRouter} from 'vue-router'
@@ -144,7 +145,7 @@ async function submit(remove=false){
     <template v-else>
      <label class="series-choice" v-for="b in candidates" :key="seriesPath(b)"><input type="checkbox" :checked="selectedKeys.has(seriesPath(b))" @change="toggle(b)"><span>{{label(b)}}</span></label>
      <p v-if="!total">没有匹配的系列</p>
-     <div v-if="total>24" class="actions"><button type="button" :disabled="page===1" @click="turnSeriesPage(page - 1)">上一页</button><span>第 {{page}} / {{Math.ceil(total/24)}} 页</span><button type="button" :disabled="page*24>=total" @click="turnSeriesPage(page + 1)">下一页</button></div>
+     <div v-if="total>24" class="actions"><button type="button" :disabled="page===1" @click="turnSeriesPage(page - 1)" aria-label="上一页" title="上一页" data-page-step><PageBack :size="19" aria-hidden="true"/></button><span>第 {{page}} / {{Math.ceil(total/24)}} 页</span><button type="button" :disabled="page*24>=total" @click="turnSeriesPage(page + 1)" aria-label="下一页" title="下一页" data-page-step><PageNext :size="19" aria-hidden="true"/></button></div>
     </template>
    </fieldset>
    <div v-if="draft.series.length" class="actions" style="margin: 8px 0;"><span v-for="member in draft.series" :key="seriesPath(member)" class="chip">{{label(member)}} <button type="button" @click="toggle(member)" style="padding:0 4px;border:0;background:transparent">×</button></span></div>

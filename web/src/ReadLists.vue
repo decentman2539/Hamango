@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {ChevronLeft as PageBack, ChevronRight as PageNext} from '@lucide/vue'
 import {vNearbyCover} from './nearbyCover'
 import {routePage} from './pagination'
 import {computed, nextTick, ref, watch} from 'vue'
@@ -270,7 +271,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
       <div class="volume-field"><label for="readlist-volume">卷册</label> <select id="readlist-volume" v-model="addition" :disabled="!candidates.length" required><option value="" disabled>{{candidatePrompt}}</option>
         <option v-for="book in candidates" :key="book.id" :value="book.id">{{[candidateSubtitles.get(book), book.title].filter(Boolean).join(' · ')}}</option>
       </select></div><button :disabled="busy || !addition">添加卷册</button>
-      <template v-if="total !== undefined && total>24"><button type="button" :disabled="candidatePage===1" @click="candidatePage--">上一页候选</button><span>{{candidatePage}} / {{Math.ceil(total/24)}}</span><button type="button" :disabled="candidatePage*24>=total" @click="candidatePage++">下一页候选</button></template>
+      <template v-if="total !== undefined && total>24"><button type="button" :disabled="candidatePage===1" @click="candidatePage--" aria-label="上一页候选" title="上一页候选" data-page-step><PageBack :size="19" aria-hidden="true"/></button><span>{{candidatePage}} / {{Math.ceil(total/24)}}</span><button type="button" :disabled="candidatePage*24>=total" @click="candidatePage++" aria-label="下一页候选" title="下一页候选" data-page-step><PageNext :size="19" aria-hidden="true"/></button></template>
     </form>
     <p v-if="candidateError" role="alert">{{candidateError}} <button @click="retryCandidates++">重试</button></p>
     <p v-if="memberError" role="alert">{{memberError}} <button @click="retryMembers++">重试</button></p>
@@ -285,7 +286,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
         <button :disabled="busy || membersLoading" @click="change(id,'remove')">移出</button>
       </div></div>
     </li></ol>
-    <nav v-if="memberPages>1"><button :disabled="memberPage===1" @click="memberPage--">上一页成员</button><span>{{memberPage}} / {{memberPages}}</span><button :disabled="memberPage===memberPages" @click="memberPage++">下一页成员</button></nav>
+    <nav v-if="memberPages>1"><button :disabled="memberPage===1" @click="memberPage--" aria-label="上一页成员" title="上一页成员" data-page-step><PageBack :size="19" aria-hidden="true"/></button><span>{{memberPage}} / {{memberPages}}</span><button :disabled="memberPage===memberPages" @click="memberPage++" aria-label="下一页成员" title="下一页成员" data-page-step><PageNext :size="19" aria-hidden="true"/></button></nav>
     <p v-if="!selected.count">列表中暂无卷册</p>
   </template>
   <p v-else>阅读列表不存在</p>

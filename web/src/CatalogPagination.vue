@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {ChevronLeft as PageBack, ChevronRight as PageNext} from '@lucide/vue'
 import {ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 
@@ -23,9 +24,9 @@ function jump() {
 
 <template>
   <nav v-if="pages > 1" :aria-label="label" class="catalog-pagination">
-    <RouterLink v-if="page > 1" :to="{query: pageQuery(page - 1)}">上一页</RouterLink>
+    <RouterLink v-if="page > 1" :to="{query: pageQuery(page - 1)}" aria-label="上一页" title="上一页" data-page-step><PageBack :size="19" aria-hidden="true"/></RouterLink>
     <span>第 {{page}} / {{pages}} 页</span>
-    <RouterLink v-if="page < pages" :to="{query: pageQuery(page + 1)}">下一页</RouterLink>
+    <RouterLink v-if="page < pages" :to="{query: pageQuery(page + 1)}" aria-label="下一页" title="下一页" data-page-step><PageNext :size="19" aria-hidden="true"/></RouterLink>
     <form @submit.prevent="jump">
       <input v-model="target" type="number" aria-label="跳转页码" min="1" :max="pages" required>
       <button>跳转</button>

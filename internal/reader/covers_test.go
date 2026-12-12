@@ -54,6 +54,20 @@ func TestCoverSelectionAndCache(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
+	preview, err := store.Preview(context.Background(), path, 1, "v1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := NewCovers(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hit, err := reopened.Preview(context.Background(), "missing", 1, "v1"); err != nil || !bytes.Equal(hit, preview) {
+		t.Fatal("preview not reused", err)
+	}
+	if _, err := reopened.Preview(context.Background(), "missing", 1, "v2"); err == nil {
+		t.Fatal("stale preview")
+	}
 	first, err := store.Image(context.Background(), "demo", path, "1", 2)
 	if err != nil {
 		t.Fatal(err)
@@ -231,13 +245,14 @@ func TestCanceledPreviewLeavesBusyQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	covers.generate <- struct{}{}
-	defer func() { <-covers.generate }()
+	for i := 0; i < cap(covers.previews); i++ {
+		covers.previews <- struct{}{}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := covers.Preview(ctx, "missing.cbz", 1)
+		_, err := covers.Preview(ctx, "missing.cbz", 1, "")
 		done <- err
 	}()
 	select {
