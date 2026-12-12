@@ -1968,6 +1968,58 @@ with ZipFile(sys.argv[1], 'a') as book:
       admin.on('request', request => {
         if (request.url().includes('/pages/')) requests.push(new URL(request.url()))
       })
+      // Feed deterministic Resource Timing samples to the real reader. Keep
+      // the browser's actual image requests, caching and page turns intact.
+      const test = await browser.newPage({storageState:await admin.context().storageState()})
+      test.setDefaultTimeout(5000)
+      await test.addInitScript(() => {
+        localStorage.removeItem('reader.quality')
+        Object.defineProperty(navigator, 'connection', {
+          value: Object.assign(new EventTarget(), {effectiveType:'4g', downlink:2})
+        })
+        let now = 50000
+        performance.now = () => now
+        performance.getEntriesByType = () => [{
+          name:location.origin+'/api/me', startTime:49000, requestStart:49001,
+          responseStart:49006, responseEnd:49020, encodedBodySize:1000, transferSize:1300
+        }]
+        window.PerformanceObserver = class {
+          constructor(callback) {
+            window.sample = (speed, suffix='', interval=1500) => {
+              now += speed ? interval : 31000
+              if (!speed) return
+              const entry = {
+                name:location.origin+'/api/books/test/pages/1?v=1'+suffix, initiatorType:'img',
+                startTime:now-1100, responseStart:now-1000, responseEnd:now-1000+800/speed,
+                encodedBodySize:100000, transferSize:100300
+              }
+              callback({getEntries:() => [entry]})
+            }
+          }
+          observe() {}
+          disconnect() {}
+        }
+      })
+      await test.goto(url)
+      const checkAuto = async (n, save, key) => {
+        if (key) await test.keyboard.press(key)
+        const src = await test.locator('.comic-frame img[alt="第 '+n+' 页"]').first().getAttribute('src')
+        assert.equal(new URL(src, base).searchParams.has('quality'), save, '自动画质 '+n)
+      }
+      await checkAuto(1, true) // A short API response cannot establish bandwidth.
+      await test.evaluate(() => { sample(16); sample(16) })
+      await checkAuto(2, false, 'ArrowRight')
+      await test.evaluate(() => { sample(2, '&thumbnail=1'); sample(2, '&thumbnail=1') })
+      await checkAuto(3, false, 'ArrowRight')
+      await test.evaluate(() => { sample(2); sample(2, '', 50) })
+      await checkAuto(4, false, 'ArrowRight')
+      await test.evaluate(() => sample(2))
+      await checkAuto(3, true, 'ArrowLeft')
+      await test.evaluate(() => { sample(16); sample(16) })
+      await checkAuto(2, false, 'ArrowLeft')
+      await test.evaluate(() => sample(0))
+      await checkAuto(1, true, 'ArrowLeft')
+      await test.close()
       await admin.addInitScript(() => Object.defineProperty(navigator, 'connection', {
         value: Object.assign(new EventTarget(), {effectiveType:'4g', downlink:16, saveData:false})
       }))
