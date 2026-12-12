@@ -106,7 +106,7 @@ func TestMarkSeriesScopedToReaderAndLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec("CREATE TABLE shelf(id TEXT PRIMARY KEY,library_id INTEGER,series TEXT,pages INTEGER); INSERT INTO shelf VALUES('a',1,'Moon',5),('b',1,'Moon',3),('c',2,'Moon',8)")
+	_, err = db.Exec("CREATE TABLE series_members(id TEXT PRIMARY KEY,library_id INTEGER,series TEXT,pages INTEGER); INSERT INTO series_members VALUES('a',1,'Moon',5),('b',1,'Moon',3),('c',2,'Moon',8)")
 	if err != nil {
 		t.Fatal(err)
 	}

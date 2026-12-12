@@ -7,14 +7,25 @@ import (
 	"strings"
 )
 
+const mixedName = "CASE WHEN shelf.id IN loose_books THEN shelf.title ELSE shelf.series END"
+
 type SeriesCard struct {
 	SeriesRef
 	Volumes  int    `json:"volumes"`
 	CoverID  string `json:"coverId"`
 	Modified string `json:"modified"`
+	BookID   string `json:"bookId,omitempty"`
+	Title    string `json:"title,omitempty"`
+	Pages    int    `json:"pages,omitempty"`
+}
+
+type MixedTotals struct {
+	SeriesTotal int `json:"seriesTotal"`
+	BookTotal   int `json:"bookTotal"`
 }
 
 type SeriesPage struct {
+	*MixedTotals
 	Items []SeriesCard `json:"items"`
 	Total int          `json:"total"`
 }
@@ -107,7 +118,16 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 		return page, err
 	}
 	args = append(sortArgs, args...)
-	groups := "SELECT " + groupColumns + selection + " GROUP BY library_id,series"
+	groupBy := "library_id,series"
+	if filter.Mixed {
+		page.MixedTotals = &MixedTotals{}
+		groupColumns += ",CASE WHEN shelf.id IN loose_books THEN shelf.id END AS loose_id," + mixedName + " AS display_name"
+		groupBy += ",loose_id"
+		order = strings.ReplaceAll(order, "visible.series", "visible.display_name") + ",visible.loose_id"
+	} else {
+		groupColumns += ",NULL AS loose_id"
+	}
+	groups := "SELECT " + groupColumns + selection + " GROUP BY " + groupBy
 	if seriesName != "" {
 		groups = "SELECT * FROM (" + groups + ") WHERE instr(unicode_lower(series),?)>0 OR (library_id,series) IN (" + seriesAliasMatches + ")"
 		term := strings.ToLower(seriesName)
@@ -115,10 +135,11 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 	}
 	query := `WITH grouped AS MATERIALIZED (` + groups + `),
  visible AS (SELECT * FROM grouped visible ORDER BY ` + order + ` LIMIT ? OFFSET ?),
- totals AS (SELECT count(*) AS total FROM grouped)
- SELECT totals.total, cover.id IS NOT NULL, coalesce(visible.library_id,0),
+ totals AS (SELECT count(*) AS total,count(loose_id) AS books FROM grouped)
+ SELECT totals.total, totals.books, cover.id IS NOT NULL, coalesce(visible.library_id,0),
+ coalesce(visible.loose_id,''),iif(visible.loose_id IS NULL,'',cover.title),iif(visible.loose_id IS NULL,0,cover.pages),
  coalesce(visible.series,''), coalesce(visible.volumes,0), coalesce(cover.id,''), coalesce(cover.modified,'')
- FROM totals LEFT JOIN visible ON true LEFT JOIN shelf cover ON cover.id=` + seriesCoverID + `
+ FROM totals LEFT JOIN visible ON true LEFT JOIN shelf cover ON cover.id=coalesce(visible.loose_id,` + seriesCoverID + `)
  ORDER BY ` + order
 	rows, err := tx.QueryContext(ctx, query, append(args, limit, offset)...)
 	if err != nil {
@@ -128,8 +149,12 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 	for rows.Next() {
 		var series SeriesCard
 		var hasCard bool
-		if err := rows.Scan(&page.Total, &hasCard, &series.LibraryID, &series.Series, &series.Volumes, &series.CoverID, &series.Modified); err != nil {
+		var books int
+		if err := rows.Scan(&page.Total, &books, &hasCard, &series.LibraryID, &series.BookID, &series.Title, &series.Pages, &series.Series, &series.Volumes, &series.CoverID, &series.Modified); err != nil {
 			return page, err
+		}
+		if filter.Mixed {
+			page.SeriesTotal, page.BookTotal = page.Total-books, books
 		}
 		if hasCard {
 			page.Items = append(page.Items, series)

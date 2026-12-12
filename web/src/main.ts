@@ -26,8 +26,10 @@ const router=createRouter({history:createWebHashHistory(),routes:[
  {path:'/account/password',name:'change-password',component:ChangePassword,meta:{keepMountedDuringLibraryRefresh:true}},
  {path:'/manage/readers/new',name:'add-reader',component:Users,meta:{keepMountedDuringLibraryRefresh:true}},
  {path:'/account/api-keys',component:ApiKeys,meta:{keepMountedDuringLibraryRefresh:true}},
- {path:'/browse-series/:library?',component:SeriesBrowser,meta:watchedCatalog},
- {path:'/collections/:id?',component:Collections,meta:watchedCatalog},{path:'/readlists/:id?',component:ReadLists,meta:watchedCatalog},{path:'/',component:Dashboard,meta:watchedCatalog},{path:'/history',component:Dashboard,props:{historyOnly:true},meta:watchedCatalog},{path:'/manage/libraries',component:Libraries,meta:{keepMountedDuringLibraryRefresh:true}},{path:'/tasks',component:Tasks},{path:'/library/:library?',component:Shelf,meta:{...watchedCatalog, volumeShelf:true}},{path:'/library/:library/series/:series',component:Shelf,meta:{...watchedCatalog, volumeShelf:true}},{path:'/series/:series',component:Shelf,meta:{...watchedCatalog, volumeShelf:true}},
+ {path:'/browse-series',component:SeriesBrowser,meta:watchedCatalog},
+ {path:'/library/:library',alias:'/browse-series/:library',component:SeriesBrowser,meta:{...watchedCatalog, volumeShelf:true}},
+ {path:'/library/:library/volumes',component:Shelf,meta:{...watchedCatalog, volumeShelf:true}},
+ {path:'/collections/:id?',component:Collections,meta:watchedCatalog},{path:'/readlists/:id?',component:ReadLists,meta:watchedCatalog},{path:'/',component:Dashboard,meta:watchedCatalog},{path:'/history',component:Dashboard,props:{historyOnly:true},meta:watchedCatalog},{path:'/manage/libraries',component:Libraries,meta:{keepMountedDuringLibraryRefresh:true}},{path:'/tasks',component:Tasks},{path:'/library',component:Shelf,meta:{...watchedCatalog, volumeShelf:true}},{path:'/library/:library/series/:series',component:Shelf,meta:{...watchedCatalog, volumeShelf:true}},{path:'/series/:series',component:Shelf,meta:{...watchedCatalog, volumeShelf:true}},
  {path:'/book/:id',component:Detail,meta:watchedCatalog},{path:'/book/:id/read',component:Reader,meta:watchedCatalog}
 ],scrollBehavior(to,from,saved){
  if (!saved && to.path === from.path && to.matched.some(record =>

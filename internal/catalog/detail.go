@@ -19,10 +19,16 @@ func (s *Tags) Detail(book Book) (BookDetail, error) {
 		return detail, err
 	}
 	defer tx.Rollback()
-	if err := detail.readSeriesPosition(tx); err != nil {
+	var loose bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM loose_books WHERE id=?)", book.ID).Scan(&loose); err != nil {
 		return detail, err
 	}
-	if err := tx.QueryRow("SELECT coalesce((SELECT reading_direction FROM series_metadata WHERE library_id=? AND series=?), '')", book.LibraryID, book.Series).Scan(&detail.ReadingDirection); err != nil {
+	if loose {
+		detail.Position = 1
+	} else if err := detail.readSeriesPosition(tx); err != nil {
+		return detail, err
+	}
+	if err := tx.QueryRow("SELECT coalesce((SELECT reading_direction FROM series_metadata WHERE library_id=? AND series=? AND EXISTS (SELECT 1 FROM series_members WHERE id=?)), '')", book.LibraryID, book.Series, book.ID).Scan(&detail.ReadingDirection); err != nil {
 		return detail, err
 	}
 	rows, err := tx.Query("SELECT tag FROM book_tags WHERE book_id=? ORDER BY tag", book.ID)
@@ -43,7 +49,7 @@ func (s *Tags) Detail(book Book) (BookDetail, error) {
 
 func (detail *BookDetail) readSeriesPosition(tx *sql.Tx) error {
 	book := detail.Book
-	rows, err := tx.Query("SELECT id FROM shelf WHERE library_id=? AND series=? ORDER BY "+volumeOrder, book.LibraryID, book.Series)
+	rows, err := tx.Query("SELECT id FROM series_members WHERE library_id=? AND series=? ORDER BY "+volumeOrder, book.LibraryID, book.Series)
 	if err != nil {
 		return err
 	}

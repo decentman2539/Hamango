@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {Mail, LockKeyhole} from '@lucide/vue'
 import {ref} from 'vue'
 import {accountError, claim, connectionError} from './session'
 
@@ -37,7 +38,6 @@ async function submit() {
 
 <template>
   <div class="auth-stage">
-    <div class="auth-glow" aria-hidden="true"></div>
     <form class="auth-card" @submit.prevent="submit">
       <div class="auth-header">
         <img src="/logo.png" alt="MangaGopher" class="auth-logo">
@@ -49,7 +49,7 @@ async function submit() {
         <label class="auth-field">
           <span>邮箱</span>
           <div class="input-wrap">
-            <svg class="field-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"/><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"/></svg>
+            <Mail class="field-icon" :size="16" aria-hidden="true"/>
             <input required type="email" autocomplete="username" v-model="email" placeholder="name@example.com">
           </div>
         </label>
@@ -57,11 +57,11 @@ async function submit() {
         <label class="auth-field">
           <span>密码</span>
           <div class="input-wrap">
-            <svg class="field-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-            <input required :minlength="createReader || claim ? 8 : 1" type="password" :autocomplete="createReader || claim ? 'new-password' : 'current-password'" v-model="password" placeholder="输入密码">
+            <LockKeyhole class="field-icon" :size="16" aria-hidden="true"/>
+            <input required :aria-describedby="createReader || claim ? 'password-hint' : undefined" :minlength="createReader || claim ? 8 : 1" type="password" :autocomplete="createReader || claim ? 'new-password' : 'current-password'" v-model="password" placeholder="输入密码">
           </div>
-          <small v-if="createReader || claim" class="field-hint">密码至少 8 个字符</small>
         </label>
+        <small v-if="createReader || claim" id="password-hint" class="field-hint">密码至少 8 个字符</small>
 
         <label v-if="!createReader" class="remember-login">
           <input type="checkbox" v-model="remember">
@@ -87,34 +87,21 @@ async function submit() {
   min-height: 100dvh;
   display: grid;
   place-items: center;
-  padding: 24px;
-  overflow: hidden;
-  background: radial-gradient(circle at 50% 0%, rgba(245, 166, 35, 0.1) 0%, transparent 55%),
-              var(--bg-canvas);
-}
-
-.auth-glow {
-  position: absolute;
-  width: 520px;
-  height: 520px;
-  border-radius: 999px;
-  background: radial-gradient(circle, rgba(245, 166, 35, 0.14) 0%, rgba(56, 189, 248, 0.05) 45%, transparent 70%);
-  filter: blur(50px);
-  pointer-events: none;
-  z-index: 0;
+  grid-template-columns: minmax(0, 1fr);
+  padding: 16px;
+  background: var(--bg-canvas);
 }
 
 .auth-card {
   position: relative;
   z-index: 1;
   width: min(400px, 100%);
-  padding: 36px 32px 32px;
-  border-radius: 18px;
-  background: rgba(23, 26, 34, 0.82);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  grid-template-columns: minmax(0, 1fr);
+  padding: clamp(18px, 6%, 32px);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-lg);
   display: grid;
   gap: 22px;
   animation: fadeInUp 0.28s var(--ease-out);
@@ -140,7 +127,7 @@ async function submit() {
   margin: 0;
   font-size: 22px;
   font-weight: 700;
-  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
   color: #ffffff;
 }
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import {computed,ref,watch} from 'vue'
+import {computed,nextTick,ref,watch} from 'vue'
+import {Folders, Plus} from '@lucide/vue'
 import {useRoute,useRouter} from 'vue-router'
 import {completedScan,libraries,seriesPath,message} from './library'
 import {user} from './session'
@@ -10,6 +11,14 @@ interface Collection { id:number; revision:number; name:string; series:Series[] 
 const route=useRoute(), router=useRouter()
 const rows=ref<Collection[]>([]), loadState=ref<'loading'|'ready'|'error'>('loading'), busy=ref(false)
 const draft=ref<Collection>()
+const editButton=ref<HTMLButtonElement>()
+const nameInput=ref<HTMLInputElement>()
+async function cancelEdit(){
+ if(busy.value)return
+ draft.value=undefined
+ await nextTick()
+ editButton.value?.focus()
+}
 const current=computed(()=>rows.value.find(c=>c.id===Number(route.params.id)))
 const candidates=ref<Series[]>([])
 const search=ref(''), page=ref(1), total=ref(0), retry=ref(0)
@@ -93,6 +102,7 @@ function edit(c:Collection={id:0,revision:0,name:'',series:[]}){
  search.value=''
  page.value=1
  draft.value={...c,series:[...c.series]}
+ nextTick(()=>nameInput.value?.focus())
 }
 async function submit(remove=false){
  const c=draft.value
@@ -126,7 +136,7 @@ async function submit(remove=false){
 <template><div class="wrap" :class="{'shelf-ready':listReady}">
  <template v-if="draft && user?.admin">
   <h1>{{draft.id?'编辑合集':'创建合集'}}</h1>
-  <form @submit.prevent="submit()"><label>合集名称 <input required v-model.trim="draft.name"></label>
+  <form class="list-editor" @submit.prevent="submit()" @keydown.esc="cancelEdit"><label>合集名称 <input ref="nameInput" required v-model.trim="draft.name"></label>
    <fieldset ref="seriesField" tabindex="-1"><legend>系列（已选 {{draft.series.length}}）</legend>
     <label>搜索系列 <input type="search" v-model="search"></label>
     <p v-if="loading">正在加载系列…</p>
@@ -138,22 +148,42 @@ async function submit(remove=false){
     </template>
    </fieldset>
    <div v-if="draft.series.length" class="actions" style="margin: 8px 0;"><span v-for="member in draft.series" :key="seriesPath(member)" class="chip">{{label(member)}} <button type="button" @click="toggle(member)" style="padding:0 4px;border:0;background:transparent">×</button></span></div>
-   <button :disabled="busy">保存合集</button> <button type="button" :disabled="busy" @click="draft=undefined">取消</button>
+   <button class="primary" :disabled="busy">保存合集</button> <button type="button" :disabled="busy" @click="cancelEdit">取消</button>
    <button v-if="draft.id" type="button" :disabled="busy" @click="submit(true)">删除合集</button>
   </form>
  </template>
  <p v-else-if="loadState==='error'" role="alert">无法读取系列合集 <button @click="refresh">重试</button></p>
  <p v-else-if="loadState==='loading'">正在加载合集…</p>
- <template v-else-if="!route.params.id"><div class="row"><h1>系列合集</h1><button v-if="user?.admin" @click="edit()">创建合集</button></div>
- <p v-if="!rows.length">暂无合集</p><p v-for="c in rows" :key="c.id"><RouterLink :to="'/collections/'+c.id">{{c.name}} · {{c.series.length}} 个系列</RouterLink></p></template>
- <template v-else><RouterLink to="/collections">← 系列合集</RouterLink><template v-if="current"><div class="row"><h1>{{current.name}}</h1><RouterLink :to="{path:'/browse-series', query:{collection:String(current.id)}}">在书架浏览</RouterLink><button v-if="user?.admin" @click="edit(current)">编辑合集</button></div>
- <p v-if="!current.series.length">暂无系列</p><p v-for="s in current.series" :key="seriesPath(s)"><RouterLink :to="seriesPath(s)">{{label(s)}}</RouterLink></p></template><p v-else>找不到合集</p></template>
+ <template v-else-if="!route.params.id">
+  <div class="row index-heading">
+   <h1>系列合集</h1>
+   <button v-if="user?.admin" ref="editButton" class="primary" @click="edit()"><Plus :size="16" aria-hidden="true"/>创建合集</button>
+  </div>
+  <p v-if="!rows.length" class="empty-state">暂无合集</p>
+  <ul v-else class="directory">
+   <li v-for="c in rows" :key="c.id"><RouterLink :to="'/collections/'+c.id"><Folders :size="19" aria-hidden="true"/>{{c.name}} <small>· {{c.series.length}} 个系列</small></RouterLink></li>
+  </ul>
+ </template>
+ <template v-else>
+  <RouterLink to="/collections">← 系列合集</RouterLink>
+  <template v-if="current">
+   <div class="row">
+    <h1>{{current.name}}</h1>
+    <RouterLink :to="{path:'/browse-series', query:{collection:String(current.id)}}">在书架浏览</RouterLink>
+    <button v-if="user?.admin" ref="editButton" @click="edit(current)">编辑合集</button>
+   </div>
+   <p v-if="!current.series.length" class="empty-state">暂无系列</p>
+   <ul v-else class="directory"><li v-for="s in current.series" :key="seriesPath(s)"><RouterLink :to="seriesPath(s)">{{label(s)}}</RouterLink></li></ul>
+  </template>
+  <p v-else>找不到合集</p>
+ </template>
 </div></template>
 
+<style scoped src="./directory.css"></style>
 <style scoped>
 .wrap { overflow-wrap: anywhere; }
 .row { flex-wrap: wrap; }
-fieldset { min-inline-size: 0; }
+fieldset { min-inline-size: 0; margin: 16px 0; }
 .series-choice {
   display: flex;
   gap: 10px;

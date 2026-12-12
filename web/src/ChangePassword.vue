@@ -5,6 +5,7 @@ const props=defineProps<{reader?:{id:number;email:string}}>()
 const emit=defineEmits<{done:[];cancel:[]}>()
 const current=ref(''), replacement=ref(''), confirm=ref('')
 const error=ref(''), busy=ref(false)
+defineExpose({busy})
 async function submit(){
   if (busy.value) return
   error.value=''
@@ -27,7 +28,7 @@ async function submit(){
 <template><form :class="reader ? 'inline-pw-form' : 'account'" @submit.prevent="submit">
   <h2 v-if="!reader">修改密码</h2>
   <label v-if="!reader">当前密码<input required type="password" autocomplete="current-password" v-model="current"></label>
-  <label>新密码<input required minlength="8" type="password" autocomplete="new-password" v-model="replacement"></label>
+  <label>新密码<input :autofocus="!!reader" required minlength="8" type="password" autocomplete="new-password" v-model="replacement"></label>
   <label>确认新密码<input required type="password" autocomplete="new-password" v-model="confirm"></label>
   <small>修改成功后，所有设备都需要重新登录。</small>
   <p v-if="error" role="alert">{{error}}</p>

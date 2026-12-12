@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {SlidersHorizontal} from '@lucide/vue'
 import {creatorLabel} from './library'
 import {clearShelfFilters} from './shelfFilters'
 import type {ListSummary} from './readlists'
@@ -256,12 +257,17 @@ watch([panel, tagsLoading, tagError], () => {
 </script>
 
 <template>
-  <div class="row">
-    <slot name="heading"/>
+  <div class="shelf-header" :class="{'has-cover':$slots.cover}">
+    <slot name="cover"/>
+    <div class="shelf-tools">
+    <div class="shelf-heading"><slot name="heading"/></div>
     <div class="actions">
       <slot name="before"/>
-<button ref="filterButton" @click="panel=!panel" :aria-expanded="panel">筛选{{filterCount ? " · "+filterCount : ""}}</button><button v-if="filterCount" @click="clearFilters">清除筛选</button>
+<button ref="filterButton" title="筛选" :aria-label="filterCount ? '筛选 · '+filterCount : '筛选'" @click="panel=!panel" :aria-expanded="panel"><SlidersHorizontal :size="16" aria-hidden="true"/><span class="filter-label">筛选</span>{{filterCount ? " · "+filterCount : ""}}</button><button v-if="filterCount" @click="clearFilters">清除筛选</button>
       <slot name="after"/>
+    </div>
+    </div>
+    <div v-if="$slots.summary" class="shelf-summary"><slot name="summary"/>
     </div>
   </div>
   <div v-if="(!panel && filterCount) || writer" class="active-filters" role="group" aria-label="当前筛选">
@@ -293,6 +299,7 @@ watch([panel, tagsLoading, tagError], () => {
     @click="removeFilter('collection', $event)">{{activeCollectionName || '合集'}} ×</button>
 </div>
 <div v-if="panel" class="filter-grid" @keydown.esc.prevent.stop="closeFilters">
+<slot name="extra"/>
 <fieldset v-if="panel && (scopedCollections.length || collection || collectionsFailed)" class="shelf-filter compact-filter">
   <legend>合集</legend>
   <div v-if="collectionsFailed"><span role="status">无法加载合集</span> <button type="button" @click="retryCollections++">重试合集</button></div>
@@ -411,7 +418,24 @@ watch([panel, tagsLoading, tagError], () => {
 .compact-filter select { width: 100%; min-height: 36px; }
 .active-filters > button { max-inline-size: 100%; overflow-wrap: anywhere; }
 .active-filters .chip { margin: 0; max-width: 100%; overflow-wrap: anywhere; }
-.row { flex-wrap: wrap; }
+.shelf-header {display:grid; gap:12px; align-items:start}
+.has-cover {grid-template-columns:auto minmax(0,1fr); column-gap:24px; align-content:start}
+.has-cover > :slotted(img) {grid-row:1/3}
+.shelf-heading,.shelf-tools,.actions {display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0}
+.shelf-heading {flex:1 1 auto}
+.shelf-heading :slotted(h1) {margin:0; min-width:0; overflow-wrap:anywhere}
+.shelf-heading :slotted(.shelf-count) {margin-left:4px}
+.shelf-summary {min-width:0; display:grid; gap:12px; align-self:start}
+.actions :slotted(button),.actions button {height:40px}
+@media(max-width:700px) {
+ .has-cover {column-gap:14px}
+ .has-cover > :slotted(img) {grid-row:1}
+ .shelf-summary {grid-column:1/-1}
+ .shelf-heading {flex-basis:100%}
+ .actions {gap:6px}
+ .filter-label {display:none}
+ button[title="筛选"] {padding:0 11px}
+}
 .tag-search { display:flex; align-items:center; gap:8px; margin:0 0 8px; }
 .tag-search input { min-width:0; flex:1; max-width:24rem; }
 .tag-option { display: inline-flex; align-items: center; gap: 6px; margin: 4px; padding: 3px 4px 3px 8px; border: 1px solid #555; border-radius: 6px; }
@@ -429,8 +453,7 @@ watch([panel, tagsLoading, tagError], () => {
 .year-options label { margin: 0; min-height: 32px; overflow-wrap: anywhere; }
 .creator-options { grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr)); }
 @media (max-width: 600px) {
-  .row, .actions { gap: 8px; }
-  .row :slotted(h1) { flex-basis: 100%; }
+
   .shelf-filter { padding: 8px; }
   .status-filter > label { min-height: 36px; }
 }

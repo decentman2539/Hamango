@@ -38,6 +38,7 @@ function skipUnmatched(event: MouseEvent) {
 }
 
 const name = ref(''), error = ref(''), busy = ref(false)
+defineExpose({busy})
 const libraryNames = computed(() => new Map(libraries.value.map(library => [library.id, library.name])))
 const books = computed(() => selections.value.filter(id => id && id !== 'skip'))
 const duplicateRows = computed(() => {

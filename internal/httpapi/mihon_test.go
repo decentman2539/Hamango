@@ -242,6 +242,8 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 			{"/api/shelf?genre=missing&genre=fantasy&tag=visible-tag", `"total":1`},
 			{"/api/series?genre=fantasy&tag=missing", `"total":0`},
 			{"/api/series?genre=Mystery", `"total":0`},
+			{"/api/series?mixed=true", `"seriesTotal":1`},
+			{"/api/series?mixed=true&library=2", `"bookTotal":0`},
 		} {
 			request := httptest.NewRequest("GET", sample.path, nil)
 			request.AddCookie(cookies[0])

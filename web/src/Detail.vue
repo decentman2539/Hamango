@@ -361,7 +361,7 @@ watch(() => book.value?.id, () => {
 .book-hero-grid {
   position: relative;
   z-index: 1;
-  max-width: 1320px;
+  min-width: 0;
   display: grid;
   grid-template-columns: 204px minmax(0, 1fr);
   gap: 28px;
@@ -434,10 +434,10 @@ watch(() => book.value?.id, () => {
 
 .book-title {
   margin: 0;
-  font-size: clamp(22px, 2.3vw, 28px);
+  font-size: 28px;
   font-weight: 700;
   line-height: 1.25;
-  letter-spacing: -0.02em;
+  letter-spacing: 0;
   color: #ffffff;
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
 }
@@ -562,7 +562,7 @@ watch(() => book.value?.id, () => {
 }
 
 .book-body {
-  max-width: 1320px;
+  min-width: 0;
   padding: 8px 36px 40px;
 }
 
@@ -667,6 +667,7 @@ watch(() => book.value?.id, () => {
 }
 
 @media (max-width: 720px) {
+  h1 {font-size:22px; overflow-wrap:anywhere}
   .book-hero {
     padding: 14px 16px 24px;
   }

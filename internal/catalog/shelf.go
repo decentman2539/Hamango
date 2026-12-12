@@ -21,7 +21,9 @@ const volumeDigits = `CASE WHEN (` + titleDigits + `) <> '' AND (` + titleDigits
 const volumeSortKey = `coalesce(volume_key, CASE WHEN (` + volumeDigits + `) IS NOT NULL THEN printf('%020d',length(` + volumeDigits + `)) || (` + volumeDigits + `) || '.' END)`
 const volumeOrder = `(` + volumeSortKey + `) IS NULL,` + volumeSortKey + `,title,id`
 
-const shelfSchema = `CREATE TABLE IF NOT EXISTS shelf (
+// Legacy series links can address root books. A directory takes precedence
+// only when both names exist, independently of the current shelf filters.
+const shelfSchema = identitySchema + `CREATE TABLE IF NOT EXISTS shelf (
  id TEXT PRIMARY KEY, library_id INTEGER NOT NULL, series TEXT NOT NULL,
  title TEXT NOT NULL, search TEXT NOT NULL, pages INTEGER NOT NULL, modified TEXT NOT NULL, volume_key TEXT, writer_key TEXT NOT NULL DEFAULT '', release_date TEXT NOT NULL DEFAULT ''
  ) WITHOUT ROWID;
@@ -33,6 +35,12 @@ const shelfSchema = `CREATE TABLE IF NOT EXISTS shelf (
  CREATE TRIGGER IF NOT EXISTS shelf_delete_creators AFTER DELETE ON shelf
  BEGIN DELETE FROM book_creators WHERE book_id=OLD.id; END;
  CREATE INDEX IF NOT EXISTS shelf_by_library ON shelf(library_id,series,title,id);
+ CREATE VIEW IF NOT EXISTS loose_books AS
+ SELECT id FROM volume_identity WHERE source<>'' AND instr(source,'/')=0;
+ CREATE VIEW IF NOT EXISTS series_members AS
+ SELECT * FROM shelf s WHERE NOT EXISTS (SELECT 1 FROM loose_books WHERE id=s.id) OR NOT EXISTS (
+ SELECT 1 FROM shelf other WHERE other.library_id=s.library_id AND other.series=s.series
+ AND NOT EXISTS (SELECT 1 FROM loose_books WHERE id=other.id));
  CREATE INDEX IF NOT EXISTS shelf_by_writer ON shelf(library_id,writer_key);
  CREATE INDEX IF NOT EXISTS shelf_by_title ON shelf(library_id,title,id);
  DROP INDEX IF EXISTS shelf_by_volume;
@@ -127,6 +135,7 @@ func shelfFormat(source string) string {
 }
 
 type ShelfFilter struct {
+	Mixed            bool
 	SeriesStatuses   []string
 	Complete         string
 	Initial          string
@@ -254,6 +263,9 @@ func (s *Tags) Shelf(ctx context.Context, q ShelfFilter) (ShelfPage, error) {
 func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []any, error) {
 	scope, args := libraryFilter(q.Libraries)
 	from := " FROM shelf"
+	if q.Series != "" {
+		from = " FROM series_members shelf"
+	}
 	where := " WHERE " + scope
 	if len(q.States) > 0 || IsReadTimeSort(q.Sort) {
 		from += " LEFT JOIN progress p ON p.book_id=shelf.id AND p.user_id=?"
@@ -360,10 +372,14 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 		where += " AND (shelf.library_id,shelf.series) IN (SELECT library_id,series FROM series_metadata WHERE age_rating=?)"
 		args = append(args, rating)
 	}
+	initialName := "shelf.series"
+	if q.Mixed {
+		initialName = mixedName
+	}
 	if q.Initial == "#" {
-		where += " AND substr(shelf.series,1,1) NOT GLOB '[A-Za-z]'"
+		where += " AND substr(" + initialName + ",1,1) NOT GLOB '[A-Za-z]'"
 	} else if q.Initial != "" {
-		where += " AND upper(substr(shelf.series,1,1))=?"
+		where += " AND upper(substr(" + initialName + ",1,1))=?"
 		args = append(args, q.Initial)
 	}
 

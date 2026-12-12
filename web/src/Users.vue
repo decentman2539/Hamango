@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import AdminDialog from './AdminDialog.vue'
 import {onMounted, ref} from 'vue'
+import {Plus} from '@lucide/vue'
 import ChangePassword from './ChangePassword.vue'
 import {libraries, message} from './library'
 import {accountError, connectionError, user} from './session'
@@ -16,6 +18,7 @@ const loading = ref(true)
 const loadError = ref('')
 const busyKey = ref('')
 const resetTarget = ref<Reader>()
+const resetForm = ref<InstanceType<typeof ChangePassword>>()
 
 // Add reader modal
 const showAddModal = ref(false)
@@ -111,7 +114,7 @@ onMounted(loadReaders)
       <div class="users-toolbar">
         <div class="users-count">{{ 1 + readers.length }} 位用户</div>
         <button type="button" class="primary" @click="showAddModal = true; addError = ''">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          <Plus :size="16" aria-hidden="true"/>
           添加读者
         </button>
       </div>
@@ -119,7 +122,7 @@ onMounted(loadReaders)
       <p v-if="loadError" role="alert">{{ loadError }} <button @click="loadReaders">重试</button></p>
 
       <div class="users-table-wrap">
-        <table class="users-table">
+        <table class="users-table" aria-label="用户管理">
           <thead>
             <tr>
               <th>账号</th>
@@ -134,15 +137,15 @@ onMounted(loadReaders)
             <tr>
               <td class="user-email">{{ user.email }}</td>
               <td><span class="role-badge role-admin">管理员</span></td>
-              <td class="muted">全部书库</td>
-              <td class="muted">允许</td>
-              <td class="muted">—</td>
+              <td class="muted access">全部书库</td>
+              <td class="muted download">允许</td>
+              <td class="muted placeholder">—</td>
             </tr>
             <!-- Readers -->
             <tr v-for="r in readers" :key="r.id">
               <td class="user-email">{{ r.email }}</td>
               <td><span class="role-badge role-reader">读者</span></td>
-              <td>
+              <td class="access">
                 <div class="lib-checks">
                   <label v-for="lib in libraries" :key="lib.id" class="check-pill">
                     <input
@@ -155,10 +158,11 @@ onMounted(loadReaders)
                   </label>
                 </div>
               </td>
-              <td>
+              <td class="download">
                 <label class="check-pill">
                   <input
                     type="checkbox"
+                    :aria-label="r.email + ' 下载权限'"
                     :checked="!!r.download"
                     :disabled="busyKey === `${r.id}:download`"
                     @change="togglePermission(r, 'download', $event)"
@@ -177,16 +181,12 @@ onMounted(loadReaders)
 
     <!-- Add Reader Modal -->
     <Teleport to="body">
-      <div v-if="showAddModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="添加读者" @click.self="showAddModal = false">
-        <form class="modal-dialog" @submit.prevent="createReader">
-          <div class="modal-header">
-            <h2>添加读者</h2>
-            <button type="button" class="modal-close" aria-label="关闭" @click="showAddModal = false">×</button>
-          </div>
+      <AdminDialog v-if="showAddModal" title="添加读者" :busy="adding" @dismiss="showAddModal = false">
+        <form @submit.prevent="createReader">
           <div class="modal-body form-stack">
             <label>
               <span>邮箱</span>
-              <input required type="email" autocomplete="off" v-model="newEmail" placeholder="reader@example.com">
+              <input autofocus required type="email" autocomplete="off" v-model="newEmail" placeholder="reader@example.com">
             </label>
             <label>
               <span>初始密码（至少 8 位）</span>
@@ -199,22 +199,18 @@ onMounted(loadReaders)
             <button type="submit" class="primary" :disabled="adding">创建读者</button>
           </div>
         </form>
-      </div>
+      </AdminDialog>
     </Teleport>
 
     <!-- Reset Reader Password Modal -->
     <Teleport to="body">
-      <div v-if="resetTarget" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="重置读者密码" @click.self="resetTarget = undefined">
-        <div class="modal-dialog">
-          <div class="modal-header">
-            <h2>重置密码 · {{ resetTarget.email }}</h2>
-            <button type="button" class="modal-close" aria-label="关闭" @click="resetTarget = undefined">×</button>
-          </div>
+      <AdminDialog v-if="resetTarget" :title="'重置密码 · ' + resetTarget.email" :busy="resetForm?.busy" @dismiss="resetTarget = undefined">
+        <div>
           <div class="modal-body">
-            <ChangePassword :reader="resetTarget" @cancel="resetTarget = undefined" @done="resetTarget = undefined; message = '读者密码已重置'"/>
+            <ChangePassword ref="resetForm" :reader="resetTarget" @cancel="resetTarget = undefined" @done="resetTarget = undefined; message = '读者密码已重置'"/>
           </div>
         </div>
-      </div>
+      </AdminDialog>
     </Teleport>
   </div>
 </template>
@@ -236,7 +232,8 @@ onMounted(loadReaders)
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
-  overflow-x: auto;
+  container-type: inline-size;
+  overflow-wrap: anywhere;
 }
 
 .users-table {
@@ -254,6 +251,7 @@ onMounted(loadReaders)
 }
 
 .users-table th {
+  white-space: nowrap;
   font-size: 12px;
   font-weight: 600;
   color: var(--text-muted);
@@ -271,6 +269,7 @@ onMounted(loadReaders)
 }
 
 .user-email {
+  width: 26%;
   font-weight: 500;
   color: var(--text-primary);
 }
@@ -303,6 +302,8 @@ onMounted(loadReaders)
 }
 
 .check-pill {
+  min-width: 0;
+  min-height: 32px;
   display: inline-flex;
   align-items: center;
   gap: 6px;
@@ -311,6 +312,7 @@ onMounted(loadReaders)
   cursor: pointer;
 }
 .check-pill input {
+  flex: none;
   width: 15px;
   height: 15px;
   margin: 0;
@@ -318,55 +320,42 @@ onMounted(loadReaders)
 }
 
 .btn-xs {
+  white-space: nowrap;
   padding: 4px 10px;
   font-size: 12.5px;
 }
 
-/* Modal */
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 90;
-  background: rgba(0, 0, 0, 0.65);
-  backdrop-filter: blur(6px);
-  display: grid;
-  place-items: center;
-  padding: 20px;
-}
-
-.modal-dialog {
-  width: min(440px, 100%);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
-  overflow: hidden;
-}
-
-.modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-.modal-header h2 {
-  margin: 0;
-  font-size: 15.5px;
-}
-.modal-close {
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 19px;
-}
-.modal-close:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
+@container (max-width: 720px) {
+  .users-table, .users-table tbody { display: block; }
+  .users-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+  }
+  .users-table tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 10px;
+    padding: 16px;
+  }
+  .users-table tbody tr + tr { border-top: 1px solid var(--border-subtle); }
+  .users-table td { padding: 0; border: 0; min-width: 0; }
+  .user-email { width: auto; font-size: 15px; }
+  .access { grid-column: 1 / -1; }
+  .access::before, .download::before {
+    display: block;
+    color: var(--text-muted);
+    font-size: 12px;
+    margin-bottom: 4px;
+  }
+  .access::before { content: '可访问书库'; }
+  .download::before { content: '下载权限'; }
+  .placeholder { display: none; }
+  .lib-checks { gap: 2px 16px; }
+  .btn-xs { min-height: 40px; }
 }
 
 .modal-body {

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {Images, Keyboard, Maximize, Minimize, Settings2, EyeOff} from '@lucide/vue'
 import {computed,nextTick,ref,watch,onMounted,onUnmounted} from 'vue'
 import {onBeforeRouteLeave,onBeforeRouteUpdate,useRoute,useRouter,type RouteLocationRaw} from 'vue-router'
 import {useShelfReturn} from './shelfScroll'
@@ -695,11 +696,11 @@ onUnmounted(() => {
         <span v-if="privateMode">无痕阅读</span>
         <div class="actions">
           <EpubContents v-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id" :src="'/api/books/'+book.id+'/contents?v='+fileVersion" :page="n" :fragment="anchorTarget?.fragment" @jump="jumpToEntry"/>
-          <button v-if="canRender && !isEpub" aria-keyshortcuts="T" title="页面缩略图 (T)" @click="toggleExplorer">缩略图</button>
-          <button aria-keyshortcuts="H" title="快捷键 (H)" @click="shortcutHelp?.showModal()">快捷键</button>
-          <button aria-keyshortcuts="F" :title="isFullscreen ? '退出全屏 (F)' : '全屏 (F)'" @click="fullscreen">{{isFullscreen ? '退出全屏' : '全屏'}}</button>
-          <button ref="settingsButton" :aria-expanded="settings" aria-keyshortcuts="S" title="阅读设置 (S)" @click="toggleSettings">阅读设置</button>
-          <button ref="controlsButton" aria-keyshortcuts="M" @click="toggleControls">隐藏工具栏</button>
+          <button v-if="canRender && !isEpub" aria-keyshortcuts="T" title="页面缩略图 (T)" @click="toggleExplorer" aria-label="缩略图"><Images :size="18"/></button>
+          <button aria-keyshortcuts="H" title="快捷键 (H)" @click="shortcutHelp?.showModal()" aria-label="快捷键"><Keyboard :size="18"/></button>
+          <button aria-keyshortcuts="F" :title="isFullscreen ? '退出全屏 (F)' : '全屏 (F)'" @click="fullscreen" :aria-label="isFullscreen ? '退出全屏' : '全屏'"><component :is="isFullscreen ? Minimize : Maximize" :size="18"/></button>
+          <button ref="settingsButton" :aria-expanded="settings" aria-keyshortcuts="S" title="阅读设置 (S)" @click="toggleSettings" aria-label="阅读设置"><Settings2 :size="18"/></button>
+          <button ref="controlsButton" aria-keyshortcuts="M" @click="toggleControls" aria-label="隐藏工具栏" title="隐藏工具栏 (M)"><EyeOff :size="18"/></button>
         </div>
         <div v-if="settings" class="reader-options" @keydown.esc.stop="dismissSettings">
           <p v-if="preferencesState === 'failed'" role="alert">无法读取阅读设置 <button @click="readPreferences">重新读取设置</button></p>
@@ -801,8 +802,13 @@ onUnmounted(() => {
 .scale-original .two-slots .spread-slot{width:auto;min-width:0;flex:1}
 .scale-original .two-slots .spread-slot:first-child{text-align:end}
 .scale-original .two-slots .spread-slot:last-child{text-align:start}
-.reader-top,.reader-bottom,.reader-options,.reader-message{position:absolute;background:#212121f5}
+.reader-top,.reader-bottom,.reader-options,.reader-message{position:absolute;background:var(--bg-surface)}
 .reader-top{inset:0 0 auto;gap:8px}
+.reader-top .actions {gap:4px}
+.reader-top .actions > button {padding:0;width:40px;height:40px;background:transparent;border-color:transparent}
+.reader-top .actions > button:is(:hover,[aria-expanded=true]) {color:var(--accent);background:var(--accent-soft)}
+.reader-bottom {justify-content:center;padding:8px;border-top:1px solid var(--border-subtle)}
+.reader-bottom input {accent-color:var(--accent)}
 .reader-top > a {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .reader-top > span,.reader-top .actions {flex-shrink:0}
 .reader-bottom{inset:auto 0 0;flex-wrap:wrap;gap:12px}
@@ -831,7 +837,7 @@ onUnmounted(() => {
     gap:2px 8px;
   }
   .reader-top > a {padding:6px 0}
-  .reader-top .actions {grid-column:1 / -1;gap:4px}
+  .reader-top .actions {grid-column:1 / -1;justify-content:space-between;flex-wrap:wrap}
   .reader-top button,.reader-bottom button {padding:7px;min-height:40px}
   .reader-bottom {gap:6px}
 }

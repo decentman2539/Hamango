@@ -214,11 +214,11 @@ func (p *Progress) History(user int64) ([]HistoryEntry, error) {
 func (p *Progress) MarkSeries(user, library int64, series string, completed bool) error {
 	if !completed {
 		_, err := p.db.Exec(`DELETE FROM progress WHERE user_id=? AND book_id IN
-   (SELECT id FROM shelf WHERE library_id=? AND series=?)`, user, library, series)
+   (SELECT id FROM series_members WHERE library_id=? AND series=?)`, user, library, series)
 		return err
 	}
 	_, err := p.db.Exec(`INSERT INTO progress(user_id,book_id,page,block,read_at)
-  SELECT ?,id,pages,0,? FROM shelf WHERE library_id=? AND series=?
+  SELECT ?,id,pages,0,? FROM series_members WHERE library_id=? AND series=?
   ON CONFLICT(user_id,book_id) DO UPDATE SET page=excluded.page,block=0,device='{}',read_at=excluded.read_at
   WHERE progress.page<>excluded.page OR progress.block<>0`, user, time.Now().UnixMilli(), library, series)
 	return err

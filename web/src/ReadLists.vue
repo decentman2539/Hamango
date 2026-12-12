@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import {vNearbyCover} from './nearbyCover'
 import {routePage} from './pagination'
-import {computed, ref, watch} from 'vue'
+import {computed, nextTick, ref, watch} from 'vue'
+import {List, Plus, Upload} from '@lucide/vue'
 import {useRoute, useRouter} from 'vue-router'
 import {completedScan,cardSeries,cardSubtitles,message,coverURL,type Book} from './library'
 import {user} from './session'
@@ -16,6 +17,24 @@ const lists = ref<ListSummary[]>([])
 const loadState = ref<'loading' | 'ready' | 'error'>('loading')
 const busy = ref(false)
 const newName = ref('')
+const panel = ref<'create' | 'import'>()
+const panelBody = ref<HTMLElement>()
+const createButton = ref<HTMLButtonElement>()
+const importButton = ref<HTMLButtonElement>()
+const importer = ref<InstanceType<typeof ReadListImport>>()
+const panelBusy = computed(() => busy.value || importer.value?.busy)
+async function togglePanel(next: 'create' | 'import') {
+  if (panelBusy.value) return
+  if (panel.value === next) {
+    panel.value = undefined
+    const trigger = next === 'create' ? createButton : importButton
+    trigger.value?.focus()
+    return
+  }
+  panel.value = next
+  await nextTick()
+  panelBody.value?.querySelector('input')?.focus()
+}
 const addition = ref('')
 const selected = computed(() => lists.value.find(list => list.id === Number(route.params.id)))
 type Card = Pick<Book,'id'|'title'|'series'|'modified'|'libraryId'> & {source?:string}
@@ -63,7 +82,7 @@ watch([selected, memberPage, () => route.query.page], ([list, page, requested]) 
 function readerLink(bookID:string) {
   return {path:'/book/'+bookID+'/read', query:{list:selected.value?.id, listPage:memberPage.value > 1 ? memberPage.value : undefined}}
 }
-watch(()=>route.params.id,()=>{search.value='';candidatePage.value=1})
+watch(()=>route.params.id,()=>{search.value='';candidatePage.value=1;panel.value=undefined})
 watch(search,()=>{candidatePage.value=1})
 watch([selected,memberPage,retryMembers],async ([list,page],[previousList,previousPage],cleanup)=>{
  const controller=new AbortController()
@@ -209,16 +228,25 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
   <p v-if="loadState==='error'" role="alert">无法加载阅读列表 <button @click="refresh">重试</button></p>
   <p v-else-if="loadState==='loading'">正在加载阅读列表…</p>
   <template v-else-if="!route.params.id">
-    <h1>阅读列表</h1>
-    <form v-if="user?.admin" class="actions" @submit.prevent="create">
-      <label>列表名称 <input v-model="newName" required></label>
-      <button :disabled="busy || !newName.trim()">创建列表</button>
-    </form>
-    <ReadListImport v-if="user?.admin" @created="id => router.push('/readlists/' + id)"/>
-    <ul class="lists"><li v-for="list in lists" :key="list.id">
-      <RouterLink :to="'/readlists/'+list.id">{{list.name}} · {{list.count}} 本书</RouterLink>
+    <div class="row index-heading">
+      <h1>阅读列表</h1>
+      <div v-if="user?.admin" class="actions">
+        <button ref="importButton" :disabled="panelBusy" :aria-expanded="panel==='import'" @click="togglePanel('import')"><Upload :size="16" aria-hidden="true"/>导入 CBL</button>
+        <button ref="createButton" class="primary" :disabled="panelBusy" :aria-expanded="panel==='create'" @click="togglePanel('create')"><Plus :size="16" aria-hidden="true"/>新建列表</button>
+      </div>
+    </div>
+    <div v-if="user?.admin && panel" ref="panelBody" class="list-editor" @keydown.esc="!busy && togglePanel(panel)">
+      <form v-if="panel==='create'" class="actions" @submit.prevent="create">
+        <label>列表名称 <input v-model="newName" required></label>
+        <button class="primary" :disabled="busy || !newName.trim()">创建列表</button>
+        <button type="button" :disabled="busy" @click="togglePanel('create')">取消</button>
+      </form>
+      <ReadListImport v-else ref="importer" @created="id => router.push('/readlists/' + id)"/>
+    </div>
+    <ul class="directory"><li v-for="list in lists" :key="list.id">
+      <RouterLink :to="'/readlists/'+list.id"><List :size="19" aria-hidden="true"/>{{list.name}} <small>· {{list.count}} 本书</small></RouterLink>
     </li></ul>
-    <p v-if="!lists.length">暂无阅读列表</p>
+    <p v-if="!lists.length && !panel" class="empty-state">暂无阅读列表</p>
   </template>
   <template v-else-if="selected">
     <RouterLink to="/readlists">← 阅读列表</RouterLink>
@@ -264,12 +292,17 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
 </div>
 </template>
 
+<style scoped src="./directory.css"></style>
 <style scoped>
 .wrap { overflow-wrap: anywhere; }
 .row { flex-wrap: wrap; gap: 8px 18px; }
 .row h1 { min-width: 0; }
 ol img { object-fit: contain; }
-.primary { display: inline-block; margin: 8px 0 16px; }
+a.primary { margin: 8px 0 16px; }
+.volume-field { min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 8px; }
+.volume-field select { min-width: 0; max-width: 32rem; flex: 1; }
+.volume-field label { flex: none; }
+.lists .actions > a { flex: 1; min-width: 0; justify-content: flex-start; }
 @media (max-width: 600px) {
   .actions, nav { gap: 8px; }
   form.actions :is(label, .volume-field) { display: grid; gap: 4px; width: 100%; }

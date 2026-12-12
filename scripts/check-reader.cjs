@@ -502,6 +502,7 @@ updated.replace(p)
 
 async function verifyListNavigation(page, base) {
   await page.goto(base + '/#/readlists')
+  await page.getByRole('button', {name:'新建列表'}).click()
   await page.getByLabel('列表名称').fill('稍后查看')
   let resume, markStored
   const hold = new Promise(resolve => { resume = resolve })
@@ -1924,6 +1925,12 @@ with ZipFile(sys.argv[1], 'a') as book:
     const startupRetry = process.argv.includes('--startup-scan-retry')
     const liveShelf = process.argv.includes('--live-shelf')
     const libraryPath = path.join(temp, '.local/library')
+    const mixed = process.argv.includes('--mixed-library')
+    if (mixed) {
+      const folder = path.join(libraryPath, 'Atlas')
+      fs.mkdirSync(folder)
+      for (const name of ['01', '02']) fs.copyFileSync(path.join(libraryPath, 'Fern Valley.cbz'), path.join(folder, name+'.cbz'))
+    }
     const unavailablePath = path.join(temp, '.local/unavailable-library')
     if (liveShelf) {
       for (let index = 1; index <= 26; index++) {
@@ -1938,6 +1945,54 @@ with ZipFile(sys.argv[1], 'a') as book:
     await admin.getByLabel('邮箱').fill('admin@example.test')
     await admin.getByLabel('密码', {exact: true}).fill('test-reader')
     await admin.getByText('创建并登录').click()
+    if (mixed) {
+      admin.setDefaultTimeout(5000)
+      await admin.locator('.shelf-ready .card').first().waitFor()
+      await admin.goto(base + '/#/library/1')
+      await admin.getByRole('link',{name:'按卷册浏览'}).waitFor()
+      const cards = admin.locator('.shelf-ready .card')
+      await cards.filter({hasText:'Amber Coast'}).waitFor()
+      assert.equal(await cards.count(), 6, '2 个目录和 4 本散本')
+      await admin.setViewportSize({width:2216,height:1292})
+      const grid = await admin.locator('.shelf-ready').boundingBox()
+      assert(grid.width > 1850, '宽屏书架应铺满工作区')
+      await admin.getByRole('button',{name:'筛选',exact:true}).click()
+      await admin.getByLabel('首字母').selectOption('A')
+      await admin.waitForURL(/initial=A/)
+      await admin.getByText('散本 1 本',{exact:false}).waitFor()
+      const loose = cards.filter({hasText:'Amber Coast'})
+      await loose.press('Enter')
+      await admin.waitForURL(/#\/book\//)
+      await admin.locator('main .action-btn.primary').waitFor()
+      await admin.goBack()
+      await admin.locator('.shelf-ready .card:focus').filter({hasText:'Amber Coast'}).waitFor()
+      assert.equal(await cards.count(),2)
+      await admin.getByRole('button',{name:'首字母 A ×'}).click()
+      await admin.getByRole('button',{name:'筛选',exact:true}).click()
+      await cards.filter({hasText:'Fern Valley'}).waitFor()
+      await cards.filter({hasText:'2 卷'}).click()
+      await admin.waitForURL(/series\/Atlas/)
+      await admin.locator('.shelf-ready .volume-card').first().waitFor()
+      assert.equal(await cards.count(), 2)
+      assert.equal(await admin.getByText('下载系列').count(), 0)
+      for (const width of [2216,1280,768,390]) {
+        await admin.setViewportSize({width, height:844})
+        await admin.evaluate(() => document.fonts.ready)
+        const y = (await cards.first().boundingBox()).y
+        console.log({width,y})
+        assert(y <= (width >= 1280 ? 340 : 380))
+        assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      }
+      await admin.getByRole('button',{name:'编辑系列资料'}).click()
+      await admin.getByText('恢复首卷封面').waitFor()
+      await admin.keyboard.press('Escape')
+      await admin.goBack()
+      await admin.getByRole('link',{name:'按卷册浏览'}).click()
+      await admin.waitForURL(/library\/1\/volumes/)
+      await admin.locator('.shelf-ready .volume-card').first().waitFor()
+      assert.equal(await cards.count(), 7)
+      return
+    }
     if (liveShelf) {
       await admin.locator('.shelf-ready .volume-card .card').first().waitFor()
       const credentialFile = path.join(temp, 'shelf-credentials.json')
@@ -2934,6 +2989,7 @@ with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
       await admin.goto(base + '/#/readlists')
       const longListName = 'ComicRackMigration'.repeat(5)
       const cbl = `<ReadingList><Name>${longListName}</Name><Books><Book Series="Published Series" Number="7.50"/><Book><FileName>Missing.cbz</FileName></Book><Book/><Book Series="CBL Series" Number="7.5"><FileName>D:\\Comics\\NEXT.ZIP</FileName></Book></Books></ReadingList>`
+      await admin.getByRole('button',{name:'导入 CBL'}).click()
       const upload = admin.getByLabel('导入 ComicRack 书单')
       const validFile = {name:'list.cbl',mimeType:'application/xml',buffer:Buffer.from(cbl)}
       const credentials = {email:'cbl-reader@example.test', password:'reader-check'}
@@ -3228,9 +3284,12 @@ with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
       const seriesFile = base + '/api/series/file?' + seriesQuery
       await reader.goto(base + `/#/library/${book.libraryId}/series/${encodeURIComponent(book.series)}`)
       const seriesLink = reader.getByRole('link', {name:'下载系列', exact:true})
-      await seriesLink.waitFor({timeout:3000})
-      const [zipped] = await Promise.all([reader.waitForEvent('download'), seriesLink.click()])
-      assert.equal(zipped.suggestedFilename(), book.series + '.zip')
+      await reader.locator('.series-cover').waitFor()
+      assert.equal(await seriesLink.count(), 0)
+      const zipped = await reader.request.get(seriesFile)
+      assert(zipped.ok())
+      const zipPath = path.join(temp, 'series.zip')
+      fs.writeFileSync(zipPath, await zipped.body())
       execFileSync('python3', ['-c', `
 import sys
 from pathlib import Path
@@ -3239,7 +3298,7 @@ with ZipFile(sys.argv[1]) as series:
     assert sys.argv[2] in series.namelist()
     assert series.read(sys.argv[2]) == Path(sys.argv[3]).read_bytes()
     assert series.testzip() is None
-`, await zipped.path(), book.source, path.join(temp, '.local/library', book.source)])
+`, zipPath, book.source, path.join(temp, '.local/library', book.source)])
       assert((await admin.request.put(base + `/api/readers/${user.id}/download`, {data:false})).ok())
       assert.equal((await reader.request.get(seriesFile)).status(), 403)
       await reader.evaluate(() => window.dispatchEvent(new Event('focus')))
@@ -3593,168 +3652,9 @@ with ZipFile(sys.argv[1]) as series:
       const job = await scan.json()
       await admin.waitForFunction(async id => (await (await fetch('/api/tasks')).json()).some(task => task.id === id && task.state === 'done'), job.id)
       await admin.goto(base + '/#/library/1/series/Import%20Series')
-      await admin.getByLabel('导入到此系列').setInputFiles({name:'02.cbz',mimeType:'application/zip',buffer:fs.readFileSync(path.join(folder,'01.cbz'))})
-      await admin.getByRole('link',{name:'打开卷册'}).waitFor()
-      assert(fs.existsSync(path.join(folder,'02.cbz')))
-      const books = await (await admin.request.get(base + '/api/books')).json()
-      assert(books.some(book => book.series === 'Import Series' && book.source === 'Import Series/02.cbz'))
-      const imported = books.find(book => book.series === 'Import Series' && book.source === 'Import Series/02.cbz')
-      await admin.locator(`.card[href^="#/book/${imported.id}?"]`).waitFor()
-      const batchSample = fs.readFileSync(path.join(folder, '01.cbz'))
-      await admin.getByLabel('导入到此系列').setInputFiles(['02.cbz', '05.cbz'].map(name => ({name, mimeType:'application/zip', buffer:batchSample})))
-      await admin.getByText('02.cbz：书库已有同名文件', {exact:true}).waitFor()
-      await admin.getByText('05.cbz：导入完成', {exact:true}).waitFor()
-      assert(fs.readFileSync(path.join(folder, '05.cbz')).equals(batchSample))
-      let releaseBatchUpload
-      const batchUploadGate = new Promise(resolve => { releaseBatchUpload = resolve })
-      await admin.route('**/api/libraries/1/import?name=07.cbz&**', async route => {
-        await batchUploadGate
-        await route.abort()
-      }, {times:1})
-      try {
-        await admin.getByLabel('导入到此系列').setInputFiles(['06.cbz', '07.cbz', '08.cbz'].map(name => ({name, mimeType:'application/zip', buffer:batchSample})))
-        await admin.getByText('07.cbz：正在上传…', {exact:true}).waitFor({timeout:5000})
-        await admin.getByRole('button', {name:'取消上传', exact:true}).click()
-        await admin.getByText('另有 1 卷未上传', {exact:true}).waitFor({timeout:3000})
-        await admin.getByText('06.cbz：导入完成', {exact:true}).locator('..').getByRole('link').waitFor()
-      } finally {
-        releaseBatchUpload()
-      }
-      assert(fs.existsSync(path.join(folder, '06.cbz')))
-      assert(!fs.existsSync(path.join(folder, '07.cbz')))
-      assert(!fs.existsSync(path.join(folder, '08.cbz')))
-      await admin.getByRole('button', {name:'重试未完成上传'}).click({timeout:3000})
-      await admin.getByText('07.cbz：导入完成', {exact:true}).waitFor()
-      await admin.getByText('08.cbz：导入完成', {exact:true}).waitFor()
-      assert.equal(await admin.getByText('06.cbz：导入完成', {exact:true}).count(), 1)
-      assert(fs.readFileSync(path.join(folder, '08.cbz')).equals(batchSample))
-      const serverFile = path.join(temp, '03.cbz')
-      fs.copyFileSync(path.join(folder, '01.cbz'), serverFile)
-      await admin.getByText('从服务器导入', {exact:true}).click({timeout:3000})
-      await admin.getByLabel('服务器文件路径').fill(serverFile)
-      await admin.getByRole('button', {name:'复制并导入'}).click()
-      const copied = admin.getByText('导入完成', {exact:true}).locator('..').getByRole('link', {name:'打开卷册'})
-      await copied.waitFor()
-      const copiedHref = await copied.getAttribute('href')
-      assert.notEqual(copiedHref, '#/book/' + imported.id)
-      await admin.locator(`.card:is([href="${copiedHref}"], [href^="${copiedHref}?"])`).waitFor()
-      assert(fs.readFileSync(serverFile).equals(fs.readFileSync(path.join(folder, '03.cbz'))))
-      const importURL = base + '/api/libraries/1/import?series=Import%20Series'
-      assert.equal((await admin.request.post(importURL, {data:{source:serverFile}})).status(), 409)
-      assert.equal((await admin.request.post(importURL, {data:{source:'03.cbz'}})).status(), 400)
-      const nextServerFile = path.join(temp, '09.cbz')
-      fs.copyFileSync(serverFile, nextServerFile)
-      await admin.getByLabel('服务器文件路径').fill(`${serverFile}\n${nextServerFile}`)
-      await admin.getByRole('button', {name:'复制并导入'}).click()
-      await admin.getByText('03.cbz：书库已有同名文件', {exact:true}).waitFor({timeout:5000})
-      await admin.getByText('09.cbz：导入完成', {exact:true}).waitFor()
-      assert(fs.readFileSync(path.join(folder, '09.cbz')).equals(batchSample))
-      const stopFiles = ['10.cbz', '11.cbz'].map(name => path.join(temp, name))
-      for (const file of stopFiles) fs.copyFileSync(serverFile, file)
-      let releaseServerImport
-      const serverImportGate = new Promise(resolve => { releaseServerImport = resolve })
-      await admin.route(url => url.pathname === '/api/libraries/1/import' && url.searchParams.get('series') === 'Import Series', async route => {
-        const response = await route.fetch()
-        await serverImportGate
-        await route.fulfill({response})
-      }, {times:1})
-      try {
-        await admin.getByLabel('服务器文件路径').fill(stopFiles.join('\n'))
-        await admin.getByRole('button', {name:'复制并导入'}).click()
-        await admin.getByRole('button', {name:'停止后续导入'}).click({timeout:3000})
-      } finally {
-        releaseServerImport()
-      }
-      await admin.getByText('另有 1 卷未导入', {exact:true}).waitFor({timeout:5000})
-      await admin.getByText('10.cbz：导入完成', {exact:true}).waitFor()
-      assert(fs.existsSync(path.join(folder, '10.cbz')))
-      assert(!fs.existsSync(path.join(folder, '11.cbz')))
-      await admin.getByRole('button', {name:'继续导入'}).click({timeout:3000})
-      await admin.getByText('11.cbz：导入完成', {exact:true}).waitFor()
-      assert.equal(await admin.getByText('10.cbz：导入完成', {exact:true}).count(), 1)
-      assert(fs.readFileSync(path.join(folder, '11.cbz')).equals(batchSample))
-      const linkSource = path.join(temp, '.local/library/Fern Valley.cbz')
-      assert.equal((await admin.request.post(importURL, {data:{source:linkSource, destinationName:'../escape'}})).status(), 400)
-      const originalLinkBook = books.find(book => book.source === 'Fern Valley.cbz')
-      const linkInput = admin.getByLabel('服务器文件路径')
-      if (!(await linkInput.isVisible())) await admin.getByText('从服务器导入', {exact:true}).click()
-      await linkInput.fill(linkSource)
-      await admin.getByLabel('目标文件名').fill('04')
-      await admin.getByRole('button', {name:'硬链接并导入'}).click({timeout:3000})
-      const linkedHref = await admin.getByRole('link', {name:'打开卷册'}).getAttribute('href')
-      assert.notEqual(linkedHref, '#/book/' + originalLinkBook.id)
-      assert.equal(fs.statSync(linkSource).ino, fs.statSync(path.join(folder, '04.cbz')).ino)
-      assert.equal((await admin.request.post(importURL, {data:{source:linkSource, mode:'hardlink', destinationName:'04'}})).status(), 409)
-
-      const original = books.find(book => book.title === 'Moon Atlas')
-      assert(original)
-      const moveSource = path.join(temp, '.local/library', original.source)
-      const readListResponse = await admin.request.post(base + '/api/readlists', {data:{name:'移动验收', books:[original.id]}})
-      assert(readListResponse.ok())
-      const {id: readListID} = await readListResponse.json()
-      const progressURL = base + `/api/books/${original.id}/progress?location=true`
-      assert((await admin.request.put(progressURL, {data:{page:2,block:0}})).ok())
-      const conflict = await admin.request.post(importURL, {data:{source:serverFile, mode:'move'}})
-      assert.equal(conflict.status(), 409)
-      assert(fs.existsSync(serverFile))
-      const pathInput = admin.getByLabel('服务器文件路径')
-      if (!(await pathInput.isVisible())) await admin.getByText('从服务器导入', {exact:true}).click()
-      await pathInput.fill(moveSource)
-      await admin.getByLabel('目标文件名').fill('')
-      await admin.getByRole('button', {name:'移动并导入'}).click({timeout:3000})
-      await admin.locator(`.card[href^="#/book/${original.id}?"]`).waitFor()
-      assert(!fs.existsSync(moveSource))
-      assert(fs.existsSync(path.join(folder, path.basename(original.source))))
-      assert.equal((await (await admin.request.get(progressURL)).json()).page, 2)
-      const members = await (await admin.request.get(base + `/api/readlists/${readListID}/members?page=1`)).json()
-      assert.deepEqual(members.ids, [original.id])
-      await admin.getByRole('link', {name:'打开卷册'}).waitFor()
-      const leaveFiles = ['12.cbz', '13.cbz'].map(name => path.join(temp, name))
-      for (const file of leaveFiles) fs.copyFileSync(serverFile, file)
-      let releaseLeaveImport
-      const leaveImportGate = new Promise(resolve => { releaseLeaveImport = resolve })
-      await admin.route(url => url.pathname === '/api/libraries/1/import', async route => {
-        const response = await route.fetch()
-        await leaveImportGate
-        await route.fulfill({response})
-      }, {times:1})
-      let refreshed
-      try {
-        await admin.getByLabel('服务器文件路径').fill(leaveFiles.join('\n'))
-        await admin.getByRole('button', {name:'复制并导入'}).click()
-        await admin.getByRole('button', {name:'停止后续导入'}).waitFor()
-        await admin.evaluate(() => { location.hash = '/library/1/series/Next%20Series' })
-        await admin.getByRole('heading', {name:'Next Series', exact:true}).waitFor()
-        refreshed = admin.waitForRequest(url => new URL(url.url()).pathname === '/api/library/version')
-      } finally {
-        releaseLeaveImport()
-      }
-      await refreshed
-      assert(fs.existsSync(path.join(folder, '12.cbz')))
-      assert(!fs.existsSync(path.join(folder, '13.cbz')))
-      await admin.getByRole('link', {name:'打开卷册'}).waitFor({state:'hidden',timeout:2000})
-      await admin.getByText('从服务器导入', {exact:true}).click()
-      assert.equal(await admin.getByLabel('服务器文件路径').inputValue(), '')
-      await admin.evaluate(() => { location.hash = '/library/1/series/Import%20Series' })
-      let releaseUpload
-      const uploadGate = new Promise(resolve => { releaseUpload = resolve })
-      await admin.route(url => url.pathname === '/api/libraries/1/import' && url.searchParams.get('name') === '14.cbz', async route => {
-        const response = await route.fetch()
-        await uploadGate
-        await route.fulfill({response})
-      }, {times:1})
-      try {
-        await admin.getByLabel('导入到此系列').setInputFiles(['14.cbz', '15.cbz'].map(name => ({name, mimeType:'application/zip', buffer:batchSample})))
-        await admin.getByText(/^14.cbz：正在/).waitFor()
-        await admin.evaluate(() => { location.hash = '/library/1/series/Next%20Series' })
-        await admin.getByRole('heading', {name:'Next Series', exact:true}).waitFor()
-        refreshed = admin.waitForRequest(request => new URL(request.url()).pathname === '/api/library/version')
-      } finally {
-        releaseUpload()
-      }
-      await refreshed
-      assert(fs.existsSync(path.join(folder, '14.cbz')))
-      assert(!fs.existsSync(path.join(folder, '15.cbz')))
+      await admin.locator('.shelf-ready .volume-card').first().waitFor()
+      assert.equal(await admin.getByLabel('导入到此系列').count(), 0)
+      assert.equal(await admin.getByText('从服务器导入').count(), 0)
       return
     }
     if (process.argv.includes('--offline-cleanup')) {

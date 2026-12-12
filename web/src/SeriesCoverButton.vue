@@ -1,9 +1,9 @@
 <script setup lang="ts">
+import {Images, RotateCcw} from '@lucide/vue'
 import CoverCandidateList from './CoverCandidateList.vue'
 import {computed,ref} from 'vue'
 import {refreshSeriesCover} from './library'
 const props=defineProps<{library:number;series:string;bookId:string}>()
-const emit=defineEmits<{saved:[]}>()
 const busy=ref(false), status=ref('')
 const managing = ref(false)
 const candidates = ref<{id:number; selected:boolean}[]>([])
@@ -50,7 +50,6 @@ async function apply(file?: File) {
       return
     }
     refreshSeriesCover()
-    emit('saved')
     if (managing.value) await loadCandidates()
     status.value='系列封面已更新'
   } catch { status.value='系列封面保存失败，请重试' }
@@ -58,11 +57,11 @@ async function apply(file?: File) {
 }
 </script>
 <template>
-  <div>
-    <button :disabled="busy" @click="apply()">{{bookId?'用此卷作系列封面':'恢复首卷封面'}}</button>
+  <div :class="{'cover-options':!bookId}">
+    <button type="button" :disabled="busy" @click="apply()"><RotateCcw v-if="!bookId" :size="16" aria-hidden="true"/>{{bookId?'用此卷作系列封面':'恢复首卷封面'}}</button>
     <template v-if="!bookId">
       <label>上传系列封面 <input type="file" accept="image/jpeg,image/png,image/webp,image/gif" :disabled="busy" @change="upload"></label>
-      <button type="button" :aria-expanded="managing" @click="toggleCandidates">管理系列封面</button>
+      <button type="button" :aria-expanded="managing" @click="toggleCandidates"><Images :size="16" aria-hidden="true"/>管理系列封面</button>
       <CoverCandidateList v-if="managing" :candidates="candidates" :busy="busy" :image-url="candidateURL"
         image-label="上传系列封面" @change="changeCandidate"/>
     </template>
@@ -70,5 +69,9 @@ async function apply(file?: File) {
   </div>
 </template>
 <style scoped>
-input { max-width:100% }
+.cover-options { display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin-top:8px; }
+.cover-options label { min-width:0; flex-basis:100%; display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-size:14px; }
+.cover-options input { min-width:0; max-width:100%; flex:1 1 180px; }
+.cover-options button { gap:6px; }
+.cover-options [role="status"]:empty { display:none; }
 </style>

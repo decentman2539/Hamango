@@ -1,8 +1,6 @@
 <script setup lang="ts">
 import {onBeforeUnmount,onMounted,ref} from 'vue'
-import SeriesCoverButton from './SeriesCoverButton.vue'
-import {user} from './session'
-import {seriesCoverURL} from './library'
+import {BookOpen, CheckCheck, Ellipsis, Undo2} from '@lucide/vue'
 import {setSeriesReadStatus,waitForLibraryProgress} from './readStatus'
 
 const props=defineProps<{library:string;series:string}>()
@@ -29,15 +27,25 @@ async function load() {
   }
 }
 async function mark(completed:boolean) {
+  closeMenu()
   saving.value=true
   saveError.value=false
   try {
     await setSeriesReadStatus(props.library, props.series, completed)
-    reading.value = undefined
     emit('changed')
     await load()
   }catch{saveError.value=true}
   finally{saving.value=false}
+}
+const menu = ref<HTMLButtonElement>()
+const expanded = ref(false)
+function closeMenu() {
+  if (!expanded.value) return
+  expanded.value=false
+  menu.value?.focus()
+}
+function onBlur(event:FocusEvent) {
+  if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node)) expanded.value=false
 }
 defineExpose({refresh: load})
 onBeforeUnmount(() => request?.abort())
@@ -45,23 +53,34 @@ onMounted(load)
 </script>
 <template>
   <section v-if="reading" class="series-reading" aria-label="系列阅读进度">
-    <img :src="seriesCoverURL(library,series)" alt="系列封面">
-    <div class="series-controls"><p>已读 {{reading.completed}} / {{reading.total}} 卷</p>
-      <RouterLink v-if="reading.bookId" class="primary" :to="'/book/'+reading.bookId+'/read'">{{reading.page ? '继续阅读' : '开始阅读'}}</RouterLink>
+    <p>已读 {{reading.completed}} / {{reading.total}} 卷</p>
+    <div class="series-controls">
+      <RouterLink v-if="reading.bookId" class="primary" :to="'/book/'+reading.bookId+'/read'">
+        <BookOpen :size="17" aria-hidden="true"/>{{reading.page ? '继续阅读' : '开始阅读'}}
+      </RouterLink>
       <span v-else>全系列已读完</span>
-      <div class="actions">
-        <button v-if="reading.completed<reading.total" :disabled="saving" @click="mark(true)">全系列标记已读</button>
-        <button v-if="reading.completed || reading.page" :disabled="saving" @click="mark(false)">全系列标记未读</button>
+      <div class="mark-menu" @keydown.esc="closeMenu" @focusout="onBlur">
+        <button class="more" ref="menu" aria-label="系列阅读操作" title="系列阅读操作" :aria-expanded="expanded" @click="expanded=!expanded"><Ellipsis :size="18" aria-hidden="true"/></button>
+        <div class="marks" :class="{expanded}">
+          <button v-if="reading.completed<reading.total" :disabled="saving" @click="mark(true)"><CheckCheck :size="16" aria-hidden="true"/>全系列标记已读</button>
+          <button v-if="reading.completed || reading.page" :disabled="saving" @click="mark(false)"><Undo2 :size="16" aria-hidden="true"/>全系列标记未读</button>
+        </div>
       </div>
-      <p v-if="saveError" role="alert">系列进度保存失败，请重试</p>
-      <SeriesCoverButton v-if="user?.admin" :library="Number(library)" :series="series" book-id="" @saved="load"/>
     </div>
+    <p v-if="saveError" role="alert">系列进度保存失败，请重试</p>
   </section>
   <p v-if="failed" role="alert">无法加载系列进度 <button @click="load">重试</button></p>
 </template>
 <style scoped>
-.series-reading {display:flex; align-items:center; gap:1.5rem; margin:1rem 0}
-.series-reading img {width:clamp(96px,18vw,160px); aspect-ratio:2/3; object-fit:cover}
-.series-controls {display:grid; justify-items:start; gap:10px; min-width:0}
-.series-controls p {margin:0}
+.series-reading { display:grid; gap:10px; }
+.series-reading p { margin:0; color:var(--text-secondary); font-size:14px; }
+.series-controls,.marks { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+.series-controls :is(button,a) { gap:6px; }
+.more { display:none; }
+@media (max-width:700px) {
+  .more { display:inline-flex; padding-inline:10px; }
+  .mark-menu { position:relative; }
+  .marks:not(.expanded) { display:none; }
+  .marks { position:absolute; top:calc(100% + 4px); right:0; width:max-content; z-index:4; padding:6px; flex-direction:column; background:var(--bg-surface); box-shadow:var(--shadow-lg); border:1px solid var(--border-strong); border-radius:var(--radius-md); }
+}
 </style>

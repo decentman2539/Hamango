@@ -3,8 +3,8 @@ import {waitForBookEdits} from './bookEdits'
 import type {Book} from './library'
 
 export type ShelfCard = Pick<Book,'id'|'libraryId'|'series'|'title'|'pages'|'modified'> & {source?:string}
-export interface SeriesCard { libraryId:number; series:string; coverId:string; modified:string; volumes:number }
-interface Page<T> { items:T[]; total:number }
+export interface SeriesCard { libraryId:number; series:string; coverId:string; modified:string; volumes:number; bookId?:string; title?:string; pages?:number }
+interface Page<T> { items:T[]; total:number; seriesTotal?:number; bookTotal?:number }
 
 export class ShelfFilterError extends Error {}
 

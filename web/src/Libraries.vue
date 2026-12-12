@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import AdminDialog from './AdminDialog.vue'
+import {Plus, Folder, Pencil, Clock} from '@lucide/vue'
 import {computed, nextTick, ref, watch} from 'vue'
 import {useRouter} from 'vue-router'
 import {useVolumeImport} from './volumeImport'
@@ -291,7 +293,7 @@ async function addLibrary() {
             {{ scanning ? '扫描中…' : '扫描全部' }}
           </button>
           <button type="button" class="primary" @click="openAddModal">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+            <Plus :size="15" aria-hidden="true"/>
             添加书库
           </button>
         </div>
@@ -317,7 +319,7 @@ async function addLibrary() {
                 @change="toggleSelect(lib.id)"
               >
               <span class="lib-icon" aria-hidden="true">
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                <Folder :size="18" aria-hidden="true"/>
               </span>
               <div class="lib-title-text">
                 <RouterLink :to="'/library/' + lib.id" class="lib-name" @click.stop>{{ lib.name }}</RouterLink>
@@ -326,10 +328,10 @@ async function addLibrary() {
             </div>
             <div class="lib-head-icons" @click.stop>
               <button type="button" class="icon-btn" title="重命名" aria-label="重命名书库" @click="editName(lib)">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+                <Pencil :size="15" aria-hidden="true"/>
               </button>
               <button type="button" class="icon-btn" title="定时扫描" aria-label="设置定时扫描" @click="editSchedule(lib)">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                <Clock :size="15" aria-hidden="true"/>
               </button>
             </div>
           </div>
@@ -371,16 +373,12 @@ async function addLibrary() {
 
     <!-- Add Library Modal with Directory Path Autocomplete -->
     <Teleport to="body">
-      <div v-if="showAddModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="添加书库" @click.self="showAddModal = false">
-        <form class="modal-dialog" @submit.prevent="addLibrary">
-          <div class="modal-header">
-            <h2>添加书库</h2>
-            <button type="button" class="modal-close" aria-label="关闭" @click="showAddModal = false">×</button>
-          </div>
+      <AdminDialog v-if="showAddModal" title="添加书库" :busy="saving" @dismiss="showAddModal = false">
+        <form @submit.prevent="addLibrary">
           <div class="modal-body form-stack">
             <label>
               <span>书库名称</span>
-              <input required v-model="name" placeholder="例如：漫画收藏">
+              <input autofocus required v-model="name" placeholder="例如：漫画收藏">
             </label>
             <label class="path-field">
               <span>服务器上的绝对目录</span>
@@ -399,7 +397,7 @@ async function addLibrary() {
                   role="option"
                   @mousedown.prevent="pickSuggestion(dir)"
                 >
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+                  <Folder :size="14" aria-hidden="true"/>
                   <span>{{ dir }}</span>
                 </li>
               </ul>
@@ -411,17 +409,13 @@ async function addLibrary() {
             <button type="submit" class="primary" :disabled="saving">{{ saving ? '添加中…' : '添加并扫描' }}</button>
           </div>
         </form>
-      </div>
+      </AdminDialog>
     </Teleport>
 
     <!-- Remove Confirmation Modal -->
     <Teleport to="body">
-      <div v-if="removing" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="移除书库" @click.self="removing = undefined">
-        <div class="modal-dialog">
-          <div class="modal-header">
-            <h2>移除书库</h2>
-            <button type="button" class="modal-close" aria-label="关闭" @click="removing = undefined">×</button>
-          </div>
+      <AdminDialog v-if="removing" title="移除书库" :busy="deleting" @dismiss="removing = undefined">
+        <div>
           <div class="modal-body">
             <p class="confirm-text">确定移除书库 <strong>{{ removing.name }}</strong>？仅移除索引记录，不会删除服务器上的原文件。</p>
             <p v-if="removeError" role="alert" class="form-error">{{ removeError }}</p>
@@ -431,7 +425,7 @@ async function addLibrary() {
             <button type="button" class="btn-danger" :disabled="deleting" @click="removeLibrary">{{ deleting ? '移除中…' : '确认移除' }}</button>
           </div>
         </div>
-      </div>
+      </AdminDialog>
     </Teleport>
   </section>
 </template>
@@ -654,8 +648,7 @@ async function addLibrary() {
 }
 
 .path-suggestions {
-  position: absolute;
-  top: calc(100% + 4px);
+  position: relative;
   left: 0;
   right: 0;
   max-height: 180px;
@@ -684,53 +677,6 @@ async function addLibrary() {
 .path-suggestions li:hover {
   background: var(--bg-hover);
   color: var(--accent-hover);
-}
-
-/* Modal */
-.modal-backdrop {
-  position: fixed;
-  inset: 0;
-  z-index: 90;
-  background: rgba(0, 0, 0, 0.65);
-  backdrop-filter: blur(6px);
-  display: grid;
-  place-items: center;
-  padding: 20px;
-}
-
-.modal-dialog {
-  width: min(460px, 100%);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
-  overflow: visible;
-}
-
-.modal-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--border-subtle);
-}
-.modal-header h2 {
-  margin: 0;
-  font-size: 15.5px;
-}
-.modal-close {
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 19px;
-}
-.modal-close:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
 }
 
 .modal-body {

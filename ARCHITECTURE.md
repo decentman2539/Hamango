@@ -4,6 +4,8 @@ Go 服务通过 HTTP 提供书库 API 和构建后的 Vue 前端，SQLite 保存
 
 ## 代码从哪里找
 
+单库浏览：`web/src/SeriesBrowser.vue` → `internal/httpapi` 的 `/api/series?mixed=true` → `catalog.FilteredSeriesPage`。catalog 从卷册身份建立 loose_books 和 series_members 视图，前者决定根文件独立分组，后者供目录详情、封面、导航与 reader 批量进度共用。页面只根据 bookId 决定跳转。Shelf 与 SeriesBrowser 共用 ShelfFilters、ShelfMode、ShelfScan；Users 与 Libraries 共用 AdminDialog，合集和书单共用 directory.css。
+
 本地阅读使用 Go、SQLite、从 SQLite 分析记录和扫描结果恢复的内存书目，以及 Vue 3、TypeScript 和 Vite 构建的前端。access 管理账号、角色和登录会话，reader 按用户和书籍保存页码。管理员维护书库目录和读者授权。access 按会话取得书库范围，HTTP 在书目、历史、页面和下载入口检查范围。目录和授权保存在 SQLite。scan 发现文件，catalog 按扫描到的文件版本判断是否需要重新分析，Linux 还核对设备、inode 和状态变更时间，HTTP 读取最新快照。按业务能力组织 Go 包，先从一个包内的函数和文件开始。
 
 扫描发布的书目版本由 catalog 维护，HTTP 将版本提供给已登录用户。Vue 在书架和搜索中检查版本并复用现有刷新流程。

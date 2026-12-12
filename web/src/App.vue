@@ -12,15 +12,19 @@ const search = ref('')
 const startup = ref<'loading' | 'ready' | 'failed'>('loading')
 
 // Persistent sidebar state: open by default on desktop (>= 900px), closed on mobile
-const isDesktop = () => typeof window !== 'undefined' && window.innerWidth >= 900
-const sidebarOpen = ref(isDesktop())
+const desktop = window.matchMedia('(min-width: 900px)')
+const sidebarOpen = ref(desktop.matches)
+function updateLayout() {
+  sidebarOpen.value = desktop.matches
+  closeLibMenu()
+}
 const activeLibMenu = ref<string | number | null>(null)
 
 function toggleSidebar() {
   sidebarOpen.value = !sidebarOpen.value
 }
 function closeSidebarOnMobile() {
-  if (!isDesktop()) sidebarOpen.value = false
+  if (!desktop.matches) sidebarOpen.value = false
 }
 function toggleLibMenu(key: string | number) {
   activeLibMenu.value = activeLibMenu.value === key ? null : key
@@ -82,10 +86,12 @@ function readerAdded() {
 }
 
 onMounted(() => {
+  desktop.addEventListener('change', updateLayout)
   init()
   document.addEventListener('click', onGlobalClick)
 })
 onUnmounted(() => {
+  desktop.removeEventListener('change', updateLayout)
   document.removeEventListener('click', onGlobalClick)
 })
 
@@ -158,7 +164,7 @@ function submit() {
     <div v-if="user && sidebarOpen" class="sidebar-backdrop" @click="sidebarOpen = false" aria-hidden="true"></div>
 
     <!-- Komga-style persistent collapsible left sidebar -->
-    <aside v-if="user" class="sidebar" :aria-hidden="!sidebarOpen">
+    <aside v-if="user" class="sidebar" :aria-hidden="!sidebarOpen" :inert="!sidebarOpen" @keydown.esc="closeSidebarOnMobile">
       <div class="sidebar-brand">
         <RouterLink to="/" class="brand" @click="closeSidebarOnMobile">
           <img src="/logo.png" alt="MangaGopher" class="brand-logo">

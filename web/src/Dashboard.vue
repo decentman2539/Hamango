@@ -97,8 +97,8 @@ const sections=computed(()=>[
   <p v-if="error" role="alert">{{error}} <button @click="refresh">重试</button></p>
   <template v-if="historyOnly">
     <p v-if="loading" role="status">正在加载阅读记录…</p>
-    <p v-else-if="!error && !history.length">暂无阅读记录</p>
-    <div v-else class="grid history-grid">
+    <p v-else-if="!error && !history.length" class="empty-state">暂无阅读记录</p>
+    <div v-else-if="!error" class="grid history-grid">
       <RouterLink
         v-for="entry in history"
         :key="entry.book.id"
@@ -118,8 +118,8 @@ const sections=computed(()=>[
     <nav v-if="page>1 || hasNext" class="pager-nav" aria-label="历史分页"><RouterLink v-if="page>1" :to="{query:{page:String(page-1)}}">上一页</RouterLink><span>第 {{page}} 页</span><RouterLink v-if="hasNext" :to="{query:{page:String(page+1)}}">下一页</RouterLink></nav>
   </template>
   <template v-else>
-    <p v-if="loading">正在加载书库…</p>
-    <p v-else-if="!error && !sections.length">书库中还没有书籍</p>
+    <p v-if="loading" role="status">正在加载书库…</p>
+    <p v-else-if="!error && !sections.length" class="empty-state">书库中还没有书籍</p>
     <section v-for="section in sections" :key="section.id" class="home-section">
     <h2>{{section.name}}</h2>
     <div class="carousel" :data-home-row="section.id"><RouterLink v-for="item in section.items" :key="item.link" :to="item.link" class="card" @click="rememberKeyboardLink">
@@ -127,7 +127,7 @@ const sections=computed(()=>[
         <img v-nearby-cover="item.link.startsWith('/library/') ? seriesCoverURL(item.book.libraryId,item.book.series) : coverURL(item.book)" alt="">
         <progress v-if="'progress' in item" :value="Number(item.progress)" :max="item.book.pages" :aria-label="item.title+' 阅读进度'"></progress>
       </div>
-      <strong :title="item.title">{{item.title}}</strong><small v-if="item.note">{{item.note}}</small>
+      <strong class="card-title" :title="item.title">{{item.title}}</strong><small v-if="item.note">{{item.note}}</small>
     </RouterLink></div>
   </section></template>
 </div>
@@ -145,7 +145,7 @@ const sections=computed(()=>[
   white-space: nowrap;
   border: 0;
 }
-.history-grid {
+.home-section:first-of-type, .history-grid {
   margin-top: 0;
 }
 .history-meta {
@@ -173,8 +173,7 @@ const sections=computed(()=>[
     -webkit-line-clamp: 2;
     overflow: hidden;
   }
-  .history li {display: grid; gap: 4px; justify-content: stretch}
-  .history time {margin-inline-start: 70px}
+  .carousel { gap: 12px; }
 }
 .card-cover {
   position: relative;

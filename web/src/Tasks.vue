@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {RefreshCw} from '@lucide/vue'
 import {computed, onMounted, onUnmounted, ref} from 'vue'
 import {recentTasks, scan, scanning, scanStateLabels, type ScanJob} from './library'
 import {user} from './session'
@@ -78,13 +79,14 @@ onUnmounted(() => {
       <div class="tasks-toolbar">
         <span class="tasks-count">{{ tasks.length }} 条任务记录</span>
         <button type="button" class="primary" :disabled="scanActive" @click="scan()">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+          <RefreshCw :size="15" aria-hidden="true"/>
           {{ scanActive ? '扫描中…' : '扫描全部书库' }}
         </button>
       </div>
 
       <p v-if="error" role="alert">{{ error }}</p>
-      <p v-else-if="loaded && !tasks.length" class="empty-hint">暂无扫描记录</p>
+      <p v-else-if="loaded && !tasks.length" class="empty-state">暂无扫描记录</p>
+      <p v-else-if="!loaded && !tasks.length" role="status">正在加载任务…</p>
 
       <div v-else-if="tasks.length" class="tasks-list">
         <div v-for="task in tasks" :key="task.id" class="task-row" :class="'state-' + task.state">
@@ -141,6 +143,8 @@ onUnmounted(() => {
 <style scoped>
 .tasks-toolbar {
   display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
   align-items: center;
   justify-content: space-between;
   margin-bottom: 14px;
@@ -151,12 +155,8 @@ onUnmounted(() => {
   color: var(--text-secondary);
 }
 
-.empty-hint {
-  color: var(--text-muted);
-  font-size: 14px;
-}
-
 .tasks-list {
+  container-type: inline-size;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
@@ -237,6 +237,8 @@ onUnmounted(() => {
 }
 
 .metric-chip {
+  max-width: 100%;
+  overflow-wrap: anywhere;
   display: inline-flex;
   align-items: center;
   gap: 3px;
@@ -309,12 +311,17 @@ onUnmounted(() => {
   font-size: 12px;
 }
 
-@media (max-width: 820px) {
+@container (max-width: 820px) {
   .task-row {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
   }
   .task-metrics {
     grid-column: 1 / -1;
   }
+}
+@container (max-width: 540px) {
+  .task-row { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 14px; }
+  .task-time { flex-wrap: wrap; }
+  .task-name { white-space: normal; overflow-wrap: anywhere; }
 }
 </style>

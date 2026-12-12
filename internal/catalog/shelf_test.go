@@ -5,7 +5,88 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+
+	"mangagopher/internal/reader"
 )
+
+func TestSeriesWithLooseNamesake(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"A/1.cbz", "A/2.cbz", "A.cbz", "B/1.cbz", "C.cbz"} {
+		fixture(t, root, name)
+	}
+	store, err := OpenTags(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	lib, err := Load(root, store.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	books := map[string]Book{}
+	for _, b := range lib.List() {
+		books[b.Source] = b
+	}
+	ctx := context.Background()
+	loose := books["A.cbz"]
+	filter := ShelfFilter{Libraries: []int64{1}, Limit: 2, Mixed: true, Sort: "name-asc"}
+	first, err := store.FilteredSeriesPage(ctx, filter)
+	if err != nil || first.Total != 4 || first.MixedTotals == nil || first.SeriesTotal != 2 || first.BookTotal != 2 || len(first.Items) != 2 || first.Items[0].Volumes != 2 || first.Items[0].BookID != "" || first.Items[1].BookID != loose.ID || first.Items[1].Title != "A" || first.Items[1].Pages != 1 || first.Items[1].CoverID != loose.ID {
+		t.Fatalf("first page: %+v %v", first, err)
+	}
+	filter.Offset = 2
+	second, err := store.FilteredSeriesPage(ctx, filter)
+	if err != nil || len(second.Items) != 2 || second.Items[0].Series != "B" || second.Items[0].BookID != "" || second.Items[1].BookID != books["C.cbz"].ID {
+		t.Fatalf("second page: %+v %v", second, err)
+	}
+	filter.Offset = 0
+	filter.Search = "2"
+	one, err := store.FilteredSeriesPage(ctx, filter)
+	if err != nil || one.Total != 1 || one.SeriesTotal != 1 || one.BookTotal != 0 || one.Items[0].Volumes != 1 || one.Items[0].BookID != "" {
+		t.Fatalf("filtered: %+v %v", one, err)
+	}
+	if _, err := store.db.Exec("UPDATE shelf SET title='Zenith' WHERE id=?", loose.ID); err != nil {
+		t.Fatal(err)
+	}
+	filter.Search, filter.Initial = "", "Z"
+	edited, err := store.FilteredSeriesPage(ctx, filter)
+	if err != nil || edited.Total != 1 || edited.Items[0].Title != "Zenith" {
+		t.Fatalf("edited title: %+v %v", edited, err)
+	}
+	filter.Initial, filter.Sort = "", "name-desc"
+	edited, err = store.FilteredSeriesPage(ctx, filter)
+	if err != nil || edited.Items[0].BookID != loose.ID {
+		t.Fatalf("edited title order: %+v %v", edited, err)
+	}
+	page, err := store.Shelf(ctx, ShelfFilter{Libraries: []int64{1}, Series: "A", Limit: 10})
+	if err != nil || page.Total != 2 {
+		t.Errorf("directory: %+v %v", page, err)
+	}
+	for _, name := range []string{"A.cbz", "A/2.cbz"} {
+		d, err := store.Detail(books[name])
+		if err != nil || d.Next != "" || (name == "A.cbz" && d.Previous != "") {
+			t.Errorf("%s: %+v %v", name, d, err)
+		}
+	}
+	progress, err := reader.New(store.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := progress.Save(1, loose.ID, 1); err != nil {
+		t.Fatal(err)
+	}
+	ref := SeriesRef{1, "A"}
+	entry, err := store.SeriesReading(ref, 1)
+	if err != nil || entry.Total != 2 || entry.Completed != 0 || entry.BookID != books["A/1.cbz"].ID {
+		t.Errorf("reading: %+v %v", entry, err)
+	}
+	if err := progress.MarkSeries(1, 1, "A", false); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := progress.RecordedPage(1, loose.ID); err != nil || got != 1 {
+		t.Errorf("loose progress: %d %v", got, err)
+	}
+}
 
 func TestShelfPagesScopeTagsAndRefresh(t *testing.T) {
 	root := t.TempDir()

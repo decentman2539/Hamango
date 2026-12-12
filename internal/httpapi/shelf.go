@@ -152,6 +152,7 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 				filter.ReadListID = id
 			}
 			if r.URL.Path == "/api/series" {
+				filter.Mixed = query.Get("mixed") == "true"
 				response, err = store.FilteredSeriesPage(r.Context(), filter)
 			} else {
 				var exclude int64

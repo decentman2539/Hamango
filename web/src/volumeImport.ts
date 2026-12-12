@@ -38,17 +38,6 @@ export function useVolumeImport() {
   const resultLibrary = ref<number>()
   const activeFile = ref<string>()
   const skippedUploads = ref(0)
-  const serverImport = ref(false)
-  const canStopServerImport = ref(false)
-  let resumeServerBatch: (() => Promise<void>) | undefined
-  function resumeServerImport() {
-    return resumeServerBatch?.()
-  }
-  let serverQueue: AbortController | undefined
-  function stopServerImport() {
-    serverQueue?.abort()
-    canStopServerImport.value = false
-  }
   let upload: AbortController | undefined
   let disposed = false
   onScopeDispose(() => { disposed = true })
@@ -57,15 +46,15 @@ export function useVolumeImport() {
     if (uploadPercent.value !== 100) upload?.abort(Error('已取消上传'))
   }
 
-  type UploadBatch = {library:number; series?:string; files:File[]; showNames:boolean}
+  type UploadBatch = {library:number; files:File[]; showNames:boolean}
   const retryBatch = ref<UploadBatch>()
 
-  async function importVolume(library: number, event: Event, series?: string) {
+  async function importVolume(library: number, event: Event) {
     const input = event.target as HTMLInputElement
     const files = Array.from(input.files ?? [])
     input.value = ''
     if (!files.length || importing.value) return
-    await uploadFiles({library, series, files, showNames:files.length > 1})
+    await uploadFiles({library, files, showNames:files.length > 1})
   }
 
   async function retryUpload() {
@@ -74,8 +63,7 @@ export function useVolumeImport() {
   }
 
   async function uploadFiles(batch: UploadBatch, retry = false) {
-    const {library, series, files, showNames} = batch
-    serverImport.value = false
+    const {library, files, showNames} = batch
     const controller = new AbortController()
     upload = controller
     const failed: File[] = []
@@ -85,7 +73,6 @@ export function useVolumeImport() {
         submit: async () => {
           uploadPercent.value = undefined
           const query = new URLSearchParams({name:file.name})
-          if (series) query.set('series', series)
           try {
             return await uploadVolume(`/api/libraries/${library}/import?${query}`, file, controller.signal, percent => {
               uploadPercent.value = percent
@@ -95,7 +82,7 @@ export function useVolumeImport() {
             throw error
           }
         },
-      })), controller.signal, retry ? 'retry' : 'replace')
+      })), controller.signal, retry)
       failed.push(...files.slice(files.length - skippedUploads.value))
       if (failed.length) retryBatch.value = {...batch, files:failed}
     } finally {
@@ -103,53 +90,17 @@ export function useVolumeImport() {
     }
   }
 
-  async function importServerVolume(library: number, series: string, sources: string[], mode: string, destinationName: string, resume = false) {
-    if (importing.value || !sources.length) return
-    serverImport.value = true
-    const controller = new AbortController()
-    serverQueue = controller
-    let started = 0
-    try {
-      const query = new URLSearchParams({series})
-      await runImport(library, sources.map(source => ({
-        name: resume || sources.length > 1 ? source.split('/').pop() : undefined,
-        submit: async () => {
-          canStopServerImport.value = ++started < sources.length
-          uploadPercent.value = 100
-          const response = await fetch(`/api/libraries/${library}/import?${query}`, {
-            method: 'POST',
-            headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({source, mode, destinationName: !resume && sources.length === 1 ? destinationName : ''}),
-          })
-          if (response.status !== 201) {
-            throw Error(response.status < 500 ? (await response.text()).trim() || '无法导入卷册' : '无法导入卷册')
-          }
-          return response.json()
-        },
-      })), controller.signal, resume ? 'append' : 'replace')
-      if (skippedUploads.value) {
-        const remaining = sources.slice(started)
-        resumeServerBatch = () => importServerVolume(library, series, remaining, mode, '', true)
-      }
-    } finally {
-      serverQueue = undefined
-      canStopServerImport.value = false
-    }
-  }
-
-  async function runImport(library: number, entries: {name?:string; submit: () => Promise<{id:string}>}[], signal?: AbortSignal, resultMode: 'replace' | 'retry' | 'append' = 'replace') {
+  async function runImport(library: number, entries: {name?:string; submit: () => Promise<{id:string}>}[], signal: AbortSignal, retry: boolean) {
     if (importing.value) return
     importing.value = library
     resultLibrary.value = library
     retryBatch.value = undefined
-    resumeServerBatch = undefined
-    if (resultMode === 'replace') results.value = []
-    if (resultMode === 'retry') results.value = results.value.filter(result => result.id)
+    results.value = retry ? results.value.filter(result => result.id) : []
     skippedUploads.value = 0
     let attempted = 0
     try {
       for (const {name, submit} of entries) {
-        if (disposed || signal?.aborted) break
+        if (disposed || signal.aborted) break
         attempted++
         activeFile.value = name
         try {
@@ -160,11 +111,11 @@ export function useVolumeImport() {
         }
       }
     } finally {
-      if (signal?.aborted) skippedUploads.value = entries.length - attempted
+      if (signal.aborted) skippedUploads.value = entries.length - attempted
       importing.value = undefined
       activeFile.value = undefined
       if (results.value.some(result => result.id)) void checkCatalogVersion().catch(() => {})
     }
   }
-  return {importing, results, resultLibrary, activeFile, skippedUploads, retryBatch, retryUpload, serverImport, canStopServerImport, stopServerImport, resumeServerImport, importVolume, cancelUpload, importServerVolume, uploadPercent}
+  return {importing, results, resultLibrary, activeFile, skippedUploads, retryBatch, retryUpload, importVolume, cancelUpload, uploadPercent}
 }
