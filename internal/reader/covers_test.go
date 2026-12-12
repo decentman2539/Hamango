@@ -28,10 +28,10 @@ func TestJPEGThumbnailSingleStream(t *testing.T) {
 		t.Fatal(err)
 	}
 	opens := 0
-	_, err := newRenderBudget(1).renderCoverImage(context.Background(), func() (io.ReadCloser, error) {
+	_, err := newRenderBudget(1).renderImage(context.Background(), func() (io.ReadCloser, error) {
 		opens++
 		return io.NopCloser(bytes.NewReader(src.Bytes())), nil
-	}, archive.MaxPageJPEGPixels)
+	}, archive.MaxPageJPEGPixels, false, uint64(src.Len()))
 	if err != nil || opens != 1 {
 		t.Fatalf("opened %d times: %v", opens, err)
 	}

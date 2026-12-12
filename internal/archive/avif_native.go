@@ -66,6 +66,7 @@ import "C"
 
 import (
 	"bufio"
+	"bytes"
 	"errors"
 	"image"
 	"image/color"
@@ -76,7 +77,7 @@ import (
 const encodedLimit = 32 << 20
 
 func init() {
-	decode := func(r io.Reader) (image.Image, error) { return DecodeAVIF(r, 0, 0) }
+	decode := func(r io.Reader) (image.Image, error) { return DecodeAVIF(r, 0, 0, 0) }
 	config := func(r io.Reader) (image.Config, error) {
 		// Some encoders put a free or profile box before the metadata.
 		// Grow on demand before resorting to the entire encoded file.
@@ -90,7 +91,7 @@ func init() {
 				break
 			}
 		}
-		_, cfg, err := readAVIF(r, true, 0, 0)
+		_, cfg, err := readAVIF(r, true, 0, 0, 0)
 		return cfg, err
 	}
 	for _, magic := range []string{"????ftypavif", "????ftypavis"} {
@@ -115,12 +116,29 @@ func CompactAVIF(r *bufio.Reader) bool {
 }
 
 // DecodeAVIF scales the first frame in YUV before allocating RGB pixels.
-func DecodeAVIF(r io.Reader, width, height int) (image.Image, error) {
-	img, _, err := readAVIF(r, false, width, height)
+func DecodeAVIF(r io.Reader, width, height int, size uint64) (image.Image, error) {
+	img, _, err := readAVIF(r, false, width, height, size)
 	return img, err
 }
 
-func readEncodedImage(r io.Reader) ([]byte, error) {
+func readEncodedImage(r io.Reader, size uint64) ([]byte, error) {
+	if size > encodedLimit {
+		return nil, errors.New("encoded image too large")
+	}
+	if size > 0 {
+		// Leave room for the final read. ZIP verifies the CRC at EOF, even
+		// when the preceding read has already returned the declared length.
+		var buf bytes.Buffer
+		buf.Grow(int(size) + bytes.MinRead)
+		n, err := buf.ReadFrom(io.LimitReader(r, int64(size)+1))
+		if err != nil {
+			return nil, err
+		}
+		if uint64(n) != size {
+			return nil, errors.New("encoded image size mismatch")
+		}
+		return buf.Bytes(), nil
+	}
 	data, err := io.ReadAll(io.LimitReader(r, encodedLimit+1))
 	if err == nil && (len(data) == 0 || len(data) > encodedLimit) {
 		return nil, errors.New("invalid encoded image size")
@@ -128,9 +146,9 @@ func readEncodedImage(r io.Reader) ([]byte, error) {
 	return data, err
 }
 
-func readAVIF(r io.Reader, configOnly bool, width, height int) (image.Image, image.Config, error) {
+func readAVIF(r io.Reader, configOnly bool, width, height int, size uint64) (image.Image, image.Config, error) {
 	var cfg image.Config
-	data, err := readEncodedImage(r)
+	data, err := readEncodedImage(r, size)
 	if err != nil {
 		return nil, cfg, err
 	}

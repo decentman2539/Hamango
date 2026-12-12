@@ -5,7 +5,9 @@ package archive
 /*
 #cgo LDFLAGS: -ljpeg -lpng
 #include <stdint.h>
+#include <stdlib.h>
 #include <jmorecfg.h>
+unsigned long mgEncodeJPEG(uint8_t *pixels, int w, int h, int stride, int quality, uint8_t **output);
 int mgJPEG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height, int denom, int singleScan);
 int mgPNG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height);
 */
@@ -35,6 +37,27 @@ func mgReadImage(input C.uintptr_t, buf *C.uint8_t, size C.size_t) C.size_t {
 
 // MaxPageJPEGPixels only applies to single-scan pages decoded at reduced scale.
 const MaxPageJPEGPixels = 64_000_000
+
+// Both native encoders borrow a four-byte pixel buffer. A subimage can
+// retain its parent's stride without padding after the last visible row.
+func validEncodeBuffer(w, h, stride, length int) bool {
+	return w > 0 && h > 0 && w <= 1800 && h <= 1800 && stride >= 4*w && stride <= 1<<30 &&
+		int64(length) >= int64(stride)*int64(h-1)+int64(4*w)
+}
+
+func encodeRGBA(img *image.RGBA, quality int) ([]byte, error) {
+	w, h := img.Rect.Dx(), img.Rect.Dy()
+	if !validEncodeBuffer(w, h, img.Stride, len(img.Pix)) {
+		return nil, errors.New("invalid JPEG input")
+	}
+	var output *C.uint8_t
+	n := C.mgEncodeJPEG((*C.uint8_t)(&img.Pix[0]), C.int(w), C.int(h), C.int(img.Stride), C.int(quality), &output)
+	defer C.free(unsafe.Pointer(output))
+	if n == 0 || n > 1<<31-1 {
+		return nil, errors.New("cannot encode JPEG")
+	}
+	return C.GoBytes(unsafe.Pointer(output), C.int(n)), nil
+}
 
 // DecodeThumbnail reduces JPEG during IDCT and PNG as rows arrive. JPEG may
 // return a slightly larger intermediate for a final box filter in the reader.

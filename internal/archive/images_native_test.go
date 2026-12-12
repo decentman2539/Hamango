@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/binary"
+	"errors"
 	"hash/crc32"
 	"image"
 	"image/color"
@@ -14,6 +15,7 @@ import (
 	"image/png"
 	"io"
 	"testing"
+	"testing/iotest"
 )
 
 func TestAVIFConfigOnlyUsesHeader(t *testing.T) {
@@ -160,13 +162,67 @@ func TestScaledComicImages(t *testing.T) {
 	}
 }
 
+func TestSizedEncodedImage(t *testing.T) {
+	src := bytes.Repeat([]byte{0x6f}, 66000)
+	size := uint64(len(src))
+	for _, n := range []uint64{0, size} {
+		got, err := readEncodedImage(bytes.NewReader(src), n)
+		if err != nil || !bytes.Equal(got, src) {
+			t.Fatalf("size %d: got %d bytes, %v", n, len(got), err)
+		}
+	}
+	for _, n := range []uint64{size - 1, size + 1, encodedLimit + 1, ^uint64(0)} {
+		if _, err := readEncodedImage(bytes.NewReader(src), n); err == nil {
+			t.Fatalf("accepted size %d", n)
+		}
+	}
+	badCRC := errors.New("bad checksum at EOF")
+	r := io.MultiReader(bytes.NewReader(src), iotest.ErrReader(badCRC))
+	if _, err := readEncodedImage(r, size); !errors.Is(err, badCRC) {
+		t.Fatalf("lost final read error: %v", err)
+	}
+}
+
+func TestEncodeJPEGSubimage(t *testing.T) {
+	// Exercise a padded stride and enough high-frequency data to grow the destination.
+	src := image.NewRGBA(image.Rect(0, 0, 370, 491))
+	img := src.SubImage(image.Rect(7, 8, 326, 487)).(*image.RGBA)
+	for y := img.Rect.Min.Y; y < img.Rect.Max.Y; y++ {
+		for x := img.Rect.Min.X; x < img.Rect.Max.X; x++ {
+			img.SetRGBA(x, y, color.RGBA{R: 225, G: byte(x * y), B: 12, A: 255})
+		}
+	}
+	data, err := EncodeJPEG(img, 85)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := jpeg.Decode(bytes.NewReader(data))
+	if err != nil || out.Bounds().Size() != img.Bounds().Size() {
+		t.Fatalf("bad JPEG output: %v", err)
+	}
+	r, _, b, _ := out.At(318, 478).RGBA()
+	if r < 150<<8 || b > 90<<8 {
+		t.Fatalf("wrong last pixel %d, %d", r>>8, b>>8)
+	}
+	invalid := *img
+	invalid.Pix = img.Pix[:img.Stride*478+4*319-1]
+	if _, err := EncodeJPEG(&invalid, 85); err == nil {
+		t.Fatal("truncated final row accepted")
+	}
+	invalid = *img
+	invalid.Stride = 1
+	if _, err := EncodeJPEG(&invalid, 85); err == nil {
+		t.Fatal("overlapping rows accepted")
+	}
+}
+
 func TestWebPScaledDecode(t *testing.T) {
 	// A solid blue lossless 640x320 frame.
 	data, err := base64.StdEncoding.DecodeString("UklGRioAAABXRUJQVlA4TB4AAAAvf8JPAAcQ0f/+BwQkSf/3B0b0P+M///nPf/7zfwI=")
 	if err != nil {
 		t.Fatal(err)
 	}
-	img, err := DecodeWebP(bytes.NewReader(data), 320, 160)
+	img, err := DecodeWebP(bytes.NewReader(data), 320, 160, uint64(len(data)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +233,7 @@ func TestWebPScaledDecode(t *testing.T) {
 	if b <= r {
 		t.Fatal("expected blue")
 	}
-	if _, err := DecodeWebP(bytes.NewReader(data[:20]), 320, 160); err == nil {
+	if _, err := DecodeWebP(bytes.NewReader(data[:20]), 320, 160, 0); err == nil {
 		t.Fatal("accepted truncated WebP")
 	}
 }
@@ -193,7 +249,7 @@ func TestAVIFScaledDecode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stream.Close()
-	got, err := DecodeAVIF(stream, 320, 200)
+	got, err := DecodeAVIF(stream, 320, 200, vol.Pages[0].ImageBytes())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +260,7 @@ func TestAVIFScaledDecode(t *testing.T) {
 	if r <= b {
 		t.Fatal("expected red thumbnail")
 	}
-	if _, err := DecodeAVIF(bytes.NewReader([]byte("0000ftypavif")), 320, 200); err == nil {
+	if _, err := DecodeAVIF(bytes.NewReader([]byte("0000ftypavif")), 320, 200, 0); err == nil {
 		t.Fatal("accepted truncated AVIF")
 	}
 }

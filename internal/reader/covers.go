@@ -184,10 +184,10 @@ func (b *renderBudget) renderCover(ctx context.Context, path string, page int, p
 		return nil, errors.New("封面页不存在")
 	}
 	file := volume.Pages[page-1]
-	open := file.Open
+	open, size := file.Open, file.ImageBytes()
 	if strings.HasSuffix(file.Name, ".chapter") {
 		if volume.EPUBCover != nil {
-			open = volume.EPUBCover
+			open, size = volume.EPUBCover, 0
 		} else {
 			// Use a book silhouette when the publication supplies only text.
 			cover := image.NewRGBA(image.Rect(0, 0, 212, 300))
@@ -201,7 +201,7 @@ func (b *renderBudget) renderCover(ctx context.Context, path string, page int, p
 			return result.Bytes(), err
 		}
 	}
-	return b.renderCoverImage(ctx, open, archive.MaxPageJPEGPixels)
+	return b.renderImage(ctx, open, archive.MaxPageJPEGPixels, false, size)
 }
 
 var ErrInvalidCover = errors.New("无效的封面图片")
@@ -227,9 +227,9 @@ func (c *Covers) Upload(ctx context.Context, id string, image []byte) error {
 
 func (c *Covers) UploadThumbnail(ctx context.Context, image []byte) ([]byte, error) {
 	return c.budget.run(ctx, "", foreground, func() ([]byte, error) {
-		thumbnail, err := c.budget.renderCoverImage(ctx, func() (io.ReadCloser, error) {
+		thumbnail, err := c.budget.renderImage(ctx, func() (io.ReadCloser, error) {
 			return io.NopCloser(bytes.NewReader(image)), nil
-		}, archive.MaxThumbnailPixels)
+		}, archive.MaxThumbnailPixels, false, uint64(len(image)))
 		if err != nil {
 			return nil, ErrInvalidCover
 		}
@@ -237,11 +237,7 @@ func (c *Covers) UploadThumbnail(ctx context.Context, image []byte) ([]byte, err
 	})
 }
 
-func (b *renderBudget) renderCoverImage(ctx context.Context, open func() (io.ReadCloser, error), jpegLimit int) ([]byte, error) {
-	return b.renderImage(ctx, open, jpegLimit, false)
-}
-
-func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadCloser, error), jpegLimit int, reading bool) ([]byte, error) {
+func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadCloser, error), jpegLimit int, reading bool, size uint64) ([]byte, error) {
 	stream, err := open()
 	if err != nil {
 		return nil, err
@@ -312,9 +308,9 @@ func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadClos
 	}
 	switch format {
 	case "avif":
-		source, err = archive.DecodeAVIF(pixels, w, h)
+		source, err = archive.DecodeAVIF(pixels, w, h, size)
 	case "webp":
-		source, err = archive.DecodeWebP(pixels, w, h)
+		source, err = archive.DecodeWebP(pixels, w, h, size)
 	case "jpeg", "png":
 		source, err = archive.DecodeThumbnail(pixels, format, config, w, h)
 	default:
@@ -336,7 +332,6 @@ func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadClos
 	if w != bounds.Dx() || h != bounds.Dy() {
 		target = imaging.Resize(source, w, h, imaging.Box)
 	}
-	var output bytes.Buffer
 	target = orientCover(target, orientation)
 	if reading && format == "png" {
 		opacity, ok := target.(interface{ Opaque() bool })
@@ -351,16 +346,10 @@ func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadClos
 			return archive.EncodeWebP(img)
 		}
 	}
-	// imaging returns NRGBA. Opaque pixels have the same layout as RGBA,
-	// letting image/jpeg use its direct encoder instead of boxing every pixel.
-	if img, ok := target.(*image.NRGBA); ok && img.Opaque() {
-		target = &image.RGBA{Pix: img.Pix, Stride: img.Stride, Rect: img.Rect}
-	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	err = jpeg.Encode(&output, target, &jpeg.Options{Quality: quality})
-	return output.Bytes(), err
+	return archive.EncodeJPEG(target, quality)
 }
 
 func coverSize(w, h, orientation int) (int, int) {

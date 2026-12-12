@@ -39,8 +39,7 @@ const CanEncodeWebP = true
 // EncodeWebP preserves the alpha channel of a downscaled static page.
 func EncodeWebP(img *image.NRGBA) ([]byte, error) {
 	w, h := img.Rect.Dx(), img.Rect.Dy()
-	if w < 1 || h < 1 || w > 1800 || h > 1800 || img.Stride < 4*w || img.Stride > 1<<30 ||
-		int64(len(img.Pix)) < int64(img.Stride)*int64(h-1)+int64(4*w) {
+	if !validEncodeBuffer(w, h, img.Stride, len(img.Pix)) {
 		return nil, errors.New("invalid WebP input")
 	}
 	var encoded *C.uint8_t
@@ -53,8 +52,8 @@ func EncodeWebP(img *image.NRGBA) ([]byte, error) {
 }
 
 // DecodeWebP writes directly into the thumbnail buffer during decode.
-func DecodeWebP(r io.Reader, width, height int) (image.Image, error) {
-	data, err := readEncodedImage(r)
+func DecodeWebP(r io.Reader, width, height int, size uint64) (image.Image, error) {
+	data, err := readEncodedImage(r, size)
 	if err != nil {
 		return nil, err
 	}

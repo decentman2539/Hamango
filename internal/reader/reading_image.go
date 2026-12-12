@@ -38,7 +38,7 @@ func (c *Covers) ReadingImage(ctx context.Context, path string, page int, versio
 		if data, ok := c.reading.get(version); ok {
 			return data, nil
 		}
-		data, err := c.budget.renderImage(ctx, file.Open, archive.MaxPageJPEGPixels, true)
+		data, err := c.budget.renderImage(ctx, file.Open, archive.MaxPageJPEGPixels, true, size)
 		if err != nil {
 			return nil, err
 		}

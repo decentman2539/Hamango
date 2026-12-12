@@ -87,6 +87,41 @@ int mgJPEG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height
     return ok;
 }
 
+static int write_jpeg(j_compress_ptr c, uint8_t *pixels, int w, int h, int stride,
+                      int quality, uint8_t **output, unsigned long *length) {
+    jpeg_failure failure;
+    c->err = jpeg_std_error(&failure.err);
+    failure.err.error_exit = jpeg_fail;
+    if (setjmp(failure.jump)) {
+        // jpeg_mem_dest may have grown the buffer since it last set *output.
+        if (*output) c->dest->term_destination(c);
+        return 0;
+    }
+    jpeg_create_compress(c);
+    jpeg_mem_dest(c, output, length);
+    c->image_width = w;
+    c->image_height = h;
+    c->input_components = 4;
+    c->in_color_space = JCS_EXT_RGBA;
+    jpeg_set_defaults(c);
+    jpeg_set_quality(c, quality, TRUE);
+    jpeg_start_compress(c, TRUE);
+    while (c->next_scanline < c->image_height) {
+        JSAMPROW row = pixels + (size_t)c->next_scanline * stride;
+        jpeg_write_scanlines(c, &row, 1);
+    }
+    jpeg_finish_compress(c);
+    return 1;
+}
+
+unsigned long mgEncodeJPEG(uint8_t *pixels, int w, int h, int stride, int quality, uint8_t **output) {
+    struct jpeg_compress_struct c = {0};
+    unsigned long length = 0;
+    int ok = write_jpeg(&c, pixels, w, h, stride, quality, output, &length);
+    jpeg_destroy_compress(&c);
+    return ok ? length : 0;
+}
+
 static void png_fail(png_structp p, png_const_charp message) {
     png_longjmp(p, 1);
 }

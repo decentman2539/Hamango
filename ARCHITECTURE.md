@@ -23,6 +23,7 @@ ZIP/CBZ 的原图、尺寸、在线封面、预览和 Mihon 页列表共用 arch
 | `internal/reader/` | 页面与封面交付、缩略图缓存失效、按用户和书籍保存进度、按用户保存阅读设置 | 阅读接口调用，书籍身份取自 catalog，页面取自 archive |
 | `web/src/ComicPage.vue` | 单页漫画的解码、换帧与单页预取 | Reader 提供版本化 URL 和目标页，显示成功后由 Reader 记录进度 |
 | `web/src/readingQuality.ts` | 设备画质偏好、同源传输测速和预取策略 | Reader 按页选择原图或省流图，单页、双页和连续滚动共用同一 URL 规则 |
+| `internal/archive/jpeg_encode.go` | 缩放后的封面、预览和阅读图 JPEG 编码，原生构建复用 libjpeg-turbo | reader 选择输出尺寸、方向和画质，archive 校验像素布局并编码 |
 | `internal/reader/reading_image.go` | 省流页尺寸、转换收益判断和按字节限制的缓存 | httpapi 对卷册鉴权后调用 Covers.ReadingImage，复用 archive 读取、缩放与原生 WebP 编码，和预览共用渲染预算 |
 | `internal/httpapi/transfer.go` | 协商 JS、CSS、页面尺寸表的传输编码 | Vite 构建预压缩资源，Go 发送静态文件并按需压缩动态尺寸表。 |
 | `web/src/PageExplorer.vue`、`PageThumbnail.vue` | PageExplorer 管理缩略图网格和分组，每张图由 PageThumbnail 管理重试和取消 | Reader 提供页数与 URL，只有选页才通知 Reader 跳转 |
