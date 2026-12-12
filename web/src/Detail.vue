@@ -72,9 +72,9 @@ watch([titleElement, () => book.value?.title], ([element], _, cleanup) => {
   cleanup(() => observer.disconnect())
 }, {flush: 'post'})
 
-watch(book, (current, _, cleanup) => {
+watch(book, (current, previous, cleanup) => {
   expandedTitle.value = false
-  showManage.value = false
+  if (current?.id !== previous?.id) showManage.value = false
   progress.value = 0
   recommendations.value = []
   if (!current || !user.value) return

@@ -12,9 +12,67 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
+
+	"mangagopher/internal/archive"
 )
+
+func TestAVIFConcurrentPreviews(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	covers, err := NewCovers(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const path = "testdata/colors-avif.cbz"
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	start := make(chan struct{})
+	for i := range 4 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			for range 3 {
+				var data []byte
+				var err error
+				switch i {
+				case 0:
+					sizes, err := archive.PageSizes(ctx, path, 2)
+					if err != nil || len(sizes) != 2 || sizes[1].Width != 512 || sizes[0].Height != 320 {
+						t.Errorf("AVIF sizes: %v, %v", sizes, err)
+					}
+					continue
+				case 1:
+					data, err = covers.Image(ctx, "cover", path, "v1", 2)
+				default:
+					data, err = covers.Preview(ctx, path, i-1, "")
+				}
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				img, err := jpeg.Decode(bytes.NewReader(data))
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				r, _, b, _ := img.At(100, 100).RGBA()
+				if (i == 3 && b <= r) || (i != 3 && r <= b) {
+					t.Errorf("AVIF pixels mixed up for request %d: red=%d blue=%d", i, r, b)
+				}
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+}
 
 func TestCoverSelectionAndCache(t *testing.T) {
 	db, err := sql.Open("sqlite3", ":memory:")

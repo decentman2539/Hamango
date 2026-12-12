@@ -1,16 +1,11 @@
 <script setup lang="ts">
 import {computed,ref,watch,onMounted} from 'vue'
 import {ChevronLeft,ChevronRight,ChevronsLeft,ChevronsRight,X} from '@lucide/vue'
+import PageThumbnail from './PageThumbnail.vue'
 const props=defineProps<{page:number;count:number;url:(page:number)=>string}>()
 const emit=defineEmits<{close:[];select:[number]}>()
 const dialog=ref<HTMLDialogElement>()
 const grid=ref<HTMLElement>()
-const failures=ref(new Set<number>())
-const retries=ref<Record<number,number>>({})
-function choose(page:number) {
-  if (!failures.value.delete(page)) return emit('select',page)
-  retries.value[page]=(retries.value[page]??0)+1
-}
 const sizes=[4,8,12,24,48]
 const saved=Number(localStorage.getItem('reader.previewCount'))
 const size=ref(sizes.includes(saved)?saved:8)
@@ -49,11 +44,8 @@ onMounted(()=>{
     <button autofocus aria-label="关闭" title="关闭" @click="dialog?.close()"><X/></button>
   </header>
   <div ref="grid" class="preview-grid" :style="{'--cols':size===4?2:size<=12?4:6}">
-    <button v-for="p in pages" :key="p" :aria-current="p===page?'page':undefined" @click="choose(p)">
-      <span v-if="failures.has(p)" class="retry">重新加载</span>
-      <img v-else :src="url(p)+'&thumbnail=1'+(retries[p]?'&retry='+retries[p]:'')" alt="" loading="lazy" decoding="async" @error="failures.add(p)">
-      <span>第 {{p}} 页</span>
-    </button>
+    <PageThumbnail v-for="p in pages" :key="url(p)" :src="url(p)+'&thumbnail=1'" :page="p"
+      :aria-current="p===page?'page':undefined" @select="emit('select',p)" />
   </div>
   <footer>
     <button :disabled="!group" title="首页" aria-label="首页" @click="group=0"><ChevronsLeft/></button>
@@ -78,8 +70,6 @@ button{background:transparent;border:0;display:grid;place-items:center;padding:0
 button:hover,button[aria-current]{color:var(--accent);background:var(--accent-soft)}
 .preview-grid{display:grid;grid-template-columns:repeat(var(--cols),minmax(0,1fr));overflow:auto;align-content:start;align-items:start;gap:8px;padding:10px;overscroll-behavior:contain;background:#101217}
 .preview-grid button{width:100%;height:auto;min-width:0;grid-template-columns:minmax(0,1fr);gap:4px;padding:4px;font-size:13px;font-variant-numeric:tabular-nums}
-.preview-grid img,.retry{width:100%;display:block;height:auto;aspect-ratio:auto 2/3;object-fit:contain;background:#090a0d;border-radius:4px}
-.preview-grid .retry{display:grid;place-items:center}
 .preview-grid button[aria-current]{outline:2px solid var(--accent)}
 @media(max-width:900px){.preview-grid{grid-template-columns:repeat(min(3,var(--cols)),minmax(0,1fr))}}
 @media(max-width:600px){

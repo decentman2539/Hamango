@@ -370,14 +370,45 @@ function turnSide(side: number, repeat?: boolean) {
   if (!ready.value || preferencesState.value !== 'ready') return
   move(!continuous.value && readingDirection.value === 'rtl' ? -side : side, repeat)
 }
-let touchStart: {x: number; y: number} | undefined
+type SwipePoint = Pick<PointerEvent, 'clientX' | 'clientY'>
+let touchStart: SwipePoint | undefined
+let dragStart: PointerEvent | undefined
+let suppressClick = false
+function canSwipe(el: HTMLElement) {
+  if (!preferences.value.swipe || continuous.value || isEpub.value || !canRender.value || pageFailed.value) return false
+  if (el.scrollWidth > el.clientWidth || (window.visualViewport?.scale ?? 1) > 1) return false
+  return !vertical.value || el.scrollHeight <= el.clientHeight + 1
+}
+function turnBySwipe(start: SwipePoint, end: SwipePoint) {
+  const dx = end.clientX - start.clientX
+  const dy = end.clientY - start.clientY
+  const distance = vertical.value ? dy : dx
+  const crossDistance = vertical.value ? dx : dy
+  if (Math.abs(distance) < Math.max(48, Math.abs(crossDistance) * 2)) return false
+  turnSide(distance < 0 ? 1 : -1, false)
+  return true
+}
+function startDrag(event: PointerEvent) {
+  suppressClick = false
+  if (event.pointerType === 'touch' || !event.isPrimary || event.button !== 0) return
+  const surface = event.currentTarget as HTMLElement
+  if (!canSwipe(surface)) return
+  // Keep the gesture on the reader instead of starting a native image drag.
+  event.preventDefault()
+  surface.setPointerCapture(event.pointerId)
+  dragStart = event
+}
+function finishDrag(event: PointerEvent) {
+  const start = dragStart
+  if (!start || start.pointerId !== event.pointerId) return
+  dragStart = undefined
+  // A pointerup can also synthesize a click in the opposite page-turn zone.
+  suppressClick = Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) > 6
+  if (suppressClick) turnBySwipe(start, event)
+}
 function startSwipe(event: TouchEvent) {
   touchStart = undefined
-  const el = event.currentTarget as HTMLElement
-  if (!preferences.value.swipe || event.touches.length !== 1 || el.scrollWidth > el.clientWidth || (window.visualViewport?.scale ?? 1) > 1) return
-  if (vertical.value && el.scrollHeight > el.clientHeight + 1) return
-  const touch = event.touches[0]
-  touchStart = {x: touch.clientX, y: touch.clientY}
+  if (event.touches.length === 1 && canSwipe(event.currentTarget as HTMLElement)) touchStart = event.touches[0]
 }
 function trackSwipe(event: TouchEvent) {
   if (event.touches.length !== 1) touchStart = undefined
@@ -387,16 +418,13 @@ function finishSwipe(event: TouchEvent) {
   const start = touchStart
   touchStart = undefined
   if (!start || event.touches.length) return
-  const touch = event.changedTouches[0]
-  const dx = touch.clientX - start.x
-  const dy = touch.clientY - start.y
-  const distance = vertical.value ? dy : dx
-  const crossDistance = vertical.value ? dx : dy
-  if (Math.abs(distance) < Math.max(48, Math.abs(crossDistance) * 2)) return
-  if (event.cancelable) event.preventDefault()
-  turnSide(distance < 0 ? 1 : -1, false)
+  if (turnBySwipe(start, event.changedTouches[0]) && event.cancelable) event.preventDefault()
 }
 function tap(event: MouseEvent) {
+  if (suppressClick) {
+    suppressClick = false
+    return
+  }
   const surface = event.currentTarget as HTMLElement
   const selection = window.getSelection()
   if (selection && !selection.isCollapsed && surface.contains(selection.anchorNode)) return
@@ -621,7 +649,10 @@ onUnmounted(() => {
 </script>
 <template>
   <section v-if="book" ref="viewport" class="reader-view" tabindex="-1" :style="{'--toolbar-inset': chapterInset + 'px', '--footer-inset': bottomInset + 'px'}">
-    <div ref="stage" class="reader-stage" :data-background="preferences.background" :class="['scale-'+preferences.scale, {'with-controls':controls,'animate-turn':preferences.animate}]" @click="tap" @touchstart.passive="startSwipe" @touchmove="trackSwipe" @touchcancel="touchStart=undefined" @touchend="finishSwipe" @scrollend="recordScroll">
+    <div ref="stage" class="reader-stage" :data-background="preferences.background" :class="['scale-'+preferences.scale, {'with-controls':controls,'animate-turn':preferences.animate}]"
+      @pointerdown="startDrag" @pointerup="finishDrag" @lostpointercapture="dragStart=undefined"
+      @touchstart.passive="startSwipe" @touchmove="trackSwipe" @touchcancel="touchStart=undefined" @touchend="finishSwipe"
+      @click="tap" @scrollend="recordScroll">
       <div v-if="resumeFailed" class="page-error" @click.stop>
         <p role="alert">无法读取阅读进度</p>
         <button @click="resumeAttempt++">重新读取进度</button>

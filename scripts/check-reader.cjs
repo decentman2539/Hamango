@@ -1958,6 +1958,65 @@ with ZipFile(sys.argv[1], 'a') as book:
     await admin.getByLabel('邮箱').fill('admin@example.test')
     await admin.getByLabel('密码', {exact: true}).fill('test-reader')
     await admin.getByText('创建并登录').click()
+    if (process.argv.includes('--reader-interactions')) {
+      admin.setDefaultTimeout(5000)
+      await admin.locator('.shelf-ready .card').first().waitFor()
+      const book = (await (await admin.request.get(base+'/api/books')).json()).find(b => b.pages >= 4 && b.source.endsWith('.cbz'))
+      const prefs = base + '/api/me/reader-preferences'
+      const defaults = await (await admin.request.get(prefs)).json()
+      const shown = n => admin.getByAltText('第 '+n+' 页', {exact:true}).waitFor()
+      async function open(direction, swipe = true) {
+        assert((await admin.request.put(prefs, {data:{...defaults, direction, swipe}})).ok())
+        await admin.goto('about:blank')
+        await admin.goto(base+'/#/book/'+book.id+'/read?incognito=true')
+        await shown(1)
+      }
+      async function drag(x, y) {
+        await admin.mouse.move(640, 360)
+        await admin.mouse.down()
+        await admin.mouse.move(x, y, {steps:10})
+        await admin.mouse.up()
+      }
+      await open('ltr')
+      await drag(200, 360)
+      await shown(2)
+      await drag(1080, 360)
+      await shown(1)
+      await drag(590, 460)
+      await shown(1)
+      await admin.mouse.click(1080, 360)
+      await shown(2)
+      await open('rtl')
+      await drag(1080, 360)
+      await shown(2)
+      await open('vertical')
+      await drag(640, 140)
+      await shown(2)
+      await open('ltr', false)
+      await drag(450, 360)
+      await admin.keyboard.press('ArrowRight')
+      await shown(2)
+
+      const attempts = new Map()
+      await admin.route('**/pages/*?*thumbnail=1*', route => {
+        const n = Number(new URL(route.request().url()).pathname.split('/').pop())
+        attempts.set(n, (attempts.get(n) || 0) + 1)
+        if (n === 1 && attempts.get(n) === 1) return route.abort()
+        if (n === 3 && attempts.get(n) <= 3) return route.fulfill({status:503})
+        return route.continue()
+      })
+      await admin.keyboard.press('t')
+      const grid = admin.locator('.preview-grid button')
+      await grid.nth(2).locator('.retry').waitFor()
+      assert.equal(attempts.get(1), 2)
+      assert.equal(attempts.get(3), 3)
+      await grid.first().locator('img').evaluate(img => img.decode())
+      await grid.nth(2).click()
+      await grid.nth(2).locator('img').evaluate(img => img.decode())
+      await grid.nth(2).click()
+      await shown(3)
+      return
+    }
     if (process.argv.includes('--comic-buffer')) {
       admin.setDefaultTimeout(5000)
       await admin.locator('.shelf-ready .card').first().waitFor()
@@ -2758,9 +2817,10 @@ with ZipFile(sys.argv[1], 'a') as book:
       const detailPage = await browser.newPage({storageState: await admin.context().storageState()})
       try {
         await detailPage.goto(base + '/#/book/' + mixed.id)
-        await detailPage.getByText(/卷 · 8 页$/).waitFor()
-        await detailPage.getByText('管理卷册', {exact:true}).click()
-        await detailPage.getByRole('button', {name:'编辑元数据'}).click()
+        const meta = detailPage.locator('.book-submeta')
+        await meta.getByText('8 页', {exact:true}).waitFor()
+        await detailPage.getByRole('button', {name:'编辑元数据与封面'}).click()
+        await detailPage.getByRole('button', {name:'编辑元数据', exact:true}).click()
         await detailPage.getByLabel('手工设置书名').check()
         const titleDraft = detailPage.getByRole('textbox', {name:'书名', exact:true})
         await titleDraft.fill('待保存的卷册标题')
@@ -2779,7 +2839,7 @@ replacement.replace(source)
 `, archive])
         await scanFromShelf(scanner)
         await detailPage.bringToFront()
-        await detailPage.getByText(/卷 · 3 页$/).waitFor({timeout:4000})
+        await meta.getByText('3 页', {exact:true}).waitFor({timeout:4000})
         assert.equal(await titleDraft.inputValue(), '待保存的卷册标题')
         await detailPage.getByRole('button', {name:'保存元数据'}).click()
         await detailPage.getByRole('heading', {name:'待保存的卷册标题', exact:true}).waitFor()
@@ -2910,7 +2970,8 @@ replacement.replace(source)
         await trigger.click()
         const dialog = admin.getByRole('dialog', {name, exact:true})
         const close = dialog.getByRole('button', {name:'关闭', exact:true})
-        assert(await dialog.evaluate(el => {
+        const scrollArea = entry === '缩略图' ? dialog.locator('.preview-grid') : dialog
+        assert(await scrollArea.evaluate(el => {
           el.scrollTop = el.scrollHeight
           return el.scrollTop > 0
         }))
