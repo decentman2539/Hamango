@@ -1,0 +1,84 @@
+package httpapi
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"mangagopher/internal/access"
+	"mangagopher/internal/catalog"
+	"mangagopher/internal/reader"
+)
+
+func TestWarmNearbyPreviews(t *testing.T) {
+	root := t.TempDir()
+	data, err := os.ReadFile("../reader/testdata/jpeg-orientation.cbz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "book.cbz"), data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := catalog.OpenDatabase(filepath.Join(t.TempDir(), "test.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := catalog.Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts, err := access.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := accounts.Create("reader@example.test", "reader-password", true); err != nil {
+		t.Fatal(err)
+	}
+	key, err := accounts.CreateKey(1, "reader")
+	if err != nil {
+		t.Fatal(err)
+	}
+	covers, err := reader.NewCovers(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := Handler(lib, nil, accounts, nil, nil, nil, nil, covers)
+	prefix := "/api/books/" + lib.List()[0].ID
+	get := func(path string, login bool) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, prefix+path, nil)
+		if login {
+			r.Header.Set("X-API-Key", key.Secret)
+		}
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, r)
+		return w
+	}
+	count := func(want int) {
+		var got int
+		if err := db.QueryRow("SELECT count(*) FROM page_previews").Scan(&got); err != nil || got != want {
+			t.Fatalf("got %d rows, want %d: %v", got, want, err)
+		}
+	}
+	if get("/pages/1?warm=1", false).Code != 401 || get("/pages/9?warm=1", true).Code != 404 {
+		t.Fatal("invalid warm request accepted")
+	}
+	count(0)
+	w := get("/pages/2?warm=1", true)
+	if w.Code != 204 || w.Body.Len() != 0 {
+		t.Fatalf("warm status %d, body %d bytes", w.Code, w.Body.Len())
+	}
+	count(4)
+	for _, path := range []string{"/pages/1?thumbnail=1", "/pages/2?thumbnail=1", "/pages/3?thumbnail=1", "/cover?page=4"} {
+		if w := get(path, true); w.Code != 200 || w.Header().Get("Content-Type") != "image/jpeg" {
+			t.Fatalf("%s: %d", path, w.Code)
+		}
+	}
+	count(4)
+	if w := get("/pages/8?warm=1", true); w.Code != 204 {
+		t.Fatal(w.Code)
+	}
+	count(6)
+}

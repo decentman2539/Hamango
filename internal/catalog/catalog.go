@@ -57,6 +57,7 @@ type Library struct {
 	documents     map[string][]string
 	series        map[SeriesRef]bool
 	byID          map[string]int
+	fileChanges   chan map[string]struct{} // Single producer under scanMu.
 	version       string
 }
 
@@ -575,6 +576,23 @@ func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChang
 		}
 	}
 	changed := lib.version == "" || sourcesChanged || !reflect.DeepEqual(lib.books, books)
+	var pending map[string]struct{}
+	if changed && lib.fileChanges != nil {
+		for i := range books {
+			b := &books[i]
+			if j, ok := lib.byID[b.ID]; ok && lib.books[j].version == b.version && lib.books[j].analysisVersion == b.analysisVersion && lib.books[j].Path == b.Path {
+				continue
+			}
+			if pending == nil {
+				select {
+				case pending = <-lib.fileChanges:
+				default:
+					pending = make(map[string]struct{})
+				}
+			}
+			pending[b.ID] = struct{}{}
+		}
+	}
 	lib.mu.Lock()
 	if changed {
 		lib.duplicates = nil
@@ -584,6 +602,27 @@ func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChang
 	lib.documents = documents
 	lib.books, lib.byID = books, byID
 	lib.mu.Unlock()
+	if pending != nil {
+		lib.fileChanges <- pending
+	}
+}
+
+// FileChanges provides a single consumer with initial IDs and coalesced changes.
+// The consumer uses Lookup for the latest version, including removals.
+func (lib *Library) FileChanges() <-chan map[string]struct{} {
+	lib.scanMu.Lock()
+	defer lib.scanMu.Unlock()
+	if lib.fileChanges == nil {
+		lib.fileChanges = make(chan map[string]struct{}, 1)
+		if len(lib.books) > 0 {
+			ids := make(map[string]struct{}, len(lib.books))
+			for id := range lib.byID {
+				ids[id] = struct{}{}
+			}
+			lib.fileChanges <- ids
+		}
+	}
+	return lib.fileChanges
 }
 
 func (lib *Library) matchesScan(source Source, files []scan.File, edits map[string]MetadataEdit) bool {

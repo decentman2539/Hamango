@@ -127,7 +127,9 @@ function recordScroll(){
 }
 const failedSave = ref<{id:string; page:number; block:number}>()
 let latestRecord = 0
+const displayedPage = ref('')
 function record(block=0, page=activeSpread.value?.last ?? n.value){
+ if (!isEpub.value && ready.value) displayedPage.value = imageURL(page)
  const b=book.value
  if(!b||privateMode.value||!ready.value||(!isEpub.value && preferencesState.value === 'loading'))return
  const attempt = ++latestRecord
@@ -436,6 +438,17 @@ function tap(event: MouseEvent) {
 }
 
 const explorerOpen = ref(false)
+const visible = ref(!document.hidden)
+watch([displayedPage, pageURL, explorerOpen, visible, pageFailed], ([displayed], _, cleanup) => {
+  const page = activeSpread.value?.last ?? n.value
+  const connection = (navigator as Navigator & {connection?:{saveData:boolean}}).connection
+  if (displayed !== imageURL(page) || explorerOpen.value || !visible.value || pageFailed.value || connection?.saveData) return
+  const request = new AbortController()
+  const timer = window.setTimeout(() => {
+    void fetch(displayed+'&warm=1', {signal:request.signal, priority:'low'}).catch(() => {})
+  }, 700)
+  cleanup(() => { window.clearTimeout(timer); request.abort() })
+})
 function toggleExplorer() {
   if (canRender.value && !isEpub.value) explorerOpen.value = !explorerOpen.value
 }
@@ -629,6 +642,7 @@ watch(n, page => {
   }
 })
 function saveWhenHidden() {
+  visible.value = !document.hidden
   if (document.visibilityState === 'hidden') flushScroll()
 }
 onMounted(() => {

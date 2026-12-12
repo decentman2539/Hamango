@@ -271,7 +271,7 @@ func TestCachedCoverAvailableWhileGenerating(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	store.generate <- struct{}{}
+	store.budget.slots <- struct{}{}
 	done := make(chan error, 1)
 	go func() {
 		got, err := store.Image(context.Background(), "cached", "missing.cbz", "v1", 8)
@@ -282,12 +282,12 @@ func TestCachedCoverAvailableWhileGenerating(t *testing.T) {
 	}()
 	select {
 	case err := <-done:
-		<-store.generate
+		<-store.budget.slots
 		if err != nil {
 			t.Fatal(err)
 		}
 	case <-time.After(time.Second):
-		<-store.generate
+		<-store.budget.slots
 		<-done
 		t.Fatal("cached cover waited for image generation")
 	}
@@ -303,8 +303,8 @@ func TestCanceledPreviewLeavesBusyQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < cap(covers.previews); i++ {
-		covers.previews <- struct{}{}
+	for i := 0; i < cap(covers.budget.slots); i++ {
+		covers.budget.slots <- struct{}{}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()

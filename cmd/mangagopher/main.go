@@ -100,6 +100,16 @@ func main() {
 	served := make(chan error, 1)
 	go func() { served <- server.ListenAndServe() }()
 	startupDone := make(chan struct{})
+	coversDone := make(chan struct{})
+	go func() {
+		defer close(coversDone)
+		select {
+		case <-startupDone:
+		case <-stopping.Done():
+			return
+		}
+		warmCovers(stopping, lib, covers)
+	}()
 	backfilled := make(chan struct{})
 	go func() {
 		defer close(backfilled)
@@ -165,6 +175,38 @@ func main() {
 		<-watcherDone
 		jobs.Wait()
 		<-backfilled
+		<-coversDone
+	}
+}
+
+func warmCovers(ctx context.Context, lib *catalog.Library, covers *reader.Covers) {
+	changes := lib.FileChanges()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case ids := <-changes:
+			var failed int
+			var firstErr error
+			for id := range ids {
+				if ctx.Err() != nil {
+					return
+				}
+				b, ok := lib.Lookup(id)
+				if !ok || b.Pages == 0 {
+					continue
+				}
+				if err := covers.WarmCover(ctx, b.ID, b.Path, b.FileVersion(), b.Pages); err != nil {
+					if failed == 0 {
+						firstErr = err
+					}
+					failed++
+				}
+			}
+			if failed > 0 && ctx.Err() == nil {
+				log.Printf("未能生成 %d 张封面，首个错误为 %v", failed, firstErr)
+			}
+		}
 	}
 }
 

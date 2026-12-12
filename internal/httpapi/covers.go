@@ -87,7 +87,7 @@ func registerCovers(mux *http.ServeMux, lib *catalog.Library, covers *reader.Cov
 				http.Error(w, "无效页码", http.StatusBadRequest)
 				return
 			}
-			data, err = covers.Preview(r.Context(), book.Path, page, fmt.Sprintf("cover:%s:%s:%d", book.ID, book.FileVersion(), page))
+			data, err = covers.Preview(r.Context(), book.Path, page, pageValidator(book, page, pageStamp(book.Path), true, false))
 		} else {
 			data, err = covers.Image(r.Context(), book.ID, book.Path, book.FileVersion(), book.Pages)
 		}

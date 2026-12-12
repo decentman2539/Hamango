@@ -9,4 +9,8 @@ if [ -n "$changes" ]; then
   version="$version.dirty"
 fi
 mkdir -p .local
-go build -ldflags "-X main.version=$version -X main.revision=$revision" -o .local/mangagopher ./cmd/mangagopher
+tags=
+if command -v pkg-config >/dev/null && pkg-config --atleast-version=1.2 libavif && pkg-config --exists libwebp; then
+  tags=nativeimages
+fi
+go build -tags "$tags" -ldflags "-X main.version=$version -X main.revision=$revision" -o .local/mangagopher ./cmd/mangagopher

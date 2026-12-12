@@ -600,32 +600,43 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			http.NotFound(w, r)
 			return
 		}
-		thumbnail := r.URL.Query().Get("thumbnail") == "1"
-		convertPNG := !thumbnail && r.URL.Query().Get("convert") == "png"
-		var validator string
-		if ext := strings.ToLower(filepath.Ext(book.Path)); ext == ".cbz" || ext == ".zip" {
-			if info, err := os.Stat(book.Path); err == nil && info.Mode().IsRegular() {
-				if version := scan.FileVersion(info); version != "" {
-					validator = fmt.Sprintf(`W/"%s-%d-%d-%s"`, book.ID, archive.AnalysisVersion(book.Path), n, version)
-					if thumbnail {
-						validator = strings.TrimSuffix(validator, `"`) + `-thumbnail-v1"`
-					} else if convertPNG {
-						validator = strings.TrimSuffix(validator, `"`) + `-png-v1"`
+		query := r.URL.Query()
+		warm := query.Get("warm") == "1"
+		thumbnail := warm || query.Get("thumbnail") == "1"
+		convertPNG := !thumbnail && query.Get("convert") == "png"
+		ext := strings.ToLower(filepath.Ext(book.Path))
+		if thumbnail && ext == ".epub" {
+			http.NotFound(w, r)
+			return
+		}
+		var stamp string
+		if thumbnail || ext == ".cbz" || ext == ".zip" {
+			stamp = pageStamp(book.Path)
+		}
+		if warm {
+			w.Header().Set("Cache-Control", "private, no-store")
+			if stamp != "" {
+				for _, page := range []int{n, n + 1, n - 1, n + 2} {
+					if page < 1 || page > book.Pages {
+						continue
+					}
+					key := pageValidator(book, page, stamp, true, false)
+					if err := covers.WarmPreview(r.Context(), book.Path, page, key); err != nil {
+						break
 					}
 				}
-				if validator != "" && r.Header.Get("If-None-Match") == validator {
-					w.Header().Set("ETag", validator)
-					w.Header().Set("Cache-Control", "private, no-cache")
-					w.WriteHeader(http.StatusNotModified)
-					return
-				}
 			}
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		validator := pageValidator(book, n, stamp, thumbnail, convertPNG)
+		if validator != "" && r.Header.Get("If-None-Match") == validator {
+			w.Header().Set("ETag", validator)
+			w.Header().Set("Cache-Control", "private, no-cache")
+			w.WriteHeader(http.StatusNotModified)
+			return
 		}
 		if thumbnail {
-			if strings.EqualFold(filepath.Ext(book.Path), ".epub") {
-				http.NotFound(w, r)
-				return
-			}
 			data, err := covers.Preview(r.Context(), book.Path, n, validator)
 			if err != nil {
 				http.Error(w, "cannot render page thumbnail", http.StatusInternalServerError)
@@ -700,4 +711,24 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 	})
 	mux.Handle("GET /", http.FileServer(http.Dir("web/dist")))
 	return withAccounts(mux, accounts, progress, lib)
+}
+
+func pageStamp(path string) string {
+	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+		return scan.FileVersion(info)
+	}
+	return ""
+}
+
+func pageValidator(book catalog.Book, n int, stamp string, thumbnail, convertPNG bool) string {
+	if stamp == "" {
+		return ""
+	}
+	suffix := ""
+	if thumbnail {
+		suffix = "-thumbnail-v1"
+	} else if convertPNG {
+		suffix = "-png-v1"
+	}
+	return fmt.Sprintf(`W/"%s-%d-%d-%s%s"`, book.ID, archive.AnalysisVersion(book.Path), n, stamp, suffix)
 }

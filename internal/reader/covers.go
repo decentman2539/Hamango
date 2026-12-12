@@ -14,18 +14,18 @@ import (
 	_ "image/png"
 	"io"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 
 	"github.com/disintegration/imaging"
-	_ "golang.org/x/image/webp"
 
 	"mangagopher/internal/archive"
 )
 
 type Covers struct {
-	db       *sql.DB
-	generate chan struct{}
-	previews chan struct{}
+	db     *sql.DB
+	budget *renderBudget
 }
 
 func NewCovers(db *sql.DB) (*Covers, error) {
@@ -35,7 +35,7 @@ func NewCovers(db *sql.DB) (*Covers, error) {
  CREATE TABLE IF NOT EXISTS page_previews (version TEXT UNIQUE NOT NULL, thumbnail BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS cover_candidates(id INTEGER PRIMARY KEY AUTOINCREMENT, book_id TEXT NOT NULL, thumbnail BLOB NOT NULL, UNIQUE(book_id,thumbnail));
  INSERT OR IGNORE INTO cover_candidates(book_id,thumbnail) SELECT book_id,thumbnail FROM covers WHERE version='uploaded';`)
-	return &Covers{db: db, generate: make(chan struct{}, 1), previews: make(chan struct{}, 2)}, err
+	return &Covers{db: db, budget: newRenderBudget(min(2, runtime.GOMAXPROCS(0)))}, err
 }
 
 func (c *Covers) Select(id string, page, total int) error {
@@ -47,35 +47,57 @@ func (c *Covers) Select(id string, page, total int) error {
 	return err
 }
 
-func (c *Covers) Image(ctx context.Context, id, path, version string, total int) ([]byte, error) {
-	version = "cover-4:" + version
+func coverVersion(path, version string) string {
 	if strings.EqualFold(filepath.Ext(path), ".epub") {
-		version = "epub-cover-2:" + version
+		return "epub-cover-2:" + version
 	}
-	_, thumbnail, err := c.cached(ctx, id, version)
-	if err != nil || len(thumbnail) > 0 {
-		return thumbnail, err
+	return "cover-4:" + version
+}
+
+func (c *Covers) Image(ctx context.Context, id, path, version string, total int) ([]byte, error) {
+	return c.image(ctx, id, path, coverVersion(path, version), total, foreground)
+}
+
+// WarmCover checks only metadata during startup, without reading each stored JPEG.
+func (c *Covers) WarmCover(ctx context.Context, id, path, version string, total int) error {
+	version = coverVersion(path, version)
+	var ready bool
+	err := c.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM covers WHERE book_id=? AND (version=? OR version='uploaded') AND thumbnail IS NOT NULL)`, id, version).Scan(&ready)
+	if err != nil || ready {
+		return err
 	}
-	if err := c.acquire(ctx); err != nil {
-		return nil, err
-	}
-	defer func() { <-c.generate }()
-	// Another request may have generated the cover or selected a new page.
+	_, err = c.image(ctx, id, path, version, total, backfill)
+	return err
+}
+
+func (c *Covers) image(ctx context.Context, id, path, version string, total int, priority renderPriority) ([]byte, error) {
 	selected, thumbnail, err := c.cached(ctx, id, version)
 	if err != nil || len(thumbnail) > 0 {
 		return thumbnail, err
 	}
-	page := selected
-	if page > total {
-		page = 1
-	}
-	data, err := renderCover(ctx, path, page)
-	if err != nil {
-		return nil, err
-	}
-	_, err = c.db.ExecContext(ctx, `INSERT INTO covers(book_id,page,version,thumbnail) VALUES(?,?,?,?)
+	key := "cover:" + id + ":" + version + ":" + strconv.Itoa(selected)
+	return c.budget.run(ctx, key, priority, func() ([]byte, error) {
+		selected, thumbnail, err := c.cached(ctx, id, version)
+		if err != nil || len(thumbnail) > 0 {
+			return thumbnail, err
+		}
+		page := selected
+		if page > total {
+			page = 1
+		}
+		data, err := renderCover(ctx, path, page)
+		if err != nil {
+			return nil, err
+		}
+		// The worker may have been rendering while the library was removed.
+		query := `INSERT INTO covers(book_id,page,version,thumbnail) SELECT ?1,?2,?3,?4`
+		if priority == backfill {
+			query += ` WHERE EXISTS(SELECT 1 FROM shelf WHERE id=?1)`
+		}
+		_, err = c.db.ExecContext(ctx, query+`
  ON CONFLICT(book_id) DO UPDATE SET version=excluded.version,thumbnail=excluded.thumbnail WHERE covers.page=excluded.page AND covers.version<>'uploaded'`, id, selected, version, data)
-	return data, err
+		return data, err
+	})
 }
 
 func (c *Covers) cached(ctx context.Context, id, version string) (int, []byte, error) {
@@ -88,45 +110,54 @@ func (c *Covers) cached(ctx context.Context, id, version string) (int, []byte, e
 	return page, thumbnail, err
 }
 
-func (c *Covers) acquire(ctx context.Context) error {
-	select {
-	case c.generate <- struct{}{}:
-		return nil
-	case <-ctx.Done():
-		return ctx.Err()
-	}
+func (c *Covers) Preview(ctx context.Context, path string, page int, version string) ([]byte, error) {
+	return c.preview(ctx, path, page, version, foreground)
 }
 
-func (c *Covers) Preview(ctx context.Context, path string, page int, version string) ([]byte, error) {
-	cached := func() []byte {
+// WarmPreview never waits behind a foreground render or transfers the JPEG.
+func (c *Covers) WarmPreview(ctx context.Context, path string, page int, version string) error {
+	if version == "" {
+		return nil
+	}
+	// Adjacent windows overlap. An index lookup avoids loading cached JPEGs.
+	var ready bool
+	err := c.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM page_previews WHERE version=?)", version).Scan(&ready)
+	if err != nil || ready {
+		return err
+	}
+	_, err = c.preview(ctx, path, page, version, speculative)
+	return err
+}
+
+func (c *Covers) preview(ctx context.Context, path string, page int, version string, priority renderPriority) ([]byte, error) {
+	cached := func() ([]byte, error) {
 		if version == "" {
-			return nil
+			return nil, nil
 		}
 		var data []byte
-		if c.db.QueryRowContext(ctx, "SELECT thumbnail FROM page_previews WHERE version=?", version).Scan(&data) != nil {
-			return nil
+		err := c.db.QueryRowContext(ctx, "SELECT thumbnail FROM page_previews WHERE version=?", version).Scan(&data)
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
 		}
-		return data
+		return data, err
 	}
-	if hit := cached(); hit != nil {
-		return hit, nil
+	if priority == foreground {
+		if hit, err := cached(); err != nil || hit != nil {
+			return hit, err
+		}
 	}
-	select {
-	case c.previews <- struct{}{}:
-		defer func() { <-c.previews }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	if hit := cached(); hit != nil {
-		return hit, nil
-	}
-	data, err := renderCover(ctx, path, page)
-	if err == nil && version != "" {
-		// Bound disk use even when exploring large libraries. A failed cache write need not fail the image.
-		_, _ = c.db.ExecContext(ctx, `INSERT OR IGNORE INTO page_previews VALUES(?,?);
+	return c.budget.run(ctx, version, priority, func() ([]byte, error) {
+		if hit, err := cached(); err != nil || hit != nil {
+			return hit, err
+		}
+		data, err := renderCover(ctx, path, page)
+		if err == nil && version != "" {
+			// A failed cache write need not fail an online image.
+			_, _ = c.db.ExecContext(ctx, `INSERT OR IGNORE INTO page_previews VALUES(?,?);
  DELETE FROM page_previews WHERE rowid <= (SELECT max(rowid)-2048 FROM page_previews)`, version, data)
-	}
-	return data, err
+		}
+		return data, err
+	})
 }
 
 func renderCover(ctx context.Context, path string, page int) ([]byte, error) {
@@ -187,17 +218,15 @@ func (c *Covers) Upload(ctx context.Context, id string, image []byte) error {
 }
 
 func (c *Covers) UploadThumbnail(ctx context.Context, image []byte) ([]byte, error) {
-	if err := c.acquire(ctx); err != nil {
-		return nil, err
-	}
-	defer func() { <-c.generate }()
-	thumbnail, err := renderCoverImage(ctx, func() (io.ReadCloser, error) {
-		return io.NopCloser(bytes.NewReader(image)), nil
+	return c.budget.run(ctx, "", foreground, func() ([]byte, error) {
+		thumbnail, err := renderCoverImage(ctx, func() (io.ReadCloser, error) {
+			return io.NopCloser(bytes.NewReader(image)), nil
+		})
+		if err != nil {
+			return nil, ErrInvalidCover
+		}
+		return thumbnail, nil
 	})
-	if err != nil {
-		return nil, ErrInvalidCover
-	}
-	return thumbnail, nil
 }
 
 func renderCoverImage(ctx context.Context, open func() (io.ReadCloser, error)) ([]byte, error) {
@@ -231,7 +260,16 @@ func renderCoverImage(ctx context.Context, open func() (io.ReadCloser, error)) (
 		}
 		pixels = stream
 	}
-	source, _, err := image.Decode(pixels)
+	var source image.Image
+	w, h := coverSize(config.Width, config.Height, 1)
+	switch format {
+	case "avif":
+		source, err = archive.DecodeAVIF(pixels, w, h)
+	case "webp":
+		source, err = archive.DecodeWebP(pixels, w, h)
+	default:
+		source, _, err = image.Decode(pixels)
+	}
 	stream.Close()
 	if err != nil {
 		return nil, err
@@ -249,13 +287,7 @@ func renderCoverImage(ctx context.Context, open func() (io.ReadCloser, error)) (
 		metadata.Close()
 	}
 	bounds := source.Bounds()
-	maxWidth, maxHeight := 320.0, 480.0
-	if orientation >= 5 && orientation <= 8 {
-		maxWidth, maxHeight = maxHeight, maxWidth
-	}
-	scale := min(1.0, maxWidth/float64(bounds.Dx()), maxHeight/float64(bounds.Dy()))
-	width := max(1, int(float64(bounds.Dx())*scale))
-	height := max(1, int(float64(bounds.Dy())*scale))
+	width, height := coverSize(bounds.Dx(), bounds.Dy(), orientation)
 	target := source
 	if width != bounds.Dx() || height != bounds.Dy() {
 		target = imaging.Resize(source, width, height, imaging.Box)
@@ -263,6 +295,15 @@ func renderCoverImage(ctx context.Context, open func() (io.ReadCloser, error)) (
 	var output bytes.Buffer
 	err = jpeg.Encode(&output, orientCover(target, orientation), &jpeg.Options{Quality: 85})
 	return output.Bytes(), err
+}
+
+func coverSize(w, h, orientation int) (int, int) {
+	maxWidth, maxHeight := 320.0, 480.0
+	if orientation >= 5 && orientation <= 8 {
+		maxWidth, maxHeight = maxHeight, maxWidth
+	}
+	scale := min(1.0, maxWidth/float64(w), maxHeight/float64(h))
+	return max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))
 }
 
 func (c *Covers) RemoveLibraryCovers(tx *sql.Tx, id int64) error {
