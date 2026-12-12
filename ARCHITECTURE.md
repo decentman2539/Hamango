@@ -10,7 +10,7 @@ Go 服务通过 HTTP 提供书库 API 和构建后的 Vue 前端，SQLite 保存
 
 扫描发布的书目版本由 catalog 维护，HTTP 将版本提供给已登录用户。Vue 在书架和搜索中检查版本并复用现有刷新流程。
 
-catalog.FileChanges 合并启动、添加书库和扫描发布的文件 ID。cmd/mangagopher 启动单个后台消费者，按最新快照调用 reader.Covers。Reader.vue 在页面显示并停留后请求附近预览，HTTP 检查权限和文件版本。封面选页与内页预览共用缓存键。reader 统一分配渲染名额，archive 在 nativeimages 构建中调用 libavif、libwebp 缩小像素。
+catalog.FileChanges 合并启动、添加书库和扫描发布的文件 ID。cmd/mangagopher 启动单个后台消费者，按最新快照调用 reader.Covers。Reader.vue 在页面显示并停留后请求附近预览，HTTP 检查权限和文件版本。封面选页与内页预览共用缓存键。reader 统一分配渲染名额，按容器内存和 JPEG 像素数限制并发。archive 在 nativeimages 构建中调用 libavif、libwebp、libjpeg-turbo 和 libpng，解码与缩放策略。
 
 | 位置 | 负责的规则与数据 | 谁来调用 |
 | --- | --- | --- |

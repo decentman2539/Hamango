@@ -6,7 +6,7 @@ COPY web/ ./
 RUN npm run build
 
 FROM golang:1.26-trixie AS backend
-RUN apt-get update && apt-get install -y --no-install-recommends libavif-dev libwebp-dev && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends libavif-dev libwebp-dev libjpeg62-turbo-dev libpng-dev && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY go.mod go.sum ./
 ARG GOPROXY
@@ -18,7 +18,7 @@ ARG REVISION
 RUN test -n "$VERSION" && test -n "$REVISION" && CGO_ENABLED=1 go build -tags nativeimages -trimpath -ldflags "-X main.version=$VERSION -X main.revision=$REVISION" -o /out/mangagopher ./cmd/mangagopher
 
 FROM debian:trixie-slim AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends curl poppler-utils libavif16 libwebp7 && rm -rf /var/lib/apt/lists/* && install -d -o 65532 -g 65532 /data /books
+RUN apt-get update && apt-get install -y --no-install-recommends curl poppler-utils libavif16 libwebp7 libjpeg62-turbo libpng16-16t64 && rm -rf /var/lib/apt/lists/* && install -d -o 65532 -g 65532 /data /books
 WORKDIR /app
 
 FROM runtime AS configured

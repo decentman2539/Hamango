@@ -1,0 +1,177 @@
+//go:build nativeimages
+
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <setjmp.h>
+#include <jpeglib.h>
+#include <jerror.h>
+#include <png.h>
+#include "_cgo_export.h"
+
+// Feed libjpeg from the open page, including for ZIP entries using deflate.
+typedef struct {
+    struct jpeg_source_mgr src;
+    uintptr_t input;
+    JOCTET buffer[32768];
+} jpeg_stream;
+
+typedef struct {
+    struct jpeg_error_mgr err;
+    jmp_buf jump;
+} jpeg_failure;
+
+static void jpeg_fail(j_common_ptr d) {
+    longjmp(((jpeg_failure *)d->err)->jump, 1);
+}
+
+static void jpeg_message(j_common_ptr d, int level) {
+    if (level < 0 && (d->err->msg_code == JWRN_HIT_MARKER ||
+                      d->err->msg_code == JWRN_HUFF_BAD_CODE ||
+                      d->err->msg_code == JWRN_MUST_RESYNC)) jpeg_fail(d);
+}
+static void noop(j_decompress_ptr d) {}
+
+static boolean jpeg_fill(j_decompress_ptr d) {
+    jpeg_stream *s = (jpeg_stream *)d->src;
+    s->src.bytes_in_buffer = mgReadImage(s->input, s->buffer, sizeof(s->buffer));
+    if (!s->src.bytes_in_buffer) jpeg_fail((j_common_ptr)d);
+    s->src.next_input_byte = s->buffer;
+    return TRUE;
+}
+
+static void jpeg_skip(j_decompress_ptr d, long n) {
+    if (n <= 0) return;
+    while ((size_t)n > d->src->bytes_in_buffer) {
+        n -= d->src->bytes_in_buffer;
+        jpeg_fill(d);
+    }
+    d->src->next_input_byte += n;
+    d->src->bytes_in_buffer -= n;
+}
+
+static int read_jpeg(struct jpeg_decompress_struct *d, uintptr_t input, uint8_t *pixels,
+                     int w, int h, int width, int height, int denom) {
+    jpeg_failure failure;
+    d->err = jpeg_std_error(&failure.err);
+    failure.err.error_exit = jpeg_fail;
+    failure.err.emit_message = jpeg_message;
+    if (setjmp(failure.jump)) return 0;
+    jpeg_create_decompress(d);
+    jpeg_stream s = {.input = input};
+    s.src.init_source = noop;
+    s.src.term_source = noop;
+    s.src.fill_input_buffer = jpeg_fill;
+    s.src.skip_input_data = jpeg_skip;
+    s.src.resync_to_restart = jpeg_resync_to_restart;
+    d->src = &s.src;
+    jpeg_read_header(d, TRUE);
+    if (d->image_width != w || d->image_height != h) return 0;
+    d->scale_num = 1;
+    d->scale_denom = denom;
+    d->out_color_space = JCS_EXT_RGBA;
+    jpeg_start_decompress(d);
+    if (d->output_width != width || d->output_height != height || d->output_components != 4) return 0;
+    while (d->output_scanline < d->output_height) {
+        JSAMPROW row = pixels + d->output_scanline * width * 4;
+        if (jpeg_read_scanlines(d, &row, 1) != 1) return 0;
+    }
+    return jpeg_finish_decompress(d);
+}
+
+int mgJPEG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height, int denom) {
+    struct jpeg_decompress_struct d = {0};
+    int ok = read_jpeg(&d, input, pixels, w, h, width, height, denom);
+    jpeg_destroy_decompress(&d);
+    return ok;
+}
+
+static void png_fail(png_structp p, png_const_charp message) {
+    png_longjmp(p, 1);
+}
+
+static void silent_png(png_structp p, png_const_charp message) {}
+
+static void png_input(png_structp p, png_bytep bytes, size_t n) {
+    uintptr_t input = *(uintptr_t *)png_get_io_ptr(p);
+    if (mgReadImage(input, bytes, n) != n) png_error(p, "incomplete image");
+}
+
+// Accumulate one destination row. Keep grayscale as a single channel and
+// composite alpha against black, as the existing JPEG encoder does.
+typedef struct {
+    uint64_t red, green, blue;
+    int end;
+} box;
+
+static int read_png(png_structp p, png_infop info, uintptr_t input, uint8_t *pixels,
+                    int w, int h, int width, int height, uint8_t *row, box *sums) {
+    if (setjmp(png_jmpbuf(p))) return 0;
+    png_set_read_fn(p, &input, png_input);
+    png_set_user_limits(p, w, h);
+    // Only the five chunks needed for pixels, including PLTE and tRNS.
+    // In particular, do not inflate text or color profiles for a thumbnail.
+    png_set_keep_unknown_chunks(p, PNG_HANDLE_CHUNK_NEVER, NULL, -1);
+    png_read_info(p, info);
+    if (png_get_image_width(p, info) != w || png_get_image_height(p, info) != h ||
+        png_get_interlace_type(p, info) != PNG_INTERLACE_NONE) return 0;
+    png_set_expand(p);
+    png_set_strip_16(p);
+    png_read_update_info(p, info);
+    int channels = png_get_channels(p, info);
+    if (channels < 1 || channels > 4 || png_get_rowbytes(p, info) != w * channels) return 0;
+    for (int x = 0; x < width; x++)
+        sums[x].end = ((int64_t)(x + 1) * w + width / 2) / width;
+    int y0 = 0;
+    for (int y = 0; y < height; y++) {
+        int y1 = ((int64_t)(y + 1) * h + height / 2) / height;
+        for (int sy = y0; sy < y1; sy++) {
+            png_read_row(p, row, NULL);
+            int sx = 0;
+            for (int x = 0; x < width; x++) {
+                box *b = &sums[x];
+                if (channels == 1) {
+                    for (; sx < b->end; sx++) b->red += row[sx];
+                } else {
+                    for (; sx < b->end; sx++) {
+                        uint8_t *v = row + sx * channels;
+                        int a = channels % 2 == 0 ? v[channels - 1] : 255;
+                        b->red += v[0] * a;
+                        if (channels >= 3) {
+                            b->green += v[1] * a;
+                            b->blue += v[2] * a;
+                        }
+                    }
+                }
+            }
+        }
+        int x0 = 0;
+        for (int x = 0; x < width; x++) {
+            box *b = &sums[x];
+            uint64_t count = (uint64_t)(b->end - x0) * (y1 - y0) * (channels == 1 ? 1 : 255);
+            pixels[0] = (b->red + count / 2) / count;
+            pixels[1] = channels < 3 ? pixels[0] : (b->green + count / 2) / count;
+            pixels[2] = channels < 3 ? pixels[0] : (b->blue + count / 2) / count;
+            pixels[3] = 255;
+            pixels += 4;
+            b->red = b->green = b->blue = 0;
+            x0 = b->end;
+        }
+        y0 = y1;
+    }
+    png_read_end(p, NULL);
+    return 1;
+}
+
+int mgPNG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height) {
+    png_structp p = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, png_fail, silent_png);
+    if (!p) return 0;
+    png_infop info = png_create_info_struct(p);
+    uint8_t *row = malloc((size_t)w * 4);
+    box *sums = calloc(width, sizeof(box));
+    int ok = info && row && sums && read_png(p, info, input, pixels, w, h, width, height, row, sums);
+    free(row);
+    free(sums);
+    png_destroy_read_struct(&p, &info, NULL);
+    return ok;
+}

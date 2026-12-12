@@ -85,7 +85,7 @@ func (c *Covers) image(ctx context.Context, id, path, version string, total int,
 		if page > total {
 			page = 1
 		}
-		data, err := renderCover(ctx, path, page)
+		data, err := c.budget.renderCover(ctx, path, page)
 		if err != nil {
 			return nil, err
 		}
@@ -150,7 +150,7 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 		if hit, err := cached(); err != nil || hit != nil {
 			return hit, err
 		}
-		data, err := renderCover(ctx, path, page)
+		data, err := c.budget.renderCover(ctx, path, page)
 		if err == nil && version != "" {
 			// A failed cache write need not fail an online image.
 			_, _ = c.db.ExecContext(ctx, `INSERT OR IGNORE INTO page_previews VALUES(?,?);
@@ -160,7 +160,7 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 	})
 }
 
-func renderCover(ctx context.Context, path string, page int) ([]byte, error) {
+func (b *renderBudget) renderCover(ctx context.Context, path string, page int) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -193,7 +193,7 @@ func renderCover(ctx context.Context, path string, page int) ([]byte, error) {
 			return result.Bytes(), err
 		}
 	}
-	return renderCoverImage(ctx, open)
+	return b.renderCoverImage(ctx, open)
 }
 
 var ErrInvalidCover = errors.New("无效的封面图片")
@@ -219,7 +219,7 @@ func (c *Covers) Upload(ctx context.Context, id string, image []byte) error {
 
 func (c *Covers) UploadThumbnail(ctx context.Context, image []byte) ([]byte, error) {
 	return c.budget.run(ctx, "", foreground, func() ([]byte, error) {
-		thumbnail, err := renderCoverImage(ctx, func() (io.ReadCloser, error) {
+		thumbnail, err := c.budget.renderCoverImage(ctx, func() (io.ReadCloser, error) {
 			return io.NopCloser(bytes.NewReader(image)), nil
 		})
 		if err != nil {
@@ -229,7 +229,7 @@ func (c *Covers) UploadThumbnail(ctx context.Context, image []byte) ([]byte, err
 	})
 }
 
-func renderCoverImage(ctx context.Context, open func() (io.ReadCloser, error)) ([]byte, error) {
+func (b *renderBudget) renderCoverImage(ctx context.Context, open func() (io.ReadCloser, error)) ([]byte, error) {
 	stream, err := open()
 	if err != nil {
 		return nil, err
@@ -260,15 +260,36 @@ func renderCoverImage(ctx context.Context, open func() (io.ReadCloser, error)) (
 		}
 		pixels = stream
 	}
+	orientation := 1
+	if format == "jpeg" {
+		if err := b.acquireJPEG(ctx, config.Width*config.Height); err != nil {
+			stream.Close()
+			return nil, err
+		}
+		defer b.releaseJPEG(config.Width * config.Height)
+		orientation = archive.JPEGOrientation(pixels)
+		stream.Close()
+		stream, err = open()
+		if err != nil {
+			return nil, err
+		}
+		pixels = stream
+	}
 	var source image.Image
-	w, h := coverSize(config.Width, config.Height, 1)
+	w, h := coverSize(config.Width, config.Height, orientation)
 	switch format {
 	case "avif":
 		source, err = archive.DecodeAVIF(pixels, w, h)
 	case "webp":
 		source, err = archive.DecodeWebP(pixels, w, h)
+	case "jpeg", "png":
+		source, err = archive.DecodeThumbnail(pixels, format, config, w, h)
 	default:
 		source, _, err = image.Decode(pixels)
+		if err == nil {
+			// A GIF's first frame can occupy only part of its logical screen.
+			w, h = coverSize(source.Bounds().Dx(), source.Bounds().Dy(), orientation)
+		}
 	}
 	stream.Close()
 	if err != nil {
@@ -277,20 +298,10 @@ func renderCoverImage(ctx context.Context, open func() (io.ReadCloser, error)) (
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	orientation := 1
-	if format == "jpeg" {
-		metadata, err := open()
-		if err != nil {
-			return nil, err
-		}
-		orientation = archive.JPEGOrientation(metadata)
-		metadata.Close()
-	}
 	bounds := source.Bounds()
-	width, height := coverSize(bounds.Dx(), bounds.Dy(), orientation)
 	target := source
-	if width != bounds.Dx() || height != bounds.Dy() {
-		target = imaging.Resize(source, width, height, imaging.Box)
+	if w != bounds.Dx() || h != bounds.Dy() {
+		target = imaging.Resize(source, w, h, imaging.Box)
 	}
 	var output bytes.Buffer
 	err = jpeg.Encode(&output, orientCover(target, orientation), &jpeg.Options{Quality: 85})

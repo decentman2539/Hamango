@@ -8,6 +8,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"os"
@@ -18,6 +19,26 @@ import (
 
 	"mangagopher/internal/archive"
 )
+
+func TestCoverUsesGIFFrameDimensions(t *testing.T) {
+	palette := color.Palette{color.White, color.Black}
+	frame := image.NewPaletted(image.Rect(5, 20, 105, 70), palette)
+	var buf bytes.Buffer
+	if err := gif.EncodeAll(&buf, &gif.GIF{
+		Image: []*image.Paletted{frame}, Delay: []int{0},
+		Config: image.Config{ColorModel: palette, Width: 800, Height: 800},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := testCovers(t).UploadThumbnail(context.Background(), buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width != 100 || cfg.Height != 50 {
+		t.Fatalf("expected original first frame, got %dx%d: %v", cfg.Width, cfg.Height, err)
+	}
+}
 
 func TestAVIFConcurrentPreviews(t *testing.T) {
 	db, err := sql.Open("sqlite3", ":memory:")
@@ -169,7 +190,7 @@ func TestCoverSelectionAndCache(t *testing.T) {
 }
 
 func TestEPUBUsesDeclaredLegacyCover(t *testing.T) {
-	data, err := renderCover(context.Background(), "../archive/testdata/legacy-cover.epub", 1)
+	data, err := newRenderBudget(1).renderCover(context.Background(), "../archive/testdata/legacy-cover.epub", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +206,7 @@ func TestEPUBUsesDeclaredLegacyCover(t *testing.T) {
 
 func TestJPEGCoverOrientation(t *testing.T) {
 	for index, corners := range []string{"0123", "1032", "3210", "2301", "0213", "2031", "3120", "1302"} {
-		data, err := renderCover(context.Background(), "testdata/jpeg-orientation.cbz", index+1)
+		data, err := newRenderBudget(1).renderCover(context.Background(), "testdata/jpeg-orientation.cbz", index+1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -233,7 +254,7 @@ func TestCoverPreservesFineScreenTone(t *testing.T) {
 	if err := os.WriteFile(path, book.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	data, err := renderCover(context.Background(), path, 1)
+	data, err := newRenderBudget(1).renderCover(context.Background(), path, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,11 +345,11 @@ func TestCanceledPreviewLeavesBusyQueue(t *testing.T) {
 }
 
 func TestJPEGCoverWithXMPBeforeEXIF(t *testing.T) {
-	data, err := renderCover(context.Background(), "testdata/jpeg-xmp-orientation.cbz", 1)
+	data, err := newRenderBudget(1).renderCover(context.Background(), "testdata/jpeg-xmp-orientation.cbz", 1)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := renderCover(context.Background(), "testdata/jpeg-orientation.cbz", 6)
+	want, err := newRenderBudget(1).renderCover(context.Background(), "testdata/jpeg-orientation.cbz", 6)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -338,8 +359,9 @@ func TestJPEGCoverWithXMPBeforeEXIF(t *testing.T) {
 }
 
 func BenchmarkCBRCover(b *testing.B) {
+	budget := newRenderBudget(1)
 	for range b.N {
-		data, err := renderCover(context.Background(), "../archive/testdata/colors.cbr", 2)
+		data, err := budget.renderCover(context.Background(), "../archive/testdata/colors.cbr", 2)
 		if err != nil || len(data) == 0 {
 			b.Fatal(err)
 		}

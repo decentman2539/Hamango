@@ -3,6 +3,9 @@ package reader
 import (
 	"context"
 	"errors"
+	"os"
+	"strconv"
+	"strings"
 	"sync"
 )
 
@@ -23,15 +26,71 @@ type renderJob struct {
 }
 
 type renderBudget struct {
-	slots   chan struct{}
-	mu      sync.Mutex
-	jobs    map[string]*renderJob
-	pending int
-	idle    chan struct{}
+	slots     chan struct{}
+	mu        sync.Mutex
+	jobs      map[string]*renderJob
+	pending   int
+	idle      chan struct{}
+	jpegBytes int64
+	jpegUsed  int64
+	jpegReady chan struct{}
 }
 
 func newRenderBudget(n int) *renderBudget {
-	return &renderBudget{slots: make(chan struct{}, n), jobs: make(map[string]*renderJob)}
+	return &renderBudget{slots: make(chan struct{}, n), jobs: make(map[string]*renderJob), jpegBytes: jpegBudget()}
+}
+
+// Native progressive JPEG may keep three planes of 16-bit DCT coefficients
+// even when decoding at 1/8 scale. Leave a quarter of the container for the
+// application. With no container limit, the normal renderer slots suffice.
+func jpegBudget() int64 {
+	for _, path := range []string{"/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"} {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			if n, err := strconv.ParseInt(strings.TrimSpace(string(data)), 10, 64); err == nil && n > 0 {
+				return n - n/4
+			}
+		}
+	}
+	return 0
+}
+
+func (b *renderBudget) acquireJPEG(ctx context.Context, pixels int) error {
+	if b.jpegBytes == 0 {
+		return ctx.Err()
+	}
+	for {
+		b.mu.Lock()
+		// Always allow a single page to make progress.
+		if b.jpegUsed == 0 || b.jpegUsed+int64(pixels)*6 <= b.jpegBytes {
+			b.jpegUsed += int64(pixels) * 6
+			b.mu.Unlock()
+			return nil
+		}
+		if b.jpegReady == nil {
+			b.jpegReady = make(chan struct{})
+		}
+		ready := b.jpegReady
+		b.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ready:
+		}
+	}
+}
+
+func (b *renderBudget) releaseJPEG(pixels int) {
+	if b.jpegBytes == 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.jpegUsed -= int64(pixels) * 6
+	if b.jpegReady != nil {
+		close(b.jpegReady)
+		b.jpegReady = nil
+	}
 }
 
 // Only foreground work queues for slots. Background work starts when idle,

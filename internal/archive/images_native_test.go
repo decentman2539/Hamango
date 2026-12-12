@@ -5,9 +5,103 @@ package archive
 import (
 	"bytes"
 	"encoding/base64"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
+	"image/color"
+	"image/jpeg"
+	"image/png"
 	"testing"
 )
+
+func TestPNGThumbnailWithTransparencyAndMetadata(t *testing.T) {
+	// A palette with tRNS and a text chunk that does not affect the pixels.
+	src := image.NewPaletted(image.Rect(0, 0, 8, 8), color.Palette{
+		color.NRGBA{R: 255, A: 0}, color.NRGBA{G: 255, A: 255},
+	})
+	for y := 0; y < 8; y++ {
+		for x := 0; x < 8; x++ {
+			src.SetColorIndex(x, y, uint8(x%2))
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, src); err != nil {
+		t.Fatal(err)
+	}
+	data := buf.Bytes()
+	chunk := []byte("tEXtComment\x00not image data")
+	var file bytes.Buffer
+	file.Write(data[:33]) // signature and IHDR
+	binary.Write(&file, binary.BigEndian, uint32(len(chunk)-4))
+	file.Write(chunk)
+	binary.Write(&file, binary.BigEndian, crc32.ChecksumIEEE(chunk))
+	file.Write(data[33:])
+	cfg, err := png.DecodeConfig(bytes.NewReader(file.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeThumbnail(&file, "png", cfg, 2, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, g, b, _ := got.At(1, 1).RGBA()
+	if r != 0 || g>>8 != 128 || b != 0 {
+		t.Fatalf("palette transparency and averaging: %v, %v, %v", r, g, b)
+	}
+}
+
+func TestScaledComicImages(t *testing.T) {
+	src := image.NewRGBA(image.Rect(0, 0, 1921, 1281))
+	for y := 0; y < 1281; y++ {
+		for x := 0; x < 1921; x++ {
+			src.SetRGBA(x, y, color.RGBA{R: 220, B: 30, A: 255})
+		}
+	}
+	for _, format := range []string{"jpeg", "png"} {
+		t.Run(format, func(t *testing.T) {
+			var buf bytes.Buffer
+			if format == "jpeg" {
+				if err := jpeg.Encode(&buf, src, nil); err != nil {
+					t.Fatal(err)
+				}
+			} else if err := png.Encode(&buf, src); err != nil {
+				t.Fatal(err)
+			}
+			cfg, _, err := image.DecodeConfig(bytes.NewReader(buf.Bytes()))
+			if err != nil {
+				t.Fatal(err)
+			}
+			decode := func(data []byte) (image.Image, error) {
+				return DecodeThumbnail(bytes.NewReader(data), format, cfg, 320, 213)
+			}
+			got, err := decode(buf.Bytes())
+			if err != nil {
+				t.Fatal(err)
+			}
+			size := got.Bounds().Size()
+			if size.X < 320 || size.Y < 213 || size.X > 640 || size.Y > 426 {
+				t.Fatalf("unexpected intermediate size %v", size)
+			}
+			r, _, b, _ := got.At(size.X-1, size.Y-1).RGBA()
+			if r>>8 < 215 || b>>8 > 35 {
+				t.Fatalf("wrong edge color %d %d", r>>8, b>>8)
+			}
+			if _, err := decode(buf.Bytes()[:buf.Len()/2]); err == nil {
+				t.Fatal("accepted incomplete image")
+			}
+			if format == "jpeg" {
+				partial := bytes.Clone(buf.Bytes()[:buf.Len()/2])
+				if _, err := decode(append(partial, 0xff, 0xd9)); err == nil {
+					t.Fatal("accepted incomplete JPEG scan with end marker")
+				}
+			}
+			cfg.Width++
+			if _, err := decode(buf.Bytes()); err == nil {
+				t.Fatal("accepted a changed source header")
+			}
+		})
+	}
+}
 
 func TestWebPScaledDecode(t *testing.T) {
 	// A solid blue lossless 640x320 frame.

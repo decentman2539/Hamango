@@ -98,3 +98,29 @@ func TestPreviewReusesWarmedPage(t *testing.T) {
 		t.Fatal("cache hit reopened file", err)
 	}
 }
+
+func TestLargeJPEGAdmission(t *testing.T) {
+	b := newRenderBudget(2)
+	b.jpegBytes = 144 << 20
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if err := b.acquireJPEG(ctx, 3840*5495); err != nil {
+		t.Fatal(err)
+	}
+	short, stop := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer stop()
+	if err := b.acquireJPEG(short, 3840*5495); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("second large JPEG should wait until canceled: %v", err)
+	}
+	if err := b.acquireJPEG(ctx, 1200*1800); err != nil {
+		t.Fatal(err)
+	}
+	b.releaseJPEG(1200 * 1800)
+	b.releaseJPEG(3840 * 5495)
+	b.jpegBytes = 1024 << 20
+	for range 2 {
+		if err := b.acquireJPEG(ctx, 3840*5495); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
