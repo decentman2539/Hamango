@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import {Images, Keyboard, Maximize, Minimize, Settings2, EyeOff} from '@lucide/vue'
+import ComicPage from './ComicPage.vue'
+import {ChevronLeft, ChevronRight, SkipBack, SkipForward, Images, Keyboard, Maximize, Minimize, Settings2, EyeOff} from '@lucide/vue'
 import {computed,nextTick,ref,watch,onMounted,onUnmounted} from 'vue'
 import {onBeforeRouteLeave,onBeforeRouteUpdate,useRoute,useRouter,type RouteLocationRaw} from 'vue-router'
 import {useShelfReturn} from './shelfScroll'
@@ -71,14 +72,6 @@ watch(() => book.value?.pages, pages => {
   if (pages && n.value > pages) n.value = pages
 })
 watch(n,page=>{if(anchorTarget.value?.page!==page)anchorTarget.value=undefined})
-const comicImage = ref<HTMLImageElement>()
-const slowComicPage = ref(false)
-watch(comicImage, (image, _, cleanup) => {
-  slowComicPage.value = false
-  if (!image || image.complete) return
-  const timer = window.setTimeout(() => { slowComicPage.value = !image.complete }, 400)
-  cleanup(() => window.clearTimeout(timer))
-}, {flush:'post'})
 const pageFailed = ref(false)
 watch([book, n], () => { pageFailed.value = false })
 const ready=ref(false)
@@ -442,6 +435,7 @@ const shortcutHelp = ref<HTMLDialogElement>()
 const shortcuts = computed(() => [
   [vertical.value ? '↑ / ↓' : '← / →', '翻页'],
   ...(continuous.value ? [['↑ / ↓', '滚动页面'], ['Space / PageUp / PageDown', '按屏滚动'], ['N', '切换页间距'], ['P', '切换两侧留白']] : []),
+  ...(!continuous.value && !isEpub.value ? [['Space / PageDown / PageUp', '整页翻阅']] : []),
   ['Home / End', '首页 / 末页'],
   [isEpub.value ? 'L / R' : 'L / R / V', '切换阅读方向'],
   ...(!isEpub.value && !continuous.value ? [['W', '进入连续滚动'], ['D', '切换翻页布局']] : []),
@@ -556,10 +550,12 @@ function key(event: KeyboardEvent) {
     case ' ':
     case 'PageDown':
     case 'PageUp': {
-      if (!continuous.value || !stage.value) return
+      if (!stage.value) return
       if (pressed === ' ' && (event.target as HTMLElement)?.closest('button, a, summary')) return
       const backward = pressed === 'PageUp' || (pressed === ' ' && event.shiftKey)
-      scrollContinuous(backward, event.repeat)
+      if (continuous.value) scrollContinuous(backward, event.repeat)
+      else if (!isEpub.value && stage.value.scrollHeight <= stage.value.clientHeight + 1) move(backward ? -1 : 1, event.repeat)
+      else return
       break
     }
     case 'ArrowDown':
@@ -596,6 +592,14 @@ async function fullscreen() {
 
 const previousPageButton = ref<HTMLButtonElement>()
 const nextPageButton = ref<HTMLButtonElement>()
+const editingPage = ref(false)
+const jumpInput = ref<HTMLInputElement>()
+watch(jumpInput, input => input?.select(), {flush:'post'})
+function submitPage(input:HTMLInputElement) {
+  editingPage.value = false
+  if (input.value && input.validity.valid) goToPage(input.valueAsNumber)
+  pageSlider.value?.focus({preventScroll:true})
+}
 const pageSlider = ref<HTMLInputElement>()
 watch(n, page => {
   if (!continuous.value) stage.value?.scrollTo(0, 0)
@@ -649,8 +653,8 @@ onUnmounted(() => {
       <EpubPage :bottom-inset="bottomInset" :inset="controls ? chapterInset : 0" ref="epubPage" v-else-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="pageURL" :src="pageURL" :page="n" :target="anchorTarget" @jump="jumpToEntry" @load="record" @error="pageFailed=true"/>
       <RenderedImage v-else-if="canRender && isPDF" :key="pageURL+':'+(preferencesState === 'loading')"
         :src="pageURL" :alt="'第 '+n+' 页'" @load="record()" @error="pageFailed=true"/>
-      <img v-else-if="canRender" ref="comicImage" :key="pageURL+':'+(preferencesState === 'loading')" :src="pageURL" :alt="'第 '+n+' 页'" @load="slowComicPage=false; record(anchorTarget?.block ?? 0)" @error="pageFailed=true">
-      <span v-if="slowComicPage" role="status" class="comic-loading">正在加载第 {{n}} 页</span>
+      <ComicPage v-else-if="canRender" :key="book.id+':'+fileVersion+':'+(preferencesState === 'loading')"
+        :page="n" :count="book.pages" :url="imageURL" @load="record()" @error="pageFailed=true"/>
     </div>
     <p v-if="boundaryBook" class="reader-message boundary-prompt" role="status">{{boundaryBook === 'next' ? '再按一次阅读下一本' : '再按一次阅读上一本'}}</p>
     <dialog ref="shortcutHelp" class="page-explorer" aria-label="快捷键">
@@ -741,12 +745,14 @@ onUnmounted(() => {
         </div>
       </nav>
       <footer ref="footer" v-if="ready" class="reader-bottom">
-        <button ref="previousPageButton" :disabled="!canRender || (activeSpread?.first ?? n)===1" @click="move(-1)">上一页</button>
-        <label>页码 <input ref="pageSlider" type="range" min="1" :max="book.pages" :value="n" @input="goToPage(Number(($event.target as HTMLInputElement).value))" :dir="continuous ? 'ltr' : horizontalDirection"></label>
-        <output>{{activeSpread && activeSpread.first !== activeSpread.last ? `${activeSpread.first}–${activeSpread.last}` : n}} / {{book.pages}}</output>
-        <button ref="nextPageButton" :disabled="!canRender || (activeSpread?.last ?? n)===book.pages" @click="move(1)">下一页</button>
-        <RouterLink v-if="siblings?.previous" :to="{path:'/book/'+siblings.previous+'/read',query:route.query}">阅读上一本</RouterLink>
-        <RouterLink v-if="siblings?.next" :to="{path:'/book/'+siblings.next+'/read',query:route.query}">阅读下一本</RouterLink>
+        <RouterLink v-if="siblings?.previous" :to="{path:'/book/'+siblings.previous+'/read',query:route.query}" aria-label="阅读上一本" title="阅读上一本"><SkipBack :size="18"/></RouterLink>
+        <button ref="previousPageButton" :disabled="!canRender || (activeSpread?.first ?? n)===1" @click="move(-1)" aria-label="上一页" title="上一页"><ChevronLeft/></button>
+        <input ref="pageSlider" aria-label="页码" type="range" min="1" :max="book.pages" :value="n" @input="goToPage(Number(($event.target as HTMLInputElement).value))" :dir="continuous ? 'ltr' : horizontalDirection">
+        <input v-if="editingPage" class="jump-page" aria-label="跳至页码" type="number" inputmode="numeric" min="1" :max="book.pages" :value="n"
+          ref="jumpInput" @keydown.enter.prevent="submitPage($event.target as HTMLInputElement)" @blur="editingPage=false" @keydown.esc="editingPage=false">
+        <button v-else class="page-number" title="跳至页码" aria-label="跳至页码" @click="editingPage=true"><output>{{activeSpread && activeSpread.first !== activeSpread.last ? `${activeSpread.first}–${activeSpread.last}` : n}} / {{book.pages}}</output></button>
+        <button ref="nextPageButton" :disabled="!canRender || (activeSpread?.last ?? n)===book.pages" @click="move(1)" aria-label="下一页" title="下一页"><ChevronRight/></button>
+        <RouterLink v-if="siblings?.next" :to="{path:'/book/'+siblings.next+'/read',query:route.query}" aria-label="阅读下一本" title="阅读下一本"><SkipForward :size="18"/></RouterLink>
       </footer>
     </template>
     <BookLoadStatus v-if="error" class="reader-message" :error="error" @retry="refresh"/>
@@ -771,7 +777,6 @@ onUnmounted(() => {
 .reader-stage[data-background=gray]{background:#212121}
 .reader-stage[data-background=white]{background:white;color:#212121}
 .reader-stage :deep(.render-status){display:grid;height:100%;place-items:center}
-.comic-loading{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);pointer-events:none}
 .page-error p{color:inherit}
 .page-explorer{width:min(38rem,calc(100% - 2rem));max-height:calc(100% - 2rem);padding:1rem;border:0;border-radius:12px;color:#f5f5f5;background:#212121}
 .page-explorer::backdrop{background:#0009}
@@ -811,9 +816,12 @@ onUnmounted(() => {
 .reader-bottom input {accent-color:var(--accent)}
 .reader-top > a {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .reader-top > span,.reader-top .actions {flex-shrink:0}
-.reader-bottom{inset:auto 0 0;flex-wrap:wrap;gap:12px}
-.reader-bottom label{display:flex;align-items:center;gap:8px}
-.reader-bottom input{width:clamp(100px,30vw,460px);padding:0}
+.reader-bottom{inset:auto 0 0;gap:4px;padding-bottom:max(8px,env(safe-area-inset-bottom))}
+.reader-bottom :is(button,a){display:grid;place-items:center;min-width:40px;height:40px;padding:0;background:transparent;border-color:transparent;color:inherit}
+.reader-bottom :is(button,a):hover{color:var(--accent);background:var(--accent-soft)}
+.reader-bottom input[type=range]{flex:1;min-width:40px;max-width:720px;margin:0 6px;padding:0;cursor:pointer}
+.reader-bottom .page-number,.reader-bottom .jump-page{font-variant-numeric:tabular-nums;min-width:72px;white-space:nowrap;padding:0 4px}
+.reader-bottom .jump-page{width:76px;height:40px;text-align:center}
 .reader-options{right:12px;top:calc(100% + 4px);padding:18px;display:grid;gap:14px;border:1px solid #515151}
 .reader-options{
   max-height:calc(100dvh - 100% - 8px);
@@ -839,7 +847,9 @@ onUnmounted(() => {
   .reader-top > a {padding:6px 0}
   .reader-top .actions {grid-column:1 / -1;justify-content:space-between;flex-wrap:wrap}
   .reader-top button,.reader-bottom button {padding:7px;min-height:40px}
-  .reader-bottom {gap:6px}
+  .reader-bottom {gap:0;padding-inline:4px}
+  .reader-bottom :is(button,a){min-width:36px}
+  .reader-bottom .page-number{font-size:13px}
 }
 @media (min-width:480px) and (max-width:600px) and (orientation:landscape) {
   .reader-top {display:flex;align-items:center;justify-content:space-between}
