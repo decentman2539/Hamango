@@ -2080,6 +2080,10 @@ with ZipFile(sys.argv[1], 'a') as book:
     }
     if (process.argv.includes('--reader-interactions')) {
       admin.setDefaultTimeout(5000)
+      // This case requires warmup, which is disabled on metered links.
+      await admin.addInitScript(() => Object.defineProperty(navigator, 'connection', {
+        value:Object.assign(new EventTarget(), {effectiveType:'4g', downlink:20})
+      }))
       await admin.locator('.shelf-ready .card').first().waitFor()
       const book = (await (await admin.request.get(base+'/api/books')).json()).find(b => b.pages >= 4 && b.source.endsWith('.cbz'))
       const prefs = base + '/api/me/reader-preferences'
@@ -2137,6 +2141,27 @@ with ZipFile(sys.argv[1], 'a') as book:
       await grid.nth(2).locator('img').evaluate(img => img.decode())
       await grid.nth(2).click()
       await shown(3)
+      // Closing the grid should stop an outstanding transfer, even if the
+      // server hasn't sent the first byte of the thumbnail yet.
+      const preview = '**/pages/1?*thumbnail=1*'
+      let release
+      const gate = new Promise(resolve => { release = resolve })
+      await admin.route(preview, async route => {
+        await gate
+        await route.continue()
+      }, {times:1})
+      try {
+        const requested = admin.waitForRequest(preview)
+        await admin.keyboard.press('t')
+        const request = await requested
+        const canceled = admin.waitForEvent('requestfailed', {predicate:r => r === request})
+        await admin.keyboard.press('Escape')
+        await canceled
+        await shown(3)
+      } finally {
+        release()
+        await admin.unrouteAll({behavior:'ignoreErrors'})
+      }
       return
     }
     if (process.argv.includes('--comic-buffer')) {

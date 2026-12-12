@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {onBeforeUnmount, ref} from 'vue'
 import {LoaderCircle, RotateCw} from '@lucide/vue'
+import {vCancelImage} from './cancelImage'
 
 defineProps<{page:number; src:string}>()
 const emit = defineEmits<{select:[]}>()
@@ -10,7 +11,8 @@ const waiting = ref(false)
 const failed = ref(false)
 let timer: number | undefined
 
-function retry() {
+function retry(event: Event) {
+  if (!(event.currentTarget as HTMLImageElement).hasAttribute('src')) return
   if (attempt.value >= delays.length) {
     failed.value = true
     return
@@ -33,7 +35,7 @@ onBeforeUnmount(() => window.clearTimeout(timer))
   <button @click="choose">
     <span v-if="failed" class="retry"><RotateCw aria-hidden="true" />重新加载</span>
     <span v-else-if="waiting" class="waiting"><LoaderCircle aria-hidden="true" /></span>
-    <img v-else :src="src+(attempt?'&retry='+attempt:'')" alt="" loading="lazy" decoding="async" @error="retry">
+    <img v-else v-cancel-image :src="src+(attempt?'&retry='+attempt:'')" alt="" loading="lazy" decoding="async" @error="retry">
     <span>第 {{page}} 页</span>
   </button>
 </template>

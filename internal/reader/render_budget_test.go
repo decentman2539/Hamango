@@ -199,3 +199,25 @@ func TestLargeJPEGAdmission(t *testing.T) {
 		}
 	}
 }
+
+func TestAVIFWorkerLimit(t *testing.T) {
+	for _, tc := range []struct {
+		procs        int
+		quota        string
+		priority     renderPriority
+		pixels, want int
+	}{
+		{4, "max 100000", foreground, 28000000, 2},
+		{8, "400000 100000", foreground, 28000000, 2},
+		{8, "250000 100000", foreground, 28000000, 1},
+		{2, "max 100000", foreground, 28000000, 1},
+		{4, "", foreground, 640 * 480, 1},
+		{4, "", speculative, 28000000, 1},
+		{4, "", backfill, 28000000, 1},
+	} {
+		b := renderBudget{cores: availableCores(tc.procs, tc.quota)}
+		if got := b.avifThreads(tc.priority, tc.pixels); got != tc.want {
+			t.Errorf("%+v: got %d workers", tc, got)
+		}
+	}
+}

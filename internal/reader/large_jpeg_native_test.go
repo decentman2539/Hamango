@@ -9,10 +9,56 @@ import (
 	"errors"
 	"image"
 	"image/jpeg"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"mangagopher/internal/archive"
 )
+
+func TestDenseJPEGReleasesBeforeRetry(t *testing.T) {
+	data, err := os.ReadFile("../archive/testdata/dense-444.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	b := newRenderBudget(2)
+	b.decodeBytes = 8 << 10
+	const other = 4 << 10
+	if err := b.acquireDecode(ctx, other); err != nil {
+		t.Fatal(err)
+	}
+	// The sparse grant fits alongside the other decoder. The dense
+	// reservation cannot fit until both partial grants are released.
+	opens := 0
+	open := func() (io.ReadCloser, error) {
+		opens++
+		return io.NopCloser(bytes.NewReader(data)), nil
+	}
+	go func() {
+		for {
+			b.mu.Lock()
+			waiting := b.decodeReady != nil && b.decodeUsed == other
+			b.mu.Unlock()
+			if waiting || ctx.Err() != nil {
+				b.releaseDecode(other)
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	got, err := b.renderImage(ctx, open, archive.MaxPageJPEGPixels, foreground, uint64(len(data)))
+	if err != nil || opens != 2 || b.decodeUsed != 0 {
+		t.Fatalf("dense retry failed: %v after %d opens, %d bytes held", err, opens, b.decodeUsed)
+	}
+	want, err := b.renderImage(ctx, open, archive.MaxPageJPEGPixels, foreground, uint64(len(data)))
+	if err != nil || !bytes.Equal(got, want) || opens != 3 {
+		t.Fatalf("exclusive decode differs: %v, %d opens", err, opens)
+	}
+}
 
 func TestLargeSingleScanJPEGPreview(t *testing.T) {
 	var data bytes.Buffer

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {computed, onMounted, onBeforeUnmount, reactive, ref, watch} from 'vue'
 import RenderedImage from './RenderedImage.vue'
+import {vCancelImage} from './cancelImage'
 
 const props = defineProps<{sizes: {width:number; height:number}[]; page:number; url:(page:number)=>string; pdf:boolean; limited:boolean; scale:'width'|'original'; gap:number; sidePadding:number}>()
 const stripWidth = computed(() => {
@@ -143,7 +144,7 @@ defineExpose({jump, sample})
           <button @click="failed.delete(i+1)">重新加载本页</button>
         </div>
         <RenderedImage v-else-if="pdf" :src="url(i+1)" :alt="`第 ${i+1} 页`" @load="ready(i+1)" @error="failed.add(i+1)"/>
-        <img v-else :key="url(i+1)" :src="url(i+1)" :fetchpriority="i+1 === page ? 'high' : 'auto'" :alt="`第 ${i+1} 页`" @load="stripImage($event,i+1)" @error="stripImage($event,i+1)">
+        <img v-else v-cancel-image :key="url(i+1)" :src="url(i+1)" :fetchpriority="i+1 === page ? 'high' : 'auto'" :alt="`第 ${i+1} 页`" @load="stripImage($event,i+1)" @error="stripImage($event,i+1)">
       </template>
     </div>
   </div>

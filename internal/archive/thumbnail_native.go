@@ -8,7 +8,7 @@ package archive
 #include <stdlib.h>
 #include <jmorecfg.h>
 unsigned long mgEncodeJPEG(uint8_t *pixels, int w, int h, int stride, int quality, uint8_t **output);
-int mgJPEG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height, int denom, int singleScan);
+unsigned long mgJPEG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height, int denom, int singleScan, int quality, uint8_t **output);
 int mgPNG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height);
 */
 import "C"
@@ -80,6 +80,52 @@ func encodeRGBA(img *image.RGBA, quality int) ([]byte, error) {
 	return C.GoBytes(unsafe.Pointer(output), C.int(n)), nil
 }
 
+func jpegScale(w, h, width, height int) (denom, sw, sh int) {
+	denom = 1
+	for denom < 8 && w/(2*denom) >= width && h/(2*denom) >= height {
+		denom *= 2
+	}
+	return denom, (w + denom - 1) / denom, (h + denom - 1) / denom
+}
+
+func fullFrameJPEG(cfg image.Config) bool {
+	return cfg.ColorModel == color.CMYKModel || cfg.Width > C.JPEG_MAX_DIMENSION || cfg.Height > C.JPEG_MAX_DIMENSION
+}
+
+// TranscodeJPEG returns nil without consuming the input if row-wise
+// conversion is unavailable. Large single-scan pages keep the same limits
+// and header checks as DecodeThumbnail.
+func TranscodeJPEG(r io.Reader, cfg image.Config, width, height, quality int, reserve func(int64) error) ([]byte, error) {
+	w, h := cfg.Width, cfg.Height
+	if width < 1 || height < 1 || width > 1800 || height > 1800 || w < width || h < height || w > MaxPageJPEGPixels/h || fullFrameJPEG(cfg) {
+		return nil, nil
+	}
+	denom, sw, sh := jpegScale(w, h, width, height)
+	if sw > 2*width || sh > 2*height {
+		return nil, nil
+	}
+	var singleScan C.int
+	if w > MaxThumbnailPixels/h {
+		if denom < 4 {
+			return nil, nil
+		}
+		singleScan = 1
+	}
+	in := &thumbnailInput{Reader: r, reserveJPEG: reserve}
+	input := cgo.NewHandle(in)
+	defer input.Delete()
+	var output *C.uint8_t
+	n := C.mgJPEG(C.uintptr_t(input), nil, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), singleScan, C.int(quality), &output)
+	defer C.free(unsafe.Pointer(output))
+	if in.err != nil {
+		return nil, in.err
+	}
+	if n == 0 || n > 1<<31-1 {
+		return nil, errors.New("cannot transcode JPEG")
+	}
+	return C.GoBytes(unsafe.Pointer(output), C.int(n)), nil
+}
+
 // DecodeThumbnail reduces JPEG during IDCT and finishes modest reductions
 // as rows arrive. The reader handles larger residual reductions.
 func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height int, reserveJPEG func(int64) error) (image.Image, error) {
@@ -88,7 +134,7 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 		return nil, errors.New("invalid thumbnail dimensions")
 	}
 	var singleScan C.int
-	fullJPEG := cfg.ColorModel == color.CMYKModel || w > C.JPEG_MAX_DIMENSION || h > C.JPEG_MAX_DIMENSION
+	fullJPEG := fullFrameJPEG(cfg)
 	if w > MaxThumbnailPixels/h {
 		// Large pages must never fall back to a full frame or require a
 		// full coefficient buffer. Verify the scan count in libjpeg.
@@ -108,10 +154,8 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 			}
 			return jpeg.Decode(r)
 		}
-		for denom < 8 && w/(2*denom) >= width && h/(2*denom) >= height {
-			denom *= 2
-		}
-		sw, sh := (w+denom-1)/denom, (h+denom-1)/denom
+		var sw, sh int
+		denom, sw, sh = jpegScale(w, h, width, height)
 		if sw > 2*width || sh > 2*height {
 			width, height = sw, sh
 		}
@@ -136,7 +180,7 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 	pixels := (*C.uint8_t)(&out.Pix[0])
 	var ok C.int
 	if format == "jpeg" {
-		ok = C.mgJPEG(C.uintptr_t(input), pixels, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), singleScan)
+		ok = C.int(C.mgJPEG(C.uintptr_t(input), pixels, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), singleScan, 0, nil))
 		if in.err != nil {
 			return nil, in.err
 		}

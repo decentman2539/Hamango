@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"image/png"
@@ -112,5 +113,64 @@ func TestReadingCacheBounds(t *testing.T) {
 	}
 	if _, ok := cache.get("c"); ok {
 		t.Fatal("negative entries not bounded")
+	}
+}
+
+func TestReadingCacheRestart(t *testing.T) {
+	c := testCovers(t)
+	path := filepath.Join(t.TempDir(), "large.cbz")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := zip.NewWriter(f)
+	page, err := z.Create("1.png")
+	if err != nil {
+		t.Fatal(err)
+	}
+	img := image.NewGray(image.Rect(0, 0, 1200, 1000))
+	rand.New(rand.NewSource(42)).Read(img.Pix)
+	if err := png.Encode(page, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(z.Close(), f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	want, err := c.ReadingImage(ctx, path, 1, "first")
+	if err != nil || len(want) == 0 {
+		t.Fatalf("initial conversion: %v", err)
+	}
+	restarted, err := NewCovers(c.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	restarted.budget = newRenderBudget(0)
+	for _, version := range []string{"first", "replaced", ""} {
+		short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+		got, err := restarted.ReadingImage(short, path, 1, version)
+		cancel()
+		if version == "first" {
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("cached page queued behind a decoder: %v", err)
+			}
+		} else if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("stale hit for %q: %v", version, err)
+		}
+	}
+	for i := range 65 {
+		if _, err := c.db.Exec("INSERT INTO reading_images VALUES (?,?)", fmt.Sprint(i), []byte{1}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count, stale int
+	if err := c.db.QueryRow("SELECT count(*), sum(version='first') FROM reading_images").Scan(&count, &stale); err != nil || count != 64 || stale != 0 {
+		t.Fatalf("eviction: %d entries, %d stale, %v", count, stale, err)
+	}
+	if _, err := c.db.Exec("DROP TABLE reading_images"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.ReadingImage(ctx, path, 1, "new"); err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("broken cache prevented delivery: %v", err)
 	}
 }

@@ -10,8 +10,7 @@ import (
 )
 
 // ReadingImage returns a smaller JPEG or WebP, or nil to stream the original.
-// Use the same foreground slots as previews, but never store reading pages
-// in the thumbnail database.
+// The version includes the page, source file identity and output variant.
 func (c *Covers) ReadingImage(ctx context.Context, path string, page int, version string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -34,11 +33,21 @@ func (c *Covers) ReadingImage(ctx context.Context, path string, page int, versio
 	if size < 256<<10 || (kind != "image/jpeg" && kind != "image/png") {
 		return nil, nil
 	}
+	// A large volume can evict the entire memory cache in one pass. Only
+	// spend a database lookup and write on expensive, versioned pages.
+	persist := version != "" && size >= 1<<20
+	if persist {
+		var hit []byte
+		if err := c.db.QueryRowContext(ctx, "SELECT image FROM reading_images WHERE version=?", version).Scan(&hit); err == nil {
+			c.reading.put(version, hit)
+			return hit, nil
+		}
+	}
 	return c.budget.run(ctx, version, readingPage, func() ([]byte, error) {
 		if data, ok := c.reading.get(version); ok {
 			return data, nil
 		}
-		data, err := c.budget.renderImage(ctx, file.Open, archive.MaxPageJPEGPixels, true, size)
+		data, err := c.budget.renderImage(ctx, file.Open, archive.MaxPageJPEGPixels, readingPage, size)
 		if err != nil {
 			return nil, err
 		}
@@ -49,6 +58,11 @@ func (c *Covers) ReadingImage(ctx context.Context, path string, page int, versio
 			data = nil
 		}
 		c.reading.put(version, data)
+		if persist && len(data) > 0 && len(data) <= 1<<20 {
+			// Cache failures must not turn a successful conversion into an
+			// original download. The insert trigger bounds the FIFO atomically.
+			_, _ = c.db.ExecContext(ctx, "INSERT OR IGNORE INTO reading_images VALUES(?,?)", version, data)
+		}
 		return data, nil
 	})
 }
@@ -115,7 +129,6 @@ func (c *readingCache) get(version string) ([]byte, bool) {
 	return nil, false
 }
 
-// The render budget permits only one writer per version.
 func (c *readingCache) put(version string, data []byte) {
 	const maxBytes = 8 << 20
 	if version == "" || cap(data) > maxBytes {
@@ -123,6 +136,12 @@ func (c *readingCache) put(version string, data []byte) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	// Concurrent disk hits may have raced to promote the same page.
+	for _, e := range c.entries {
+		if e.version == version {
+			return
+		}
+	}
 	for len(c.entries) >= 64 || c.bytes+cap(data) > maxBytes {
 		last := len(c.entries) - 1
 		c.bytes -= cap(c.entries[last].data)

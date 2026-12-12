@@ -24,6 +24,10 @@ func encodeRGBA(img *image.RGBA, quality int) ([]byte, error) { return encodeGoJ
 
 func CompactAVIF(*bufio.Reader) bool { return false }
 
+func TranscodeJPEG(io.Reader, image.Config, int, int, int, func(int64) error) ([]byte, error) {
+	return nil, nil
+}
+
 func DecodeThumbnail(r io.Reader, format string, cfg image.Config, _, _ int, reserveJPEG func(int64) error) (image.Image, error) {
 	if format == "jpeg" && reserveJPEG != nil {
 		if err := reserveJPEG(int64(cfg.Width) * int64(cfg.Height) * 6); err != nil {
@@ -35,7 +39,7 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, _, _ int, res
 }
 
 // The portable decoder returns the full frame. The caller handles resizing.
-func DecodeAVIF(r io.Reader, _, _ int, _ uint64) (image.Image, error) {
+func DecodeAVIF(r io.Reader, _, _ int, _ uint64, _ int) (image.Image, error) {
 	return avif.Decode(r)
 }
 

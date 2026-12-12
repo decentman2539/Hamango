@@ -24,15 +24,11 @@ static int compact_blocks(j_decompress_ptr d) {
 }
 
 typedef struct {
-    JCOEF *values;
-    size_t capacity;
-} ac_row;
-
-typedef struct {
     JBLOCKARRAY window;
     JCOEF *dc;
     uint64_t *ac;
-    ac_row *packed;
+    size_t *row_used;
+    JCOEF *values;
     JDIMENSION width, rows, capacity, previous;
     int save_dc, save_ac;
 } block_plane;
@@ -40,16 +36,18 @@ typedef struct {
 typedef struct {
     block_plane planes[3];
     int count;
+    uintptr_t input;
+    size_t remaining;
+    int64_t dense_cost;
 } block_store;
 
-// The libjpeg pool owns all fixed-size buffers. Dynamically sized rows
-// must also be freed after a decode error or an interrupted scan.
+// The libjpeg pool owns the coefficient windows and masks. Release our
+// sparse row storage even after a decode error or an interrupted scan.
 static void free_blocks(block_store *store) {
     for (int i = 0; i < store->count; ++i) {
         block_plane *p = &store->planes[i];
-        if (!p->packed) continue;
-        for (JDIMENSION y = 0; y < p->rows; ++y) free(p->packed[y].values);
-        free(p->packed);
+        free(p->values);
+        free(p->row_used);
     }
 }
 
@@ -67,8 +65,12 @@ static jvirt_barray_ptr request_blocks(j_common_ptr d, int pool, boolean zero,
     memset(p->dc, 0, n * sizeof(*p->dc));
     memset(p->ac, 0, n * sizeof(*p->ac));
     if (((j_decompress_ptr)d)->scale_denom != 8) {
-        p->packed = calloc(rows, sizeof(ac_row));
-        if (!p->packed) ERREXIT1(d, JERR_OUT_OF_MEMORY, 0);
+        p->row_used = calloc(rows, sizeof(*p->row_used));
+        if (!p->row_used) ERREXIT1(d, JERR_OUT_OF_MEMORY, 0);
+        // Give every row a stable address, touching only its packed prefix.
+        // Reallocating thousands of growing rows fragments the C heap.
+        p->values = malloc(n * 63 * sizeof(JCOEF));
+        if (!p->values) ERREXIT1(d, JERR_OUT_OF_MEMORY, 0);
     }
     return (jvirt_barray_ptr)p;
 }
@@ -89,19 +91,26 @@ static uint64_t nonzero_ac(const JCOEF *block) {
 }
 
 static void pack_row(j_common_ptr d, block_plane *p, JBLOCKROW blocks, uint64_t *masks) {
-    ac_row *row = &p->packed[p->previous];
+    size_t *used = &p->row_used[p->previous];
     size_t n = 0;
     for (JDIMENSION x = 0; x < p->width; ++x) {
         masks[x] = nonzero_ac(blocks[x]);
         n += __builtin_popcountll(masks[x]);
     }
-    if (n > row->capacity) {
-        JCOEF *values = realloc(row->values, n * sizeof(JCOEF));
-        if (!values) ERREXIT1(d, JERR_OUT_OF_MEMORY, 0);
-        row->values = values;
-        row->capacity = n;
+    if (n > *used) {
+        block_store *store = d->client_data;
+        size_t growth = (n - *used) * sizeof(JCOEF);
+        if (growth > store->remaining) {
+            // Ask before growing past the sparse grant. The caller may
+            // release this grant and retry once with the full reservation.
+            if (!mgReserveJPEG(store->input, store->dense_cost))
+                ERREXIT1(d, JERR_OUT_OF_MEMORY, 0);
+            store->remaining = SIZE_MAX;
+        }
+        store->remaining -= growth;
+        *used = n;
     }
-    JCOEF *dest = row->values;
+    JCOEF *dest = p->values + (size_t)p->previous * p->width * 63;
     for (JDIMENSION x = 0; x < p->width; ++x) {
         for (uint64_t bits = masks[x]; bits; bits &= bits - 1)
             *dest++ = blocks[x][__builtin_ctzll(bits)];
@@ -121,14 +130,14 @@ static JBLOCKARRAY access_blocks(j_common_ptr common, jvirt_barray_ptr plane,
     if (p->save_dc) {
         for (JDIMENSION x = 0; x < p->width; ++x) p->dc[prev+x] = blocks[x][0];
     }
-    if (p->save_ac && p->packed) {
+    if (p->save_ac && p->row_used) {
         pack_row(common, p, blocks, p->ac + prev);
     } else if (p->save_ac) {
         for (JDIMENSION x = 0; x < p->width; ++x) p->ac[prev+x] |= nonzero_ac(blocks[x]);
     }
     p->previous = row;
     p->save_dc = write && d->Ss == 0;
-    p->save_ac = write && d->Ss != 0 && (p->packed || d->Al > 0);
+    p->save_ac = write && d->Ss != 0 && (p->row_used || d->Al > 0);
     for (JDIMENSION y = 0; y < count; ++y) {
         size_t start = (size_t)(row + y) * p->width;
         blocks = p->window[y];
@@ -136,8 +145,8 @@ static JBLOCKARRAY access_blocks(j_common_ptr common, jvirt_barray_ptr plane,
         if (!write || (p->save_dc && d->Ah)) {
             for (JDIMENSION x = 0; x < p->width; ++x) blocks[x][0] = p->dc[start+x];
         }
-        if (p->packed && (!write || p->save_ac)) {
-            const JCOEF *src = p->packed[row+y].values;
+        if (p->row_used && (!write || p->save_ac)) {
+            const JCOEF *src = p->values + start * 63;
             for (JDIMENSION x = 0; x < p->width; ++x) {
                 for (uint64_t bits = p->ac[start+x]; bits; bits &= bits - 1)
                     blocks[x][__builtin_ctzll(bits)] = *src++;

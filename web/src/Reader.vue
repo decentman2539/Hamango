@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import PageExplorer from './PageExplorer.vue'
 import ComicPage from './ComicPage.vue'
+import {vCancelImage} from './cancelImage'
 import {X, ChevronLeft, ChevronRight, SkipBack, SkipForward, Images, Keyboard, Maximize, Minimize, Settings2, EyeOff} from '@lucide/vue'
 import {computed,nextTick,ref,watch,onMounted,onUnmounted} from 'vue'
 import {onBeforeRouteLeave,onBeforeRouteUpdate,useRoute,useRouter,type RouteLocationRaw} from 'vue-router'
@@ -697,7 +698,7 @@ onUnmounted(() => {
       <div v-else-if="canRender && activeSpread" :key="spreadKey" class="spread" :dir="horizontalDirection" :class="{'two-slots': displayedPages.length === 2}">
         <div v-for="page in displayedPages" :key="page" class="spread-slot">
           <RenderedImage v-if="page && isPDF" :src="imageURL(page)" :alt="'第 '+page+' 页'" @load="spreadLoaded(page)" @error="pageFailed=true"/>
-          <img v-else-if="page" :src="readingURL(page)" :alt="'第 '+page+' 页'" @load="spreadImage($event,page)" @error="spreadImage($event,page)">
+          <img v-else-if="page" v-cancel-image :src="readingURL(page)" :alt="'第 '+page+' 页'" @load="spreadImage($event,page)" @error="spreadImage($event,page)">
         </div>
       </div>
       <EpubPage :bottom-inset="bottomInset" :inset="controls ? chapterInset : 0" ref="epubPage" v-else-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="pageURL" :src="pageURL" :page="n" :target="anchorTarget" @jump="jumpToEntry" @load="record" @error="pageFailed=true"/>

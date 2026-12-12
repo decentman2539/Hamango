@@ -77,7 +77,7 @@ import (
 const encodedLimit = 32 << 20
 
 func init() {
-	decode := func(r io.Reader) (image.Image, error) { return DecodeAVIF(r, 0, 0, 0) }
+	decode := func(r io.Reader) (image.Image, error) { return DecodeAVIF(r, 0, 0, 0, 1) }
 	config := func(r io.Reader) (image.Config, error) {
 		// Some encoders put a free or profile box before the metadata.
 		// Grow on demand before resorting to the entire encoded file.
@@ -91,7 +91,7 @@ func init() {
 				break
 			}
 		}
-		_, cfg, err := readAVIF(r, true, 0, 0, 0)
+		_, cfg, err := readAVIF(r, true, 0, 0, 0, 1)
 		return cfg, err
 	}
 	for _, magic := range []string{"????ftypavif", "????ftypavis"} {
@@ -116,8 +116,8 @@ func CompactAVIF(r *bufio.Reader) bool {
 }
 
 // DecodeAVIF scales the first frame in YUV before allocating RGB pixels.
-func DecodeAVIF(r io.Reader, width, height int, size uint64) (image.Image, error) {
-	img, _, err := readAVIF(r, false, width, height, size)
+func DecodeAVIF(r io.Reader, width, height int, size uint64, threads int) (image.Image, error) {
+	img, _, err := readAVIF(r, false, width, height, size, threads)
 	return img, err
 }
 
@@ -146,7 +146,7 @@ func readEncodedImage(r io.Reader, size uint64) ([]byte, error) {
 	return data, err
 }
 
-func readAVIF(r io.Reader, configOnly bool, width, height int, size uint64) (image.Image, image.Config, error) {
+func readAVIF(r io.Reader, configOnly bool, width, height int, size uint64, threads int) (image.Image, image.Config, error) {
 	var cfg image.Config
 	data, err := readEncodedImage(r, size)
 	if err != nil {
@@ -161,6 +161,7 @@ func readAVIF(r io.Reader, configOnly bool, width, height int, size uint64) (ima
 		return nil, cfg, errors.New("cannot allocate AVIF decoder")
 	}
 	defer C.avifDecoderDestroy(d)
+	d.maxThreads = C.int(threads)
 	if C.avifDecoderSetIOMemory(d, (*C.uint8_t)(&data[0]), C.size_t(len(data))) != C.AVIF_RESULT_OK || C.avifDecoderParse(d) != C.AVIF_RESULT_OK {
 		return nil, cfg, errors.New("invalid AVIF header")
 	}

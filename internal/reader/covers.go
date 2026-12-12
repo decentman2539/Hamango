@@ -14,7 +14,6 @@ import (
 	_ "image/png"
 	"io"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 
@@ -34,9 +33,13 @@ func NewCovers(db *sql.DB) (*Covers, error) {
  book_id TEXT PRIMARY KEY, page INTEGER NOT NULL DEFAULT 1,
  version TEXT NOT NULL DEFAULT '', thumbnail BLOB) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS page_previews (version TEXT UNIQUE NOT NULL, thumbnail BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS reading_images (version TEXT UNIQUE NOT NULL, image BLOB NOT NULL CHECK(length(image) BETWEEN 1 AND 1048576));
+ CREATE TRIGGER IF NOT EXISTS trim_reading_images AFTER INSERT ON reading_images BEGIN
+   DELETE FROM reading_images WHERE rowid <= NEW.rowid - 64;
+ END;
  CREATE TABLE IF NOT EXISTS cover_candidates(id INTEGER PRIMARY KEY AUTOINCREMENT, book_id TEXT NOT NULL, thumbnail BLOB NOT NULL, UNIQUE(book_id,thumbnail));
  INSERT OR IGNORE INTO cover_candidates(book_id,thumbnail) SELECT book_id,thumbnail FROM covers WHERE version='uploaded';`)
-	return &Covers{db: db, budget: newRenderBudget(min(2, runtime.GOMAXPROCS(0)))}, err
+	return &Covers{db: db, budget: newRenderBudget(renderCores())}, err
 }
 
 func (c *Covers) Select(id string, page, total int) error {
@@ -201,7 +204,7 @@ func (b *renderBudget) renderCover(ctx context.Context, path string, page int, p
 			return result.Bytes(), err
 		}
 	}
-	return b.renderImage(ctx, open, archive.MaxPageJPEGPixels, false, size)
+	return b.renderImage(ctx, open, archive.MaxPageJPEGPixels, priority, size)
 }
 
 var ErrInvalidCover = errors.New("无效的封面图片")
@@ -229,7 +232,7 @@ func (c *Covers) UploadThumbnail(ctx context.Context, image []byte) ([]byte, err
 	return c.budget.run(ctx, "", foreground, func() ([]byte, error) {
 		thumbnail, err := c.budget.renderImage(ctx, func() (io.ReadCloser, error) {
 			return io.NopCloser(bytes.NewReader(image)), nil
-		}, archive.MaxThumbnailPixels, false, uint64(len(image)))
+		}, archive.MaxThumbnailPixels, foreground, uint64(len(image)))
 		if err != nil {
 			return nil, ErrInvalidCover
 		}
@@ -237,12 +240,27 @@ func (c *Covers) UploadThumbnail(ctx context.Context, image []byte) ([]byte, err
 	})
 }
 
-func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadCloser, error), jpegLimit int, reading bool, size uint64) ([]byte, error) {
+// Stop reading abandoned pages between codec fills, including a large
+// preallocated ReadFrom for a compressed AVIF or WebP.
+type pageInput struct {
+	ctx context.Context
+	src io.Reader
+}
+
+func (r pageInput) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.src.Read(p[:min(len(p), 64<<10)])
+}
+
+func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadCloser, error), jpegLimit int, priority renderPriority, size uint64) ([]byte, error) {
+	reading := priority == readingPage
 	stream, err := open()
 	if err != nil {
 		return nil, err
 	}
-	buffered := bufio.NewReader(stream)
+	buffered := bufio.NewReader(pageInput{ctx, stream})
 	config, format, orientation, reopen, err := archive.ImageHeader(buffered)
 	if err != nil {
 		stream.Close()
@@ -267,14 +285,19 @@ func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadClos
 		if err != nil {
 			return nil, err
 		}
-		pixels = stream
+		pixels = pageInput{ctx, stream}
 	}
-	var reserved int64
+	var reserved, retryCost int64
 	reserve := func(cost int64) error {
 		if reading {
 			cost += 24 << 20 // resize buffers and encoded output
 		}
-		if err := b.acquireDecode(ctx, cost); err != nil {
+		if reserved != 0 {
+			if !b.growDecode(reserved, cost) {
+				retryCost = cost
+				return errDecodeGrowth
+			}
+		} else if err := b.acquireDecode(ctx, cost); err != nil {
 			return err
 		}
 		reserved = cost
@@ -303,9 +326,10 @@ func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadClos
 		if err != nil {
 			return nil, err
 		}
-		pixels = stream
+		pixels = pageInput{ctx, stream}
 	}
 	var source image.Image
+	var encoded []byte
 	w, h := coverSize(config.Width, config.Height, orientation)
 	quality := 85
 	if reading {
@@ -318,11 +342,38 @@ func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadClos
 	}
 	switch format {
 	case "avif":
-		source, err = archive.DecodeAVIF(pixels, w, h, size)
+		source, err = archive.DecodeAVIF(pixels, w, h, size, b.avifThreads(priority, config.Width*config.Height))
 	case "webp":
 		source, err = archive.DecodeWebP(pixels, w, h, size)
 	case "jpeg", "png":
-		source, err = archive.DecodeThumbnail(pixels, format, config, w, h, reserve)
+		decode := func(r io.Reader, grant func(int64) error) error {
+			var err error
+			if reading && format == "jpeg" && orientation == 1 {
+				encoded, err = archive.TranscodeJPEG(r, config, w, h, quality, grant)
+				if err != nil || encoded != nil {
+					return err
+				}
+			}
+			source, err = archive.DecodeThumbnail(r, format, config, w, h, grant)
+			return err
+		}
+		err = decode(pixels, reserve)
+		if errors.Is(err, errDecodeGrowth) {
+			// The failed call has already destroyed its coefficient store.
+			// Release before waiting and reopen only after winning the full grant.
+			stream.Close()
+			b.releaseDecode(reserved)
+			reserved = 0
+			if err := b.acquireDecode(ctx, retryCost); err != nil {
+				return nil, err
+			}
+			reserved = retryCost
+			stream, err = open()
+			if err != nil {
+				return nil, err
+			}
+			err = decode(pageInput{ctx, stream}, nil)
+		}
 	default:
 		source, _, err = image.Decode(pixels)
 		if err == nil {
@@ -331,11 +382,14 @@ func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadClos
 		}
 	}
 	stream.Close()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err != nil {
 		return nil, err
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
+	if encoded != nil {
+		return encoded, nil
 	}
 	bounds := source.Bounds()
 	target := source

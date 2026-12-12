@@ -12,6 +12,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"sync"
@@ -20,6 +21,39 @@ import (
 
 	"mangagopher/internal/archive"
 )
+
+type cancelPageStream struct {
+	*bytes.Reader
+	cancel context.CancelFunc
+}
+
+func (s cancelPageStream) Read(p []byte) (int, error) {
+	n, err := s.Reader.Read(p)
+	if s.Reader.Size()-int64(s.Len()) >= 64<<10 {
+		s.cancel()
+	}
+	return n, err
+}
+
+func TestCancelMidDecode(t *testing.T) {
+	img := image.NewGray(image.Rect(0, 0, 1024, 1024))
+	rand.New(rand.NewSource(1)).Read(img.Pix)
+	var src bytes.Buffer
+	if err := jpeg.Encode(&src, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stream := cancelPageStream{bytes.NewReader(src.Bytes()), cancel}
+	b := newRenderBudget(1)
+	b.decodeBytes = 16 << 20
+	_, err := b.renderImage(ctx, func() (io.ReadCloser, error) {
+		return io.NopCloser(stream), nil
+	}, archive.MaxPageJPEGPixels, foreground, uint64(src.Len()))
+	if !errors.Is(err, context.Canceled) || stream.Len() < src.Len()/2 || b.decodeUsed != 0 {
+		t.Fatalf("canceled decode: %v, unread %d/%d, reserved %d", err, stream.Len(), src.Len(), b.decodeUsed)
+	}
+}
 
 func TestJPEGThumbnailSingleStream(t *testing.T) {
 	var src bytes.Buffer
@@ -31,7 +65,7 @@ func TestJPEGThumbnailSingleStream(t *testing.T) {
 	_, err := newRenderBudget(1).renderImage(context.Background(), func() (io.ReadCloser, error) {
 		opens++
 		return io.NopCloser(bytes.NewReader(src.Bytes())), nil
-	}, archive.MaxPageJPEGPixels, false, uint64(src.Len()))
+	}, archive.MaxPageJPEGPixels, foreground, uint64(src.Len()))
 	if err != nil || opens != 1 {
 		t.Fatalf("opened %d times: %v", opens, err)
 	}

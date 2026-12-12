@@ -65,9 +65,22 @@ static span contributors(int dst, double scale, int size) {
     return (span){left, right};
 }
 
+static void start_encoder(j_compress_ptr c, int w, int h, int quality,
+                          uint8_t **output, unsigned long *length) {
+    jpeg_create_compress(c);
+    jpeg_mem_dest(c, output, length);
+    c->image_width = w;
+    c->image_height = h;
+    c->input_components = 4;
+    c->in_color_space = JCS_EXT_RGBA;
+    jpeg_set_defaults(c);
+    jpeg_set_quality(c, quality, TRUE);
+    jpeg_start_compress(c, TRUE);
+}
+
 // JPEG output is opaque. Round after each axis to match the two-pass
 // filter, keeping just the two horizontal rows used by this output row.
-static int resize_jpeg(j_decompress_ptr d, uint8_t *pixels, int width, int height) {
+static int resize_jpeg(j_decompress_ptr d, j_compress_ptr c, uint8_t *pixels, int width, int height) {
     int sw = d->output_width, sh = d->output_height;
     if (sw < width || sh < height || sw > 2*width || sh > 2*height) return 0;
     j_common_ptr common = (j_common_ptr)d;
@@ -86,13 +99,16 @@ static int resize_jpeg(j_decompress_ptr d, uint8_t *pixels, int width, int heigh
             }
         }
         const uint8_t *a = rows[ys.first % 2], *b = rows[ys.last % 2];
-        for (int i = 0; i < width*4; ++i) *pixels++ = (a[i] + b[i] + 1) >> 1;
+        JSAMPROW dst = c ? rows[2] : pixels + (size_t)y * width * 4;
+        for (int i = 0; i < width*4; ++i) dst[i] = (a[i] + b[i] + 1) >> 1;
+        if (c && jpeg_write_scanlines(c, &dst, 1) != 1) return 0;
     }
     return 1;
 }
 
 static int read_jpeg(struct jpeg_decompress_struct *d, uintptr_t input, uint8_t *pixels,
-                     int w, int h, int width, int height, int denom, int singleScan) {
+                     int w, int h, int width, int height, int denom, int singleScan,
+                     j_compress_ptr c, int quality, uint8_t **output, unsigned long *length) {
     jpeg_failure failure;
     d->err = jpeg_std_error(&failure.err);
     failure.err.error_exit = jpeg_fail;
@@ -119,28 +135,67 @@ static int read_jpeg(struct jpeg_decompress_struct *d, uintptr_t input, uint8_t 
         d->mem->access_virt_barray = access_blocks;
         // At most three 10-byte records per 8x8 block, plus the output
         // and scratch rows. Allow one byte per pixel for normal page sizes.
-        if (denom == 8) cost = (int64_t)w * h;
+        if (denom == 8) {
+            cost = (int64_t)w * h;
+        } else {
+            // All components are 1x1 sampled. Each block has 10 fixed
+            // bytes and at most 63 signed AC values. Initially allow 16
+            // per block across the frame, tracking actual row capacities.
+            block_store *store = d->client_data;
+            size_t blocks = (size_t)((w + 7) / 8) * ((h + 7) / 8) * d->num_components;
+            store->input = input;
+            store->remaining = blocks * 16 * sizeof(JCOEF);
+            store->dense_cost = blocks * (10 + 63 * sizeof(JCOEF));
+            cost = blocks * 10 + store->remaining;
+        }
+    } else if (!jpeg_has_multiple_scans(d)) {
+        // Sequential JPEG streams only need scanlines, never a full
+        // coefficient array. Reserve a row workspace and the output.
+        cost = (int64_t)w * 128 + (int64_t)width * height * 4 + (1 << 20);
     }
     if (!mgReserveJPEG(input, cost)) return 0;
     jpeg_start_decompress(d);
     if (d->output_components != 4) return 0;
-    if (d->output_width != width || d->output_height != height)
-        return resize_jpeg(d, pixels, width, height) && jpeg_finish_decompress(d);
-    while (d->output_scanline < d->output_height) {
-        JSAMPROW row = pixels + d->output_scanline * width * 4;
-        if (jpeg_read_scanlines(d, &row, 1) != 1) return 0;
+    // Both codecs share this call's error boundary. No encoded bytes
+    // escape until the entire input has been validated.
+    if (c) {
+        c->err = d->err;
+        start_encoder(c, width, height, quality, output, length);
     }
-    return jpeg_finish_decompress(d);
+    if (d->output_width != width || d->output_height != height) {
+        if (!resize_jpeg(d, c, pixels, width, height)) return 0;
+    } else {
+        if (c) pixels = d->mem->alloc_sarray((j_common_ptr)d, JPOOL_IMAGE, width * 4, 1)[0];
+        while (d->output_scanline < d->output_height) {
+            if (jpeg_read_scanlines(d, &pixels, 1) != 1) return 0;
+            if (c) {
+                if (jpeg_write_scanlines(c, &pixels, 1) != 1) return 0;
+            } else {
+                pixels += width * 4;
+            }
+        }
+    }
+    if (!jpeg_finish_decompress(d)) return 0;
+    if (c) jpeg_finish_compress(c);
+    return 1;
 }
 
-int mgJPEG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height, int denom, int singleScan) {
+unsigned long mgJPEG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height,
+                     int denom, int singleScan, int quality, uint8_t **output) {
     struct jpeg_decompress_struct d = {0};
+    struct jpeg_compress_struct c = {0};
     block_store store = {0};
     d.client_data = &store;
-    int ok = read_jpeg(&d, input, pixels, w, h, width, height, denom, singleScan);
+    unsigned long length = 1;
+    int ok = read_jpeg(&d, input, pixels, w, h, width, height, denom, singleScan,
+                       output ? &c : NULL, quality, output, &length);
+    if (output) {
+        if (!ok && *output) c.dest->term_destination(&c);
+        jpeg_destroy_compress(&c);
+    }
     free_blocks(&store);
     jpeg_destroy_decompress(&d);
-    return ok;
+    return ok ? length : 0;
 }
 
 static int write_jpeg(j_compress_ptr c, uint8_t *pixels, int w, int h, int stride,
@@ -153,15 +208,7 @@ static int write_jpeg(j_compress_ptr c, uint8_t *pixels, int w, int h, int strid
         if (*output) c->dest->term_destination(c);
         return 0;
     }
-    jpeg_create_compress(c);
-    jpeg_mem_dest(c, output, length);
-    c->image_width = w;
-    c->image_height = h;
-    c->input_components = 4;
-    c->in_color_space = JCS_EXT_RGBA;
-    jpeg_set_defaults(c);
-    jpeg_set_quality(c, quality, TRUE);
-    jpeg_start_compress(c, TRUE);
+    start_encoder(c, w, h, quality, output, length);
     while (c->next_scanline < c->image_height) {
         JSAMPROW row = pixels + (size_t)c->next_scanline * stride;
         jpeg_write_scanlines(c, &row, 1);

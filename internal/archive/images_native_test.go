@@ -220,7 +220,8 @@ func TestProgressivePreview(t *testing.T) {
 				if err != nil || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) {
 					t.Fatalf("1/%d pixel mismatch: %v", scale, err)
 				}
-				if cost <= 0 || (cost < int64(cfg.Width*cfg.Height*6)) != (sampling == "444" && scale == 8) {
+				if cost <= 0 || (sampling == "420" && cost != int64(cfg.Width*cfg.Height*6)) ||
+					(sampling == "444" && scale == 8 && cost != int64(cfg.Width*cfg.Height)) {
 					t.Fatalf("unexpected 1/%d decode estimate %d", scale, cost)
 				}
 			}
@@ -236,6 +237,66 @@ func TestProgressivePreview(t *testing.T) {
 				t.Fatalf("lost admission error: %v", err)
 			}
 		})
+	}
+}
+
+func TestProgressiveGrowth(t *testing.T) {
+	data, err := os.ReadFile("testdata/dense-444.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	busy := errors.New("no space to grow")
+	var first int64
+	_, err = DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, 16, 16, func(n int64) error {
+		if first == 0 {
+			first = n
+			return nil
+		}
+		if n <= first {
+			t.Fatal("missing increased reservation")
+		}
+		return busy
+	})
+	if !errors.Is(err, busy) {
+		t.Fatalf("dense coefficients exceeded the initial grant without asking: %v", err)
+	}
+}
+
+func TestJPEGRowTranscode(t *testing.T) {
+	for _, name := range []string{"blocks-444.jpg", "blocks-420.jpg", "blocks-420-sequential.jpg", "dense-444.jpg"} {
+		data, err := os.ReadFile("testdata/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, size := range []image.Point{{cfg.Width, cfg.Height}, {31, 28}, {13, 11}} {
+			img, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, size.X, size.Y, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, err := EncodeJPEG(img, 80)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := TranscodeJPEG(bytes.NewReader(data), cfg, size.X, size.Y, 80, nil)
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("%s %v: changed JPEG output: %v", name, size, err)
+			}
+		}
+		if got, err := TranscodeJPEG(bytes.NewReader(data[:len(data)-10]), cfg, 31, 28, 80, nil); err == nil || got != nil {
+			t.Fatal("returned partial JPEG", name)
+		}
+		r := bytes.NewReader(data)
+		if got, err := TranscodeJPEG(r, cfg, 1, 1, 80, nil); got != nil || err != nil || r.Len() != len(data) {
+			t.Fatal("unsupported scale consumed input", name)
+		}
 	}
 }
 
@@ -326,7 +387,7 @@ func TestAVIFScaledDecode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stream.Close()
-	got, err := DecodeAVIF(stream, 320, 200, vol.Pages[0].ImageBytes())
+	got, err := DecodeAVIF(stream, 320, 200, vol.Pages[0].ImageBytes(), 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +398,7 @@ func TestAVIFScaledDecode(t *testing.T) {
 	if r <= b {
 		t.Fatal("expected red thumbnail")
 	}
-	if _, err := DecodeAVIF(bytes.NewReader([]byte("0000ftypavif")), 320, 200, 0); err == nil {
+	if _, err := DecodeAVIF(bytes.NewReader([]byte("0000ftypavif")), 320, 200, 0, 1); err == nil {
 		t.Fatal("accepted truncated AVIF")
 	}
 }

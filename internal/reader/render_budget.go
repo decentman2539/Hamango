@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ const (
 )
 
 var errBusy = errors.New("thumbnail renderer busy")
+var errDecodeGrowth = errors.New("dense JPEG must restart with a larger reservation")
 
 type renderJob struct {
 	done chan struct{}
@@ -28,6 +30,7 @@ type renderJob struct {
 }
 
 type renderBudget struct {
+	cores       int
 	available   int
 	readers     list.List
 	previews    list.List
@@ -41,8 +44,39 @@ type renderBudget struct {
 	decodeReady chan struct{}
 }
 
-func newRenderBudget(n int) *renderBudget {
-	return &renderBudget{available: n, jobs: make(map[string]*renderJob), decodeBytes: decodeBudget()}
+func renderCores() int {
+	quota, err := os.ReadFile("/sys/fs/cgroup/cpu.max")
+	if err != nil {
+		limit, _ := os.ReadFile("/sys/fs/cgroup/cpu/cpu.cfs_quota_us")
+		period, _ := os.ReadFile("/sys/fs/cgroup/cpu/cpu.cfs_period_us")
+		quota = append(append(limit, ' '), period...)
+	}
+	return availableCores(runtime.GOMAXPROCS(0), string(quota))
+}
+
+func newRenderBudget(cores int) *renderBudget {
+	return &renderBudget{cores: cores, available: min(2, cores), jobs: make(map[string]*renderJob), decodeBytes: decodeBudget()}
+}
+
+func availableCores(procs int, quota string) int {
+	fields := strings.Fields(quota)
+	if len(fields) == 2 {
+		limit, _ := strconv.Atoi(fields[0])
+		period, _ := strconv.Atoi(fields[1])
+		if limit > 0 && period > 0 {
+			return min(procs, max(1, limit/period))
+		}
+	}
+	return procs
+}
+
+// Leave room for both renderer slots. Small pages and idle warmup don't
+// warrant the extra decoder worker.
+func (b *renderBudget) avifThreads(priority renderPriority, pixels int) int {
+	if priority == foreground && b.cores >= 4 && pixels >= 4_000_000 {
+		return 2
+	}
+	return 1
 }
 
 // Reserve a quarter of the container for other work. Without a container
@@ -98,6 +132,22 @@ func (b *renderBudget) releaseDecode(bytes int64) {
 		close(b.decodeReady)
 		b.decodeReady = nil
 	}
+}
+
+// Two decoders holding partial grants must never wait on each other.
+// A lone decoder can always grow, just as in acquireDecode.
+func (b *renderBudget) growDecode(current, next int64) bool {
+	if b.decodeBytes == 0 {
+		return true
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	others := b.decodeUsed - current
+	if others != 0 && others+next > b.decodeBytes {
+		return false
+	}
+	b.decodeUsed = others + next
+	return true
 }
 
 // A released slot passes directly to one waiter. After three reading pages
