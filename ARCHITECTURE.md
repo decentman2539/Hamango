@@ -22,6 +22,9 @@ ZIP/CBZ 的原图、尺寸、在线封面、预览和 Mihon 页列表共用 arch
 | `internal/archive/` | 文件版本、阅读目录与尺寸缓存，分析 ZIP、CBZ、RAR、CBR、PDF 和含图像或正文章节的 EPUB，确定页序和页面方向、计算 KOReader 文档标识、读取原图或渲染 PDF 页面 | scan、catalog、HTTP 和阅读流程共用文件版本规则，扫描分析与阅读共用归档读取行为 |
 | `internal/reader/` | 页面与封面交付、缩略图缓存失效、按用户和书籍保存进度、按用户保存阅读设置 | 阅读接口调用，书籍身份取自 catalog，页面取自 archive |
 | `web/src/ComicPage.vue` | 单页漫画的解码、换帧与单页预取 | Reader 提供版本化 URL 和目标页，显示成功后由 Reader 记录进度 |
+| `web/src/readingQuality.ts` | 设备画质偏好、同源传输测速和预取策略 | Reader 按页选择原图或省流图，单页、双页和连续滚动共用同一 URL 规则 |
+| `internal/reader/reading_image.go` | 省流页尺寸、转换收益判断和按字节限制的缓存 | httpapi 对卷册鉴权后调用 Covers.ReadingImage，复用 archive 读取、缩放与原生 WebP 编码，和预览共用渲染预算 |
+| `internal/httpapi/transfer.go` | 协商 JS、CSS、页面尺寸表的传输编码 | Vite 构建预压缩资源，Go 发送静态文件并按需压缩动态尺寸表。 |
 | `web/src/PageExplorer.vue`、`PageThumbnail.vue` | PageExplorer 管理缩略图网格和分组，每张图由 PageThumbnail 管理重试和取消 | Reader 提供页数与 URL，只有选页才通知 Reader 跳转 |
 | `web/src/ShelfSort.vue`、`CatalogPagination.vue` | 系列与卷册排序、上下分页、跳页和键盘导航 | 排序值由页面写入路由，分页保留已有查询参数，历史记录用 hasNext |
 | `web/src/ReadBadge.vue`、`readStatus.ts` | 封面已读角标、读取进度、等待进度写入 | 书架和首页由 catalog 在列表中返回当前账号的完成状态，详情复用单卷进度接口 |

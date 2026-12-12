@@ -11,6 +11,7 @@ import EpubPage from './EpubPage.vue'
 import EpubContents from './EpubContents.vue'
 import BookLoadStatus from './BookLoadStatus.vue'
 import {useBookDetail} from './bookDetail'
+import {useReadingQuality} from './readingQuality'
 import {waitForProgress,writeProgress} from './readStatus'
 import {completedScan,message} from './library'
 const route=useRoute(), router=useRouter(), n=ref(1)
@@ -228,6 +229,12 @@ async function readPreferences() {
 const isEpub = computed(() => book.value?.source.toLowerCase().endsWith('.epub'))
 const isPDF = computed(() => book.value?.source.toLowerCase().endsWith('.pdf'))
 const continuous = computed(() => !isEpub.value && readingLayout.value === 'webtoon')
+const {quality, save, limited, prefetch} = useReadingQuality(pageURL)
+const supportsQuality = computed(() => /\.(zip|cbz)$/i.test(book.value?.source ?? ''))
+const originalScale = computed(() => (continuous.value ? preferences.value.continuousScale : preferences.value.scale) === 'original')
+const reduced = computed(() => supportsQuality.value && !originalScale.value && save.value)
+const readingURL = (page:number) => imageURL(page) + (reduced.value ? '&quality=save' : '')
+watch(reduced, () => { pageFailed.value = false })
 const vertical = computed(() => !isEpub.value && !continuous.value && readingDirection.value === 'vertical')
 const horizontalDirection = computed(() => readingDirection.value === 'rtl' ? 'rtl' : 'ltr')
 const doublePage = computed(() => !isEpub.value && ['cover', 'paired'].includes(readingLayout.value))
@@ -258,7 +265,7 @@ watch([() => book.value?.id, () => book.value?.pages, fileVersion, needsSizes, o
     }
   }, {immediate: true})
 
-const canRender = computed(() => ready.value && (!needsSizes.value || pageSizes.value !== undefined))
+const canRender = computed(() => ready.value && preferencesState.value !== 'loading' && (!needsSizes.value || pageSizes.value !== undefined))
 interface Spread {first: number; last: number; blank?: 'before' | 'after'}
 const spreadByPage = computed(() => {
   const pages = pageSizes.value?.map(({width, height}) => width <= 0 || height <= 0 || width > height)
@@ -278,7 +285,7 @@ const spreadByPage = computed(() => {
   return groups
 })
 const activeSpread = computed(() => spreadByPage.value[n.value])
-const spreadKey = computed(() => `${book.value?.id}:${fileVersion.value}:${readingLayout.value}:${activeSpread.value?.first}:${activeSpread.value?.last}`)
+const spreadKey = computed(() => `${book.value?.id}:${fileVersion.value}:${readingLayout.value}:${activeSpread.value?.first}:${activeSpread.value?.last}:${reduced.value}`)
 const displayedPages = computed(() => {
   const group = activeSpread.value
   if (!group) return []
@@ -291,9 +298,15 @@ const loadedPages = new Set<number>()
 watch([spreadKey, pageFailed], () => loadedPages.clear(), {flush:'sync'})
 function spreadLoaded(page: number) {
   const group = activeSpread.value
-  if (!group || pageFailed.value || loadedPages.has(page)) return
+  if (!group || page < group.first || page > group.last || pageFailed.value || loadedPages.has(page)) return
   loadedPages.add(page)
   if (loadedPages.size === group.last - group.first + 1) record()
+}
+function spreadImage(event: Event, page: number) {
+  const image = event.currentTarget as HTMLImageElement
+  if (!image.isConnected || image.getAttribute('src') !== readingURL(page)) return
+  if (event.type === 'error') pageFailed.value = true
+  else spreadLoaded(page)
 }
 
 const scaleOptions = [
@@ -439,10 +452,9 @@ function tap(event: MouseEvent) {
 
 const explorerOpen = ref(false)
 const visible = ref(!document.hidden)
-watch([displayedPage, pageURL, explorerOpen, visible, pageFailed], ([displayed], _, cleanup) => {
+watch([displayedPage, pageURL, explorerOpen, visible, pageFailed, limited], ([displayed], _, cleanup) => {
   const page = activeSpread.value?.last ?? n.value
-  const connection = (navigator as Navigator & {connection?:{saveData:boolean}}).connection
-  if (displayed !== imageURL(page) || explorerOpen.value || !visible.value || pageFailed.value || connection?.saveData) return
+  if (displayed !== imageURL(page) || explorerOpen.value || !visible.value || pageFailed.value || limited.value) return
   const request = new AbortController()
   const timer = window.setTimeout(() => {
     void fetch(displayed+'&warm=1', {signal:request.signal, priority:'low'}).catch(() => {})
@@ -681,18 +693,18 @@ onUnmounted(() => {
         <button @click="orientationAttempt++">重试</button>
       </div>
       <Webtoon v-else-if="canRender && continuous && pageSizes" ref="webtoon" :key="book.id+':'+fileVersion"
-        :sizes="pageSizes" :scale="preferences.continuousScale" :gap="preferences.pageGap" :side-padding="preferences.sidePadding" :page="n" :url="imageURL" :pdf="!!isPDF" @position="n=$event" @viewed="record(0,$event)"/>
+        :sizes="pageSizes" :scale="preferences.continuousScale" :gap="preferences.pageGap" :side-padding="preferences.sidePadding" :page="n" :url="readingURL" :limited="limited" :pdf="!!isPDF" @position="n=$event" @viewed="record(0,$event)"/>
       <div v-else-if="canRender && activeSpread" :key="spreadKey" class="spread" :dir="horizontalDirection" :class="{'two-slots': displayedPages.length === 2}">
         <div v-for="page in displayedPages" :key="page" class="spread-slot">
           <RenderedImage v-if="page && isPDF" :src="imageURL(page)" :alt="'第 '+page+' 页'" @load="spreadLoaded(page)" @error="pageFailed=true"/>
-          <img v-else-if="page" :src="imageURL(page)" :alt="'第 '+page+' 页'" @load="spreadLoaded(page)" @error="pageFailed=true">
+          <img v-else-if="page" :src="readingURL(page)" :alt="'第 '+page+' 页'" @load="spreadImage($event,page)" @error="spreadImage($event,page)">
         </div>
       </div>
       <EpubPage :bottom-inset="bottomInset" :inset="controls ? chapterInset : 0" ref="epubPage" v-else-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="pageURL" :src="pageURL" :page="n" :target="anchorTarget" @jump="jumpToEntry" @load="record" @error="pageFailed=true"/>
-      <RenderedImage v-else-if="canRender && isPDF" :key="pageURL+':'+(preferencesState === 'loading')"
+      <RenderedImage v-else-if="canRender && isPDF" :key="pageURL"
         :src="pageURL" :alt="'第 '+n+' 页'" @load="record()" @error="pageFailed=true"/>
-      <ComicPage v-else-if="canRender" :key="book.id+':'+fileVersion+':'+(preferencesState === 'loading')"
-        :page="n" :count="book.pages" :url="imageURL" @load="record()" @error="pageFailed=true"/>
+      <ComicPage v-else-if="canRender" :key="book.id+':'+fileVersion"
+        :page="n" :count="book.pages" :url="readingURL" :prefetch="prefetch && visible && !explorerOpen && (!limited || reduced)" @load="record()" @error="pageFailed=true"/>
     </div>
     <p v-if="boundaryBook" class="reader-message boundary-prompt" role="status">{{boundaryBook === 'next' ? '再按一次阅读下一本' : '再按一次阅读上一本'}}</p>
     <dialog ref="shortcutHelp" class="page-explorer" aria-label="快捷键">
@@ -740,6 +752,11 @@ onUnmounted(() => {
           <label v-if="!continuous && !isEpub">滑动翻页 <input type="checkbox" :checked="preferences.swipe" :disabled="saving" @change="changePreference('swipe',$event)"></label>
           <label>始终全屏<input type="checkbox" :checked="preferences.alwaysFullscreen" :disabled="saving" @change="changePreference('alwaysFullscreen',$event)"></label>
           <strong>显示</strong>
+          <label v-if="supportsQuality">阅读画质
+            <select v-model="quality" :disabled="originalScale">
+              <option value="auto">自动</option><option value="save">省流</option><option value="original">原图</option>
+            </select>
+          </label>
           <label v-if="!isEpub">页面布局
             <select :value="readingLayout" :disabled="saving || preferencesState !== 'ready'" @change="changePreference('layout',$event)">
               <option value="single">单页</option>

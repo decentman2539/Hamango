@@ -17,10 +17,15 @@ from PIL import Image
 root = Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--server", type=Path, required=True)
+parser.add_argument("--book", type=Path, help="use a local ZIP/CBZ with at least three pages")
+parser.add_argument("--downlink-mbps", type=float, default=0, help="Chrome download limit in Mbps (0 disables)")
+parser.add_argument("--latency-ms", type=int, default=0, help="Chrome network latency in ms")
 parser.add_argument("--scan-sample", type=Path, help="scan 50,000 instances of this CBZ during page turns")
 parser.add_argument("--scan-copy", action="store_true",
                     help="use independent copies of the scan sample instead of hard links")
 args = parser.parse_args()
+if args.downlink_mbps < 0 or args.latency_ms < 0:
+    parser.error("network limits must be nonnegative")
 if args.scan_copy and not args.scan_sample:
     parser.error("--scan-copy requires --scan-sample")
 
@@ -36,7 +41,17 @@ async function run() {
     const claim = await page.request.post(base + '/api/claim', {data:{email:'bench@example.test',password:'benchmark-reader'}})
     if (!claim.ok()) throw Error('claim failed: ' + claim.status())
     const [book] = await (await page.request.get(base + '/api/books')).json()
-    await page.goto(base + '/#/book/' + book.id + '/read')
+    if (!book || book.pages < 3) throw Error('expected a book with at least three pages')
+    const mbps = Number(process.env.MG_BENCH_DOWNLINK)
+    const latency = Number(process.env.MG_BENCH_LATENCY)
+    if (mbps || latency) {
+      const session = await page.context().newCDPSession(page)
+      await session.send('Network.enable')
+      await session.send('Network.emulateNetworkConditions', {
+        offline:false, latency, downloadThroughput:mbps ? mbps * 125000 : -1, uploadThroughput:-1
+      })
+    }
+    await page.goto(base + '/#/book/' + book.id + '/read', {waitUntil:'commit'})
     async function decode(n) {
       return page.getByAltText('第 ' + n + ' 页', {exact:true}).evaluate(async img => {
         await img.decode()
@@ -44,7 +59,13 @@ async function run() {
           size:[img.naturalWidth,img.naturalHeight]}
       })
     }
-    await decode(1)
+    const first = await decode(1)
+    console.log(JSON.stringify(await page.evaluate(({url, decodedAt, size}) => {
+      const assets = performance.getEntriesByType('resource').filter(e => e.name.includes('/assets/'))
+      return {page:1, ms:decodedAt, size, quality:new URL(url).searchParams.get('quality') || 'original',
+        transferBytes:performance.getEntriesByName(url).at(-1)?.transferSize,
+        assetBytes:assets.reduce((sum, e) => sum + e.encodedBodySize, 0)}
+    }, first)))
     const staging = process.env.MG_BENCH_SCAN
     let jobID
     if (staging) {
@@ -68,8 +89,11 @@ async function run() {
       const decoded = await decode(n)
       windows.push([wallStart, Date.now()])
       const sample = await page.evaluate(({start,n,decoded}) => {
-        const entry = performance.getEntriesByName(decoded.url).filter(e => e.startTime >= start).pop()
+        const entries = performance.getEntriesByName(decoded.url)
+        const entry = entries.filter(e => e.startTime >= start).pop()
         return {page:n, ms:decoded.decodedAt-start, size:decoded.size,
+          quality:new URL(decoded.url).searchParams.get('quality') || 'original',
+          pageBytes:entries.at(-1)?.encodedBodySize,
           transferBytes:entry?.transferSize ?? null,
           requestStartMs:entry ? entry.requestStart-start : null,
           firstByteMs:entry ? entry.responseStart-entry.requestStart : null,
@@ -106,13 +130,16 @@ with tempfile.TemporaryDirectory() as folder:
     dest = Path(folder)
     library = dest / "books"
     library.mkdir()
-    rng = random.Random(7)
-    with zipfile.ZipFile(library / "Benchmark.cbz", "w") as cbz:
-        for n in range(1, 4):
-            image = Image.frombytes("RGB", (2048, 3072), rng.randbytes(2048 * 3072 * 3))
-            jpeg = io.BytesIO()
-            image.save(jpeg, "JPEG", quality=85)
-            cbz.writestr(f"{n}.jpg", jpeg.getvalue())
+    if args.book:
+        shutil.copyfile(args.book, library / "Benchmark.cbz")
+    else:
+        rng = random.Random(7)
+        with zipfile.ZipFile(library / "Benchmark.cbz", "w") as cbz:
+            for n in range(1, 4):
+                image = Image.frombytes("RGB", (2048, 3072), rng.randbytes(2048 * 3072 * 3))
+                jpeg = io.BytesIO()
+                image.save(jpeg, "JPEG", quality=85)
+                cbz.writestr(f"{n}.jpg", jpeg.getvalue())
     staging = dest / "pending-scan"
     if args.scan_sample:
         sample = dest / "scan-sample.cbz"
@@ -143,6 +170,7 @@ with tempfile.TemporaryDirectory() as folder:
             raise RuntimeError("service unavailable")
         subprocess.run(["node", "-e", browser_check], check=True, cwd=root,
                        env={**os.environ, "MG_BENCH_URL": base,
+                            "MG_BENCH_DOWNLINK": str(args.downlink_mbps), "MG_BENCH_LATENCY": str(args.latency_ms),
                             "MG_BENCH_SCAN": str(staging) if args.scan_sample else ""}, timeout=150)
     finally:
         server.terminate()

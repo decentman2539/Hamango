@@ -589,9 +589,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			http.Error(w, "无法读取页面尺寸", http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		w.Header().Set("Cache-Control", "no-store")
-		json.NewEncoder(w).Encode(pages)
+		writePageSizes(w, r, pages)
 	})
 	servePage := func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))
@@ -620,7 +618,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 					if page < 1 || page > book.Pages {
 						continue
 					}
-					key := pageValidator(book, page, stamp, true, false)
+					key := pageValidator(book, page, stamp, thumbnailVariant)
 					if err := covers.WarmPreview(r.Context(), book.Path, page, key); err != nil {
 						break
 					}
@@ -629,12 +627,36 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		validator := pageValidator(book, n, stamp, thumbnail, convertPNG)
+		variant := ""
+		switch {
+		case thumbnail:
+			variant = thumbnailVariant
+		case convertPNG:
+			variant = "-png-v1"
+		case (ext == ".cbz" || ext == ".zip") && query.Get("quality") == "save" && !strings.HasPrefix(r.URL.Path, "/api/v1/"):
+			variant = readingVariant
+		}
+		validator := pageValidator(book, n, stamp, variant)
 		if validator != "" && r.Header.Get("If-None-Match") == validator {
 			w.Header().Set("ETag", validator)
 			w.Header().Set("Cache-Control", "private, no-cache")
 			w.WriteHeader(http.StatusNotModified)
 			return
+		}
+		if variant == readingVariant {
+			data, err := covers.ReadingImage(r.Context(), book.Path, n, validator)
+			if r.Context().Err() != nil {
+				return
+			}
+			if err == nil && data != nil {
+				serveImage(w, r, data, validator)
+				return
+			}
+			if err != nil {
+				// A transient decode failure should not pin the fallback in a client cache.
+				validator = ""
+				w.Header().Set("Cache-Control", "private, no-store")
+			}
 		}
 		if thumbnail {
 			data, err := covers.Preview(r.Context(), book.Path, n, validator)
@@ -642,12 +664,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 				http.Error(w, "cannot render page thumbnail", http.StatusInternalServerError)
 				return
 			}
-			w.Header().Set("Cache-Control", "private, no-cache")
-			if validator != "" {
-				w.Header().Set("ETag", validator)
-			}
-			w.Header().Set("Content-Type", "image/jpeg")
-			http.ServeContent(w, r, "thumbnail.jpg", time.Time{}, bytes.NewReader(data))
+			serveImage(w, r, data, validator)
 			return
 		}
 		stream, kind, err := archive.OpenPage(r.Context(), book.Path, n)
@@ -709,7 +726,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(book.Path)}))
 		http.ServeFile(w, r, book.Path)
 	})
-	mux.Handle("GET /", http.FileServer(http.Dir("web/dist")))
+	mux.Handle("GET /", staticFiles(http.Dir("web/dist")))
 	return withAccounts(mux, accounts, progress, lib)
 }
 
@@ -720,15 +737,23 @@ func pageStamp(path string) string {
 	return ""
 }
 
-func pageValidator(book catalog.Book, n int, stamp string, thumbnail, convertPNG bool) string {
+func serveImage(w http.ResponseWriter, r *http.Request, data []byte, validator string) {
+	w.Header().Set("Cache-Control", "private, no-cache")
+	if validator != "" {
+		w.Header().Set("ETag", validator)
+	}
+	w.Header().Set("Content-Type", http.DetectContentType(data))
+	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
+}
+
+const (
+	thumbnailVariant = "-thumbnail-v1"
+	readingVariant   = "-reading-v1"
+)
+
+func pageValidator(book catalog.Book, n int, stamp, suffix string) string {
 	if stamp == "" {
 		return ""
-	}
-	suffix := ""
-	if thumbnail {
-		suffix = "-thumbnail-v1"
-	} else if convertPNG {
-		suffix = "-png-v1"
 	}
 	return fmt.Sprintf(`W/"%s-%d-%d-%s%s"`, book.ID, archive.AnalysisVersion(book.Path), n, stamp, suffix)
 }

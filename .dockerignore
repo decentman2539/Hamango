@@ -7,6 +7,8 @@
 !internal/**
 !web/
 !web/index.html
+!web/public/
+!web/public/logo.png
 !web/package*.json
 !web/tsconfig*.json
 !web/vite.config.*

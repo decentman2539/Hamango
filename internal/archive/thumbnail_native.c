@@ -98,10 +98,10 @@ static void png_input(png_structp p, png_bytep bytes, size_t n) {
     if (mgReadImage(input, bytes, n) != n) png_error(p, "incomplete image");
 }
 
-// Accumulate one destination row. Keep grayscale as a single channel and
-// composite alpha against black, as the existing JPEG encoder does.
+// Accumulate one row of premultiplied RGBA. JPEG ignores the alpha byte,
+// while transparent reading pages need it to recover straight RGB.
 typedef struct {
-    uint64_t red, green, blue;
+    uint64_t red, green, blue, alpha;
     int end;
 } box;
 
@@ -137,6 +137,7 @@ static int read_png(png_structp p, png_infop info, uintptr_t input, uint8_t *pix
                     for (; sx < b->end; sx++) {
                         uint8_t *v = row + sx * channels;
                         int a = channels % 2 == 0 ? v[channels - 1] : 255;
+                        b->alpha += a;
                         b->red += v[0] * a;
                         if (channels >= 3) {
                             b->green += v[1] * a;
@@ -149,13 +150,14 @@ static int read_png(png_structp p, png_infop info, uintptr_t input, uint8_t *pix
         int x0 = 0;
         for (int x = 0; x < width; x++) {
             box *b = &sums[x];
-            uint64_t count = (uint64_t)(b->end - x0) * (y1 - y0) * (channels == 1 ? 1 : 255);
+            uint64_t area = (uint64_t)(b->end - x0) * (y1 - y0);
+            uint64_t count = area * (channels == 1 ? 1 : 255);
             pixels[0] = (b->red + count / 2) / count;
             pixels[1] = channels < 3 ? pixels[0] : (b->green + count / 2) / count;
             pixels[2] = channels < 3 ? pixels[0] : (b->blue + count / 2) / count;
-            pixels[3] = 255;
+            pixels[3] = channels % 2 == 0 ? (b->alpha + area / 2) / area : 255;
             pixels += 4;
-            b->red = b->green = b->blue = 0;
+            b->red = b->green = b->blue = b->alpha = 0;
             x0 = b->end;
         }
         y0 = y1;

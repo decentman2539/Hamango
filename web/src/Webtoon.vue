@@ -2,7 +2,7 @@
 import {computed, onMounted, onBeforeUnmount, reactive, ref, watch} from 'vue'
 import RenderedImage from './RenderedImage.vue'
 
-const props = defineProps<{sizes: {width:number; height:number}[]; page:number; url:(page:number)=>string; pdf:boolean; scale:'width'|'original'; gap:number; sidePadding:number}>()
+const props = defineProps<{sizes: {width:number; height:number}[]; page:number; url:(page:number)=>string; pdf:boolean; limited:boolean; scale:'width'|'original'; gap:number; sidePadding:number}>()
 const stripWidth = computed(() => {
   const fraction = (100 - 2 * props.sidePadding) / 100
   return `min(${100 - 2 * props.sidePadding}%, ${880 * fraction}px)`
@@ -72,17 +72,19 @@ function ready(page:number) {
   loaded.add(page)
   sample()
 }
+function stripImage(event: Event, page: number) {
+  const image = event.currentTarget as HTMLImageElement
+  if (!image.isConnected || image.getAttribute('src') !== props.url(page)) return
+  if (event.type === 'error') failed.add(page)
+  else ready(page)
+}
 watch([() => props.scale, () => props.gap], () => {
   fitEndPadding()
   jump(current, pageFraction)
 }, {flush:'post'})
-onMounted(() => {
-  stage = strip.value?.parentElement
+function observePages() {
   if (!stage || !strip.value) return
-  width = strip.value.clientWidth
-  readingInset = Math.min(72, stage.clientHeight / 4)
-  fitEndPadding()
-  jump(props.page)
+  observer?.disconnect()
   observer = new IntersectionObserver(entries => {
     for (const entry of entries) {
       const page = Number((entry.target as HTMLElement).dataset.page)
@@ -92,8 +94,22 @@ onMounted(() => {
         loaded.delete(page)
       }
     }
-  }, {root:stage, rootMargin:'450px 0px'})
+  }, {root:stage, rootMargin:props.limited ? '0px' : '450px 0px'})
   for (const element of Array.from(strip.value.children)) observer.observe(element)
+}
+watch(() => props.limited, observePages)
+watch(() => props.url(1), () => {
+  loaded.clear()
+  failed.clear()
+})
+onMounted(() => {
+  stage = strip.value?.parentElement
+  if (!stage || !strip.value) return
+  width = strip.value.clientWidth
+  readingInset = Math.min(72, stage.clientHeight / 4)
+  fitEndPadding()
+  jump(props.page)
+  observePages()
   resizeObserver = new ResizeObserver(() => {
     fitEndPadding()
     const nextWidth = strip.value?.clientWidth
@@ -127,7 +143,7 @@ defineExpose({jump, sample})
           <button @click="failed.delete(i+1)">重新加载本页</button>
         </div>
         <RenderedImage v-else-if="pdf" :src="url(i+1)" :alt="`第 ${i+1} 页`" @load="ready(i+1)" @error="failed.add(i+1)"/>
-        <img v-else :src="url(i+1)" :alt="`第 ${i+1} 页`" @load="ready(i+1)" @error="failed.add(i+1)">
+        <img v-else :key="url(i+1)" :src="url(i+1)" :fetchpriority="i+1 === page ? 'high' : 'auto'" :alt="`第 ${i+1} 页`" @load="stripImage($event,i+1)" @error="stripImage($event,i+1)">
       </template>
     </div>
   </div>

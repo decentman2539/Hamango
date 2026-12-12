@@ -23,6 +23,16 @@ type member struct {
 	Name string
 	memberSource
 }
+
+// ImageBytes returns the encoded page size without inflating the ZIP entry.
+// A zero size also indicates that the archive has no cheap size metadata.
+func (m member) ImageBytes() uint64 {
+	if f, ok := m.memberSource.(*zip.File); ok {
+		return f.UncompressedSize64
+	}
+	return 0
+}
+
 type Volume struct {
 	dimensions  *pageDimensions
 	bookInfo    ComicInfo

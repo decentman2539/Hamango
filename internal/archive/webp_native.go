@@ -5,6 +5,7 @@ package archive
 /*
 #cgo LDFLAGS: -lwebp
 #include <webp/decode.h>
+#include <webp/encode.h>
 
 static int scaledWebP(const uint8_t *data, size_t size, uint8_t *pixels, int width, int height) {
     WebPDecoderConfig cfg;
@@ -30,7 +31,26 @@ import (
 	"errors"
 	"image"
 	"io"
+	"unsafe"
 )
+
+const CanEncodeWebP = true
+
+// EncodeWebP preserves the alpha channel of a downscaled static page.
+func EncodeWebP(img *image.NRGBA) ([]byte, error) {
+	w, h := img.Rect.Dx(), img.Rect.Dy()
+	if w < 1 || h < 1 || w > 1800 || h > 1800 || img.Stride < 4*w || img.Stride > 1<<30 ||
+		int64(len(img.Pix)) < int64(img.Stride)*int64(h-1)+int64(4*w) {
+		return nil, errors.New("invalid WebP input")
+	}
+	var encoded *C.uint8_t
+	n := C.WebPEncodeRGBA((*C.uint8_t)(&img.Pix[0]), C.int(w), C.int(h), C.int(img.Stride), 80, &encoded)
+	if n == 0 {
+		return nil, errors.New("cannot encode WebP page")
+	}
+	defer C.WebPFree(unsafe.Pointer(encoded))
+	return C.GoBytes(unsafe.Pointer(encoded), C.int(n)), nil
+}
 
 // DecodeWebP writes directly into the thumbnail buffer during decode.
 func DecodeWebP(r io.Reader, width, height int) (image.Image, error) {

@@ -24,8 +24,9 @@ import (
 )
 
 type Covers struct {
-	db     *sql.DB
-	budget *renderBudget
+	db      *sql.DB
+	budget  *renderBudget
+	reading readingCache
 }
 
 func NewCovers(db *sql.DB) (*Covers, error) {
@@ -237,6 +238,10 @@ func (c *Covers) UploadThumbnail(ctx context.Context, image []byte) ([]byte, err
 }
 
 func (b *renderBudget) renderCoverImage(ctx context.Context, open func() (io.ReadCloser, error), jpegLimit int) ([]byte, error) {
+	return b.renderImage(ctx, open, jpegLimit, false)
+}
+
+func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadCloser, error), jpegLimit int, reading bool) ([]byte, error) {
 	stream, err := open()
 	if err != nil {
 		return nil, err
@@ -246,6 +251,10 @@ func (b *renderBudget) renderCoverImage(ctx context.Context, open func() (io.Rea
 	if err != nil {
 		stream.Close()
 		return nil, err
+	}
+	if reading && format != "jpeg" && (format != "png" || reopen || !supportedStillPNG(buffered)) {
+		stream.Close()
+		return nil, nil
 	}
 	limit := archive.MaxThumbnailPixels
 	if format == "jpeg" {
@@ -264,11 +273,14 @@ func (b *renderBudget) renderCoverImage(ctx context.Context, open func() (io.Rea
 		}
 		pixels = stream
 	}
-	if format == "jpeg" || format == "avif" {
+	if reading || format == "jpeg" || format == "avif" {
 		// Budget three 16-bit planes for progressive JPEG or high-depth AVIF.
 		// For 8-bit 4:2:0 allow 1.5 bytes/pixel plus one for decoder scratch.
 		area := int64(config.Width * config.Height)
 		cost := area * 6
+		if reading {
+			cost += 24 << 20 // resize buffers and encoded output
+		}
 		if format == "avif" && !reopen && b.decodeBytes > 0 && archive.CompactAVIF(buffered) {
 			cost = area * 5 / 2
 		}
@@ -289,6 +301,15 @@ func (b *renderBudget) renderCoverImage(ctx context.Context, open func() (io.Rea
 	}
 	var source image.Image
 	w, h := coverSize(config.Width, config.Height, orientation)
+	quality := 85
+	if reading {
+		w, h = readingSize(config.Width, config.Height)
+		if w == 0 || (format == "jpeg" && orientation == 0) {
+			stream.Close()
+			return nil, nil
+		}
+		quality = 80
+	}
 	switch format {
 	case "avif":
 		source, err = archive.DecodeAVIF(pixels, w, h)
@@ -317,12 +338,28 @@ func (b *renderBudget) renderCoverImage(ctx context.Context, open func() (io.Rea
 	}
 	var output bytes.Buffer
 	target = orientCover(target, orientation)
+	if reading && format == "png" {
+		opacity, ok := target.(interface{ Opaque() bool })
+		if !ok || !opacity.Opaque() {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			img, ok := target.(*image.NRGBA)
+			if !ok {
+				img = imaging.Clone(target)
+			}
+			return archive.EncodeWebP(img)
+		}
+	}
 	// imaging returns NRGBA. Opaque pixels have the same layout as RGBA,
 	// letting image/jpeg use its direct encoder instead of boxing every pixel.
 	if img, ok := target.(*image.NRGBA); ok && img.Opaque() {
 		target = &image.RGBA{Pix: img.Pix, Stride: img.Stride, Rect: img.Rect}
 	}
-	err = jpeg.Encode(&output, target, &jpeg.Options{Quality: 85})
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	err = jpeg.Encode(&output, target, &jpeg.Options{Quality: quality})
 	return output.Bytes(), err
 }
 

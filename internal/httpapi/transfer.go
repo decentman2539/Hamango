@@ -1,0 +1,128 @@
+package httpapi
+
+import (
+	"cmp"
+	"compress/gzip"
+	"encoding/json"
+	"io"
+	"net/http"
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"mangagopher/internal/archive"
+)
+
+// An explicit preference overrides a wildcard, including q=0.
+func encodingWeight(header, name string) float64 {
+	wildcard := -1.0
+	for _, entry := range strings.Split(header, ",") {
+		coding, params, hasParams := strings.Cut(strings.TrimSpace(entry), ";")
+		coding = strings.TrimSpace(coding)
+		if coding != "*" && !strings.EqualFold(coding, name) {
+			continue
+		}
+		q := 1.0
+		if hasParams {
+			key, value, _ := strings.Cut(params, "=")
+			weight, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+			if err != nil || !strings.EqualFold(strings.TrimSpace(key), "q") || !(weight >= 0 && weight <= 1) {
+				weight = 0
+			}
+			q = weight
+		}
+		if coding != "*" {
+			return q
+		}
+		wildcard = q
+	}
+	if wildcard >= 0 {
+		return wildcard
+	}
+	if name == "identity" {
+		return 1
+	}
+	return 0
+}
+
+// Only Vite's content-addressed scripts and styles can outlive a deployment.
+var hashedAsset = regexp.MustCompile(`^/assets/[\w.-]+-[\w-]{8,}\.(js|css)$`)
+
+func staticFiles(root http.FileSystem) http.Handler {
+	plain := http.FileServer(root)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		name := r.URL.Path
+		if !hashedAsset.MatchString(name) {
+			plain.ServeHTTP(w, r)
+			return
+		}
+		w.Header().Add("Vary", "Accept-Encoding")
+		accept := strings.Join(r.Header.Values("Accept-Encoding"), ",")
+		plainWeight := encodingWeight(accept, "identity")
+		type assetVariant struct {
+			encoding, suffix string
+			weight           float64
+		}
+		variants := [...]assetVariant{
+			{"br", ".br", encodingWeight(accept, "br")},
+			{"gzip", ".gz", encodingWeight(accept, "gzip")},
+			{"", "", plainWeight},
+		}
+		slices.SortStableFunc(variants[:], func(a, b assetVariant) int { return cmp.Compare(b.weight, a.weight) })
+		for _, variant := range variants {
+			if variant.weight == 0 {
+				continue
+			}
+			file, err := root.Open(name + variant.suffix)
+			if err != nil {
+				continue
+			}
+			defer file.Close()
+			info, err := file.Stat()
+			if err != nil || !info.Mode().IsRegular() {
+				continue
+			}
+			w.Header().Set("Cache-Control", "public, max-age=31536000, immutable")
+			if variant.encoding != "" {
+				w.Header().Set("Content-Encoding", variant.encoding)
+			}
+			http.ServeContent(w, r, name, info.ModTime(), file)
+			return
+		}
+		if plainWeight == 0 {
+			w.WriteHeader(http.StatusNotAcceptable)
+			return
+		}
+		http.NotFound(w, r)
+	})
+}
+
+var sizeEncoders = sync.Pool{New: func() any {
+	z, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
+	return z
+}}
+
+func writePageSizes(w http.ResponseWriter, r *http.Request, pages []archive.PageSize) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Add("Vary", "Accept-Encoding")
+	accept := strings.Join(r.Header.Values("Accept-Encoding"), ",")
+	plain, gz := encodingWeight(accept, "identity"), encodingWeight(accept, "gzip")
+	if plain == 0 && gz == 0 {
+		w.WriteHeader(http.StatusNotAcceptable)
+		return
+	}
+	if plain > gz || (plain == gz && len(pages) < 40) {
+		json.NewEncoder(w).Encode(pages)
+		return
+	}
+	w.Header().Set("Content-Encoding", "gzip")
+	z := sizeEncoders.Get().(*gzip.Writer)
+	z.Reset(w)
+	json.NewEncoder(z).Encode(pages)
+	z.Close()
+	z.Reset(io.Discard)
+	sizeEncoders.Put(z)
+}

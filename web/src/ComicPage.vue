@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {onBeforeUnmount, onMounted, ref, watch} from 'vue'
 
-const props = defineProps<{page:number; count:number; url:(page:number)=>string}>()
+const props = defineProps<{page:number; count:number; url:(page:number)=>string; prefetch:boolean}>()
 const emit = defineEmits<{load:[]; error:[]}>()
 const frame = ref<HTMLDivElement>()
 const slow = ref(false)
@@ -11,8 +11,9 @@ function request(page:number, priority:'low'|'high') {
   const image = new Image()
   image.alt = '第 '+page+' 页'
   image.fetchPriority = priority
-  image.src = props.url(page)
-  return {page, image, ready:image.decode().then(() => true, () => false)}
+  const url = props.url(page)
+  image.src = url
+  return {page, url, image, ready:image.decode().then(() => true, () => false)}
 }
 
 // One pending image: promote the speculative request in place on a sequential turn.
@@ -24,7 +25,7 @@ function cancel() {
   slow.value = false
 }
 async function show(page:number, previous:number) {
-  if (pending?.page !== page) {
+  if (pending?.url !== props.url(page)) {
     cancel()
     pending = request(page, 'high')
   }
@@ -32,7 +33,7 @@ async function show(page:number, previous:number) {
   current.image.fetchPriority = 'high'
   timer = window.setTimeout(() => { slow.value = true }, 400)
   const decoded = await current.ready
-  if (pending !== current || props.page !== page || !frame.value) return
+  if (pending !== current || props.url(props.page) !== current.url || !frame.value) return
   pending = undefined
   window.clearTimeout(timer)
   slow.value = false
@@ -43,13 +44,15 @@ async function show(page:number, previous:number) {
   frame.value.replaceChildren(current.image)
   emit('load')
   const next = page + (page < previous ? -1 : 1)
-  const connection = (navigator as Navigator & {connection?:{saveData:boolean}}).connection
-  if (next >= 1 && next <= props.count && !connection?.saveData && !document.hidden) {
+  if (next >= 1 && next <= props.count && props.prefetch) {
     pending = request(next, 'low')
   }
 }
 onMounted(() => show(props.page, props.page))
-watch(() => props.page, show)
+watch([() => props.page, () => props.url(props.page)], ([page], [previous]) => show(page, previous))
+watch(() => props.prefetch, enabled => {
+  if (!enabled && pending && pending.page !== props.page) cancel()
+})
 onBeforeUnmount(cancel)
 </script>
 

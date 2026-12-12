@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"database/sql"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,12 +13,9 @@ import (
 	"mangagopher/internal/reader"
 )
 
-func TestWarmNearbyPreviews(t *testing.T) {
+func pageFixture(t *testing.T, data []byte) (*sql.DB, http.Handler, string, string) {
+	t.Helper()
 	root := t.TempDir()
-	data, err := os.ReadFile("../reader/testdata/jpeg-orientation.cbz")
-	if err != nil {
-		t.Fatal(err)
-	}
 	if err := os.WriteFile(filepath.Join(root, "book.cbz"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -25,7 +23,7 @@ func TestWarmNearbyPreviews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer db.Close()
+	t.Cleanup(func() { db.Close() })
 	lib, err := catalog.Load(root, db)
 	if err != nil {
 		t.Fatal(err)
@@ -46,11 +44,19 @@ func TestWarmNearbyPreviews(t *testing.T) {
 		t.Fatal(err)
 	}
 	app := Handler(lib, nil, accounts, nil, nil, nil, nil, covers)
-	prefix := "/api/books/" + lib.List()[0].ID
+	return db, app, "/api/books/" + lib.List()[0].ID, key.Secret
+}
+
+func TestWarmNearbyPreviews(t *testing.T) {
+	data, err := os.ReadFile("../reader/testdata/jpeg-orientation.cbz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, app, prefix, secret := pageFixture(t, data)
 	get := func(path string, login bool) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodGet, prefix+path, nil)
 		if login {
-			r.Header.Set("X-API-Key", key.Secret)
+			r.Header.Set("X-API-Key", secret)
 		}
 		w := httptest.NewRecorder()
 		app.ServeHTTP(w, r)
