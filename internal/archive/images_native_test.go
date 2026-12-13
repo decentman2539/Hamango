@@ -336,6 +336,67 @@ func TestProgressiveRows(t *testing.T) {
 	}
 }
 
+func TestProgressiveLayouts(t *testing.T) {
+	for _, sampling := range []string{"422", "420", "gray"} {
+		t.Run(sampling, func(t *testing.T) {
+			data, err := os.ReadFile("testdata/rows-" + sampling + ".jpg")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// With unknown size libjpeg reads the complete frame. The row
+			// decoder must match it even at a partial final MCU and at 1/8,
+			// where chroma may use a different IDCT size from luminance.
+			for _, scale := range []int{1, 2, 4, 8} {
+				w, h := cfg.Width/scale, cfg.Height/scale
+				want, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, w, h, DecodeOptions{})
+				if err != nil {
+					t.Fatal(err)
+				}
+				opts := DecodeOptions{Size: uint64(len(data))}
+				got, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, w, h, opts)
+				if err != nil || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) {
+					t.Fatalf("changed pixels at 1/%d: %v", scale, err)
+				}
+			}
+			var peak int64
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			stop := DecodeOptions{Size: uint64(len(data)), Context: ctx, Reserve: func(int64) error {
+				cancel()
+				return nil
+			}}
+			if got, err := TranscodeJPEG(bytes.NewReader(data), cfg, 800, 600, 80, stop); got != nil || !errors.Is(err, context.Canceled) {
+				t.Errorf("cancellation during buffered decode: %v", err)
+			}
+			opts := DecodeOptions{Size: uint64(len(data)), Reserve: func(n int64) error {
+				peak = max(peak, n)
+				return nil
+			}}
+			want, err := TranscodeJPEG(bytes.NewReader(data), cfg, 800, 600, 80, DecodeOptions{})
+			if err != nil || len(want) == 0 {
+				t.Fatalf("missing reference: %v", err)
+			}
+			got, err := TranscodeJPEG(bytes.NewReader(data), cfg, 800, 600, 80, opts)
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("changed transcode: %v", err)
+			}
+			if peak <= 0 || peak > 2<<20 {
+				t.Errorf("expected row decoding within 2 MiB, reserved %d bytes", peak)
+			}
+			last := bytes.LastIndex(data, []byte{0xff, 0xda})
+			broken := append(bytes.Clone(data[:last+11]), 0xff, 0xd9)
+			opts.Size = uint64(len(broken))
+			if got, err := TranscodeJPEG(bytes.NewReader(broken), cfg, 800, 600, 80, opts); got != nil || err == nil {
+				t.Fatal("accepted truncated final scan")
+			}
+		})
+	}
+}
+
 func TestProgressiveRefinement(t *testing.T) {
 	data, err := os.ReadFile("testdata/refine-444.jpg")
 	if err != nil {

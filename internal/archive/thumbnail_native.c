@@ -161,7 +161,6 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
     d->out_color_space = JCS_EXT_RGBA;
     jpeg_calc_output_dimensions(d);
     int64_t cost = (int64_t)w * h * 6;
-    int rows = 0;
     if (compact_blocks(d)) {
         d->mem->request_virt_barray = request_blocks;
         d->mem->access_virt_barray = access_blocks;
@@ -180,12 +179,12 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
             store->dense_cost = blocks * (10 + 63 * sizeof(JCOEF));
             cost = blocks * 10 + store->remaining;
         }
-        rows = prepare_rows(d, scans, &s, size, &cost, c ? 0 : (int64_t)width * height * 4);
     } else if (!jpeg_has_multiple_scans(d)) {
         // Sequential JPEG streams only need scanlines, never a full
         // coefficient array. Reserve a row workspace and the output.
         cost = (int64_t)w * 128 + (int64_t)width * height * 4 + (1 << 20);
     }
+    int rows = prepare_rows(d, scans, &s, size, &cost, c ? 0 : (int64_t)width * height * 4);
     if (!rows) {
         if (!mgReserveJPEG(input, cost)) return 0;
         jpeg_start_decompress(d);
