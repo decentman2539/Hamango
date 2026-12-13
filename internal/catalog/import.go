@@ -213,7 +213,7 @@ func stageImport(ctx context.Context, target string, body io.Reader) (string, er
 	if err != nil {
 		return "", err
 	}
-	_, copyErr := io.Copy(stage, importReader{ctx, body})
+	_, copyErr := io.Copy(stage, contextReader{ctx, body})
 	if copyErr == nil {
 		copyErr = ctx.Err()
 	}
@@ -230,12 +230,12 @@ func stageImport(ctx context.Context, target string, body io.Reader) (string, er
 	return stage.Name(), nil
 }
 
-type importReader struct {
+type contextReader struct {
 	ctx  context.Context
 	body io.Reader
 }
 
-func (r importReader) Read(p []byte) (int, error) {
+func (r contextReader) Read(p []byte) (int, error) {
 	if err := r.ctx.Err(); err != nil {
 		return 0, err
 	}

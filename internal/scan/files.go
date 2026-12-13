@@ -7,7 +7,9 @@ import (
 	"mangagopher/internal/archive"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -64,6 +66,8 @@ func FilesInDirectory(root, directory string, previousCount int) ([]File, int, e
 	}
 	// Leave room for the usual incremental scan after a few volumes arrive.
 	files := make([]File, 0, previousCount+min(24, previousCount))
+	var pending [256]fs.DirEntry
+	n := 0
 	directories := 0
 	err = filepath.WalkDir(start, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -89,12 +93,66 @@ func FilesInDirectory(root, directory string, previousCount int) ([]File, int, e
 		if err != nil {
 			return err
 		}
+		files = append(files, File{Relative: filepath.ToSlash(relative)})
+		pending[n] = entry
+		n++
+		if n == len(pending) {
+			n = 0
+			return statBatch(files[len(files)-len(pending):], pending[:])
+		}
+		return nil
+	})
+	if err == nil && n > 0 {
+		err = statBatch(files[len(files)-n:], pending[:n])
+	}
+	if err != nil {
+		return nil, directories, err
+	}
+	return files, directories, nil
+}
+
+// Keep WalkDir order and bound both pending entries and concurrent metadata I/O.
+func statBatch(files []File, entries []fs.DirEntry) error {
+	// On a 32-thread Unraid share, 16 workers matched the latency of 32
+	// with less CPU. Small batches avoid spawning a worker per entry.
+	const maxWorkers = 16
+	workers := min(maxWorkers, runtime.GOMAXPROCS(0), max(1, len(entries)/16))
+	if workers == 1 {
+		return statFiles(files, entries)
+	}
+	var wg sync.WaitGroup
+	var errs [maxWorkers]error
+	for i := 1; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			start, end := i*len(files)/workers, (i+1)*len(files)/workers
+			errs[i] = statFiles(files[start:end], entries[start:end])
+		}()
+	}
+	end := len(files) / workers
+	errs[0] = statFiles(files[:end], entries[:end])
+	wg.Wait()
+	for _, err := range errs {
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func statFiles(files []File, entries []fs.DirEntry) error {
+	for i, entry := range entries {
 		info, err := entry.Info()
 		if err != nil {
 			return err
 		}
-		files = append(files, File{filepath.ToSlash(relative), info.Size(), info.ModTime(), archive.FileVersion(info)})
-		return nil
-	})
-	return files, directories, err
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("扫描期间文件类型发生变化: %s", files[i].Relative)
+		}
+		files[i].Size = info.Size()
+		files[i].Modified = info.ModTime()
+		files[i].Stamp = archive.FileVersion(info)
+	}
+	return nil
 }

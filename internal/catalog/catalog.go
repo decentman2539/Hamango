@@ -4,6 +4,7 @@ package catalog
 import (
 	"archive/zip"
 	"cmp"
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -304,7 +305,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 	var previousPaths map[volumePath]int
 	const maxCachedDigests = 4096
 	var digester archiveDigester
-	digestsByVersion := make(map[string]string)
+	digestsByVersion := make(map[string]archiveIDs)
 	for _, source := range sources {
 		if update != nil {
 			update(scan.Progress{Phase: "directories", LibraryName: source.Name})
@@ -358,10 +359,11 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 			continue
 		}
 		readableSource = true
-		// A completed single-library snapshot can be kept intact when every
-		// discovered file still has its published analysis and no edits to apply.
-		if !force && newSource == nil && !scoped && len(sources) == 1 && lib.documents != nil && lib.restoredIndex == nil &&
-			len(lib.invalidZIP) == 0 && lib.matchesScan(source, files, edits) {
+		// A complete scan of one root can reuse the published snapshot.
+		// Imports still need validation, even when the file list matches.
+		if !force && newSource == nil && validate == nil && len(directories) == 0 && len(sources) == 1 &&
+			lib.documents != nil && lib.restoredIndex == nil && len(lib.invalidZIP) == len(invalidZIP) &&
+			len(files) == previousCounts[source.ID] && (scoped || len(files) == len(lib.books)) && lib.matchesScan(source, files, edits) {
 			report.Books = len(files)
 			return report, nil
 		}
@@ -414,19 +416,9 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 				report.OpenReasons[reason]++
 				report.Opened++
 				analysis, err := archive.Analyze(path)
-				var documentID, digest string
-				if err == nil {
-					var hashErr error
-					documentID, hashErr = archive.KOReaderDocumentID(path)
-					if hashErr != nil {
-						reportFileError(file.Relative, hashErr)
-					}
-				}
-				if err == nil {
-					digest = digestsByVersion[file.Stamp]
-					if digest == "" {
-						digest, err = digester.file(path)
-					}
+				ids := digestsByVersion[file.Stamp]
+				if err == nil && ids.digest == "" {
+					ids, err = digester.identify(context.Background(), path)
 				}
 				infoAfter, statErr := os.Stat(path)
 				unstable := statErr != nil || infoAfter.Size() != file.Size || !infoAfter.ModTime().Equal(file.Modified) || archive.FileVersion(infoAfter) != file.Stamp
@@ -449,7 +441,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 				}
 				// Publish only after verifying this path still refers to the scanned file.
 				if file.Stamp != "" && len(digestsByVersion) < maxCachedDigests {
-					digestsByVersion[file.Stamp] = digest
+					digestsByVersion[file.Stamp] = ids
 				}
 				name := filepath.Base(path)
 				title := strings.TrimSuffix(name, filepath.Ext(name))
@@ -459,7 +451,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 				}
 				info, metadataErr := analysis.Metadata, analysis.MetadataError
 
-				book = Book{ArchiveMetadata: archiveDefaults(info, title), LibraryID: source.ID, Source: file.Relative, Bytes: file.Size, Modified: file.Modified.Format(time.RFC3339Nano), ID: id, Series: series, Path: path, Pages: analysis.Pages, digest: digest, documentID: documentID, analysisVersion: archive.AnalysisVersion(path), version: file}
+				book = Book{ArchiveMetadata: archiveDefaults(info, title), LibraryID: source.ID, Source: file.Relative, Bytes: file.Size, Modified: file.Modified.Format(time.RFC3339Nano), ID: id, Series: series, Path: path, Pages: analysis.Pages, digest: ids.digest, documentID: ids.documentID, analysisVersion: archive.AnalysisVersion(path), version: file}
 				if metadataErr != nil {
 					book.metadataWarning = metadataErr.Error()
 				}
@@ -490,6 +482,14 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 	}
 	if update != nil {
 		update(scan.Progress{Phase: "commit"})
+	}
+	if checkpoint != 0 {
+		if err := lib.publishInitialCheckpoint(books, edits); err != nil {
+			return report, err
+		}
+		lib.invalidZIP = invalidZIP
+		report.Books = len(books)
+		return report, nil
 	}
 	bookCount := len(books)
 	if len(directories) != 0 {
@@ -546,18 +546,26 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 }
 
 func (lib *Library) publishInitialCheckpoint(books []Book, edits map[string]MetadataEdit) error {
-	if err := lib.assignIdentities(books, edits, nil); err != nil {
-		return err
+	// There was no identity history before this scan. Earlier checkpoints
+	// are still present in the prefix, so even identical copies need new IDs.
+	added := books[len(lib.books):]
+	for i := range added {
+		id, err := newVolumeID()
+		if err != nil {
+			return err
+		}
+		added[i].ID = id
+		added[i].apply(edits[id])
 	}
 	byID := make(map[string]int, len(books))
-	for i, book := range books {
-		byID[book.ID] = i
+	for i := range books {
+		byID[books[i].ID] = i
 	}
-	if err := lib.recordDiscoveries(books, byID, nil); err != nil {
+	if err := lib.recordDiscoveries(added, byID, nil); err != nil {
 		return err
 	}
-	// Subsequent checkpoints and the final commit update the staging slice.
-	lib.publishBooks(slices.Clone(books), byID, false)
+	// Only the unpublished suffix is ever written by this scan.
+	lib.publishBooks(books[:len(books):len(books)], byID, false)
 	return nil
 }
 
@@ -626,13 +634,17 @@ func (lib *Library) FileChanges() <-chan map[string]struct{} {
 }
 
 func (lib *Library) matchesScan(source Source, files []scan.File, edits map[string]MetadataEdit) bool {
-	if len(files) != len(lib.books) {
-		return false
-	}
-	for i, file := range files {
+	// The caller checked the number of volumes in this library.
+	next := 0
+	for i := range lib.books {
 		book := &lib.books[i]
+		if book.LibraryID != source.ID {
+			continue
+		}
+		file := files[next]
+		next++
 		file.Modified = file.Modified.UTC()
-		if book.version != file || book.LibraryID != source.ID || book.Path != filepath.Join(source.Path, file.Relative) ||
+		if book.version != file || book.Path != filepath.Join(source.Path, file.Relative) ||
 			book.metadataWarning != "" || book.documentID == "" ||
 			book.analysisVersion != archive.AnalysisVersion(book.Path) {
 			return false

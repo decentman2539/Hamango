@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -219,12 +220,9 @@ func (lib *Library) refreshIndexedBooks(id int64, analyze bool) (scan.Report, er
 			report.OpenReasons[reason]++
 			var result archive.Analysis
 			result, err = archive.Analyze(book.Path)
-			var digest, documentID string
+			var ids archiveIDs
 			if err == nil && analyze {
-				digest, err = digester.file(book.Path)
-				if err == nil {
-					documentID, err = archive.KOReaderDocumentID(book.Path)
-				}
+				ids, err = digester.identify(context.Background(), book.Path)
 			}
 			if err == nil && !analyze {
 				err = result.MetadataError
@@ -242,7 +240,7 @@ func (lib *Library) refreshIndexedBooks(id int64, analyze bool) (scan.Report, er
 						book.Pages, book.Bytes = result.Pages, after.Size()
 						book.Modified = modified.Format(time.RFC3339Nano)
 						book.version = scan.File{Relative: book.Source, Size: after.Size(), Modified: modified, Stamp: archive.FileVersion(after)}
-						book.digest, book.documentID = digest, documentID
+						book.digest, book.documentID = ids.digest, ids.documentID
 						book.analysisVersion = archive.AnalysisVersion(book.Path)
 					}
 					if result.MetadataError != nil {

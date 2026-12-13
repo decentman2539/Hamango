@@ -1,10 +1,37 @@
 package scan
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestFilesPreserveWalkOrderAndAttributes(t *testing.T) {
+	root := t.TempDir()
+	var paths []string
+	for _, dir := range []string{"A", "A!", "B"} {
+		if err := os.Mkdir(filepath.Join(root, dir), 0700); err != nil {
+			t.Fatal(err)
+		}
+		for i := range 201 {
+			name := fmt.Sprintf("%s/%03d.cbz", dir, i)
+			if err := os.WriteFile(filepath.Join(root, name), make([]byte, len(paths)), 0600); err != nil {
+				t.Fatal(err)
+			}
+			paths = append(paths, name)
+		}
+	}
+	files, dirs, err := Files(root, 0)
+	if err != nil || dirs != 4 || len(files) != len(paths) {
+		t.Fatalf("%d files, %d directories: %v", len(files), dirs, err)
+	}
+	for i, file := range files {
+		if file.Relative != paths[i] || file.Size != int64(i) || file.Modified.IsZero() {
+			t.Fatalf("file %d: %+v", i, file)
+		}
+	}
+}
 
 func TestRootMustResolveToDirectory(t *testing.T) {
 	dir := t.TempDir()

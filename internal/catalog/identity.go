@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -53,39 +54,69 @@ func (lib *Library) writeScanIdentities(tx *sql.Tx, books []Book) error {
 	return nil
 }
 
-// A scan reuses one buffer, allocated only when it needs to hash a file.
+type archiveIDs struct {
+	digest, documentID string
+}
+
+// Both halves are reused across the scan. Only one goroutine reads the file.
 type archiveDigester struct{ buffer []byte }
 
-func (d *archiveDigester) file(path string) (string, error) {
-	return d.digest(context.Background(), path)
-}
-
-type digestReader struct {
-	ctx  context.Context
-	file *os.File
-}
-
-func (r digestReader) Read(p []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
+func (d *archiveDigester) identify(ctx context.Context, path string) (archiveIDs, error) {
+	if err := ctx.Err(); err != nil {
+		return archiveIDs{}, err
 	}
-	return r.file.Read(p)
-}
-
-func (d *archiveDigester) digest(ctx context.Context, path string) (string, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return "", err
+		return archiveIDs{}, err
 	}
 	defer f.Close()
-	h := sha256.New()
+	return d.identifyStream(ctx, f)
+}
+
+func (d *archiveDigester) identifyStream(ctx context.Context, src io.Reader) (archiveIDs, error) {
+	f := contextReader{ctx, src}
 	if d.buffer == nil {
-		d.buffer = make([]byte, 1024*1024)
+		d.buffer = make([]byte, 1<<20)
 	}
-	if _, err = io.CopyBuffer(h, digestReader{ctx, f}, d.buffer); err != nil {
-		return "", err
+	h := sha256.New()
+	var samples archive.KOReaderSamples
+	hash := func(p []byte) {
+		samples.Add(p)
+		h.Write(p)
 	}
-	return fmt.Sprintf("%x", h.Sum(nil)), nil
+	const block = 512 << 10
+	n, err := io.ReadFull(f, d.buffer[:block])
+	if err == nil {
+		// An unbuffered handoff means the previous slice is free for reuse
+		// when the next send completes. Join before reusing the scan buffer.
+		chunks := make(chan []byte)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for p := range chunks {
+				hash(p)
+			}
+		}()
+		for start := 0; n > 0 && ctx.Err() == nil; {
+			chunks <- d.buffer[start : start+n]
+			if err != nil {
+				break
+			}
+			start = block - start
+			n, err = io.ReadFull(f, d.buffer[start:start+block])
+		}
+		close(chunks)
+		<-done
+	} else {
+		hash(d.buffer[:n])
+	}
+	if ctx.Err() != nil {
+		return archiveIDs{}, ctx.Err()
+	}
+	if err != io.EOF && err != io.ErrUnexpectedEOF {
+		return archiveIDs{}, err
+	}
+	return archiveIDs{hex.EncodeToString(h.Sum(nil)), samples.DocumentID()}, nil
 }
 
 type volumePath struct {
@@ -100,6 +131,14 @@ type identityRecord struct {
 	id     string
 	path   volumePath
 	digest string
+}
+
+func newVolumeID() (string, error) {
+	var key [32]byte
+	if _, err := rand.Read(key[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(key[:]), nil
 }
 
 // Reconcile the complete scan before publishing any path changes. Rows remain
@@ -210,11 +249,10 @@ func (lib *Library) matchVolumeIdentities(books []Book, edits map[string]Metadat
 		if ids[i] == "" {
 			id := b.ID
 			if id == "" || used[id] {
-				var bytes [32]byte
-				if _, err := rand.Read(bytes[:]); err != nil {
+				id, err = newVolumeID()
+				if err != nil {
 					return err
 				}
-				id = fmt.Sprintf("%x", bytes)
 			}
 			assign(i, id)
 		}
@@ -250,9 +288,9 @@ func (lib *Library) BackfillDigests(ctx context.Context) error {
 		if !ok || b.digest != "" {
 			continue
 		}
-		digest, err := digester.digest(ctx, b.Path)
+		ids, err := digester.identify(ctx, b.Path)
 		if err == nil {
-			err = lib.saveBackfilledDigest(ctx, b, digest)
+			err = lib.saveBackfilledDigest(ctx, b, ids.digest)
 		}
 		if err != nil && firstErr == nil {
 			firstErr = fmt.Errorf("%s: %w", b.Source, err)

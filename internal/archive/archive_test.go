@@ -161,6 +161,13 @@ func TestKOReaderSamplingBoundaries(t *testing.T) {
 		if err != nil || got != fmt.Sprintf("%x", digest.Sum(nil)) {
 			t.Fatalf("size %d: %s, %v", size, got, err)
 		}
+		var streamed KOReaderSamples
+		for start := 0; start < size; start += 333 {
+			streamed.Add(data[start:min(start+333, size)])
+		}
+		if streamed.DocumentID() != got {
+			t.Fatalf("sample split across reads at size %d", size)
+		}
 	}
 }
 
