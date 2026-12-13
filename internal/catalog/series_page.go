@@ -91,7 +91,7 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 		}
 		order = "visible.added " + direction + " NULLS LAST,visible.series,visible.library_id"
 	case "updated-desc", "updated-asc":
-		groupColumns += ",max(julianday(shelf.modified)) AS updated"
+		groupColumns += ",max(" + updatedTime + ") AS updated"
 		direction := "DESC"
 		if filter.Sort == "updated-asc" {
 			direction = "ASC"

@@ -195,11 +195,14 @@ watch(book, (current, previous, cleanup) => {
 
             <!-- Hierarchy 5: Compact Inline Tags + Compact File Details -->
             <div class="meta-footer">
-              <BookTags :key="book.id" :book="book" @saved="refresh"/>
+              <BookTags :key="book.id" :book="book" :aliases="detail?.tagAliases" @saved="refresh"/>
               <details class="compact-file-meta" :key="book.id">
                 <summary>文件信息</summary>
                 <span><span class="meta-k">来源</span> <span class="mono-path">{{book.source}}</span></span>
-                <span><span class="meta-k">更新</span> {{new Date(book.modified).toLocaleString()}}</span>
+                <span v-if="book.added"><span class="meta-k">入库</span> {{new Date(book.added).toLocaleString()}}</span>
+                <span v-if="book.updated"><span class="meta-k">书籍更新</span> {{new Date(book.updated).toLocaleString()}}</span>
+                <span v-if="book.metadataUpdated"><span class="meta-k">资料更新</span> {{new Date(book.metadataUpdated).toLocaleString()}}</span>
+                <span><span class="meta-k">文件修改</span> {{new Date(book.modified).toLocaleString()}}</span>
               </details>
             </div>
           </div>

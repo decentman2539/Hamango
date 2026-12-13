@@ -5,6 +5,7 @@ import {completedScan, type Book} from './library'
 import {waitForBookEdits} from './bookEdits'
 
 interface Detail {
+  tagAliases?: Record<string, string>
   readingDirection: '' | 'ltr' | 'rtl' | 'vertical' | 'webtoon'
   format: string
   fileVersion: string

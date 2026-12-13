@@ -32,6 +32,15 @@ type MetadataEdit struct {
 
 func (book *Book) apply(edit MetadataEdit) {
 	info := book.ArchiveMetadata
+	if book.SourceMetadata != nil {
+		book.SourceMetadata.Fields.overlay(&info)
+	}
+	edit.overlay(&info)
+	book.ComicInfo = info
+	book.Edits = edit
+}
+
+func (edit MetadataEdit) overlay(info *archive.ComicInfo) {
 	if edit.Title != nil {
 		info.Title = *edit.Title
 	}
@@ -65,8 +74,6 @@ func (book *Book) apply(edit MetadataEdit) {
 	if edit.ReleaseDate != nil {
 		info.ReleaseDate = *edit.ReleaseDate
 	}
-	book.ComicInfo = info
-	book.Edits = edit
 }
 
 func (lib *Library) SetMetadata(id string, edit MetadataEdit) (Book, error) {

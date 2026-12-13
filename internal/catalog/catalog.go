@@ -34,6 +34,7 @@ type Book struct {
 	Modified  string   `json:"modified"`
 
 	ID string `json:"id"`
+	*SourceMetadata
 	archive.ComicInfo
 	ArchiveMetadata archive.ComicInfo `json:"archiveMetadata"`
 	Edits           MetadataEdit      `json:"edits"`
@@ -48,6 +49,7 @@ type Book struct {
 }
 
 type Library struct {
+	imported      map[string]*SourceMetadata    // Loaded once, keyed by stable volume identity.
 	invalidZIP    map[string]scan.File          // Previous scan, guarded by scanMu.
 	restoredIndex map[string]restoredShelfEntry // Released after the startup scan reconciles the on-disk index.
 	db            *sql.DB
@@ -134,6 +136,9 @@ func Open(root string, db *sql.DB) (*Library, error) {
 		return nil, err
 	}
 	lib := &Library{db: db}
+	if lib.imported, err = readSourceMetadata(db); err != nil {
+		return nil, err
+	}
 	if err := lib.restoreAnalysis(); err != nil {
 		return nil, err
 	}
@@ -142,6 +147,7 @@ func Open(root string, db *sql.DB) (*Library, error) {
 		return nil, err
 	}
 	for i := range lib.books {
+		lib.books[i].SourceMetadata = lib.imported[lib.books[i].ID]
 		lib.books[i].apply(edits[lib.books[i].ID])
 	}
 	if err := lib.backfillCreatorIndex(); err != nil {

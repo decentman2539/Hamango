@@ -62,7 +62,7 @@ func OpenTags(path string) (*Tags, error) {
  book_id TEXT NOT NULL, tag TEXT NOT NULL,
  PRIMARY KEY(book_id,tag)
  ) WITHOUT ROWID;
- CREATE INDEX IF NOT EXISTS tags_by_name ON book_tags(tag,book_id);` + seriesMetadataSchema)
+ CREATE INDEX IF NOT EXISTS tags_by_name ON book_tags(tag,book_id);` + tagDictionarySchema + seriesMetadataSchema)
 	for _, column := range []struct{ name, definition string }{
 		{"links", "TEXT NOT NULL DEFAULT '[]'"},
 		{"alternate_titles", "TEXT NOT NULL DEFAULT '[]'"},
@@ -118,27 +118,55 @@ func (s *Tags) writeTags(id string, add, remove []string, replace bool) error {
 		return err
 	}
 	defer tx.Rollback()
+	add, err = mappedTags(tx, add)
+	if err != nil {
+		return err
+	}
+	remove, err = mappedTags(tx, remove)
+	if err != nil {
+		return err
+	}
 	if replace {
 		if _, err = tx.Exec("DELETE FROM book_tags WHERE book_id=?", id); err != nil {
 			return err
 		}
 	} else {
-		for _, tag := range cleanTags(remove) {
+		for _, tag := range remove {
 			if _, err = tx.Exec("DELETE FROM book_tags WHERE book_id=? AND tag=?", id, tag); err != nil {
 				return err
 			}
 		}
 	}
-	for _, tag := range cleanTags(add) {
-		if _, err = tx.Exec("INSERT OR IGNORE INTO book_tags(book_id,tag) VALUES(?,?)", id, tag); err != nil {
-			return err
-		}
+	writer := scanWrite{query: insertTag}
+	if _, err := addBookTags(tx, &writer, id, add); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
 
+const insertTag = "INSERT OR IGNORE INTO book_tags(book_id,tag) VALUES(?,?)"
+
+func addBookTags(tx *sql.Tx, writer *scanWrite, id string, tags []string) (int, error) {
+	var count int
+	for _, tag := range tags {
+		result, err := writer.exec(tx, id, tag)
+		if err != nil {
+			return 0, err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return 0, err
+		}
+		count += int(n)
+	}
+	return count, nil
+}
+
 func (s *Tags) Match(input []string) (map[string]bool, error) {
-	tags := cleanTags(input)
+	tags, err := mappedTags(s.db, input)
+	if err != nil {
+		return nil, err
+	}
 	if len(tags) == 0 {
 		return nil, nil
 	}

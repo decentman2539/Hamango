@@ -10,7 +10,22 @@ export function creatorLabel(role: string) {
   return creatorFields.find(field => field.key === (role === 'cover' ? 'coverArtist' : role))?.label ?? role
 }
 export interface VolumeMetadata extends Partial<Record<typeof creatorFields[number]['key'], string>> { title:string; number:string; writer:string; summary:string; releaseDate:string }
-export interface Book extends VolumeMetadata { archiveMetadata:VolumeMetadata; edits:Partial<VolumeMetadata>;id:string; libraryId:number; added:number; title:string; series:string; pages:number; source:string; modified:string; bytes:number; tags:string[]}
+export interface Book extends VolumeMetadata {
+  archiveMetadata: VolumeMetadata
+  imported?: Partial<VolumeMetadata>
+  edits: Partial<VolumeMetadata>
+  id: string
+  libraryId: number
+  added: number
+  updated?: string
+  metadataUpdated?: string
+  series: string
+  pages: number
+  source: string
+  modified: string
+  bytes: number
+  tags: string[]
+}
 export interface LibrarySource { id:number; name:string; scanHours:number }
 export const libraries=ref<LibrarySource[]>([])
 export function isStandalone(book: {source?:string}) {

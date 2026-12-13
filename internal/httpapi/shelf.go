@@ -93,7 +93,12 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 			w.Header().Set("Cache-Control", "private, no-store")
 			response, err = store.ShelfLanguages(r.Context(), allowed, query.Get("series"))
 		case "/api/shelf/tags":
-			response, err = store.ShelfTags(r.Context(), allowed, query.Get("series"), query.Get("q"), query.Get("after"), 24)
+			w.Header().Set("Cache-Control", "private, no-store")
+			if query.Get("order") == "popular" && strings.TrimSpace(query.Get("q")) == "" {
+				response, err = store.PopularTags(r.Context(), allowed, query.Get("series"), query.Get("after"), 24)
+			} else {
+				response, err = store.ShelfTags(r.Context(), allowed, query.Get("series"), query.Get("q"), query.Get("after"), 24)
+			}
 		default:
 			page, valid := catalogPage(query)
 			const maxTagFilters = 64

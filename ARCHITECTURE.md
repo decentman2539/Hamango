@@ -10,6 +10,8 @@ Go 服务通过 HTTP 提供书库 API 和构建后的 Vue 前端，SQLite 保存
 
 扫描发布的书目版本由 catalog 维护，HTTP 将版本提供给已登录用户。Vue 在书架和搜索中检查版本并复用现有刷新流程。
 
+Komga 的只读导出由 `scripts/export_komga.py` 处理。`cmd/import-komga` 调用 `catalog.ImportKomga`，通过在线卷册的库名、相对路径和字节数确认身份。catalog 在启动时按稳定 ID 恢复 source_metadata。资料优先级依次为手工设置、导入值、归档值。book_tags 存储可筛选的标签，tag_aliases 提供中英文双向查询。转译、筛选和计数均在 catalog，HTTP 限定可见库，ShelfFilters 和 BookTags 沿用书架 URL。
+
 catalog.FileChanges 合并启动、添加书库和扫描发布的文件 ID。cmd/mangagopher 启动单个后台消费者，按最新快照调用 reader.Covers。Reader.vue 在页面显示并停留后请求附近预览，HTTP 检查权限和文件版本。封面选页与内页预览共用缓存键。reader 统一分配渲染名额，按容器内存和预计的 JPEG、AVIF 解码开销限制并发。archive 在 nativeimages 构建中调用 libavif、libwebp、libjpeg-turbo 和 libpng。
 
 ZIP/CBZ 的原图、尺寸、在线封面、预览和 Mihon 页列表共用 archive.OpenForReading。Linux 下按 archive.FileVersion 复用只读目录和完整尺寸，最后一个读者关闭文件，空闲索引按最近使用顺序淘汰。后台补封面走 archive.Open，不占阅读缓存。nativeimages 使用 zlib 流式解压 Deflate 条目，archive/zip 继续负责条目边界、长度与 CRC。
@@ -18,6 +20,7 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 
 | 位置 | 负责的规则与数据 | 谁来调用 |
 | --- | --- | --- |
+| `scripts/export_komga.py`、`cmd/import-komga/` | 从 Komga 只读导出 JSON Lines，提供离线预览、导入和词典安装参数 | 管理员在数据库所在主机导出，在本地调用 catalog 导入 |
 | `scripts/samples.py` | 用固定标题和页数绘制 PNG，打包为本地 CBZ | 开发者在启动前运行 |
 | `internal/catalog/` | 书库、系列、稳定的书籍 ID、按书库和完整 SHA-256 唯一匹配移动文件，持久化卷册最后路径与摘要、按完整摘要分组重复卷册、手工标签、有序阅读列表、按书库区分系列的合集。缓存文档标识并按书库权限匹配设备文件。维护书目写入、标签补全、筛选、排序、分页、计数及相应的存储查询 | 基准命令和 HTTP 查询书目，扫描模块调用其写入入口 |
 | `internal/scan/` | 目录变化、后台扫描调度、任务合并、重试和 SQLite 任务记录 | 扫描入口或后台任务调用，文件变化通过 catalog 登记 |

@@ -7,6 +7,9 @@ import {updateBookMetadata} from './bookEdits'
 const emit=defineEmits<{saved:[]}>()
 const props=defineProps<{book:Book}>()
 type Field=keyof VolumeMetadata
+function defaultValue(key: Field) {
+  return props.book.imported?.[key] ?? props.book.archiveMetadata[key]
+}
 const fields: {key:Field;label:string}[]=[
   {key:'title',label:'书名'}, {key:'number',label:'卷号'},
   {key:'writer',label:'作者'}, ...creatorFields, {key:'releaseDate',label:'发行日期'}, {key:'summary',label:'简介'}
@@ -62,7 +65,7 @@ async function save(){
         <textarea v-if="field.key==='summary'" :aria-label="field.label" v-model="draft[field.key]" rows="4"/>
         <input v-else :type="field.key==='releaseDate' ? 'date' : 'text'" :aria-label="field.label" :required="field.key==='title'" v-model="draft[field.key]">
       </template>
-      <small v-else-if="book.archiveMetadata[field.key]">{{book.archiveMetadata[field.key]}}</small>
+      <small v-else-if="defaultValue(field.key)">{{defaultValue(field.key)}}</small>
     </div>
     <div class="actions"><button :disabled="saving">保存元数据</button><button type="button" :disabled="saving" @click="closeEditor">取消</button></div>
   </form>

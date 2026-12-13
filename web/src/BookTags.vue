@@ -4,7 +4,9 @@ import {message, type Book} from './library'
 import {user} from './session'
 import {updateBookTags} from './bookEdits'
 
-const props = defineProps<{book: Book}>()
+const props = defineProps<{book: Book; aliases?: Record<string, string>}>()
+const expanded = ref(false)
+const visibleLimit = 16
 const emit = defineEmits<{saved: []}>()
 const editing = ref(false)
 const saving = ref(false)
@@ -84,10 +86,13 @@ async function removeTag(tag: string) {
 <template>
   <div v-if="book.tags.length || user?.admin" class="inline-tags" aria-label="标签">
     <span class="tags-label">标签</span>
-    <span v-for="tag in book.tags" :key="tag" class="tag-pill">
-      <RouterLink :to="{path: '/library/' + book.libraryId, query: {tag}}">{{tag}}</RouterLink>
+    <span v-for="tag in expanded ? book.tags : book.tags.slice(0, visibleLimit)" :key="tag" class="tag-pill">
+      <RouterLink :title="aliases?.[tag]" :to="{path: '/library/' + book.libraryId, query: {tag}}">{{tag}}</RouterLink>
       <button v-if="user?.admin" type="button" class="tag-remove" :disabled="saving" :aria-label="'移除标签 ' + tag" @click="removeTag(tag)">×</button>
     </span>
+    <button v-if="book.tags.length > visibleLimit" type="button" class="tag-more" :aria-expanded="expanded" @click="expanded=!expanded">
+      {{expanded ? '收起' : '+' + (book.tags.length - visibleLimit)}}
+    </button>
     <form v-if="editing" class="tag-inline-form" @submit.prevent="addTags">
       <input
         ref="editor"
@@ -132,6 +137,8 @@ async function removeTag(tag: string) {
 
 .tag-pill {
   display: inline-flex;
+  max-width: 100%;
+  overflow-wrap: anywhere;
   align-items: center;
   gap: 4px;
   padding: 2px 9px;
@@ -142,6 +149,8 @@ async function removeTag(tag: string) {
   color: var(--text-primary);
   line-height: 1.5;
 }
+.tag-more { font-size: 12px; padding: 3px 9px; border-radius: 999px; color:var(--accent) }
+.tag-remove { flex-shrink: 0; }
 .tag-pill a:hover {
   color: var(--accent-hover);
 }

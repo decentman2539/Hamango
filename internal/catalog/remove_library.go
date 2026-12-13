@@ -28,6 +28,7 @@ func (lib *Library) RemoveLibrary(id int64, cleanup ...func(*sql.Tx, int64) erro
 		"DELETE FROM shelf WHERE library_id=?",
 		"DELETE FROM archive_analysis WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?)",
 		"DELETE FROM metadata_edits WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?)",
+		"DELETE FROM source_metadata WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?)",
 		"DELETE FROM discovery WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?)",
 	} {
 		if _, err := tx.Exec(statement, id); err != nil {
@@ -49,6 +50,7 @@ func (lib *Library) RemoveLibrary(id int64, cleanup ...func(*sql.Tx, int64) erro
 	byID := make(map[string]int)
 	for _, book := range lib.books {
 		if book.LibraryID == id {
+			delete(lib.imported, book.ID)
 			continue
 		}
 		byID[book.ID] = len(books)

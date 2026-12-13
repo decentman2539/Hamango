@@ -153,6 +153,7 @@ func (lib *Library) assignIdentities(books []Book, edits map[string]MetadataEdit
 			return lib.matchVolumeIdentities(books, edits, source, i)
 		}
 		b.Added = lib.books[index].Added
+		b.SourceMetadata = lib.imported[b.ID]
 		b.apply(edits[b.ID])
 	}
 	return nil
@@ -262,6 +263,7 @@ func (lib *Library) matchVolumeIdentities(books []Book, edits map[string]Metadat
 		} else {
 			b.Added = 0
 		}
+		b.SourceMetadata = lib.imported[b.ID]
 		b.apply(edits[b.ID])
 	}
 	return nil

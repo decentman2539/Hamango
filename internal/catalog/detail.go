@@ -3,13 +3,14 @@ package catalog
 import "database/sql"
 
 type BookDetail struct {
-	ReadingDirection string `json:"readingDirection"`
-	Format           string `json:"format"`
-	FileVersion      string `json:"fileVersion"`
-	Book             Book   `json:"book"`
-	Previous         string `json:"previous"`
-	Next             string `json:"next"`
-	Position         int    `json:"position"`
+	TagAliases       map[string]string `json:"tagAliases,omitempty"`
+	ReadingDirection string            `json:"readingDirection"`
+	Format           string            `json:"format"`
+	FileVersion      string            `json:"fileVersion"`
+	Book             Book              `json:"book"`
+	Previous         string            `json:"previous"`
+	Next             string            `json:"next"`
+	Position         int               `json:"position"`
 }
 
 func (s *Tags) Detail(book Book) (BookDetail, error) {
@@ -31,16 +32,20 @@ func (s *Tags) Detail(book Book) (BookDetail, error) {
 	if err := tx.QueryRow("SELECT coalesce((SELECT reading_direction FROM series_metadata WHERE library_id=? AND series=? AND EXISTS (SELECT 1 FROM series_members WHERE id=?)), '')", book.LibraryID, book.Series, book.ID).Scan(&detail.ReadingDirection); err != nil {
 		return detail, err
 	}
-	rows, err := tx.Query("SELECT tag FROM book_tags WHERE book_id=? ORDER BY tag", book.ID)
+	rows, err := tx.Query("SELECT tags.tag, "+tagAliases+" FROM book_tags tags WHERE book_id=? ORDER BY tags.tag", book.ID)
 	if err != nil {
 		return detail, err
 	}
 	defer rows.Close()
 	detail.Book.Tags = []string{}
+	detail.TagAliases = make(map[string]string)
 	for rows.Next() {
-		var tag string
-		if err := rows.Scan(&tag); err != nil {
+		var tag, aliases string
+		if err := rows.Scan(&tag, &aliases); err != nil {
 			return detail, err
+		}
+		if aliases != "" {
+			detail.TagAliases[tag] = aliases
 		}
 		detail.Book.Tags = append(detail.Book.Tags, tag)
 	}

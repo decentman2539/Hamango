@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {SlidersHorizontal} from '@lucide/vue'
+import {CircleMinus, Search, SlidersHorizontal} from '@lucide/vue'
 import {creatorLabel} from './library'
 import {clearShelfFilters} from './shelfFilters'
 import type {ListSummary} from './readlists'
@@ -15,6 +15,8 @@ const ready = defineModel<boolean>('ready', {required: true})
 const route = useRoute(), router = useRouter()
 const scanRevision = computed(() => props.revision)
 const candidates = ref<string[]>([]), tagError = ref(false)
+const tagCounts = ref<Record<string, number>>({})
+const tagAliases = ref<Record<string, string>>({})
 const tagRetry = ref(0)
 const afterTag = ref(''), hasMoreTags = ref(false), tagsLoading = ref(false)
 const panel = computed({
@@ -169,7 +171,7 @@ function selectWriter(name: string) {
  writerSuggestions.value = []
  applyWriter()
 }
- const shownTags=computed(()=>[...new Set([...selected.value,...excluded.value,...candidates.value])])
+const shownTags=computed(()=>[...new Set([...selected.value,...excluded.value,...candidates.value])])
 const tagKey = computed(() => JSON.stringify([user.value?.id, scope.value, tagSearch.value]))
 function rememberTagCount(key: string, count: number) {
  window.history.replaceState({...window.history.state, shelfTags: {key, count}}, '')
@@ -180,8 +182,14 @@ watch(() => route.fullPath, () => {
   rememberTagCount(tagKey.value, candidates.value.length)
  }
 }, {flush:'post'})
-watch([tagSearch, scope, panel, scanRevision],()=>{afterTag.value='';candidates.value=[]})
-watch([panel,scope,tagSearch,afterTag,tagRetry,scanRevision],async ([open,scopeParams,term,after],_,onCleanup)=>{
+watch([tagKey, panel, scanRevision],()=>{
+ afterTag.value=''
+ candidates.value=[]
+ tagCounts.value={}
+ tagAliases.value={}
+ hasMoreTags.value=false
+})
+watch([panel,scope,tagSearch,afterTag,tagRetry,scanRevision,() => user.value?.id],async ([open,scopeParams,term,after],_,onCleanup)=>{
  if(!open){
   return
  }
@@ -194,7 +202,13 @@ watch([panel,scope,tagSearch,afterTag,tagRetry,scanRevision],async ([open,scopeP
   await waitForBookEdits()
   controller.signal.throwIfAborted()
   const params=new URLSearchParams(scopeParams)
-  if(term)params.set('q',term)
+  if(term.trim()) {
+   params.set('q',term.trim())
+   if (!after) {
+    await new Promise(resolve => setTimeout(resolve, 140))
+    controller.signal.throwIfAborted()
+   }
+  } else params.set('order','popular')
   const key=tagKey.value
   const saved=window.history.state?.shelfTags
   const target=saved?.key===key ? saved.count : 0
@@ -208,6 +222,8 @@ watch([panel,scope,tagSearch,afterTag,tagRetry,scanRevision],async ([open,scopeP
    const result=await response.json()
    if(controller.signal.aborted)return
    items.push(...result.items)
+   Object.assign(tagCounts.value, result.counts)
+   Object.assign(tagAliases.value, result.aliases)
    more=result.hasMore && result.items.length>0
    cursor=items[items.length-1]
   } while(more && items.length<target)
@@ -300,6 +316,30 @@ watch([panel, tagsLoading, tagError], () => {
 </div>
 <div v-if="panel" class="filter-grid" @keydown.esc.prevent.stop="closeFilters">
 <slot name="extra"/>
+<fieldset class="shelf-filter tag-filter">
+  <legend>标签</legend>
+  <label class="tag-search">
+    <Search :size="16" aria-hidden="true"/>
+    <input type="search" aria-label="搜索标签" placeholder="搜索中文或英文标签" v-model="tagSearch">
+  </label>
+  <div class="tag-options" :aria-busy="tagsLoading">
+    <span v-for="tag in shownTags" :key="tag" class="tag-option"
+      :class="{included:selected.includes(tag), excluded:excluded.includes(tag)}" :title="tagAliases[tag]">
+      <label>
+        <input type="checkbox" :aria-label="tag" :checked="selected.includes(tag)" @change="toggle('tag',tag)">
+        <span>{{tag}}</span>
+      </label>
+      <span v-if="tagCounts[tag]" class="tag-count">{{tagCounts[tag]}}</span>
+      <button type="button" :aria-label="'排除 '+tag" :title="'排除 '+tag" :aria-pressed="excluded.includes(tag)" @click="toggle('excludeTag',tag)">
+        <CircleMinus :size="15" aria-hidden="true"/>
+      </button>
+    </span>
+    <button v-if="tagError" @click="tagRetry++">重新加载标签</button>
+    <span v-else-if="tagsLoading" role="status">正在查找标签…</span>
+    <button v-else-if="hasMoreTags" class="more-tags" @click="afterTag=candidates[candidates.length-1]">更多标签</button>
+    <span v-else-if="!candidates.length">{{tagSearch?'没有匹配的标签':'尚无标签'}}</span>
+  </div>
+</fieldset>
 <fieldset v-if="panel && (scopedCollections.length || collection || collectionsFailed)" class="shelf-filter compact-filter">
   <legend>合集</legend>
   <div v-if="collectionsFailed"><span role="status">无法加载合集</span> <button type="button" @click="retryCollections++">重试合集</button></div>
@@ -405,7 +445,7 @@ watch([panel, tagsLoading, tagError], () => {
     <button v-for="name in writerSuggestions" :key="name" type="button" @click="selectWriter(name)">{{name}}</button>
   </div>
 </fieldset>
-<fieldset v-if="panel" class="shelf-filter"><legend>标签</legend><label class="tag-search">搜索标签 <input type="search" v-model="tagSearch"></label><span class="tag-option" v-for="tag in shownTags" :key="tag"><label><input type="checkbox" :checked="selected.includes(tag)" @change="toggle('tag',tag)">{{tag}}</label><button type="button" :aria-label="'排除 '+tag" :aria-pressed="excluded.includes(tag)" @click="toggle('excludeTag',tag)">排除</button></span><button v-if="tagError" @click="tagRetry++">重新加载标签</button><span v-else-if="tagsLoading">正在查找标签…</span><button v-else-if="hasMoreTags" @click="afterTag=candidates[candidates.length-1]">更多标签</button><span v-else-if="!candidates.length">{{tagSearch?'没有匹配的标签':'尚无标签'}}</span></fieldset>
+
 </div>
 </template>
 
@@ -437,12 +477,24 @@ watch([panel, tagsLoading, tagError], () => {
  .filter-label {display:none}
  button[title="筛选"] {padding:0 11px}
 }
-.tag-search { display:flex; align-items:center; gap:8px; margin:0 0 8px; }
-.tag-search input { min-width:0; flex:1; max-width:24rem; }
-.tag-option { display: inline-flex; align-items: center; gap: 6px; margin: 4px; padding: 3px 4px 3px 8px; border: 1px solid #555; border-radius: 6px; }
-.tag-option label { margin: 0; overflow-wrap: anywhere; }
-.tag-option button { font-size: .85rem; white-space: nowrap; flex-shrink: 0; }
-.tag-option button[aria-pressed="true"] { background: #ffd38b; color: #251d12; }
+.tag-search {position:relative; display:flex; align-items:center; margin:0 0 10px; max-width:28rem}
+.tag-search svg {position:absolute; left:11px; color:var(--text-muted); pointer-events:none}
+.tag-search input {min-width:0; width:100%; padding-left:34px}
+.tag-options {display:flex; flex-wrap:wrap; align-items:center; gap:6px; max-height:17rem; overflow:auto; padding:2px; font-size:13px; color:var(--text-secondary)}
+.tag-option {display:flex; align-items:center; max-width:100%; border:1px solid var(--border-strong); border-radius:var(--radius-md); background:var(--bg-elevated); color:var(--text-primary)}
+.tag-option:hover {border-color:var(--text-muted)}
+.tag-option.included {background:var(--accent-soft); border-color:var(--accent); color:var(--accent-hover)}
+.tag-option.excluded {background:#ef444419; border-color:var(--danger); color:#ff9b9b}
+.tag-option label {display:flex; align-items:center; gap:6px; padding:5px 7px 5px 9px; margin:0; min-width:0; overflow-wrap:anywhere; cursor:pointer; font-size:inherit; color:inherit}
+.tag-option input {margin:0; flex-shrink:0; accent-color:var(--accent)}
+.tag-count {font-size:12px; font-variant-numeric:tabular-nums; color:var(--text-secondary)}
+.tag-option button {display:grid; place-items:center; width:30px; height:30px; min-height:0; flex:none; padding:0; background:transparent; color:var(--text-muted); border:0}
+.tag-option button:is(:hover,[aria-pressed="true"]) {color:#ff9b9b; background:#ef44441a}
+.more-tags {padding:5px 10px; font-size:inherit; color:var(--accent)}
+@media (pointer:coarse) {
+ .tag-option button {width:38px; height:38px}
+ .tag-option label {padding-block:9px}
+}
 .year-options {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(5rem, 1fr));

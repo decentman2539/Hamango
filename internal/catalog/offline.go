@@ -59,7 +59,7 @@ func (lib *Library) ClearOfflineVolumes(ctx context.Context, library int64, expe
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	for _, table := range []string{"archive_analysis", "metadata_edits", "discovery", "book_tags", "series_covers"} {
+	for _, table := range []string{"archive_analysis", "metadata_edits", "source_metadata", "discovery", "book_tags", "series_covers"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+table+" WHERE book_id IN (SELECT value FROM json_each(?))", string(scope)); err != nil {
 			return 0, err
 		}
@@ -72,7 +72,13 @@ func (lib *Library) ClearOfflineVolumes(ctx context.Context, library int64, expe
 	if _, err := tx.ExecContext(ctx, "DELETE FROM volume_identity WHERE id IN (SELECT value FROM json_each(?))", string(scope)); err != nil {
 		return 0, err
 	}
-	return len(ids), tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return 0, err
+	}
+	for _, id := range ids {
+		delete(lib.imported, id)
+	}
+	return len(ids), nil
 }
 
 type offlineQuery interface {

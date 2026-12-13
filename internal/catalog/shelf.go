@@ -23,7 +23,7 @@ const volumeOrder = `(` + volumeSortKey + `) IS NULL,` + volumeSortKey + `,title
 
 // Legacy series links can address root books. A directory takes precedence
 // only when both names exist, independently of the current shelf filters.
-const shelfSchema = identitySchema + `CREATE TABLE IF NOT EXISTS shelf (
+const shelfSchema = identitySchema + sourceMetadataSchema + `CREATE TABLE IF NOT EXISTS shelf (
  id TEXT PRIMARY KEY, library_id INTEGER NOT NULL, series TEXT NOT NULL,
  title TEXT NOT NULL, search TEXT NOT NULL, pages INTEGER NOT NULL, modified TEXT NOT NULL, volume_key TEXT, writer_key TEXT NOT NULL DEFAULT '', release_date TEXT NOT NULL DEFAULT ''
  ) WITHOUT ROWID;
@@ -191,6 +191,7 @@ func libraryFilter(libraries []int64) (string, []any) {
 }
 
 const completedVolume = "EXISTS(SELECT 1 FROM progress r WHERE r.book_id=shelf.id AND r.user_id=? AND r.page>=shelf.pages)"
+const updatedTime = "julianday(coalesce((SELECT updated FROM source_metadata WHERE book_id=shelf.id),shelf.modified))"
 
 func (s *Tags) Shelf(ctx context.Context, q ShelfFilter) (ShelfPage, error) {
 	result := ShelfPage{Items: []ShelfItem{}}
@@ -225,9 +226,9 @@ func (s *Tags) Shelf(ctx context.Context, q ShelfFilter) (ShelfPage, error) {
 	case "pages-desc":
 		order = "pages DESC,title,id"
 	case "updated-asc":
-		order = "julianday(modified) ASC NULLS LAST,title,id"
+		order = updatedTime + " ASC NULLS LAST,title,id"
 	case "updated-desc":
-		order = "julianday(modified) DESC NULLS LAST,title,id"
+		order = updatedTime + " DESC NULLS LAST,title,id"
 	case "read-asc":
 		order = "nullif(p.read_at,0) ASC NULLS LAST,title,id"
 	case "read-desc":
@@ -460,7 +461,10 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 		return more, err
 	}
 	if len(q.AnyTags) > 0 {
-		tags := cleanTags(q.AnyTags)
+		tags, err := mappedTags(tx, q.AnyTags)
+		if err != nil {
+			return "", nil, err
+		}
 		if len(tags) == 0 {
 			where += " AND 0"
 		} else {
@@ -471,7 +475,10 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 		}
 	}
 
-	tags := cleanTags(q.Tags)
+	tags, err := mappedTags(tx, q.Tags)
+	if err != nil {
+		return "", nil, err
+	}
 	if len(tags) > 1 {
 		// Start with the smallest posting list. Each remaining membership check
 		// uses the (book_id,tag) primary key.
@@ -513,7 +520,11 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 		}
 		args = append(args, tags[0])
 	}
-	for _, tag := range cleanTags(q.ExcludedTags) {
+	excluded, err := mappedTags(tx, q.ExcludedTags)
+	if err != nil {
+		return "", nil, err
+	}
+	for _, tag := range excluded {
 		more, err := spansPage(tag)
 		if err != nil {
 			return "", nil, err
@@ -671,23 +682,42 @@ func (s *Tags) ShelfAgeRatings(ctx context.Context, libraries []int64, series st
 }
 
 type TagPage struct {
-	Items   []string `json:"items"`
-	HasMore bool     `json:"hasMore"`
+	Items   []string          `json:"items"`
+	Counts  map[string]int    `json:"counts"`
+	Aliases map[string]string `json:"aliases,omitempty"`
+	HasMore bool              `json:"hasMore"`
 }
 
-func (s *Tags) ShelfTags(ctx context.Context, libraries []int64, series, search, after string, limit int) (TagPage, error) {
-	page := TagPage{Items: []string{}}
-	if limit < 1 || limit > 100 {
-		return page, errors.New("invalid tag limit")
-	}
+func tagScope(libraries []int64, series string) (string, []any) {
 	scope, libraryArgs := libraryFilter(libraries)
 	if series != "" {
 		scope += " AND series=?"
 		libraryArgs = append(libraryArgs, series)
 	}
+	return scope, libraryArgs
+}
+
+func (s *Tags) PopularTags(ctx context.Context, libraries []int64, series, after string, limit int) (TagPage, error) {
+	scope, args := tagScope(libraries, series)
+	// Count visible memberships first. The cursor must use this same scope,
+	// even when a tag has a different rank in another library.
+	query := `WITH visible AS MATERIALIZED (
+ SELECT t.tag, count(*) AS books FROM shelf CROSS JOIN book_tags t ON t.book_id=shelf.id
+ WHERE ` + scope + ` GROUP BY t.tag
+ ) SELECT tag,books FROM visible`
+	if after != "" {
+		query += " WHERE (-books,tag) > (SELECT -books,tag FROM visible WHERE tag=?)"
+		args = append(args, after)
+	}
+	return s.tagPage(ctx, query+" ORDER BY books DESC,tag", args, limit)
+}
+
+func (s *Tags) ShelfTags(ctx context.Context, libraries []int64, series, search, after string, limit int) (TagPage, error) {
+	scope, libraryArgs := tagScope(libraries, series)
 	// Search each distinct name once, even when thousands of volumes share it.
-	query := "SELECT tag FROM (SELECT DISTINCT tag FROM book_tags WHERE tag>? ORDER BY tag LIMIT -1) names WHERE "
-	args := []any{after}
+	query := "SELECT names.tag, (SELECT count(*) FROM book_tags member CROSS JOIN shelf ON id=member.book_id WHERE member.tag=names.tag AND " + scope + ") AS books FROM (SELECT DISTINCT tag FROM book_tags WHERE tag>? ORDER BY tag LIMIT -1) names WHERE "
+	search = strings.TrimSpace(search)
+	args := append(libraryArgs, after)
 	if search != "" {
 		// Case conversion cannot change a match consisting only of Han or kana.
 		if strings.IndexFunc(search, func(r rune) bool {
@@ -696,13 +726,21 @@ func (s *Tags) ShelfTags(ctx context.Context, libraries []int64, series, search,
 			query += "instr(tag,?)>0 AND "
 		} else {
 			// One byte per character means the UTF-8 tag is ASCII.
-			query += "instr(CASE WHEN length(CAST(tag AS BLOB))=length(tag) THEN lower(tag) ELSE unicode_lower(tag) END,?)>0 AND "
+			query += "(instr(CASE WHEN length(CAST(tag AS BLOB))=length(tag) THEN lower(tag) ELSE unicode_lower(tag) END,?)>0 OR EXISTS (SELECT 1 FROM tag_aliases a WHERE a.tag=names.tag AND instr(a.alias,?)>0)) AND "
+			args = append(args, strings.ToLower(search))
+			search = aliasKey(search)
 		}
 		args = append(args, strings.ToLower(search))
 	}
-	query += "EXISTS (SELECT 1 FROM book_tags member CROSS JOIN shelf ON id=member.book_id WHERE member.tag=names.tag AND " + scope + ")"
-	args = append(args, libraryArgs...)
-	rows, err := s.db.QueryContext(ctx, query+" ORDER BY tag LIMIT ?", append(args, limit+1)...)
+	return s.tagPage(ctx, query+"books>0 ORDER BY tag", args, limit)
+}
+
+func (s *Tags) tagPage(ctx context.Context, query string, args []any, limit int) (TagPage, error) {
+	page := TagPage{Items: []string{}, Counts: make(map[string]int), Aliases: make(map[string]string)}
+	if limit < 1 || limit > 100 {
+		return page, errors.New("invalid tag limit")
+	}
+	rows, err := s.db.QueryContext(ctx, "SELECT tags.tag,tags.books,"+tagAliases+" FROM ("+query+" LIMIT ?) tags", append(args, limit+1)...)
 	if err != nil {
 		return page, err
 	}
@@ -712,9 +750,14 @@ func (s *Tags) ShelfTags(ctx context.Context, libraries []int64, series, search,
 			page.HasMore = true
 			break
 		}
-		var tag string
-		if err := rows.Scan(&tag); err != nil {
+		var tag, aliases string
+		var count int
+		if err := rows.Scan(&tag, &count, &aliases); err != nil {
 			return page, err
+		}
+		page.Counts[tag] = count
+		if aliases != "" {
+			page.Aliases[tag] = aliases
 		}
 		page.Items = append(page.Items, tag)
 	}
