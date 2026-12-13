@@ -1,6 +1,5 @@
 import {computed, ref, watch} from 'vue'
 import {user} from './session'
-import type {RouteLocationNormalized} from 'vue-router'
 export const creatorFields = [
   {key: 'penciller', label: '铅笔稿'}, {key: 'inker', label: '描线'},
   {key: 'colorist', label: '上色'}, {key: 'letterer', label: '文字'},
@@ -37,19 +36,8 @@ export function libraryPath(id: number) {
   return '/library/' + libraryKey(id)
 }
 
-// Rewrite only the library segment, keeping escaped series names and filters intact.
-function canonicalLibraryPath(path: string) {
-  return path.replace(/^\/(library|browse-series)\/(\d+)(?=\/|\?|$)/, (match, prefix, id) => {
-    const key = byId.value.get(Number(id))
-    return key ? '/' + prefix + '/' + key : match
-  })
-}
-export function canonicalLibraryRoute(route: RouteLocationNormalized) {
-  const path = canonicalLibraryPath(route.path)
-  const shelf = typeof route.query.shelf === 'string' ? canonicalLibraryPath(route.query.shelf) : route.query.shelf
-  if (path !== route.path || shelf !== route.query.shelf) {
-    return {path, query:{...route.query,shelf}, hash:route.hash, replace:true}
-  }
+export function canOpenShelf(library: string | string[] | undefined) {
+  return library === undefined || libraries.value.some(source => source.publicId === library)
 }
 
 export function isStandalone(book: {source?:string}) {

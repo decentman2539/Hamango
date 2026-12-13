@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/mattn/go-sqlite3"
@@ -70,11 +69,7 @@ func initializeLibraryIDs(db *sql.DB) error {
 	return tx.Commit()
 }
 
-// ResolveLibraryID also accepts internal IDs from existing API clients.
 func (lib *Library) ResolveLibraryID(key string) (int64, error) {
-	if id, err := strconv.ParseInt(key, 10, 64); err == nil {
-		return id, nil
-	}
 	var id int64
 	err := lib.db.QueryRow("SELECT id FROM library_roots WHERE public_id=?", key).Scan(&id)
 	return id, err

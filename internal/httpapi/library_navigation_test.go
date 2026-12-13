@@ -65,14 +65,27 @@ func TestPublicLibraryScope(t *testing.T) {
 	for _, tc := range []struct {
 		key   string
 		count int
-	}{{key, 1}, {hidden.PublicID, 0}, {"UNKNOWN", 0}, {"1", 1}} {
+	}{{key, 1}, {hidden.PublicID, 0}, {"UNKNOWN", 0}, {"1", 0}} {
 		result := request("/api/series?mixed=true&library=" + tc.key)
 		var page catalog.SeriesPage
 		if err = json.Unmarshal(result.Body.Bytes(), &page); err != nil || page.Total != tc.count || len(page.Items) != tc.count {
-			t.Fatalf("%q status=%d response %s", tc.key, result.Code, result.Body.String())
+			t.Errorf("%q status=%d response %s", tc.key, result.Code, result.Body.String())
 		}
 	}
 	if result := request("/api/series/metadata?library=" + hidden.PublicID + "&series=X"); result.Code != 404 {
 		t.Fatal(result.Code)
+	}
+	for _, tc := range []struct {
+		path string
+		code int
+	}{
+		{"/api/series/metadata?library=1&series=X", http.StatusBadRequest},
+		{"/api/series/cover?library=1&series=X", http.StatusBadRequest},
+		{"/opds/v2/libraries/1", http.StatusNotFound},
+		{"/opds/v2/libraries/" + key, http.StatusOK},
+	} {
+		if result := request(tc.path); result.Code != tc.code {
+			t.Errorf("%s: got %d, want %d", tc.path, result.Code, tc.code)
+		}
 	}
 }

@@ -230,7 +230,7 @@ func visibleLibraries(lib *catalog.Library, r *http.Request, filter string) ([]i
 func libraryScope(sources []catalog.Source, filter string) []int64 {
 	var allowed []int64
 	for _, source := range sources {
-		if filter == "" || filter == source.PublicID || filter == strconv.FormatInt(source.ID, 10) {
+		if filter == "" || filter == source.PublicID {
 			allowed = append(allowed, source.ID)
 		}
 	}

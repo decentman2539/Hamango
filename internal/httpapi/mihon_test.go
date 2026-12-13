@@ -170,7 +170,8 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lib.AddLibrary("Hidden", hidden); err != nil {
+	hiddenSource, err := lib.AddLibrary("Hidden", hidden)
+	if err != nil {
 		t.Fatal(err)
 	}
 	accounts, err := access.New(db)
@@ -242,12 +243,12 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 		}
 		for _, sample := range []struct{ path, want string }{
 			{"/api/shelf/genres", `["Fantasy"]`},
-			{"/api/shelf/genres?library=2", `[]`},
+			{"/api/shelf/genres?library=" + hiddenSource.PublicID, `[]`},
 			{"/api/shelf?genre=missing&genre=fantasy&tag=visible-tag", `"total":1`},
 			{"/api/series?genre=fantasy&tag=missing", `"total":0`},
 			{"/api/series?genre=Mystery", `"total":0`},
 			{"/api/series?mixed=true", `"seriesTotal":1`},
-			{"/api/series?mixed=true&library=2", `"bookTotal":0`},
+			{"/api/series?mixed=true&library=" + hiddenSource.PublicID, `"bookTotal":0`},
 		} {
 			request := httptest.NewRequest("GET", sample.path, nil)
 			request.AddCookie(cookies[0])

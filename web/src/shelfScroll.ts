@@ -1,5 +1,6 @@
 import {computed} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
+import {canOpenShelf} from './library'
 
 export function useShelfReturn() {
   const route = useRoute(), router = useRouter()
@@ -8,7 +9,7 @@ export function useShelfReturn() {
     if (typeof shelf !== 'string' || !shelf.startsWith('/') || shelf.startsWith('//')) return
     if (list !== undefined && (typeof list !== 'string' || !list)) return
     const target = router.resolve(shelf)
-    if (target.meta.volumeShelf && target.query.readList === list) return target.fullPath
+    if (target.meta.volumeShelf && target.query.readList === list && canOpenShelf(target.params.library)) return target.fullPath
   })
 }
 

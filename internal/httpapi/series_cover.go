@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"strconv"
 	"time"
 
@@ -16,19 +15,12 @@ import (
 )
 
 func registerSeriesCover(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags, covers *reader.Covers) {
-	handler := func(w http.ResponseWriter, r *http.Request) {
-		query := r.URL.Query()
-		library, err := lib.ResolveLibraryID(query.Get("library"))
-		ref := catalog.SeriesRef{LibraryID: library, Series: query.Get("series")}
-		if err != nil || library <= 0 || ref.Series == "" {
-			http.Error(w, "需要指定书库和系列", 400)
-			return
-		}
-		if !currentUser(r).CanRead(library) || !lib.SeriesLookup()(ref) {
+	serve := func(w http.ResponseWriter, r *http.Request, ref catalog.SeriesRef, candidates bool) {
+		if !currentUser(r).CanRead(ref.LibraryID) || !lib.SeriesLookup()(ref) {
 			http.NotFound(w, r)
 			return
 		}
-		if r.URL.Path != "/api/series/cover" {
+		if candidates {
 			serveSeriesArtworkCandidate(w, r, store, ref)
 			return
 		}
@@ -78,13 +70,13 @@ func registerSeriesCover(mux *http.ServeMux, lib *catalog.Library, store *catalo
 				http.Error(w, "无法读取封面", 500)
 				return
 			}
-			if query.Get("size") != "card" {
+			if r.URL.Query().Get("size") != "card" {
 				w.Header().Set("Cache-Control", "private, no-store")
 				http.Redirect(w, r, "/api/books/"+id+"/cover", http.StatusTemporaryRedirect)
 				return
 			}
 			book, ok := lib.Lookup(id)
-			if !ok || book.LibraryID != library {
+			if !ok || book.LibraryID != ref.LibraryID {
 				http.NotFound(w, r)
 				return
 			}
@@ -102,11 +94,18 @@ func registerSeriesCover(mux *http.ServeMux, lib *catalog.Library, store *catalo
 			http.NotFound(w, r)
 			return
 		}
-		request := r.Clone(r.Context())
-		request.URL.Path = "/api/series/cover"
-		request.URL.RawQuery = url.Values{"library": {strconv.FormatInt(ref.LibraryID, 10)}, "series": {ref.Series}}.Encode()
-		handler(w, request)
+		serve(w, r, ref, false)
 	})
+	handler := func(w http.ResponseWriter, r *http.Request) {
+		query := r.URL.Query()
+		library, err := lib.ResolveLibraryID(query.Get("library"))
+		if err != nil || query.Get("series") == "" {
+			http.Error(w, "需要指定书库和系列", 400)
+			return
+		}
+		ref := catalog.SeriesRef{LibraryID: library, Series: query.Get("series")}
+		serve(w, r, ref, r.URL.Path != "/api/series/cover")
+	}
 	mux.HandleFunc("GET /api/series/cover", handler)
 	mux.HandleFunc("POST /api/series/cover", handler)
 	mux.HandleFunc("GET /api/series/cover-candidates", handler)

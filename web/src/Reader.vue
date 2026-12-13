@@ -22,6 +22,7 @@ const imageURL = (page: number) => '/api/books/'+book.value?.id+'/pages/'+page+'
 const pageURL = computed(() => imageURL(n.value))
 const privateMode=computed(()=>route.query.incognito==='true')
 const returnShelf = useShelfReturn()
+const readingQuery = computed(() => ({...route.query, shelf: returnShelf.value}))
 const returnDashboard = computed(() => {
   if (route.query.from === 'home') return {location: {path: '/'}, label: '返回主页'}
   if (route.query.from === 'history') {
@@ -498,7 +499,7 @@ function confirmAdjacentBook(backward: boolean, repeat: boolean) {
   if (repeat) return
   if (boundaryBook.value === direction) {
     boundaryBook.value = undefined
-    void router.push({path: '/book/' + target + '/read', query: route.query})
+    void router.push({path: '/book/' + target + '/read', query: readingQuery.value})
   } else boundaryBook.value = direction
 }
 
@@ -789,14 +790,14 @@ onUnmounted(() => {
         </div>
       </nav>
       <footer ref="footer" v-if="ready" class="reader-bottom">
-        <RouterLink v-if="siblings?.previous" :to="{path:'/book/'+siblings.previous+'/read',query:route.query}" aria-label="阅读上一本" title="阅读上一本"><SkipBack :size="18"/></RouterLink>
+        <RouterLink v-if="siblings?.previous" :to="{path:'/book/'+siblings.previous+'/read',query:readingQuery}" aria-label="阅读上一本" title="阅读上一本"><SkipBack :size="18"/></RouterLink>
         <button ref="previousPageButton" :disabled="!canRender || (activeSpread?.first ?? n)===1" @click="move(-1)" aria-label="上一页" title="上一页"><ChevronLeft/></button>
         <input ref="pageSlider" aria-label="页码" type="range" min="1" :max="book.pages" :value="n" @input="goToPage(Number(($event.target as HTMLInputElement).value))" :dir="continuous ? 'ltr' : horizontalDirection">
         <input v-if="editingPage" class="jump-page" aria-label="跳至页码" type="number" inputmode="numeric" min="1" :max="book.pages" :value="n"
           ref="jumpInput" @keydown.enter.prevent="submitPage($event.target as HTMLInputElement)" @blur="editingPage=false" @keydown.esc="editingPage=false">
         <button v-else class="page-number" title="跳至页码" aria-label="跳至页码" @click="editingPage=true"><output>{{activeSpread && activeSpread.first !== activeSpread.last ? `${activeSpread.first}–${activeSpread.last}` : n}} / {{book.pages}}</output></button>
         <button ref="nextPageButton" :disabled="!canRender || (activeSpread?.last ?? n)===book.pages" @click="move(1)" aria-label="下一页" title="下一页"><ChevronRight/></button>
-        <RouterLink v-if="siblings?.next" :to="{path:'/book/'+siblings.next+'/read',query:route.query}" aria-label="阅读下一本" title="阅读下一本"><SkipForward :size="18"/></RouterLink>
+        <RouterLink v-if="siblings?.next" :to="{path:'/book/'+siblings.next+'/read',query:readingQuery}" aria-label="阅读下一本" title="阅读下一本"><SkipForward :size="18"/></RouterLink>
       </footer>
     </template>
     <BookLoadStatus v-if="error" class="reader-message" :error="error" @retry="refresh"/>

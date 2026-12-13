@@ -48,7 +48,12 @@ func TestSeriesDownload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lib.AddLibrary("Second", second); err != nil {
+	firstKey, err := lib.LibraryPublicID(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := lib.AddLibrary("Second", second)
+	if err != nil {
 		t.Fatal(err)
 	}
 	for _, book := range lib.List() {
@@ -65,7 +70,7 @@ func TestSeriesDownload(t *testing.T) {
 		mux.ServeHTTP(w, r)
 		return w
 	}
-	w := request("library=1&series=Moon", true)
+	w := request("library="+firstKey+"&series=Moon", true)
 	if w.Code != 200 {
 		t.Fatalf("status %d: %s", w.Code, w.Body.String())
 	}
@@ -96,9 +101,10 @@ func TestSeriesDownload(t *testing.T) {
 		allowed bool
 		code    int
 	}{
-		{"library=2&series=Moon", true, 404},
-		{"library=1&series=Moon", false, 403},
-		{"library=1&series=Missing", true, 404},
+		{"library=1&series=Moon", true, 400},
+		{"library=" + other.PublicID + "&series=Moon", true, 404},
+		{"library=" + firstKey + "&series=Moon", false, 403},
+		{"library=" + firstKey + "&series=Missing", true, 404},
 	} {
 		if w := request(check.query, check.allowed); w.Code != check.code {
 			t.Errorf("%s got %d want %d", check.query, w.Code, check.code)

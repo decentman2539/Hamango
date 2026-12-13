@@ -2,7 +2,6 @@ import {createApp} from 'vue'
 import {createRouter,createWebHashHistory,type RouteLocationNormalized} from 'vue-router'
 import Search from './Search.vue'
 import App from './App.vue'
-import {canonicalLibraryRoute} from './library'
 import Dashboard from './Dashboard.vue'
 import {clearShelfScroll,deferShelfFocus,deferShelfScroll,deferSearchEntry} from './shelfScroll'
 import Shelf from './Shelf.vue'
@@ -18,7 +17,7 @@ const router=createRouter({history:createWebHashHistory(),routes:[
  {path:'/manage/readers/new',name:'add-reader',component:()=>import('./Users.vue'),meta:{keepMountedDuringLibraryRefresh:true}},
  {path:'/account/api-keys',component:()=>import('./ApiKeys.vue'),meta:{keepMountedDuringLibraryRefresh:true}},
  {path:'/browse-series',component:SeriesBrowser,meta:watchedCatalog},
- {path:'/library/:library',alias:'/browse-series/:library',component:SeriesBrowser,meta:{...watchedCatalog, volumeShelf:true}},
+ {path:'/library/:library',component:SeriesBrowser,meta:{...watchedCatalog, volumeShelf:true}},
  {path:'/library/:library/volumes',component:Shelf,meta:{...watchedCatalog, volumeShelf:true}},
  {path:'/collections/:id?',component:()=>import('./Collections.vue'),meta:{...watchedCatalog,scrollList:true}},
  {path:'/readlists/:id?',component:()=>import('./ReadLists.vue'),meta:{...watchedCatalog,scrollList:true}},
@@ -56,8 +55,6 @@ function shelfReturnPosition(to: RouteLocationNormalized, from: RouteLocationNor
  return returnedFromBook && readingShelfPosition?.path === to.fullPath ? readingShelfPosition : undefined
 }
 router.beforeEach((to,from)=>{
- const canonical = canonicalLibraryRoute(to)
- if (canonical) return canonical
  clearShelfScroll()
  const origin = shelfReturnPosition(to, from)
  deferShelfFocus(origin?.focus)

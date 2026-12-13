@@ -4,7 +4,7 @@ import {useRouter, useRoute} from 'vue-router'
 import AccountForm from "./AccountForm.vue"
 import {waitForLibraryWrites} from './bookEdits'
 import {user, refreshSession} from "./session"
-import {checkCatalogVersion, completedScan, canonicalLibraryRoute, initializeLibraries, libraries, libraryLoadFailed, load, loading, message, scan, scanning} from './library'
+import {canOpenShelf, checkCatalogVersion, completedScan, initializeLibraries, libraries, libraryLoadFailed, load, loading, message, scan, scanning} from './library'
 
 const router = useRouter()
 const route = useRoute()
@@ -47,8 +47,6 @@ async function init() {
       message.value = ''
       if (!state.libraries || !state.version) throw Error()
       initializeLibraries(state.libraries, state.version)
-      const target = canonicalLibraryRoute(route)
-      if (target) await router.replace(target)
     }
     startup.value = 'ready'
   } catch {
@@ -308,7 +306,9 @@ function submit() {
 
       <AccountForm v-else-if="startup === 'ready' && !user" @done="init"/>
       <main v-else-if="startup === 'ready'">
-        <RouterView :key="route.meta.keepMountedDuringLibraryRefresh ? 0 : completedScan" v-slot="{Component}">
+        <p v-if="!canOpenShelf(route.params.library)" class="wrap" role="alert">书库不可用</p>
+        <p v-else-if="!route.matched.length" class="wrap" role="alert">页面不存在</p>
+        <RouterView v-else :key="route.meta.keepMountedDuringLibraryRefresh ? 0 : completedScan" v-slot="{Component}">
           <component v-if="route.name==='change-password'" :is="Component" @cancel="closeAccountForm" @done="signedOut('密码已修改，请重新登录')"/>
           <component v-else :is="Component"/>
         </RouterView>

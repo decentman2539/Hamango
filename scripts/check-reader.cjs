@@ -10,6 +10,14 @@ const { chromium } = require('playwright')
 
 const root = path.resolve(__dirname, '..')
 
+async function libraryKey(page, base, id) {
+  const sources = await (await page.request.get(base + '/api/libraries')).json()
+  const source = sources.find(item => item.id === id)
+  assert(source, '缺少测试书库 ' + id)
+  assert.match(source.publicId, /^[0-9A-Z]{13}$/)
+  return source.publicId
+}
+
 async function chooseSort(trigger, value) {
   await trigger.click()
   await trigger.page().locator(`.sort-panel:popover-open button[value="${value}"]`).click()
@@ -941,7 +949,7 @@ async function verifyReaderConnection(page, base, email, temp) {
   const headers = {Authorization:'Basic ' + Buffer.from(email + ':' + selected).toString('base64')}
   const catalog = await fetch(feed, {headers})
   assert.equal(catalog.status, 200)
-  const library = (await catalog.json()).navigation.find(link => /^\/opds\/v2\/libraries\/\d+$/.test(link.href))
+  const library = (await catalog.json()).navigation.find(link => /^\/opds\/v2\/libraries\/[0-9A-Z]{13}$/.test(link.href))
   const publications = await (await fetch(new URL(library.href, feed), {headers})).json()
   const sample = publications.publications.find(book => book.metadata.title === 'Amber Coast')
   const acquisition = sample.links.find(link => link.rel === 'http://opds-spec.org/acquisition')
@@ -1168,7 +1176,7 @@ async function verifyScanWarning(page, base, temp) {
 
 }
 
-async function verifyOPDSCollectionPages(admin, reader, base, temp, primary, secondLibrary) {
+async function verifyOPDSCollectionPages(admin, reader, base, temp, primary, primaryKey, secondLibrary) {
   const libraryRoot = path.join(temp, '.local/library')
   const before = await (await admin.request.get(base + '/api/books')).json()
   const visible = []
@@ -1204,7 +1212,7 @@ async function verifyOPDSCollectionPages(admin, reader, base, temp, primary, sec
     assert.equal(response.headers()['content-type'], 'application/opds+json')
     return response.json()
   }
-  for (const path of ['/opds/v2/libraries/' + primary.libraryId, '/opds/v2/search/groups', '/opds/v2/collections/' + collection.id]) {
+  for (const path of ['/opds/v2/libraries/' + primaryKey, '/opds/v2/search/groups', '/opds/v2/collections/' + collection.id]) {
     for (const invalidPage of ['', '0', '100000001']) {
       assert.equal((await reader.request.get(base + path + '?page=' + invalidPage)).status(), 400)
     }
@@ -1223,7 +1231,7 @@ async function verifyOPDSCollectionPages(admin, reader, base, temp, primary, sec
   const volumes = await load(second.navigation[0].href)
   const ordered = ['第2卷', '第10卷', '番外']
   assert.deepEqual(volumes.publications.map(book => book.metadata.title), ordered, JSON.stringify({link:second.navigation[0], metadata:volumes.metadata}))
-  const seriesPath = '/library/' + primary.libraryId + '/series/' + encodeURIComponent(second.navigation[0].title)
+  const seriesPath = '/library/' + primaryKey + '/series/' + encodeURIComponent(second.navigation[0].title)
   await reader.goto(base + '/#' + seriesPath)
   const cards = reader.locator('.volume-card .card')
   await cards.nth(2).waitFor()
@@ -1315,7 +1323,7 @@ updated.replace(volume)
   const count = await card.count()
   if (count !== 1) {
     const view = await page.locator('main').innerText()
-    const libraryID = new URL(page.url()).hash.match(/^#\/library\/(\d+)/)?.[1]
+    const libraryID = new URL(page.url()).hash.match(/^#\/library\/([0-9A-Z]{13})/)?.[1]
     const query = new URLSearchParams({page: '1'})
     if (libraryID) query.set('library', libraryID)
     const shelf = await page.request.get(`${base}/api/shelf?${query}`)
@@ -1380,8 +1388,9 @@ updated.replace(volume)
   const {user} = await (await reader.request.get(base + '/api/session')).json()
   const sources = await (await page.request.get(base + '/api/libraries')).json()
   const secondLibrary = sources.find(source => source.name === '第二书库')
-  await verifyOPDSCollectionPages(page, reader, base, temp, primary, secondLibrary)
-  const grant = await page.request.put(base + '/api/readers/' + user.id + '/libraries/' + secondLibrary.id, {data:true})
+  const primaryKey = sources.find(source => source.id === primary.libraryId).publicId
+  await verifyOPDSCollectionPages(page, reader, base, temp, primary, primaryKey, secondLibrary)
+  const grant = await page.request.put(base + '/api/readers/' + user.id + '/libraries/' + secondLibrary.publicId, {data:true})
   assert(grant.ok())
   await reader.goto(base + '/' + collectionPath)
   await readerLinks.nth(1).waitFor()
@@ -1442,7 +1451,7 @@ updated.replace(volume)
   await reader.reload()
   await readerLinks.first().waitFor()
   assert.equal(await readerLinks.count(), 1)
-  assert((await readerLinks.first().getAttribute('href')).includes('/library/' + primary.libraryId + '/series/'))
+  assert((await readerLinks.first().getAttribute('href')).includes('/library/' + primaryKey + '/series/'))
   await page.goto(base + '/' + collectionPath)
   await page.getByRole('button', {name:'编辑合集'}).click()
   await page.getByText('已选系列', {exact:true}).click()
@@ -1483,7 +1492,8 @@ async function verifyPagedShelfReturn(page, base, temp) {
   const orderedVolumes = books.filter(book => book.series === sample.series && book.libraryId === sample.libraryId)
     .sort((a, b) => a.title.localeCompare(b.title))
   assert.equal(orderedVolumes.length, 80)
-  let feedURL = '/opds/v2/libraries/' + sample.libraryId + '/series/' + encodeURIComponent(sample.series)
+  const key = await libraryKey(page, base, sample.libraryId)
+  let feedURL = '/opds/v2/libraries/' + key + '/series/' + encodeURIComponent(sample.series)
   for (let offset = 0; offset < orderedVolumes.length; offset += 24) {
     const response = await page.request.get(new URL(feedURL, base).href)
     assert(response.ok())
@@ -1511,7 +1521,7 @@ async function verifyPagedShelfReturn(page, base, temp) {
   }
   await page.route('**/cover?*', recordCover)
   try {
-    await page.goto(base + '/#/library/1?q=分页样书')
+    await page.goto(base + '/#/library/' + key + '/volumes?q=分页样书')
     const images = page.locator('.volume-card img')
     await page.locator('.volume-card:first-child img[src]').evaluate(image => image.decode())
     await page.waitForLoadState('networkidle')
@@ -1526,7 +1536,7 @@ async function verifyPagedShelfReturn(page, base, temp) {
   } finally {
     await page.unroute('**/cover?*', recordCover)
   }
-  await page.goto(base + '/#/library/1?q=分页样书&sort=title-desc&page=99')
+  await page.goto(base + '/#/library/' + key + '/volumes?q=分页样书&sort=title-desc&page=99')
   await page.locator('.catalog-pagination.top').getByTitle('第 4 / 4 页', {exact:true}).waitFor()
   const lastPageTitles = page.locator('.volume-card strong')
   assert.deepEqual(await lastPageTitles.allTextContents(),
@@ -1542,7 +1552,7 @@ async function verifyPagedShelfReturn(page, base, temp) {
   assert.equal(jumped.get('sort'), 'title-desc')
   await page.goBack()
   await page.locator('.catalog-pagination.top').getByTitle('第 4 / 4 页', {exact:true}).waitFor()
-  await page.goto(base + '/#/browse-series/1?q=分页验收&page=99')
+  await page.goto(base + '/#/library/' + key + '?q=分页验收&page=99')
   await page.locator('.shelf-ready .card').getByText('80 卷', {exact:true}).waitFor()
   assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('page'), '1')
   const tags = Array.from({length:32}, (_, i) => '分页标签' + String(i + 1).padStart(2, '0'))
@@ -2220,8 +2230,14 @@ with ZipFile(sys.argv[1], 'a') as book:
       admin.setDefaultTimeout(5000)
       await admin.locator('.shelf-ready .card').first().waitFor()
       const [source] = await (await admin.request.get(base + '/api/libraries')).json()
-      assert.match(source.publicId, /^[A-Z0-9]{13}$/)
-      await admin.goto(base + '/#/library/1')
+      assert.match(source.publicId, /^(?=.*[0-9])(?=.*[A-Z])[0-9A-Z]{13}$/)
+      for (const path of ['/library/1', '/library/1/volumes', '/library/1/series/Moon', '/library/UNKNOWN']) {
+        await admin.goto(base + '/#' + path)
+        await admin.getByRole('alert').filter({hasText:'书库不可用'}).waitFor()
+        assert.equal(new URL(admin.url()).hash, '#' + path)
+        assert.equal(await admin.locator('main .card').count(), 0)
+      }
+      await admin.goto(base + '/#/library/' + source.publicId)
       await admin.getByRole('link',{name:'按卷册浏览'}).waitFor()
       assert.equal(new URL(admin.url()).hash, '#/library/'+source.publicId)
       const cards = admin.locator('.shelf-ready .card')
@@ -2311,6 +2327,14 @@ with ZipFile(sys.argv[1], 'a') as book:
       await admin.waitForURL(url => url.hash.startsWith('#/library/'+source.publicId+'/volumes'))
       await admin.locator('.shelf-ready .volume-card').first().waitFor()
       assert.equal(await cards.count(), 7)
+      const bookPath = (await cards.first().getAttribute('href')).split('?')[0]
+      await admin.goto(base + '/' + bookPath + '?shelf=/library/1?page=7')
+      await admin.locator('main .action-btn.primary').waitFor()
+      assert.equal(new URL(admin.url()).hash, bookPath + '?shelf=/library/1?page=7')
+      assert(!(await admin.locator('.hero-toolbar a[aria-label="返回"]').getAttribute('href')).includes('page=7'))
+      for (const href of await admin.locator('.book-actions a[href*="/read"]').evaluateAll(links => links.map(link => link.href))) {
+        assert(!href.includes('shelf='))
+      }
       await admin.setViewportSize({width:1327,height:1292})
       await checkCatalogRetry(admin, base)
       return
@@ -2388,9 +2412,8 @@ with ZipFile(sys.argv[1], 'a') as book:
       await admin.setViewportSize({width:390,height:844})
       await admin.goto(base + '/#/manage/libraries')
       const openSchedule = async () => {
-        await admin.getByRole('button', {name:'我的书库操作', exact:true}).click()
-        await admin.getByRole('button', {name:'定时扫描', exact:true}).click()
-        return admin.getByLabel('定时扫描', {exact:true})
+        await admin.getByRole('button', {name:'设置定时扫描', exact:true}).click()
+        return admin.getByLabel('定时扫描频率', {exact:true})
       }
       let frequency = await openSchedule()
       assert.equal(await frequency.inputValue(), '0')
@@ -2402,13 +2425,14 @@ with ZipFile(sys.argv[1], 'a') as book:
       frequency = await openSchedule()
       assert.equal(await frequency.inputValue(), '24')
       assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-      const invalid = await admin.request.put(base + '/api/libraries/1/scan-schedule', {data:{scanHours:2}})
+      const schedule = base + '/api/libraries/' + (await libraryKey(admin, base, 1)) + '/scan-schedule'
+      const invalid = await admin.request.put(schedule, {data:{scanHours:2}})
       assert.equal(invalid.status(), 400)
       const credentials = {email:'schedule-reader@example.test',password:'reader-check'}
       assert((await admin.request.post(base + '/api/users', {data:credentials})).ok())
       const reader = await browser.newPage()
       assert((await reader.request.post(base + '/api/login', {data:credentials})).ok())
-      const denied = await reader.request.put(base + '/api/libraries/1/scan-schedule', {data:{scanHours:0}})
+      const denied = await reader.request.put(schedule, {data:{scanHours:0}})
       assert.equal(denied.status(), 403)
       const libraries = await (await admin.request.get(base + '/api/libraries')).json()
       assert.equal(libraries.find(library => library.id === 1).scanHours, 24)
@@ -2433,8 +2457,8 @@ with ZipFile(sys.argv[1], 'a') as book:
       const metadata = process.argv.includes('--refresh-metadata')
       const analysis = process.argv.includes('--analyze-library')
       await admin.goto(base+'/#/manage/libraries')
+      await admin.locator('.lib-checkbox').check()
       const request = admin.waitForResponse(r => r.url().includes('/api/library/scan?') && r.request().method() === 'POST')
-      await admin.getByRole('button', {name:/操作$/}).click()
       await admin.getByRole('button', {name:analysis ? '分析书库' : metadata ? '刷新元数据' : '深度扫描', exact:true}).click()
       const response = await request
       assert.equal(response.status(),202)
@@ -2453,12 +2477,12 @@ with ZipFile(sys.argv[1], 'a') as book:
         const archive = path.join(temp, '.local/library/Amber Coast.cbz')
         const original = fs.readFileSync(archive)
         fs.writeFileSync(archive, 'invalid archive')
-        const failed = await admin.request.post(base+'/api/library/scan?library=1&kind=metadata')
+        const failed = await admin.request.post(base+'/api/library/scan', {params:{library:await libraryKey(admin, base, task.libraryId), kind:'metadata'}})
         assert.equal(failed.status(), 202)
         const failedJob = await failed.json()
         await admin.goto(base+'/#/tasks')
-        const card = admin.locator('.scan-job').filter({has:admin.getByRole('heading', {name:new RegExp(`#${failedJob.id}$`)})})
-        const retry = card.getByRole('button', {name:'重试元数据刷新', exact:true})
+        const card = admin.locator('.task-row').filter({has:admin.getByText('#'+failedJob.id, {exact:true})})
+        const retry = card.getByRole('button', {name:'重试', exact:true})
         await retry.waitFor()
         fs.writeFileSync(archive, original)
         const restarted = admin.waitForResponse(response => {
@@ -2494,8 +2518,9 @@ with ZipFile(sys.argv[1], 'a') as book:
       assert((await admin.request.post(base+'/api/users', {data:credentials})).ok())
       const ordinary = await browser.newPage()
       assert((await ordinary.request.post(base+'/api/login', {data:credentials})).ok())
-      assert.equal((await ordinary.request.delete(endpoint+'/'+source.id)).status(),403)
-      assert.equal((await admin.request.delete(endpoint+'/1')).status(),409)
+      assert.equal((await ordinary.request.delete(endpoint+'/'+source.publicId)).status(),403)
+      const mainKey = await libraryKey(admin, base, 1)
+      assert.equal((await admin.request.delete(endpoint+'/'+mainKey)).status(),409)
       const books = await (await admin.request.get(base+'/api/books')).json()
       const old = books.find(book => book.source === 'Copy.cbz')
       const retained = books.find(book => book.title === 'Amber Coast')
@@ -2504,17 +2529,16 @@ with ZipFile(sys.argv[1], 'a') as book:
       assert(list.ok(), await list.text())
       const created = await list.json()
       fs.renameSync(directory, directory+'-offline')
-      const job = await (await admin.request.post(base+'/api/library/scan?library='+source.id)).json()
+      const job = await (await admin.request.post(base+'/api/library/scan?library='+source.publicId)).json()
       await admin.waitForFunction(async id => (await (await fetch('/api/tasks')).json()).some(task => task.id === id && task.state === 'warning'), job.id)
       fs.renameSync(directory+'-offline', directory)
       await admin.setViewportSize({width:320,height:568})
       await admin.goto(base+'/#/manage/libraries')
       await admin.reload()
-      await admin.getByRole('button', {name:'可移除书库操作',exact:true}).click()
+      await admin.getByRole('checkbox', {name:'选择 可移除书库',exact:true}).check()
       await admin.getByRole('button', {name:'移除',exact:true}).click()
-      await admin.getByRole('button', {name:'取消',exact:true}).click()
+      await admin.getByRole('dialog').getByRole('button', {name:'取消',exact:true}).click()
       assert((await admin.request.get(base+'/api/books/'+old.id+'/progress')).ok())
-      await admin.getByRole('button', {name:'可移除书库操作',exact:true}).click()
       await admin.getByRole('button', {name:'移除',exact:true}).click()
       await admin.getByRole('button', {name:'确认移除',exact:true}).click()
       await admin.getByRole('link', {name:'可移除书库',exact:true}).first().waitFor({state:'hidden'})
@@ -2525,16 +2549,17 @@ with ZipFile(sys.argv[1], 'a') as book:
       assert(updated.revision > created.revision)
       const replacement = await add()
       assert(replacement.id > source.id)
+      assert.notEqual(replacement.publicId, source.publicId)
       const after = await (await admin.request.get(base+'/api/books')).json()
       assert.notEqual(after.find(book => book.source === 'Copy.cbz').id,old.id)
       await admin.goto(base+'/#/tasks')
-      const previousTask = admin.locator('.scan-job').filter({hasText:`#${job.id}`})
+      const previousTask = admin.locator('.task-row').filter({has:admin.getByText('#'+job.id, {exact:true})})
       await previousTask.getByText('书库已移除', {exact:true}).waitFor({timeout:3000})
       assert.equal(await previousTask.getByRole('button').count(),0)
       await stop(server)
       await start()
       const restarted = await (await admin.request.get(endpoint)).json()
-      assert(restarted.some(item => item.id === replacement.id))
+      assert(restarted.some(item => item.id === replacement.id && item.publicId === replacement.publicId))
       assert(!restarted.some(item => item.id === source.id))
       return
     }
@@ -3538,7 +3563,8 @@ with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
       await candidates.nth(1).getByRole('button', {name:'删除',exact:true}).click()
       await candidates.nth(1).waitFor({state:'detached'})
       assert.deepEqual(await (await admin.request.get(url)).body(), original)
-      await admin.goto(base + `/#/library/${book.libraryId}/series/${encodeURIComponent(book.series)}`)
+      const key = await libraryKey(admin, base, book.libraryId)
+      await admin.goto(base + `/#/library/${key}/series/${encodeURIComponent(book.series)}`)
       const seriesCover = admin.getByAltText('系列封面', {exact:true})
       await admin.locator('input[aria-label="上传系列封面"]').setInputFiles({name:'cover.png', mimeType:'image/png', buffer:Buffer.from(png,'base64')})
       await admin.getByText('系列封面已更新').waitFor()
@@ -3552,7 +3578,7 @@ with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
       assert(etag)
       assert.equal((await admin.request.get(artworkUrl, {headers:{'If-None-Match': etag}})).status(),304)
       assert.equal((await fetch(artworkUrl, {headers:{'If-None-Match': etag}})).status,401)
-      await admin.goto(base + `/#/browse-series/${book.libraryId}`)
+      await admin.goto(base + `/#/library/${key}`)
       const card = admin.getByRole('link', {name:new RegExp(book.series)}).filter({has:admin.locator('img')})
       await card.scrollIntoViewIfNeeded()
       await card.locator('img').evaluate(async img => {
@@ -3605,9 +3631,10 @@ with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
       assert((await admin.request.put(base + `/api/readers/${user.id}/download`, {data:true})).ok())
       await reader.evaluate(() => window.dispatchEvent(new Event('focus')))
       await reader.getByRole('link', {name:'下载', exact:true}).waitFor({timeout:3000})
-      const seriesQuery = new URLSearchParams({library: String(book.libraryId), series: book.series})
+      const key = await libraryKey(admin, base, book.libraryId)
+      const seriesQuery = new URLSearchParams({library:key, series:book.series})
       const seriesFile = base + '/api/series/file?' + seriesQuery
-      await reader.goto(base + `/#/library/${book.libraryId}/series/${encodeURIComponent(book.series)}`)
+      await reader.goto(base + `/#/library/${key}/series/${encodeURIComponent(book.series)}`)
       const seriesLink = reader.getByRole('link', {name:'下载系列', exact:true})
       await reader.locator('.series-cover').waitFor()
       assert.equal(await seriesLink.count(), 0)
@@ -3635,10 +3662,11 @@ with ZipFile(sys.argv[1]) as series:
       const books = await (await admin.request.get(base + '/api/books')).json()
       const book = books.find(book => book.title === 'Moon Atlas')
       assert(book && book.series)
-      const finishedSeriesURL = base + `/#/browse-series/${book.libraryId}?seriesStatus=ENDED&filters=open`
+      const key = await libraryKey(admin, base, book.libraryId)
+      const finishedSeriesURL = base + `/#/library/${key}?seriesStatus=ENDED&filters=open`
       await admin.goto(finishedSeriesURL)
       await admin.getByText('没有找到系列', {exact:true}).waitFor()
-      await admin.goto(base + `/#/library/${book.libraryId}/series/${encodeURIComponent(book.series)}`)
+      await admin.goto(base + `/#/library/${key}/series/${encodeURIComponent(book.series)}`)
       const edit = admin.getByRole('button', {name:'编辑系列资料'})
       const save = admin.getByRole('button', {name:'保存系列资料'})
       const rating = admin.getByLabel('年龄分级')
@@ -3674,7 +3702,7 @@ with ZipFile(sys.argv[1]) as series:
       await admin.getByText('12+', {exact:true}).waitFor()
       await admin.getByText('24 卷', {exact:true}).waitFor()
       const detailURL = admin.url()
-      await admin.goto(base + `/#/browse-series/${book.libraryId}?genre=fantasy&filters=open`)
+      await admin.goto(base + `/#/library/${key}?genre=fantasy&filters=open`)
       const fantasy = admin.getByRole('checkbox', {name:'Fantasy', exact:true})
       await fantasy.waitFor()
       assert(await fantasy.isChecked(), '旧链接中的小写题材应勾选标准名称')
@@ -3700,7 +3728,7 @@ with ZipFile(sys.argv[1]) as series:
       await admin.locator('.shelf-ready .volume-card').getByText('Moon Atlas', {exact:true}).waitFor()
       assert(await admin.getByRole('checkbox', {name:'科幻', exact:true}).isChecked())
       await admin.goBack()
-      await admin.waitForURL(url => url.hash.startsWith('#/browse-series/'))
+      await admin.waitForURL(url => url.hash.split('?')[0] === '#/library/' + key)
       const genreIsSelected = url => new URLSearchParams(url.hash.split('?')[1]).has('genre')
       await admin.getByRole('button', {name:'清除筛选', exact:true}).click()
       await admin.waitForURL(url => !genreIsSelected(url))
@@ -3757,7 +3785,7 @@ with ZipFile(sys.argv[1]) as series:
       await admin.goBack()
       await admin.getByRole('link', {name:'已完结', exact:true}).click()
       await admin.getByText('1 个系列', {exact:true}).waitFor()
-      assert.equal(new URL(admin.url()).hash.split('?')[0], `#/browse-series/${book.libraryId}`)
+      assert.equal(new URL(admin.url()).hash.split('?')[0], `#/library/${key}`)
       assert(await admin.getByRole('checkbox', {name:'已完结', exact:true}).isChecked())
       await admin.goBack()
       await admin.getByText('月球图鉴', {exact:true}).waitFor()
@@ -3934,12 +3962,13 @@ with ZipFile(sys.argv[1]) as series:
       return
     }
     if (process.argv.includes('--volume-import')) {
+      const key = await libraryKey(admin, base, 1)
       await admin.goto(base + '/#/manage/libraries')
-      await admin.getByRole('button', {name:/操作$/}).first().click()
+      await admin.locator('.lib-checkbox').first().check()
       const sample = fs.readFileSync(path.join(temp, '.local/library/Fern Valley.cbz'))
       let releaseCanceledUpload
       const canceledUploadGate = new Promise(resolve => { releaseCanceledUpload = resolve })
-      await admin.route('**/api/libraries/1/import?name=Canceled.cbz', async route => {
+      await admin.route('**/api/libraries/'+key+'/import?name=Canceled.cbz', async route => {
         await canceledUploadGate
         await route.abort()
       }, {times:1})
@@ -3954,7 +3983,7 @@ with ZipFile(sys.argv[1]) as series:
       await admin.getByRole('button', {name:/操作$/}).first().click()
       const importNetwork = await admin.context().newCDPSession(admin)
       await importNetwork.send('Fetch.enable', {
-        patterns:[{urlPattern:'*/api/libraries/1/import?*', requestStage:'Response'}],
+        patterns:[{urlPattern:'*/api/libraries/'+key+'/import?*', requestStage:'Response'}],
       })
       try {
         await admin.getByLabel('导入卷册').setInputFiles({name:'Imported.cbz',mimeType:'application/zip',buffer:fs.readFileSync(path.join(temp,'.local/library/Fern Valley.cbz'))})
@@ -3977,7 +4006,7 @@ with ZipFile(sys.argv[1]) as series:
       assert(scan.ok())
       const job = await scan.json()
       await admin.waitForFunction(async id => (await (await fetch('/api/tasks')).json()).some(task => task.id === id && task.state === 'done'), job.id)
-      await admin.goto(base + '/#/library/1/series/Import%20Series')
+      await admin.goto(base + '/#/library/'+key+'/series/Import%20Series')
       await admin.locator('.shelf-ready .volume-card').first().waitFor()
       assert.equal(await admin.getByLabel('导入到此系列').count(), 0)
       assert.equal(await admin.getByText('从服务器导入').count(), 0)
@@ -4158,9 +4187,9 @@ for i in range(24):
       fs.mkdirSync(restricted)
       const created = await admin.request.post(base + '/api/libraries', {data:{name:'受限书库', path:restricted}})
       assert(created.ok())
-      const {id:libraryID} = await created.json()
+      const {id:libraryID, publicId:restrictedKey} = await created.json()
       const {user: readerUser} = await (await reader.request.get(base + '/api/session')).json()
-      assert((await admin.request.put(base + `/api/readers/${readerUser.id}/libraries/${libraryID}`, {data:false})).ok())
+      assert((await admin.request.put(base + `/api/readers/${readerUser.id}/libraries/${restrictedKey}`, {data:false})).ok())
       const view = checkExternalSeries ? 'browse-series' : checkExternalDashboard ? '' : checkExternalSearch ? 'search' : 'library'
       await reader.goto(base + '/#/' + view + '?q=外部扫描样书')
       await reader.locator('.shelf-ready').waitFor({state:'attached'})
@@ -4232,6 +4261,7 @@ for i in range(24):
         await reader.locator(cards).getByText(additional, {exact:true}).waitFor()
         assert.equal(await reader.getByRole('searchbox', {name:'系列或卷册'}).inputValue(), '未提交的搜索')
         const visible = adminBooks.find(book => book.title === '外部扫描样书')
+        const visibleKey = await libraryKey(admin, base, visible.libraryId)
         assert((await admin.request.patch(base + '/api/books/' + visible.id + '/tags', {data:{add:['series-filter-check']}})).ok())
         const volumeTitle = '仅卷册匹配样本'
         assert((await admin.request.patch(base + '/api/books/' + visible.id + '/metadata', {data:{title:volumeTitle,writer:'验收作者'}})).ok())
@@ -4370,7 +4400,7 @@ for i in range(24):
 
         await reader.goto(base + '/#/book/' + visible.id)
         await reader.getByRole('link', {name:'按格式浏览 CBZ'}).click()
-        await reader.waitForURL(url => url.hash.includes('/library/' + visible.libraryId + '?format=zip'))
+        await reader.waitForURL(url => url.hash.includes('/library/' + visibleKey + '?format=zip'))
         await reader.locator('.shelf-ready .volume-card strong').getByText(volumeTitle, {exact:true}).waitFor()
         for (let i = 1; i <= 26; i++) {
           const directory = path.join(folder, '翻页系列' + String(i).padStart(2, '0'))
@@ -4416,10 +4446,10 @@ for i in range(24):
         }
         await reader.goto(base + '/#/book/' + newestRead.id)
         await reader.getByRole('link', {name:'按发行年份浏览 2025'}).click({timeout:3000})
-        await reader.waitForURL(url => url.hash.includes('/library/' + newestRead.libraryId + '?releaseYear=2025'))
+        await reader.waitForURL(url => url.hash.includes('/library/' + visibleKey + '?releaseYear=2025'))
         await firstVolume.and(reader.locator(`a[href^="#/book/${newestRead.id}?"]`)).waitFor()
         await reader.waitForFunction(() => document.querySelectorAll('.shelf-ready .volume-card').length === 1)
-        const yearShelf = '/library/' + newestRead.libraryId + '?releaseYear=2025&filters=open'
+        const yearShelf = '/library/' + visibleKey + '?releaseYear=2025&filters=open'
         await admin.goto(base + '/#' + yearShelf)
         await admin.locator('.shelf-ready .volume-card a.card').click()
         await admin.getByText('管理卷册', {exact:true}).click()
@@ -4676,7 +4706,7 @@ for i in range(24):
         assert.equal(reader.url(), shelfBeforeRetry)
         for (const [book, language, ageRating] of [[newestRead, 'zh', 12], [oldestRead, 'ja', 16]]) {
           const updated = await admin.request.put(base + '/api/series/metadata', {
-            params:{library:book.libraryId, series:book.series}, data:{language, ageRating},
+            params:{library:visibleKey, series:book.series}, data:{language, ageRating},
           })
           assert(updated.ok(), await updated.text())
         }
@@ -4707,10 +4737,10 @@ for i in range(24):
         assert(savedCollection.ok())
         const collection = await savedCollection.json()
         const summariesEndpoint = base + '/api/collections/summaries'
-        const visibleSummaries = await reader.request.get(summariesEndpoint, {params:{library:visible.libraryId, series:'翻页系列25'}})
+        const visibleSummaries = await reader.request.get(summariesEndpoint, {params:{library:visibleKey, series:'翻页系列25'}})
         assert(visibleSummaries.ok())
         assert.deepEqual(await visibleSummaries.json(), [{id:collection.id, name:collection.name}])
-        const restrictedSummaries = await reader.request.get(summariesEndpoint, {params:{library:restrictedBook.libraryId, series:restrictedBook.series}})
+        const restrictedSummaries = await reader.request.get(summariesEndpoint, {params:{library:restrictedKey, series:restrictedBook.series}})
         assert(restrictedSummaries.ok())
         assert.deepEqual(await restrictedSummaries.json(), [])
         await reader.goto('about:blank')
@@ -4818,7 +4848,7 @@ for i in range(24):
         await firstListedVolume.waitFor()
         await reader.waitForFunction(top => Math.abs(window.scrollY - top) <= 1, ordinaryShelfTop, {timeout:3000})
         assert(await firstListedVolume.evaluate(card => card === document.activeElement))
-        const seriesShelf = '#/library/' + oldestRead.libraryId + '/series/' + encodeURIComponent(oldestRead.series) + '?sort=title-desc'
+        const seriesShelf = '#/library/' + visibleKey + '/series/' + encodeURIComponent(oldestRead.series) + '?sort=title-desc'
         await reader.goto(base + '/' + seriesShelf)
         await collectionVolumes.filter({hasText:'01'}).click()
         await reader.getByRole('link', {name:'下一卷', exact:true}).click()
@@ -4865,7 +4895,7 @@ for i in range(24):
         await filterToggle.waitFor()
         assert(await filterToggle.evaluate(button => button === document.activeElement))
         await collectionVolumes.nth(2).waitFor()
-        await reader.goto(base + '/#/library/' + newestRead.libraryId + '/series/' + encodeURIComponent(newestRead.series) + '?filters=open')
+        await reader.goto(base + '/#/library/' + visibleKey + '/series/' + encodeURIComponent(newestRead.series) + '?filters=open')
         await listFilter.locator('option').filter({hasText:'书架书单验收'}).first().waitFor({state:'attached'})
         assert.deepEqual(await listFilter.locator('option').allTextContents(), ['全部书单', '书架书单验收'])
         await reader.goto(returnShelf)
@@ -5033,15 +5063,15 @@ for i in range(24):
       await scanFromShelf(admin)
       const books = (await (await admin.request.get(base + '/api/books')).json())
         .filter(book => book.series === series)
-      const libraryId = books[0].libraryId
+      const key = await libraryKey(admin, base, books[0].libraryId)
       const updated = await admin.request.put(base + '/api/series/metadata', {
-        params:{library:libraryId, series}, data:{totalBookCount:3},
+        params:{library:key, series}, data:{totalBookCount:3},
       })
       assert(updated.ok(), await updated.text())
       for (const endpoint of ['/api/shelf', '/api/series']) {
         assert.equal((await admin.request.get(base + endpoint + '?complete=invalid')).status(), 400)
       }
-      await admin.goto(base + '/#/browse-series/' + libraryId + '?filters=open')
+      await admin.goto(base + '/#/library/' + key + '?filters=open')
       assert.equal((await admin.request.get(base + '/api/series?initial=AB')).status(), 400)
       const initial = admin.getByRole('combobox', {name:'首字母'})
       await initial.selectOption('Z')
@@ -5078,7 +5108,7 @@ for i in range(24):
       await seriesSearch.fill('')
       await admin.getByRole('button', {name:'搜索系列', exact:true}).click()
       await initial.selectOption('')
-      await admin.goto(base + '/#/browse-series/' + libraryId + '?filters=open&initial=AB')
+      await admin.goto(base + '/#/library/' + key + '?filters=open&initial=AB')
       await admin.getByRole('alert').getByText('无效首字母', {exact:true}).waitFor()
       assert.equal(await initial.inputValue(), 'AB')
       await initial.selectOption('')
@@ -5100,7 +5130,7 @@ for i in range(24):
       assert.equal(await completion.inputValue(), 'true')
       await admin.setViewportSize({width:1280, height:800})
       const filteredShelf = admin.url()
-      await admin.goto(base + '/#/library/' + libraryId + '/series/' + encodeURIComponent(series))
+      await admin.goto(base + '/#/library/' + key + '/series/' + encodeURIComponent(series))
       await admin.getByRole('button', {name:'编辑系列资料'}).click()
       await admin.getByLabel('预计总卷数').fill('4')
       await admin.getByRole('button', {name:'保存系列资料'}).click()
@@ -5142,7 +5172,7 @@ for i in range(24):
       await admin.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('writer') === 'Writer B')
       await admin.locator('.shelf-ready .volume-card').getByText('10', {exact:true}).waitFor()
       await admin.goBack()
-      await admin.goto(base + '/#/library/' + detail.book.libraryId + '?filters=open')
+      await admin.goto(base + '/#/library/' + key + '?filters=open')
       await admin.getByRole('searchbox', {name:'作者全名'}).fill('Writer')
       const writerSuggestions = admin.getByRole('group', {name:'作者建议'})
       await writerSuggestions.getByRole('button', {name:'writer a', exact:true}).waitFor()
@@ -5164,7 +5194,7 @@ for i in range(24):
       await manualDate.uncheck()
       await admin.getByRole('button', {name:'保存元数据'}).click()
       await releaseDate.waitFor({state:'detached'})
-      await admin.goto(base + '/#/library/' + detail.book.libraryId + '/series/' + encodeURIComponent(series))
+      await admin.goto(base + '/#/library/' + key + '/series/' + encodeURIComponent(series))
       const firstRead = admin.getByRole('link', {name:'开始阅读', exact:true})
       await firstRead.waitFor()
       const cards = admin.locator('.volume-card .card')
@@ -5281,10 +5311,10 @@ with sqlite3.connect(sys.argv[1]) as db:
         assert(created.ok())
         const target = await created.json()
         const {user} = await (await reader.request.get(base + '/api/session')).json()
-        const permission = base + '/api/readers/' + user.id + '/libraries/' + target.id
+        const permission = base + '/api/readers/' + user.id + '/libraries/' + target.publicId
         assert((await admin.request.put(permission, {data:false})).ok())
         const source = path.join(library, book.source)
-        const response = await admin.request.post(base + `/api/libraries/${target.id}/import?series=Target%20Series`, {data:{source, mode:'move'}})
+        const response = await admin.request.post(base + `/api/libraries/${target.publicId}/import?series=Target%20Series`, {data:{source, mode:'move'}})
         assert.equal(response.status(), 201, await response.text())
         const moved = await response.json()
         assert.equal(moved.libraryId, target.id)
@@ -6063,8 +6093,8 @@ assert os.stat(sys.argv[1]).st_size != old.st_size
     await visitAccountShelves()
     // A previous session's delayed rename must not overwrite the fresh library list.
     await reader.goto(base + '/#/manage/libraries')
-    const libraryRow = reader.locator('.lists li').first()
-    const libraryURL = base + '/api/libraries/1'
+    const libraryRow = reader.locator('.lib-card').first()
+    const libraryURL = base + '/api/libraries/' + (await libraryKey(reader, base, 1))
     let releaseTask, taskFetched
     const holdTask = new Promise(resolve => { releaseTask = resolve })
     const fetchedTask = new Promise(resolve => { taskFetched = resolve })
@@ -6087,9 +6117,8 @@ assert os.stat(sys.argv[1]).st_size != old.st_size
       await delayedRename
       await route.fulfill({response})
     }, {times:1})
-    await libraryRow.getByRole('button', {name:/操作$/}).click()
-    await libraryRow.getByRole('button', {name:'重命名'}).click()
-    await reader.getByLabel('新书库名称').fill('首次改名')
+    await libraryRow.getByRole('button', {name:'重命名书库'}).click()
+    await libraryRow.getByLabel('书库名称').fill('首次改名')
     await reader.getByRole('button', {name:'保存', exact:true}).click()
     await serverSaved
     try {

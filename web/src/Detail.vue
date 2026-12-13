@@ -38,7 +38,7 @@ const backTarget = computed(() => {
 })
 const readTarget = computed(() => ({
   path: '/book/' + book.value?.id + '/read',
-  query: {list: route.query.list, shelf: route.query.shelf},
+  query: {list: route.query.list, shelf: returnShelf.value},
 }))
 
 useDownloadPermission()
@@ -167,7 +167,7 @@ watch(book, (current, previous, cleanup) => {
                 <BookOpen :size="18" aria-hidden="true"/>
                 {{inProgress ? '继续阅读' : '阅读'}}
               </RouterLink>
-              <RouterLink class="secondary-btn action-btn" :to="{path:'/book/'+book.id+'/read', query:{list:route.query.list, shelf:route.query.shelf, incognito:'true'}}">
+              <RouterLink class="secondary-btn action-btn" :to="{path:readTarget.path, query:{...readTarget.query, incognito:'true'}}">
                 <EyeOff :size="18" aria-hidden="true"/>
                 无痕阅读
               </RouterLink>

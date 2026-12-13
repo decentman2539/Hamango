@@ -49,6 +49,11 @@ func TestLibraryPublicIdentity(t *testing.T) {
 		t.Fatal(sources, err)
 	}
 	seen := map[string]bool{}
+	for _, id := range []string{"1", "02", "+3", "999"} {
+		if resolved, err := lib.ResolveLibraryID(id); err != sql.ErrNoRows || resolved != 0 {
+			t.Errorf("resolved internal key %q as %d, err=%v", id, resolved, err)
+		}
+	}
 	format := regexp.MustCompile("^[0-9A-Z]{13}$")
 	for _, source := range sources {
 		token := source.PublicID
