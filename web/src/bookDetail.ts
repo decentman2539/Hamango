@@ -52,5 +52,9 @@ export function useBookDetail(overview = false) {
       }
     }
   }, {immediate:true})
-  return {detail, book: computed(() => detail.value?.book), error, refresh}
+  const book = computed(() => detail.value?.book)
+  const isEpub = computed(() => detail.value?.format === 'epub')
+  const fileVersion = computed(() => encodeURIComponent(detail.value?.fileVersion ?? ''))
+  const imageURL = (page:number) => '/api/books/'+book.value?.id+'/pages/'+page+'?v='+fileVersion.value
+  return {detail, book, isEpub, fileVersion, imageURL, error, refresh}
 }

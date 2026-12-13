@@ -13,10 +13,11 @@ import {useRoute, useRouter} from 'vue-router'
 import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
 import {useDownloadPermission, user} from "./session"
 import BookTags from './BookTags.vue'
+import BookPreviews from './BookPreviews.vue'
 import BookLoadStatus from './BookLoadStatus.vue'
 import {useBookDetail} from './bookDetail'
 
-const {detail, book, error, refresh} = useBookDetail(true)
+const {detail, book, imageURL, isEpub, error, refresh} = useBookDetail(true)
 const route = useRoute()
 const router = useRouter()
 const returnShelf = useShelfReturn()
@@ -40,6 +41,9 @@ const readTarget = computed(() => ({
   path: '/book/' + book.value?.id + '/read',
   query: {list: route.query.list, shelf: returnShelf.value},
 }))
+function readPage(page:number) {
+  void router.push({...readTarget.value, state:{previewPage:page}})
+}
 
 useDownloadPermission()
 const fileSize = computed(() => {
@@ -145,11 +149,6 @@ watch(book, (current, previous, cleanup) => {
                 </template>
                 <span>{{book.pages}} 页</span>
                 <span class="meta-dot">·</span>
-                <RouterLink v-if="detail?.format" class="format-pill" :to="{path:libraryPath(book.libraryId), query:{format:detail.format}}">
-                  {{book.source.split('.').pop()?.toUpperCase()}}
-                </RouterLink>
-                <span v-else class="format-pill">{{book.source.split('.').pop()?.toUpperCase()}}</span>
-                <span class="meta-dot">·</span>
                 <span>{{fileSize}}</span>
               </div>
               <div class="book-dates">
@@ -192,18 +191,16 @@ watch(book, (current, previous, cleanup) => {
               </template>
             </div>
 
-            <div class="meta-footer">
-              <BookTags :book="book" :aliases="detail?.tagAliases"/>
-              <div class="file-source"><span>来源</span><span class="mono-path">{{book.source}}</span></div>
-            </div>
+            <BookTags :book="book" :aliases="detail?.tagAliases"/>
           </div>
         </div>
       </section>
 
+      <BookPreviews v-if="book.pages > 1 && !isEpub" :key="imageURL(1)"
+        class="book-body" :count="book.pages" :url="imageURL" @select="readPage"/>
+
       <section v-if="recommendations.length" class="book-body recommendations-section">
-        <div class="section-header">
-          <h2>推荐漫画</h2>
-        </div>
+        <h2>推荐漫画</h2>
         <div class="grid">
           <RouterLink
             v-for="rec in recommendations"
@@ -246,13 +243,15 @@ watch(book, (current, previous, cleanup) => {
 
 <style scoped>
 .book-page {
+  container-type: inline-size;
+  --gutter: clamp(16px, 3vw, 36px);
   overflow-wrap: anywhere;
 }
 
 .book-hero {
   position: relative;
   overflow: hidden;
-  padding: 16px 36px 32px;
+  padding: 14px var(--gutter) 20px;
 }
 
 .book-hero-backdrop {
@@ -292,7 +291,7 @@ watch(book, (current, previous, cleanup) => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 18px;
+  margin-bottom: 14px;
 }
 
 .hero-toolbar-left,
@@ -328,7 +327,7 @@ watch(book, (current, previous, cleanup) => {
   min-width: 0;
   display: grid;
   grid-template-columns: 204px minmax(0, 1fr);
-  gap: 28px;
+  gap: 24px;
   align-items: start;
 }
 
@@ -372,8 +371,7 @@ watch(book, (current, previous, cleanup) => {
 .book-meta-col {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding-top: 2px;
+  gap: 10px;
 }
 
 .hero-toolbar-left {min-width:0;flex-wrap:wrap}
@@ -392,14 +390,14 @@ watch(book, (current, previous, cleanup) => {
 .title-block {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
 }
 
 .book-title {
   margin: 0;
-  font-size: 28px;
+  font-size: clamp(19px, 2cqi, 22px);
   font-weight: 700;
-  line-height: 1.25;
+  line-height: 1.35;
   letter-spacing: 0;
   color: #ffffff;
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
@@ -418,21 +416,6 @@ watch(book, (current, previous, cleanup) => {
   opacity: 0.4;
 }
 
-.format-pill {
-  padding: 1px 7px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.1);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  font-size: 11px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--text-primary);
-}
-.format-pill:hover {
-  border-color: var(--accent);
-  color: var(--accent-hover);
-}
-
 .book-actions {
   display: flex;
   flex-wrap: wrap;
@@ -444,7 +427,7 @@ watch(book, (current, previous, cleanup) => {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  padding: 8px 16px;
+  padding: 7px 14px;
   border-radius: 8px;
   font-size: 13.5px;
   font-weight: 600;
@@ -497,51 +480,37 @@ watch(book, (current, previous, cleanup) => {
   color: var(--accent-hover);
 }
 
-.meta-footer {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 10px;
-  border-top: 1px solid rgba(255, 255, 255, 0.08);
-}
-
 .book-dates {
   display:flex;
   flex-wrap:wrap;
-  gap:6px 18px;
+  gap:3px 14px;
   font-size:12px;
   font-variant-numeric:tabular-nums;
   color:var(--text-secondary);
 }
 .book-dates > * {display:inline-flex;align-items:baseline;gap:6px;white-space:nowrap}
-.book-dates span > span, .book-dates a > span, .file-source > :first-child {color:var(--text-muted)}
+.book-dates span > span, .book-dates a > span {color:var(--text-muted)}
 .release-date time {color:var(--accent-hover)}
 .release-date:hover time {text-decoration:underline}
-.file-source {display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;font-size:12px;align-items:baseline}
 
 .meta-k {
   color: var(--text-muted);
   margin-right: 4px;
 }
 
-.mono-path {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 11.5px;
-  color: var(--text-secondary);
-}
-
 .book-body {
   min-width: 0;
-  padding: 8px 36px 40px;
-}
-
-.recommendations-section {
-  padding-top: 20px;
+  padding: 16px var(--gutter) 20px;
   border-top: 1px solid var(--border-subtle);
 }
 
-.section-header h2 {
-  margin: 0 0 4px;
+.recommendations-section {
+  padding-bottom: 36px;
+}
+.recommendations-section .grid {margin-top:12px}
+
+.book-body :deep(h2) {
+  margin: 0;
   font-size: 17px;
   font-weight: 600;
   display: flex;
@@ -549,7 +518,7 @@ watch(book, (current, previous, cleanup) => {
   gap: 9px;
 }
 
-.section-header h2::before {
+.book-body :deep(h2)::before {
   content: "";
   display: inline-block;
   width: 4px;
@@ -631,31 +600,26 @@ watch(book, (current, previous, cleanup) => {
   opacity: 0;
 }
 
-@media (max-width: 720px) {
-  .book-title {font-size:21px; overflow-wrap:anywhere}
-  .book-meta-col { gap:10px; }
+@container (max-width: 930px) {
+  .book-hero-grid {grid-template-columns:156px minmax(0,1fr);gap:14px 20px}
+  .book-meta-col {display:contents}
+  .book-cover-frame {grid-row:1 / 3}
+  .title-block, .book-actions {grid-column:2}
+  .book-summary, .compact-creators, .inline-tags {grid-column:1 / -1}
+  .book-actions {align-self:start}
+}
+@container (max-width: 720px) {
   .book-actions {gap:6px}
   .book-actions .action-btn {padding:8px 10px;gap:5px}
-  .book-hero {
-    padding: 14px 16px 24px;
-  }
-  .book-hero-grid {
-    grid-template-columns: 120px minmax(0, 1fr);
-    gap: 16px;
-  }
-  .book-body {
-    padding: 8px 16px 36px;
-  }
+  .book-hero-grid {grid-template-columns:132px minmax(0,1fr);gap:12px 16px}
 }
-@media (max-width: 600px) {
+@container (max-width: 600px) {
   .book-hero-grid {grid-template-columns:96px minmax(0,1fr);gap:12px}
-  .book-meta-col, .title-block {display:contents}
-  .book-cover-frame {grid-column:1;grid-row:1 / 3}
-  .book-title {grid-column:2;font-size:18px}
-  .book-submeta {grid-column:2;gap:4px;font-size:12px}
-  .book-dates, .book-actions, .book-summary, .compact-creators, .meta-footer {grid-column:1 / -1}
-  .book-dates {gap:5px 12px}
-  .book-dates > * {flex-direction:column;gap:1px}
+  .title-block {display:contents}
+  .book-title {grid-column:2;font-size:17px}
+  .book-submeta {grid-column:2;gap:4px;font-size:12px;align-self:end}
+  .book-dates, .book-actions {grid-column:1 / -1}
+  .book-dates {gap:4px 12px}
   .hero-toolbar {margin-bottom:12px}
 }
 </style>

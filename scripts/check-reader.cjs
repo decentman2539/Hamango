@@ -1876,7 +1876,8 @@ with ZipFile('.local/library/Mixed Spreads.cbz', 'w') as book:
         book.writestr(f'{page}.png', data.getvalue())
 `], {cwd:temp})
     }
-    if (process.argv.includes('--reader-webtoon')) {
+    const detailPreviews = process.argv.includes('--detail-previews')
+    if (process.argv.includes('--reader-webtoon') || detailPreviews) {
       execFileSync('python3', ['-c', `
 from io import BytesIO
 from zipfile import ZipFile
@@ -1991,6 +1992,76 @@ with ZipFile(sys.argv[1], 'a') as book:
     await admin.getByLabel('邮箱').fill('admin@example.test')
     await admin.getByLabel('密码', {exact: true}).fill('test-reader')
     await admin.getByText('创建并登录').click()
+    if (detailPreviews) {
+      admin.setDefaultTimeout(5000)
+      await admin.locator('.shelf-ready .card').first().waitFor()
+      const books = await (await admin.request.get(base+'/api/books')).json()
+      const book = books.find(b => b.pages === 300)
+      const shelf = '/library/'+book.libraryId+'/volumes'
+      const detail = base+'/#/book/'+book.id+'?shelf='+shelf
+      const progress = base+'/api/books/'+book.id+'/progress?location=true'
+      const images = [], writes = []
+      admin.on('request', r => {
+        if (r.url().includes('/books/'+book.id+'/pages/')) images.push(new URL(r.url()))
+        if (r.url() === progress && r.method() === 'PUT') writes.push(r.postDataJSON().page)
+      })
+      await admin.goto(detail)
+      const preview = admin.getByRole('region', {name:'内页预览'})
+      const thumbs = preview.locator('img')
+      await thumbs.first().waitFor()
+      await thumbs.evaluateAll(images => Promise.all(images.map(i => i.decode())))
+      const count = await thumbs.count()
+      assert(count >= 4 && count <= 10)
+      assert.equal(images.length, count)
+      assert(images.every(url => url.searchParams.get('v') && url.searchParams.get('thumbnail')==='1'))
+      assert.deepEqual(images.map(url => Number(url.pathname.split('/').pop())).sort((a,b) => a-b),
+        Array.from({length: count}, (_,i) => i+2))
+      assert((await preview.boundingBox()).y < (await admin.locator('.recommendations-section').boundingBox()).y)
+      await preview.getByRole('button', {name:'下一组预览'}).click()
+      await preview.getByRole('button', {name:'第 '+(count+2)+' 页', exact:true}).waitFor()
+      await preview.getByRole('button', {name:'全部页面'}).click()
+      const dialog = admin.getByRole('dialog', {name:'页面缩略图'})
+      await dialog.getByRole('button', {name:'末页'}).click()
+      await dialog.getByRole('button', {name:'第 300 页'}).waitFor()
+      await admin.keyboard.press('Escape')
+      await dialog.waitFor({state:'detached'})
+      await admin.setViewportSize({width:390,height:844})
+      await admin.waitForFunction(() => document.querySelectorAll('.preview-strip img').length === 2)
+      assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      assert.deepEqual(writes, [])
+      await preview.getByRole('button', {name:'上一组预览'}).click()
+      const target = preview.locator('.preview-strip button').first()
+      const page = Number((await target.innerText()).match(/\d+/)[0])
+      const saved = n => admin.waitForResponse(r => r.url() === progress && r.request().method()==='PUT' && r.request().postDataJSON().page===n)
+      const first = saved(page)
+      await target.click()
+      assert((await first).ok())
+      assert.deepEqual(writes, [page])
+      assert.equal(new URLSearchParams(new URL(admin.url()).hash.split('?')[1]).get('shelf'), shelf)
+      const next = saved(page+1)
+      await admin.keyboard.press('ArrowRight')
+      assert((await next).ok())
+      await admin.reload()
+      await admin.getByAltText('第 '+(page+1)+' 页', {exact:true}).waitFor()
+      await admin.goto(base+'/#/book/'+books.find(b => b.source.endsWith('.epub')).id)
+      await admin.locator('.book-hero').waitFor()
+      assert.equal(await preview.count(), 0)
+      await admin.locator('.book-actions .primary').click()
+      await admin.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
+      await admin.keyboard.press('ArrowRight')
+      await admin.getByRole('article', {name:'第 2 章'}).waitFor()
+      await admin.goto(base+'/#/book/'+books.find(b => b.source === 'Amber Coast.cbz').id)
+      const forward = preview.getByRole('button', {name:'下一组预览'})
+      await forward.click()
+      await forward.click()
+      await preview.getByRole('button', {name:'第 6 页'}).waitFor()
+      assert.equal(await thumbs.count(), 1)
+      assert(await forward.isDisabled())
+      await admin.goto(base+'/#/book/'+books.find(b => b.source.endsWith('.pdf')).id)
+      await preview.getByRole('button', {name:'第 2 页'}).click()
+      await admin.getByAltText('第 2 页', {exact:true}).evaluate(img => img.decode())
+      return
+    }
     if (process.argv.includes('--reader-bandwidth')) {
       admin.setDefaultTimeout(5000)
       await admin.locator('.shelf-ready .card').first().waitFor()
@@ -2256,17 +2327,30 @@ with ZipFile(sys.argv[1], 'a') as book:
       await admin.locator('main .action-btn.primary').waitFor()
       assert.equal(await admin.locator('.hero-toolbar .series-name,main details').count(), 0)
       await admin.locator('.book-dates time').first().waitFor()
-      await admin.locator('.file-source').waitFor()
+      assert.doesNotMatch(await admin.locator('.book-hero').innerText(), /来源|\.cbz|CBZ/i)
       assert(new URL(admin.url()).hash.includes('shelf=/library/'+source.id))
       const editBook = admin.getByRole('button',{name:'编辑元数据与封面'})
       await editBook.click()
       const tagInput = admin.locator('.tag-editor input')
-      await tagInput.fill(Array.from({length:21}, (_,i) => '样本'+i).join('，'))
+      const tags = ['艺术家:橙', 'group:海岸', '角色：星', 'parody:星', '女性:青', 'male:蓝', '其他:旅行', '语言:中文',
+        ...Array.from({length:13}, (_,i) => '样本'+i)]
+      await tagInput.fill(tags.join('，'))
       const saveTags = admin.getByRole('button',{name:'保存标签'})
       await saveTags.click()
       await admin.locator('.inline-tags a').nth(20).waitFor()
       assert.equal(await admin.locator('.inline-tags button').count(), 0)
-      assert((await admin.locator('.inline-tags a').first().getAttribute('href')).includes('/library/'+source.id+'?tag='))
+      const groups = admin.locator('.inline-tags > div')
+      assert.deepEqual(await groups.locator('dt').allTextContents(), ['作者 / 团队','角色 / 原作','女性','男性','其他'])
+      assert(await groups.evaluateAll(rows => rows.every((row,i) =>
+        !i || row.getBoundingClientRect().top >= rows[i-1].getBoundingClientRect().bottom)), '每组标签应单独占行')
+      assert.deepEqual(await groups.nth(1).locator('a').allTextContents(), ['星','星'])
+      assert.deepEqual(await groups.nth(2).locator('a').allTextContents(), ['青'])
+      await groups.last().getByText('语言:中文', {exact:true}).waitFor()
+      const filterTags = await admin.locator('.inline-tags a').evaluateAll(links => links.map(link => {
+        const [path, query] = link.hash.slice(1).split('?')
+        return [path, new URLSearchParams(query).get('tag')]
+      }))
+      assert.deepEqual(filterTags.sort(), tags.map(tag => ['/library/'+source.id, tag]).sort())
       await editBook.click()
       await admin.getByRole('button',{name:'移除 样本0',exact:true}).click()
       await admin.getByRole('button',{name:'编辑元数据',exact:true}).click()
@@ -4398,8 +4482,9 @@ for i in range(24):
         assert((await admin.request.patch(base + `/api/books/${visible.id}/metadata`, {data:{writer:'验收作者'}})).ok())
 
         await reader.goto(base + '/#/book/' + visible.id)
-        await reader.getByRole('link', {name:'按格式浏览 CBZ'}).click()
-        await reader.waitForURL(url => url.hash.includes('/library/' + visibleKey + '?format=zip'))
+        await reader.locator('.book-submeta').waitFor()
+        assert.doesNotMatch(await reader.locator('.book-hero').innerText(), /来源|\.cbz|CBZ/i)
+        await reader.goto(base + '/#/library/' + visibleKey + '?format=zip')
         await reader.locator('.shelf-ready .volume-card strong').getByText(volumeTitle, {exact:true}).waitFor()
         for (let i = 1; i <= 26; i++) {
           const directory = path.join(folder, '翻页系列' + String(i).padStart(2, '0'))

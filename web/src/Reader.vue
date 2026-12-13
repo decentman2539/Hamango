@@ -16,9 +16,7 @@ import {useReadingQuality} from './readingQuality'
 import {waitForProgress,writeProgress} from './readStatus'
 import {completedScan,message} from './library'
 const route=useRoute(), router=useRouter(), n=ref(1)
-const {book,detail,error,refresh}=useBookDetail()
-const fileVersion = computed(() => encodeURIComponent(detail.value?.fileVersion ?? ''))
-const imageURL = (page: number) => '/api/books/'+book.value?.id+'/pages/'+page+'?v='+fileVersion.value
+const {book,detail,isEpub,fileVersion,imageURL,error,refresh}=useBookDetail()
 const pageURL = computed(() => imageURL(n.value))
 const privateMode=computed(()=>route.query.incognito==='true')
 const returnShelf = useShelfReturn()
@@ -91,9 +89,15 @@ watch([() => book.value?.id,privateMode,resumeAttempt],async ([id,incognito],_,c
  ready.value=false
  anchorTarget.value=undefined
  try{
-  if(!id)return
+  if(!id || !book.value)return
   let page=1
-  if(!incognito){
+  const history = router.options.history
+  const preview = history.state.previewPage
+  if (typeof preview === 'number' && Number.isInteger(preview) && preview >= 1 && preview <= book.value.pages) {
+   // A preview sets the initial page once. Reloading should resume the latest progress.
+   history.replace(route.fullPath, {previewPage:null})
+   page=preview
+  } else if(!incognito){
    await waitForProgress(id)
    if(request.signal.aborted)return
    const response=await fetch('/api/books/'+id+'/progress?location=true', {signal:request.signal})
@@ -228,11 +232,10 @@ async function readPreferences() {
   }
 }
 
-const isEpub = computed(() => book.value?.source.toLowerCase().endsWith('.epub'))
-const isPDF = computed(() => book.value?.source.toLowerCase().endsWith('.pdf'))
+const isPDF = computed(() => detail.value?.format === 'pdf')
 const continuous = computed(() => !isEpub.value && readingLayout.value === 'webtoon')
 const {quality, save, limited, prefetch} = useReadingQuality(pageURL)
-const supportsQuality = computed(() => /\.(zip|cbz)$/i.test(book.value?.source ?? ''))
+const supportsQuality = computed(() => detail.value?.format === 'zip')
 const originalScale = computed(() => (continuous.value ? preferences.value.continuousScale : preferences.value.scale) === 'original')
 const reduced = computed(() => supportsQuality.value && !originalScale.value && save.value)
 const readingURL = (page:number) => imageURL(page) + (reduced.value ? '&quality=save' : '')
@@ -702,7 +705,7 @@ onUnmounted(() => {
           <img v-else-if="page" v-cancel-image :src="readingURL(page)" :alt="'第 '+page+' 页'" @load="spreadImage($event,page)" @error="spreadImage($event,page)">
         </div>
       </div>
-      <EpubPage :bottom-inset="bottomInset" :inset="controls ? chapterInset : 0" ref="epubPage" v-else-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="pageURL" :src="pageURL" :page="n" :target="anchorTarget" @jump="jumpToEntry" @load="record" @error="pageFailed=true"/>
+      <EpubPage :bottom-inset="bottomInset" :inset="controls ? chapterInset : 0" ref="epubPage" v-else-if="ready && isEpub" :key="pageURL" :src="pageURL" :page="n" :target="anchorTarget" @jump="jumpToEntry" @load="record" @error="pageFailed=true"/>
       <RenderedImage v-else-if="canRender && isPDF" :key="pageURL"
         :src="pageURL" :alt="'第 '+n+' 页'" @load="record()" @error="pageFailed=true"/>
       <ComicPage v-else-if="canRender" :key="book.id+':'+fileVersion"
@@ -734,7 +737,7 @@ onUnmounted(() => {
         <RouterLink v-else :title="book.title" :to="'/book/'+book.id">← {{book.title}}</RouterLink>
         <span v-if="privateMode">无痕阅读</span>
         <div class="actions">
-          <EpubContents v-if="ready && book.source.toLowerCase().endsWith('.epub')" :key="book.id" :src="'/api/books/'+book.id+'/contents?v='+fileVersion" :page="n" :fragment="anchorTarget?.fragment" @jump="jumpToEntry"/>
+          <EpubContents v-if="ready && isEpub" :key="book.id" :src="'/api/books/'+book.id+'/contents?v='+fileVersion" :page="n" :fragment="anchorTarget?.fragment" @jump="jumpToEntry"/>
           <button v-if="canRender && !isEpub" aria-keyshortcuts="T" title="页面缩略图 (T)" @click="toggleExplorer" aria-label="缩略图"><Images :size="18"/></button>
           <button aria-keyshortcuts="H" title="快捷键 (H)" @click="shortcutHelp?.showModal()" aria-label="快捷键"><Keyboard :size="18"/></button>
           <button aria-keyshortcuts="F" :title="isFullscreen ? '退出全屏 (F)' : '全屏 (F)'" @click="fullscreen" :aria-label="isFullscreen ? '退出全屏' : '全屏'"><component :is="isFullscreen ? Minimize : Maximize" :size="18"/></button>

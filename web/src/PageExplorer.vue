@@ -44,7 +44,7 @@ onMounted(()=>{
     <button autofocus aria-label="关闭" title="关闭" @click="dialog?.close()"><X/></button>
   </header>
   <div ref="grid" class="preview-grid" :style="{'--cols':size===4?2:size<=12?4:6}">
-    <PageThumbnail v-for="p in pages" :key="url(p)" :src="url(p)+'&thumbnail=1'" :page="p"
+    <PageThumbnail v-for="p in pages" :key="url(p)" :src="url(p)" :page="p"
       :aria-current="p===page?'page':undefined" @select="emit('select',p)" />
   </div>
   <footer>

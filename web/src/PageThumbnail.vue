@@ -35,8 +35,8 @@ onBeforeUnmount(() => window.clearTimeout(timer))
   <button @click="choose">
     <span v-if="failed" class="retry"><RotateCw aria-hidden="true" />重新加载</span>
     <span v-else-if="waiting" class="waiting"><LoaderCircle aria-hidden="true" /></span>
-    <img v-else v-cancel-image :src="src+(attempt?'&retry='+attempt:'')" alt="" loading="lazy" decoding="async" @error="retry">
-    <span>第 {{page}} 页</span>
+    <img v-else v-cancel-image :src="src+'&thumbnail=1'+(attempt?'&retry='+attempt:'')" alt="" loading="lazy" decoding="async" @error="retry">
+    <span class="page-number">第 {{page}} 页</span>
   </button>
 </template>
 
