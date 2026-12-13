@@ -26,7 +26,7 @@ func TestConcurrentRequestsShareScan(t *testing.T) {
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	release := make(chan struct{})
-	jobs, err := NewJobs(db, func(_ string, retryFailed bool, _ func(Progress)) (Report, error) {
+	jobs, err := NewJobs(db, db, func(_ string, retryFailed bool, _ func(Progress)) (Report, error) {
 		<-release
 		return Report{Books: 2, Opened: 1, Errors: []string{"damaged.cbz"}}, nil
 	})
@@ -47,7 +47,7 @@ func TestConcurrentRequestsShareScan(t *testing.T) {
 	if strings.Contains(events.String(), "damaged.cbz") || !strings.Contains(events.String(), `"msg":"scan.finish"`) || !strings.Contains(events.String(), `"state":"warning"`) || !strings.Contains(events.String(), `"job_id":1`) {
 		t.Fatal(events.String())
 	}
-	reopened, err := NewJobs(db, nil)
+	reopened, err := NewJobs(db, db, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestStartupWarningInTaskHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	jobs, err := NewJobs(db, nil)
+	jobs, err := NewJobs(db, db, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -87,7 +87,7 @@ func TestRetryDuringScanRechecksFailedArchives(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	var passes []bool
 	scope := Scope{LibraryID: "B0000002", LibraryName: "第二书库"}
-	jobs, err := NewJobs(db, func(libraryID string, retry bool, _ func(Progress)) (Report, error) {
+	jobs, err := NewJobs(db, db, func(libraryID string, retry bool, _ func(Progress)) (Report, error) {
 		if libraryID != scope.LibraryID {
 			return Report{}, errors.New("unexpected library")
 		}
@@ -135,7 +135,7 @@ func TestRecentHonorsCancellation(t *testing.T) {
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
-	jobs, err := NewJobs(db, nil)
+	jobs, err := NewJobs(db, db, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestMaintenanceKindMigratesOldHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jobs, err := NewJobs(db, nil)
+	jobs, err := NewJobs(db, db, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestRecentShowsLiveScanProgress(t *testing.T) {
 	}
 	defer db.Close()
 	published, release := make(chan struct{}), make(chan struct{})
-	jobs, err := NewJobs(db, func(_ string, _ bool, update func(Progress)) (Report, error) {
+	jobs, err := NewJobs(db, db, func(_ string, _ bool, update func(Progress)) (Report, error) {
 		update(Progress{Phase: "archives", LibraryName: "Sample", Processed: 1, Total: 3})
 		close(published)
 		<-release
@@ -215,7 +215,7 @@ func TestDirectoryJobFallsBackAndDoesNotAbsorbManualScan(t *testing.T) {
 	}
 	defer db.Close()
 	fallback := 0
-	jobs, err := NewJobs(db, func(id string, _ bool, _ func(Progress)) (Report, error) {
+	jobs, err := NewJobs(db, db, func(id string, _ bool, _ func(Progress)) (Report, error) {
 		fallback++
 		if id != "A0000001" {
 			t.Errorf("unexpected library %s", id)
@@ -253,7 +253,7 @@ func TestWatcherReconcileWaitsForActiveScan(t *testing.T) {
 	}
 	defer db.Close()
 	release := make(chan struct{})
-	jobs, err := NewJobs(db, func(_ string, _ bool, _ func(Progress)) (Report, error) { <-release; return Report{}, nil })
+	jobs, err := NewJobs(db, db, func(_ string, _ bool, _ func(Progress)) (Report, error) { <-release; return Report{}, nil })
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,7 +8,7 @@ import (
 	"mangagopher/internal/catalog"
 )
 
-func openAccounts(db *sql.DB, path string) (*access.Accounts, func(), error) {
+func openAccounts(db *sql.DB, path string) (*access.Accounts, *sql.DB, error) {
 	var journal string
 	if err := db.QueryRow("PRAGMA journal_mode=WAL").Scan(&journal); err != nil {
 		return nil, nil, err
@@ -30,5 +30,5 @@ func openAccounts(db *sql.DB, path string) (*access.Accounts, func(), error) {
 		reads.Close()
 		return nil, nil, err
 	}
-	return accounts, func() { reads.Close() }, nil
+	return accounts, reads, nil
 }

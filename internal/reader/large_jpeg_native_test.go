@@ -137,7 +137,7 @@ func TestProgressiveRowsShareBudget(t *testing.T) {
 
 func TestLargeSingleScanJPEGPreview(t *testing.T) {
 	var data bytes.Buffer
-	if err := jpeg.Encode(&data, image.NewGray(image.Rect(0, 0, 6000, 5600)), nil); err != nil {
+	if err := jpeg.Encode(&data, image.NewGray(image.Rect(0, 0, 8520, 12118)), nil); err != nil {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "large.cbz")
@@ -167,7 +167,7 @@ func TestLargeSingleScanJPEGPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	cfg, err := jpeg.DecodeConfig(bytes.NewReader(thumb))
-	if err != nil || cfg.Width != 320 || cfg.Height != 298 {
+	if err != nil || cfg.Width != 320 || cfg.Height != 455 {
 		t.Fatalf("wrong preview %dx%d: %v", cfg.Width, cfg.Height, err)
 	}
 }

@@ -56,11 +56,11 @@ func run() int {
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
-	accounts, closeCredentialReads, err := openAccounts(db, *state)
+	accounts, reads, err := openAccounts(db, *state)
 	if err != nil {
 		return failed("accounts", err)
 	}
-	defer closeCredentialReads()
+	defer reads.Close()
 	progress, err := reader.New(db)
 	if err != nil {
 		return failed("progress", err)
@@ -85,7 +85,7 @@ func run() int {
 	if err := tags.EnableShelfRevisions(); err != nil {
 		return failed("revisions", err)
 	}
-	jobs, err := scan.NewJobs(db, lib.ScanLibraryWithProgress, map[scan.Kind]func(string) (scan.Report, error){scan.DeepScan: lib.DeepScanLibrary, scan.Metadata: lib.RefreshLibraryMetadata, scan.Analysis: lib.AnalyzeLibrary})
+	jobs, err := scan.NewJobs(db, reads, lib.ScanLibraryWithProgress, map[scan.Kind]func(string) (scan.Report, error){scan.DeepScan: lib.DeepScanLibrary, scan.Metadata: lib.RefreshLibraryMetadata, scan.Analysis: lib.AnalyzeLibrary})
 	if err != nil {
 		return failed("scan_jobs", err)
 	}
@@ -107,7 +107,7 @@ func run() int {
 		}
 	}
 	app := httpapi.Handler(lib, tags, accounts, progress, lists, collections, jobs, covers)
-	server := &http.Server{Addr: *addr, Handler: obs.HTTP(withStatus(app, db)), ErrorLog: obs.ServerLog()}
+	server := &http.Server{Addr: *addr, Handler: obs.HTTP(withStatus(app, reads)), ErrorLog: obs.ServerLog()}
 	listener, err := net.Listen("tcp", server.Addr)
 	if err != nil {
 		return failed("listen", err)

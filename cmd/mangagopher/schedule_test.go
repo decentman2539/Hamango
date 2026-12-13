@@ -30,7 +30,7 @@ func TestScheduledScanPublishesNewVolume(t *testing.T) {
 	if err := lib.SetLibraryScanHours(sources[0].ID, 1); err != nil {
 		t.Fatal(err)
 	}
-	jobs, err := scan.NewJobs(db, lib.ScanLibraryWithProgress)
+	jobs, err := scan.NewJobs(db, db, lib.ScanLibraryWithProgress)
 	if err != nil {
 		t.Fatal(err)
 	}

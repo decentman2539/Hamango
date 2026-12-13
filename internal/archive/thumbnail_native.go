@@ -71,7 +71,7 @@ func mgReadImage(input C.uintptr_t, buf *C.uint8_t, size C.size_t) C.size_t {
 }
 
 // MaxPageJPEGPixels only applies to single-scan pages decoded at reduced scale.
-const MaxPageJPEGPixels = 64_000_000
+const MaxPageJPEGPixels = 128_000_000
 
 // Both native encoders borrow a four-byte pixel buffer. A subimage can
 // retain its parent's stride without padding after the last visible row.

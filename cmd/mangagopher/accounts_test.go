@@ -1,14 +1,18 @@
 package main
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
 
 	"mangagopher/internal/catalog"
+	"mangagopher/internal/scan"
 )
 
-func TestSessionResolutionDuringDatabaseWrite(t *testing.T) {
+func TestRequestReadsDuringDatabaseWrite(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "catalog #1?.sqlite")
 	db, err := catalog.OpenDatabase(path)
 	if err != nil {
@@ -24,11 +28,19 @@ func TestSessionResolutionDuringDatabaseWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	accounts, closeReads, err := openAccounts(db, path)
+	accounts, reads, err := openAccounts(db, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer closeReads()
+	defer reads.Close()
+	jobs, err := scan.NewJobs(db, reads, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := jobs.RecordStartup(time.Now(), scan.Report{}); err != nil {
+		t.Fatal(err)
+	}
+	handler := withStatus(http.NotFoundHandler(), reads)
 	const email, password = "reader@example.test", "reader-password"
 	if err := accounts.Create(email, password, false); err != nil {
 		t.Fatal(err)
@@ -57,5 +69,16 @@ func TestSessionResolutionDuringDatabaseWrite(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("session lookup waited for the write transaction")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	w := httptest.NewRecorder()
+	handler.ServeHTTP(w, httptest.NewRequest("GET", "/healthz", nil).WithContext(ctx))
+	if w.Code != http.StatusOK {
+		t.Errorf("health check during write: %d", w.Code)
+	}
+	history, err := jobs.Recent(ctx)
+	if err != nil || len(history) != 1 || history[0].State != "done" {
+		t.Fatalf("task history during write: %+v, %v", history, err)
 	}
 }

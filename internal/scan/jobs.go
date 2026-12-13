@@ -63,7 +63,7 @@ type Job struct {
 
 type Jobs struct {
 	live            atomic.Pointer[liveProgress]
-	db              *sql.DB
+	db, reads       *sql.DB
 	refresh         func(libraryID string, retryFailed bool, update func(Progress)) (Report, error)
 	maintenance     map[Kind]func(string) (Report, error)
 	mu              sync.Mutex
@@ -74,7 +74,7 @@ type Jobs struct {
 	workers         sync.WaitGroup
 }
 
-func NewJobs(db *sql.DB, refresh func(libraryID string, retryFailed bool, update func(Progress)) (Report, error), maintenance ...map[Kind]func(string) (Report, error)) (*Jobs, error) {
+func NewJobs(db, reads *sql.DB, refresh func(libraryID string, retryFailed bool, update func(Progress)) (Report, error), maintenance ...map[Kind]func(string) (Report, error)) (*Jobs, error) {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS scan_jobs(id INTEGER PRIMARY KEY,state TEXT NOT NULL,started INTEGER NOT NULL,finished INTEGER NOT NULL DEFAULT 0,report TEXT NOT NULL DEFAULT '{}')`)
 	if err != nil {
 		return nil, err
@@ -109,7 +109,7 @@ func NewJobs(db *sql.DB, refresh func(libraryID string, retryFailed bool, update
 			obs.Warn(context.Background(), "scan.interrupted", "interrupted", slog.Int64("count", count))
 		}
 	}
-	jobs := &Jobs{db: db, refresh: refresh}
+	jobs := &Jobs{db: db, reads: reads, refresh: refresh}
 	if len(maintenance) > 0 {
 		jobs.maintenance = maintenance[0]
 	}
@@ -255,7 +255,7 @@ func (j *Jobs) RecordStartup(started time.Time, report Report) error {
 func (j *Jobs) Wait() { j.workers.Wait() }
 
 func (j *Jobs) Recent(ctx context.Context) ([]Job, error) {
-	rows, err := j.db.QueryContext(ctx, "SELECT id,state,started,finished,report,library_id,library_name,kind FROM scan_jobs ORDER BY id DESC LIMIT 50")
+	rows, err := j.reads.QueryContext(ctx, "SELECT id,state,started,finished,report,library_id,library_name,kind FROM scan_jobs ORDER BY id DESC LIMIT 50")
 	if err != nil {
 		return nil, err
 	}
