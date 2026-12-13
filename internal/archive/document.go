@@ -1,6 +1,7 @@
 package archive
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"errors"
@@ -41,13 +42,33 @@ func Analyze(path string) (Analysis, error) {
 	if IsPDF(path) {
 		return analyzePDF(path)
 	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".zip", ".cbz":
+		z, err := zip.OpenReader(path)
+		if err != nil {
+			return Analysis{}, err
+		}
+		defer z.Close()
+		// Catalog analysis needs the count and ComicInfo, not a sorted page index.
+		var volume Volume
+		var count int
+		volume.visitZIP(&z.Reader, func(member) { count++ })
+		if count == 0 {
+			return Analysis{}, errNoPages
+		}
+		return volume.analysis(count), nil
+	}
 	volume, err := Open(path)
 	if err != nil {
 		return Analysis{}, err
 	}
 	defer volume.Close()
-	info, warning := volume.Metadata()
-	return Analysis{len(volume.Pages), info, errors.Join(warning, volume.pageWarning)}, nil
+	return volume.analysis(len(volume.Pages)), nil
+}
+
+func (v *Volume) analysis(pages int) Analysis {
+	info, warning := v.Metadata()
+	return Analysis{pages, info, errors.Join(warning, v.pageWarning)}
 }
 
 var pdfWorkers = make(chan struct{}, 2)
@@ -136,15 +157,47 @@ func (p pageStream) Close() error { return errors.Join(p.ReadCloser.Close(), p.v
 var ErrPageMissing = errors.New("页面不存在")
 
 func OpenPage(ctx context.Context, path string, page int) (io.ReadCloser, string, error) {
+	source, err := LookupPage(ctx, path, page)
+	if err != nil {
+		return nil, "", err
+	}
+	stream, err := source.Stream()
+	return stream, source.Kind, err
+}
+
+// PageSource lets a converter check the size and reserve a decompression
+// window before opening the entry. Close after all Open calls, or transfer
+// ownership to a single Stream.
+type PageSource struct {
+	member
+	volume *Volume
+	Kind   string
+}
+
+func (s PageSource) Close() error { return s.volume.Close() }
+
+func (s PageSource) Stream() (io.ReadCloser, error) {
+	r, err := s.Open()
+	if err != nil {
+		s.Close()
+		return nil, err
+	}
+	return pageStream{r, s.volume}, nil
+}
+
+func LookupPage(ctx context.Context, path string, page int) (PageSource, error) {
 	if IsPDF(path) {
-		data, err := RenderPDF(ctx, path, page, 2048)
-		if err != nil {
-			return nil, "", err
-		}
-		return io.NopCloser(bytes.NewReader(data)), "image/jpeg", nil
+		open := openFunc(func() (io.ReadCloser, error) {
+			data, err := RenderPDF(ctx, path, page, 2048)
+			if err != nil {
+				return nil, err
+			}
+			return io.NopCloser(bytes.NewReader(data)), nil
+		})
+		return PageSource{member{memberSource: open}, &Volume{}, "image/jpeg"}, nil
 	}
 	if page < 1 {
-		return nil, "", ErrPageMissing
+		return PageSource{}, ErrPageMissing
 	}
 	var volume *Volume
 	var err error
@@ -155,21 +208,16 @@ func OpenPage(ctx context.Context, path string, page int) (io.ReadCloser, string
 		volume, err = OpenForReading(ctx, path)
 	}
 	if err != nil {
-		return nil, "", err
+		return PageSource{}, err
 	}
 	if page > len(volume.Pages) {
 		volume.Close()
-		return nil, "", ErrPageMissing
+		return PageSource{}, ErrPageMissing
 	}
 	file := volume.Pages[page-1]
-	stream, err := file.Open()
-	if err != nil {
-		volume.Close()
-		return nil, "", err
-	}
 	kind := ImageType(file.Name)
 	if strings.HasSuffix(file.Name, ".chapter") {
 		kind = "application/json"
 	}
-	return pageStream{stream, volume}, kind, nil
+	return PageSource{file, volume, kind}, nil
 }

@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image"
-	"image/png"
 	"io"
 	"mangagopher/internal/access"
 	"mangagopher/internal/archive"
@@ -608,7 +606,8 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			return
 		}
 		var stamp string
-		if thumbnail || ext == ".cbz" || ext == ".zip" {
+		// A RAR page may depend on other volumes whose versions are unknown.
+		if thumbnail || (ext != ".rar" && ext != ".cbr") {
 			stamp = pageStamp(book.Path)
 		}
 		if warm {
@@ -667,7 +666,18 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			serveImage(w, r, data, validator)
 			return
 		}
-		stream, kind, err := archive.OpenPage(r.Context(), book.Path, n)
+		var stream io.ReadCloser
+		var kind string
+		if convertPNG {
+			stream, err = covers.PNGPage(r.Context(), book.Path, n, validator)
+			kind = "image/png"
+			if errors.Is(err, reader.ErrPageConversion) {
+				http.Error(w, "cannot convert page image", http.StatusUnprocessableEntity)
+				return
+			}
+		} else {
+			stream, kind, err = archive.OpenPage(r.Context(), book.Path, n)
+		}
 		if errors.Is(err, archive.ErrPageMissing) {
 			http.NotFound(w, r)
 			return
@@ -677,38 +687,12 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			return
 		}
 		defer stream.Close()
-		var body io.Reader = stream
-		if convertPNG && kind != "image/png" {
-			const maxEncodedPage = 32 << 20
-			data, err := io.ReadAll(io.LimitReader(stream, maxEncodedPage+1))
-			if err != nil || len(data) > maxEncodedPage {
-				http.Error(w, "cannot read image for conversion", http.StatusUnprocessableEntity)
-				return
-			}
-			size, _, err := image.DecodeConfig(bytes.NewReader(data))
-			if err != nil || size.Width < 1 || size.Height < 1 || int64(size.Width) > 32000000/int64(size.Height) {
-				http.Error(w, "cannot convert page image", http.StatusUnprocessableEntity)
-				return
-			}
-			bitmap, _, err := image.Decode(bytes.NewReader(data))
-			if err != nil {
-				http.Error(w, "cannot decode page image", http.StatusUnprocessableEntity)
-				return
-			}
-			var converted bytes.Buffer
-			if err := png.Encode(&converted, bitmap); err != nil {
-				http.Error(w, "cannot encode page image", http.StatusInternalServerError)
-				return
-			}
-			body, kind = &converted, "image/png"
-		}
-
 		if validator != "" {
 			w.Header().Set("ETag", validator)
 			w.Header().Set("Cache-Control", "private, no-cache")
 		}
 		w.Header().Set("Content-Type", kind)
-		io.Copy(w, body)
+		io.Copy(w, stream)
 	}
 	mux.HandleFunc("GET /api/books/{id}/pages/{page}", servePage)
 	registerMihonPages(mux, lib, servePage)

@@ -8,7 +8,7 @@ package archive
 #include <stdlib.h>
 #include <jmorecfg.h>
 unsigned long mgEncodeJPEG(uint8_t *pixels, int w, int h, int stride, int quality, uint8_t **output);
-unsigned long mgJPEG(uintptr_t input, uint64_t size, uint8_t *pixels, int w, int h, int width, int height, int denom, int singleScan, int quality, uint8_t **output);
+unsigned long mgJPEG(uintptr_t input, uint64_t size, uint8_t *pixels, int w, int h, int width, int height, int denom, int singleScan, int quality, uint8_t **output, uint64_t limit);
 int mgPNG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height);
 */
 import "C"
@@ -129,10 +129,13 @@ func TranscodeJPEG(r io.Reader, cfg image.Config, width, height, quality int, op
 	input := cgo.NewHandle(in)
 	defer input.Delete()
 	var output *C.uint8_t
-	n := C.mgJPEG(C.uintptr_t(input), C.uint64_t(opts.Size), nil, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), singleScan, C.int(quality), &output)
+	n := C.mgJPEG(C.uintptr_t(input), C.uint64_t(opts.Size), nil, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), singleScan, C.int(quality), &output, C.uint64_t(opts.MaxJPEGBytes))
 	defer C.free(unsafe.Pointer(output))
 	if in.err != nil {
 		return nil, in.err
+	}
+	if opts.MaxJPEGBytes != 0 && uint64(n) > opts.MaxJPEGBytes {
+		return nil, ErrJPEGOutputLimit
 	}
 	if n == 0 || n > 1<<31-1 {
 		return nil, errors.New("cannot transcode JPEG")
@@ -213,7 +216,7 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 	pixels := (*C.uint8_t)(&out.Pix[0])
 	var ok C.int
 	if format == "jpeg" {
-		ok = C.int(C.mgJPEG(C.uintptr_t(input), C.uint64_t(opts.Size), pixels, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), singleScan, 0, nil))
+		ok = C.int(C.mgJPEG(C.uintptr_t(input), C.uint64_t(opts.Size), pixels, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), singleScan, 0, nil, 0))
 		if in.err != nil {
 			return nil, in.err
 		}

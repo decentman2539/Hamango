@@ -108,11 +108,23 @@ func TestReadingCacheBounds(t *testing.T) {
 	if _, ok := cache.get("a"); !ok {
 		t.Fatal("hot image evicted")
 	}
-	for i := 0; i < 64; i++ {
-		cache.put(string(rune(i)), nil)
+	for i := range 4000 {
+		cache.put(fmt.Sprint(i), nil)
 	}
-	if _, ok := cache.get("c"); ok {
-		t.Fatal("negative entries not bounded")
+	if data, ok := cache.get("0"); !ok || data != nil {
+		t.Fatal("lost original decision during a long volume")
+	}
+	if data, ok := cache.get("c"); !ok || len(data) == 0 {
+		t.Fatal("original decisions displaced a converted page")
+	}
+	for i := 4000; i < 9000; i++ {
+		cache.put(fmt.Sprint(i), nil)
+	}
+	if _, ok := cache.get("0"); ok {
+		t.Fatal("unbounded original decisions")
+	}
+	if _, ok := cache.get("8999"); !ok {
+		t.Fatal("lost latest original decision")
 	}
 }
 

@@ -255,9 +255,15 @@ func (r pageInput) Read(p []byte) (int, error) {
 }
 
 func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadCloser, error), jpegLimit int, priority renderPriority, size uint64, window int64) ([]byte, error) {
+	return b.withDecode(ctx, priority, size, window, func(opts archive.DecodeOptions) ([]byte, error) {
+		return b.decodeImage(open, jpegLimit, priority, opts)
+	})
+}
+
+func (b *renderBudget) withDecode(ctx context.Context, priority renderPriority, size uint64, window int64, decode func(archive.DecodeOptions) ([]byte, error)) ([]byte, error) {
 	opts := archive.DecodeOptions{Context: ctx, Size: size}
 	if b.memory.limit == 0 {
-		return b.decodeImage(open, jpegLimit, priority, opts)
+		return decode(opts)
 	}
 
 	// Acquire the archive window before opening a RAR stream. A codec can
@@ -295,7 +301,7 @@ func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadClos
 			}
 		}
 		held = next
-		data, err := b.decodeImage(open, jpegLimit, priority, opts)
+		data, err := decode(opts)
 		if !errors.Is(err, errDecodeGrowth) {
 			return data, err
 		}
@@ -312,7 +318,7 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), jpegLimit
 		return nil, err
 	}
 	buffered := bufio.NewReader(pageInput{ctx, stream})
-	config, format, orientation, reopen, err := archive.ImageHeader(buffered)
+	config, format, orientation, reopen, err := opts.ImageHeader(buffered)
 	if err != nil {
 		stream.Close()
 		return nil, err
@@ -386,7 +392,14 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), jpegLimit
 		source, err = archive.DecodeWebP(pixels, w, h, size)
 	case "jpeg", "png":
 		if reading && format == "jpeg" && orientation == 1 {
+			if size >= minReadingBytes {
+				opts.MaxJPEGBytes = readingByteLimit(size)
+			}
 			encoded, err = archive.TranscodeJPEG(pixels, config, w, h, quality, opts)
+			if errors.Is(err, archive.ErrJPEGOutputLimit) {
+				stream.Close()
+				return nil, ctx.Err()
+			}
 		}
 		if err == nil && encoded == nil {
 			source, err = archive.DecodeThumbnail(pixels, format, config, w, h, opts)

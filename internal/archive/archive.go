@@ -65,17 +65,22 @@ func FilesystemMetadata(name string) bool {
 	return false
 }
 
-func (v *Volume) add(name string, source memberSource) {
+func (v *Volume) visitMember(name string, source memberSource, page func(member)) {
 	name = strings.ReplaceAll(name, `\`, "/")
 	if FilesystemMetadata(name) {
 		return
 	}
 	if ImageType(name) != "" {
-		v.Pages = append(v.Pages, member{name, source})
+		page(member{name, source})
+		return
 	}
 	if v.metadata == nil && strings.EqualFold(path.Base(name), "ComicInfo.xml") {
 		v.metadata = &member{name, source}
 	}
+}
+
+func (v *Volume) appendPage(page member) {
+	v.Pages = append(v.Pages, page)
 }
 
 // AnalysisVersion changes when a cached page count, order or archive metadata can change.
@@ -171,19 +176,25 @@ func Open(filename string) (*Volume, error) {
 }
 
 func (v *Volume) addZIP(z *zip.Reader) {
-	configureReading(z)
 	v.Pages = make([]member, 0, min(len(z.File), 1024))
+	v.visitZIP(z, v.appendPage)
+}
+
+func (v *Volume) visitZIP(z *zip.Reader, page func(member)) {
+	configureReading(z)
 	for _, f := range z.File {
 		if f.Mode().IsRegular() {
-			v.add(f.Name, f)
+			v.visitMember(f.Name, f, page)
 		}
 	}
 }
 
+var errNoPages = errors.New("archive contains no readable pages")
+
 func (v *Volume) ordered() (*Volume, error) {
 	if len(v.Pages) == 0 {
 		v.Close()
-		return nil, errors.New("archive contains no readable pages")
+		return nil, errNoPages
 	}
 	if !pagesOrdered(v.Pages) {
 		keys := make([]pageSortKey, len(v.Pages))

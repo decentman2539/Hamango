@@ -43,8 +43,11 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, _, _ int, opt
 }
 
 // The portable decoder returns the full frame. The caller handles resizing.
-func DecodeAVIF(r io.Reader, _, _ int, _ uint64, _ int) (image.Image, error) {
-	return avif.Decode(r)
+func DecodeAVIF(r io.Reader, _, _ int, size uint64, _ int) (image.Image, error) {
+	if size > MaxEncodedImageBytes {
+		return nil, errAVIFTooLarge
+	}
+	return avif.Decode(boundedAVIF(r))
 }
 
 func DecodeWebP(r io.Reader, _, _ int, _ uint64) (image.Image, error) {

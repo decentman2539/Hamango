@@ -30,7 +30,7 @@ func (c *Covers) ReadingImage(ctx context.Context, path string, page int, versio
 	file := volume.Pages[page-1]
 	size := file.ImageBytes()
 	kind := archive.ImageType(file.Name)
-	if size < 256<<10 || (kind != "image/jpeg" && kind != "image/png") {
+	if size < minReadingBytes || (kind != "image/jpeg" && kind != "image/png") {
 		return nil, nil
 	}
 	// A large volume can evict the entire memory cache in one pass. Only
@@ -54,7 +54,7 @@ func (c *Covers) ReadingImage(ctx context.Context, path string, page int, versio
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		if uint64(len(data)) > size-size/5 {
+		if uint64(len(data)) > readingByteLimit(size) {
 			data = nil
 		}
 		c.reading.put(version, data)
@@ -66,6 +66,10 @@ func (c *Covers) ReadingImage(ctx context.Context, path string, page int, versio
 		return data, nil
 	})
 }
+
+const minReadingBytes = 256 << 10
+
+func readingByteLimit(size uint64) uint64 { return size - size/5 }
 
 // Bound both dimensions without turning long comic strips into narrow ribbons.
 func readingSize(w, h int) (int, int) {
@@ -105,12 +109,15 @@ type readingEntry struct {
 	data    []byte
 }
 
-// Keep at most 64 decisions (including pages with no savings) or 8 MiB of
-// encoded buffers. Each hit moves to the front of this small list.
+// Keep at most 64 encoded images or 8 MiB. Original decisions need only a
+// version key, so keep a separate FIFO large enough for a long volume.
 type readingCache struct {
-	mu      sync.Mutex
-	entries []readingEntry
-	bytes   int
+	mu        sync.Mutex
+	entries   []readingEntry
+	bytes     int
+	originals map[string]struct{}
+	order     []string
+	next      int
 }
 
 func (c *readingCache) get(version string) ([]byte, bool) {
@@ -119,6 +126,9 @@ func (c *readingCache) get(version string) ([]byte, bool) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if _, ok := c.originals[version]; ok {
+		return nil, true
+	}
 	for i, e := range c.entries {
 		if e.version == version {
 			copy(c.entries[1:i+1], c.entries[:i])
@@ -136,6 +146,24 @@ func (c *readingCache) put(version string, data []byte) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if data == nil {
+		const maxOriginals = 8192
+		if _, ok := c.originals[version]; ok {
+			return
+		}
+		if c.originals == nil {
+			c.originals = make(map[string]struct{})
+		}
+		if len(c.order) == maxOriginals {
+			delete(c.originals, c.order[c.next])
+			c.order[c.next] = version
+			c.next = (c.next + 1) % maxOriginals
+		} else {
+			c.order = append(c.order, version)
+		}
+		c.originals[version] = struct{}{}
+		return
+	}
 	// Concurrent disk hits may have raced to promote the same page.
 	for _, e := range c.entries {
 		if e.version == version {

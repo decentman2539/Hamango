@@ -15,6 +15,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"math/rand"
 	"os"
 	"testing"
 	"testing/iotest"
@@ -492,6 +493,39 @@ func TestJPEGRowTranscode(t *testing.T) {
 		r := bytes.NewReader(data)
 		if got, err := TranscodeJPEG(r, cfg, 1, 1, 80, DecodeOptions{}); got != nil || err != nil || r.Len() != len(data) {
 			t.Fatal("unsupported scale consumed input", name)
+		}
+	}
+}
+
+func TestJPEGOutputLimit(t *testing.T) {
+	img := image.NewGray(image.Rect(0, 0, 1024, 1200))
+	rand.New(rand.NewSource(42)).Read(img.Pix)
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(buf.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []image.Point{{1024, 1200}, {900, 1100}} {
+		convert := func(limit uint64) ([]byte, int, error) {
+			r := bytes.NewReader(buf.Bytes())
+			result, err := TranscodeJPEG(r, cfg, target.X, target.Y, 80, DecodeOptions{MaxJPEGBytes: limit})
+			return result, r.Len(), err
+		}
+		want, _, err := convert(0)
+		if err != nil || len(want) < 100000 {
+			t.Fatalf("reference: %d bytes, %v", len(want), err)
+		}
+		if got, _, err := convert(uint64(len(want))); err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("changed result at exact limit: %v", err)
+		}
+		for _, limit := range []uint64{1, 40000, uint64(len(want) - 1)} {
+			got, left, err := convert(limit)
+			if got != nil || !errors.Is(err, ErrJPEGOutputLimit) || (limit <= 40000 && left < buf.Len()/2) {
+				t.Fatalf("limit %d: %d output bytes, %d unread, %v", limit, len(got), left, err)
+			}
 		}
 	}
 }

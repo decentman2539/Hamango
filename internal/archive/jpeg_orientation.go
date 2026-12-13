@@ -5,46 +5,116 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"image"
+	"image/jpeg"
 	"io"
 )
 
 // MaxThumbnailPixels limits uploaded images and decoders that may need a full frame.
 const MaxThumbnailPixels = 32_000_000
 
-// MaxEncodedImageBytes is the native AVIF and WebP input limit.
+// MaxEncodedImageBytes limits AVIF and native WebP inputs.
 const MaxEncodedImageBytes = 32 << 20
 
 // DecodeOptions supplies the archive entry length and the reader's admission
 // and cancellation policy. Unknown lengths use the streaming decoder.
 type DecodeOptions struct {
-	Context context.Context
-	Size    uint64
-	Reserve func(int64) error
+	Context      context.Context
+	Size         uint64
+	Reserve      func(int64) error
+	MaxJPEGBytes uint64 // inclusive limit for row transcoding, zero means unlimited
 }
 
-// ImageHeader leaves the page ready for decoding when its header fits in
-// the buffer. For longer headers, the caller must reopen before decoding.
+var ErrJPEGOutputLimit = errors.New("JPEG output exceeds byte limit")
+
+// ImageHeader leaves the page ready for decoding unless consumed is true.
 func ImageHeader(r *bufio.Reader) (cfg image.Config, format string, orientation int, consumed bool, err error) {
+	return DecodeOptions{}.ImageHeader(r)
+}
+
+func (opts DecodeOptions) ImageHeader(r *bufio.Reader) (cfg image.Config, format string, orientation int, consumed bool, err error) {
 	header, peekErr := r.Peek(r.Size())
 	if peekErr != nil && peekErr != io.EOF {
 		err = peekErr
 		return
 	}
 	cfg, format, err = image.DecodeConfig(bytes.NewReader(header))
-	if err != nil {
-		cfg, format, err = image.DecodeConfig(r)
-		consumed = true
-		return // The backing array of header is no longer valid.
-	}
 	if format == "jpeg" {
-		orientation = JPEGOrientation(bytes.NewReader(header))
-		if orientation == 0 {
-			orientation = JPEGOrientation(r)
-			consumed = true
+		if err == nil {
+			orientation = JPEGOrientation(bytes.NewReader(header))
 		}
+		if orientation == 0 && peekErr == nil {
+			cfg, orientation, consumed, err = longJPEGHeader(r)
+		}
+		return
+	}
+	if err != nil {
+		var input io.Reader = r
+		if format == "avif" {
+			if opts.Size > MaxEncodedImageBytes {
+				err = errAVIFTooLarge
+				return
+			}
+			if opts.Reserve != nil {
+				size := opts.Size
+				if size == 0 {
+					size = MaxEncodedImageBytes
+				}
+				if err = opts.Reserve(int64(size)); err != nil {
+					return
+				}
+			}
+			input = boundedAVIF(r)
+		}
+		cfg, format, err = image.DecodeConfig(input)
+		consumed = true
 	}
 	return
+}
+
+// DecodeConfig and EXIF can stop at different markers. Save what either
+// parser reads so a long header need not restart archive decompression.
+func longJPEGHeader(r *bufio.Reader) (image.Config, int, bool, error) {
+	var prefix bytes.Buffer
+	limited := &io.LimitedReader{R: r, N: 64 << 10}
+	probe := io.TeeReader(limited, &prefix)
+	cfg, err := jpeg.DecodeConfig(probe)
+	orientation := 0
+	if err == nil {
+		orientation = JPEGOrientation(io.MultiReader(bytes.NewReader(prefix.Bytes()), probe))
+	}
+	// Move the unread tail into the replay reader. Its buffer and the
+	// new reader's buffer must be independent, including after Reset.
+	tail := *r
+	*r = *bufio.NewReaderSize(io.MultiReader(bytes.NewReader(prefix.Bytes()), &tail), r.Size())
+	if limited.N == 0 && (err != nil || orientation == 0) {
+		if err != nil {
+			cfg, err = jpeg.DecodeConfig(r)
+		} else {
+			orientation = JPEGOrientation(r)
+		}
+		return cfg, orientation, true, err
+	}
+	return cfg, orientation, false, err
+}
+
+// The portable AVIF codec calls io.ReadAll even for DecodeConfig. Reject
+// excess input instead of handing the decoder a truncated image.
+func boundedAVIF(r io.Reader) io.Reader {
+	return &avifInput{R: r, N: MaxEncodedImageBytes + 1}
+}
+
+type avifInput io.LimitedReader
+
+var errAVIFTooLarge = errors.New("encoded AVIF too large")
+
+func (r *avifInput) Read(p []byte) (int, error) {
+	n, err := (*io.LimitedReader)(r).Read(p)
+	if r.N == 0 {
+		return n, errAVIFTooLarge
+	}
+	return n, err
 }
 
 // JPEG may contain multiple APP1 segments. Read only EXIF records, stopping

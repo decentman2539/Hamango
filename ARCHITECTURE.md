@@ -12,7 +12,9 @@ Go 服务通过 HTTP 提供书库 API 和构建后的 Vue 前端，SQLite 保存
 
 catalog.FileChanges 合并启动、添加书库和扫描发布的文件 ID。cmd/mangagopher 启动单个后台消费者，按最新快照调用 reader.Covers。Reader.vue 在页面显示并停留后请求附近预览，HTTP 检查权限和文件版本。封面选页与内页预览共用缓存键。reader 统一分配渲染名额，按容器内存和预计的 JPEG、AVIF 解码开销限制并发。archive 在 nativeimages 构建中调用 libavif、libwebp、libjpeg-turbo 和 libpng。
 
-ZIP/CBZ 的原图、尺寸、在线封面、预览和 Mihon 页列表共用 archive.OpenForReading。Linux 下按 archive.FileVersion 复用只读目录和完整尺寸，最后一个读者关闭文件，空闲索引按最近使用顺序淘汰。扫描和后台补封面走 archive.Open，复用页序规则，不占阅读缓存。nativeimages 使用 zlib 流式解压 Deflate 条目，archive/zip 继续负责条目边界、长度与 CRC。
+ZIP/CBZ 的原图、尺寸、在线封面、预览和 Mihon 页列表共用 archive.OpenForReading。Linux 下按 archive.FileVersion 复用只读目录和完整尺寸，最后一个读者关闭文件，空闲索引按最近使用顺序淘汰。后台补封面走 archive.Open，不占阅读缓存。nativeimages 使用 zlib 流式解压 Deflate 条目，archive/zip 继续负责条目边界、长度与 CRC。
+
+scan 分批读取文件属性。catalog 复用未变化的按库快照，首次分批发布前检查身份历史。archive.Analyze 与阅读共用 ZIP 条目筛选，扫描只计页数、取资料。catalog.archiveDigester 顺序计算整卷 SHA-256 时由 archive.KOReaderSamples 提取文档标识。
 
 | 位置 | 负责的规则与数据 | 谁来调用 |
 | --- | --- | --- |
@@ -26,6 +28,7 @@ ZIP/CBZ 的原图、尺寸、在线封面、预览和 Mihon 页列表共用 arch
 | `internal/archive/jpeg_encode.go` | 缩放后的封面、预览和阅读图 JPEG 编码，原生构建复用 libjpeg-turbo | reader 选择输出尺寸、方向和画质，archive 校验像素布局并编码 |
 | `internal/archive/thumbnail_native.c`、`jpeg_rows.h`、`jpeg_refine.h`、`jpeg_blocks.h` | 原生 JPEG 系数存储、逐行缩放和编码 | libjpeg 校验图像头后向 reader 申请预算。按分量、频段和精度核对渐进扫描，各轮共用一个 iMCU 行。完整频段的 AC 细化按非零位置处理。 |
 | `internal/reader/render_budget.go` | 读图、预览和后台任务共用 CPU 与内存预算 | Covers 合并同页生成。正文按可用逻辑 CPU 数扩展，预览在容量充足时给正文留出名额。CPU 和解码内存用同一排队规则，正文优先，连续三次后轮到等待最久的预览。 |
+| `internal/reader/png_page.go`、`reading_image.go` | 兼容 PNG 转换、省流图和原图决定缓存 | HTTP 鉴权后调用 Covers。archive.LookupPage 延迟打开图片流。reader 统筹预算与输出体积，archive 负责图像头、原生转码和固实 RAR 顺读。 |
 | `internal/reader/reading_image.go` | 省流页尺寸、转换收益判断、内存缓存和 SQLite 的 reading_images | httpapi 对卷册鉴权后调用 Covers.ReadingImage，大图按页面版本复用转码结果。和预览共用渲染预算 |
 | `web/src/cancelImage.ts` | 移除未加载的图片时取消请求 | PageThumbnail、Webtoon、Reader 的双页视图共用，单页由 ComicPage 管理预取和取消 |
 | `internal/httpapi/transfer.go` | 协商 JS、CSS、页面尺寸表的传输编码 | Vite 构建预压缩资源，Go 发送静态文件并按需压缩动态尺寸表。 |

@@ -105,7 +105,11 @@ func TestMihonPNGPageHasSeparateCacheValidator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	handler := Handler(lib, nil, accounts, nil, nil, nil, nil, nil)
+	covers, err := reader.NewCovers(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := Handler(lib, nil, accounts, nil, nil, nil, nil, covers)
 	endpoint := "/api/v1/books/" + lib.List()[0].ID + "/pages/1"
 	request := func(query, etag string) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("GET", endpoint+query, nil)

@@ -69,10 +69,27 @@ static span contributors(int dst, double scale, int size) {
     return (span){left, right};
 }
 
+static boolean output_full(j_compress_ptr c) {
+    longjmp(((jpeg_failure *)c->err)->jump, 2);
+}
+
+static int bounded_output(uint64_t limit) {
+    return limit && limit <= (4u << 20);
+}
+
 static void start_encoder(j_compress_ptr c, int w, int h, int quality,
-                          uint8_t **output, unsigned long *length) {
+                          uint8_t **output, unsigned long *length, uint64_t limit) {
     jpeg_create_compress(c);
+    // Leave one byte for exact fits. Avoid sizing a buffer from an arbitrary
+    // archive entry when the limit dwarfs a normal reading image.
+    int bounded = bounded_output(limit);
+    if (bounded) {
+        *length = limit + 1;
+        *output = malloc(*length);
+        if (!*output) jpeg_fail((j_common_ptr)c);
+    }
     jpeg_mem_dest(c, output, length);
+    if (bounded) c->dest->empty_output_buffer = output_full;
     c->image_width = w;
     c->image_height = h;
     c->input_components = 4;
@@ -139,12 +156,16 @@ static int resize_jpeg(j_decompress_ptr d, j_compress_ptr c, uint8_t *pixels, in
 static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
                      uintptr_t input, uint64_t size, uint8_t *pixels,
                      int w, int h, int width, int height, int denom, int singleScan,
-                     j_compress_ptr c, int quality, uint8_t **output, unsigned long *length) {
+                     j_compress_ptr c, int quality, uint8_t **output, unsigned long *length, uint64_t limit) {
     jpeg_failure failure;
     d->err = jpeg_std_error(&failure.err);
     failure.err.error_exit = jpeg_fail;
     failure.err.emit_message = jpeg_message;
-    if (setjmp(failure.jump)) return 0;
+    switch (setjmp(failure.jump)) {
+        case 0: break;
+        case 2: return 2;
+        default: return 0;
+    }
     jpeg_create_decompress(d);
     jpeg_stream s = {.input = input};
     s.src.init_source = noop;
@@ -194,7 +215,7 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
     // escape until the entire input has been validated.
     if (c) {
         c->err = d->err;
-        start_encoder(c, width, height, quality, output, length);
+        start_encoder(c, width, height, quality, output, length, limit);
     }
     if (d->output_width != width || d->output_height != height) {
         if (!resize_jpeg(d, c, pixels, width, height)) return 0;
@@ -224,7 +245,7 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
 }
 
 unsigned long mgJPEG(uintptr_t input, uint64_t size, uint8_t *pixels, int w, int h, int width, int height,
-                     int denom, int singleScan, int quality, uint8_t **output) {
+                     int denom, int singleScan, int quality, uint8_t **output, uint64_t limit) {
     struct jpeg_decompress_struct d = {0};
     struct jpeg_compress_struct c = {0};
     block_store store = {0};
@@ -232,14 +253,16 @@ unsigned long mgJPEG(uintptr_t input, uint64_t size, uint8_t *pixels, int w, int
     d.client_data = &store;
     unsigned long length = 1;
     int ok = read_jpeg(&d, &scans, input, size, pixels, w, h, width, height, denom, singleScan,
-                       output ? &c : NULL, quality, output, &length);
+                       output ? &c : NULL, quality, output, &length, limit);
     if (output) {
-        if (!ok && *output) c.dest->term_destination(&c);
+        // Only the growing destination can have replaced the output pointer.
+        if (!ok && *output && !bounded_output(limit)) c.dest->term_destination(&c);
         jpeg_destroy_compress(&c);
     }
     free_scans(&scans);
     free_blocks(&store);
     jpeg_destroy_decompress(&d);
+    if (ok == 2) return (unsigned long)limit + 1;
     return ok ? length : 0;
 }
 
@@ -253,7 +276,7 @@ static int write_jpeg(j_compress_ptr c, uint8_t *pixels, int w, int h, int strid
         if (*output) c->dest->term_destination(c);
         return 0;
     }
-    start_encoder(c, w, h, quality, output, length);
+    start_encoder(c, w, h, quality, output, length, 0);
     while (c->next_scanline < c->image_height) {
         JSAMPROW row = pixels + (size_t)c->next_scanline * stride;
         jpeg_write_scanlines(c, &row, 1);

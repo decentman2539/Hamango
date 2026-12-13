@@ -8,6 +8,7 @@ import (
 	_ "image/gif"
 	_ "image/jpeg"
 	_ "image/png"
+	"io"
 	"slices"
 	"strconv"
 	"strings"
@@ -53,46 +54,100 @@ func PageSizes(ctx context.Context, path string, count int) ([]PageSize, error) 
 	complete := true
 	sizes := make([]PageSize, count)
 	buffer := bufio.NewReader(nil)
-	for i, page := range volume.Pages {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		stream, err := page.Open()
-		if err != nil {
-			complete = false
-			continue
-		}
+	var unknown []int
+	readAll := volume.visitSizePages(ctx, path, nil, func(i int, stream io.Reader) {
 		buffer.Reset(stream)
 		size, format, orientation, _, err := ImageHeader(buffer)
-		stream.Close()
 		if err != nil {
 			complete = false
-			continue
+			return
 		}
 		if format == "jpeg" && size.Width != size.Height {
 			if orientation == 0 {
-				stream, err = page.Open()
-				if err == nil {
-					orientation = JPEGOrientation(stream)
-					stream.Close()
-				}
-				if orientation == 0 {
-					complete = false
-				}
+				unknown = append(unknown, i)
 			}
 			if orientation >= 5 {
 				size.Width, size.Height = size.Height, size.Width
 			}
 		}
 		sizes[i] = PageSize{Width: float64(size.Width), Height: float64(size.Height)}
+	})
+	// Only unusually long or malformed JPEG headers can need another look.
+	// Group them to avoid restarting a solid dictionary for each one.
+	if len(unknown) > 0 && ctx.Err() == nil {
+		rechecked := volume.visitSizePages(ctx, path, unknown, func(i int, stream io.Reader) {
+			buffer.Reset(stream)
+			orientation := JPEGOrientation(buffer)
+			if orientation == 0 {
+				complete = false
+			}
+			if orientation >= 5 {
+				sizes[i].Width, sizes[i].Height = sizes[i].Height, sizes[i].Width
+			}
+		})
+		complete = complete && rechecked
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if cache != nil && complete {
+	if cache != nil && complete && readAll {
 		cache.pages = slices.Clone(sizes)
 	}
 	return sizes, nil
+}
+
+// A nil selection visits every page. Independent entries need no auxiliary
+// index, and can still be opened individually after a solid stream failure.
+func (v *Volume) visitSizePages(ctx context.Context, path string, selected []int, visit func(int, io.Reader)) bool {
+	count := len(v.Pages)
+	if selected != nil {
+		count = len(selected)
+	}
+	var pending map[int]int
+	if _, ok := v.Pages[0].memberSource.(rarMember); ok {
+		for _, page := range v.Pages {
+			if page.memberSource.(rarMember).Solid {
+				pending = make(map[int]int, count)
+				break
+			}
+		}
+	}
+	read := func(i int) bool {
+		stream, err := v.Pages[i].Open()
+		if err != nil {
+			return false
+		}
+		visit(i, stream)
+		stream.Close()
+		return true
+	}
+	complete := true
+	for j := 0; j < count; j++ {
+		if ctx.Err() != nil {
+			return false
+		}
+		i := j
+		if selected != nil {
+			i = selected[j]
+		}
+		if pending != nil {
+			pending[v.Pages[i].memberSource.(rarMember).index] = i
+		} else if !read(i) {
+			complete = false
+		}
+	}
+	if pending != nil {
+		readSolidRAR(ctx, path, pending, visit)
+		for _, i := range pending {
+			if ctx.Err() != nil {
+				return false
+			}
+			if v.Pages[i].memberSource.(rarMember).Solid || !read(i) {
+				complete = false
+			}
+		}
+	}
+	return complete
 }
 
 func pdfPageSizes(ctx context.Context, path string, count int) ([]PageSize, error) {
