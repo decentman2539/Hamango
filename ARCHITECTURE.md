@@ -39,9 +39,9 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/reader/reading_image.go` | 省流页尺寸、转换收益判断、内存缓存和 SQLite 的 reading_images | httpapi 对卷册鉴权后调用 Covers.ReadingImage，大图按页面版本复用转码结果。和预览共用渲染预算 |
 | `web/src/cancelImage.ts` | 移除未加载的图片时取消请求 | PageThumbnail、Webtoon、Reader 的双页视图共用，单页由 ComicPage 管理预取和取消 |
 | `internal/httpapi/transfer.go` | 协商 JS、CSS 和 JSON 的传输编码 | Vite 在 writeBundle 中预压缩最终资源，Go 按需压缩书架、详情、首页和页面尺寸表。 |
-| `web/src/bookDetail.ts`、`BookPreviews.vue` | 详情和阅读器共用卷册格式和带版本的页面地址。BookPreviews 按可用宽度展示一排内页 | Detail 通过路由状态把选中页交给 Reader，Reader 初始化后消费一次，后续照常续读。 |
+| `web/src/bookDetail.ts`、`BookPreviews.vue` | 详情和阅读器共用卷册格式和带版本的页面地址。BookPreviews 按可用宽度排列内页，最多展示三行，滚动时只渲染可见行和相邻行 | Detail 通过路由状态把选中页交给 Reader，Reader 初始化后消费一次，后续照常续读。 |
 | `internal/catalog/recommendation*.go` | 根据有效标题、创作者和分类标签维护内存倒排索引，按可读范围排序、合并版本，批量读取当前账号的完成状态 | cmd 在启动扫描后预热。Detail 通过 `GET /api/books/{id}/recommendations` 调用 Tags.Recommendations。书目发布和手工编辑触发增量更新。 |
-| `web/src/PageExplorer.vue`、`PageThumbnail.vue` | PageExplorer 管理缩略图网格和分组，每张图由 PageThumbnail 管理重试和取消 | BookPreviews 和 Reader 共用选页弹窗，行内预览和弹窗共用 PageThumbnail。浏览缩略图不写进度 |
+| `web/src/PageExplorer.vue`、`PageThumbnail.vue` | PageExplorer 管理阅读器选页弹窗的网格和分组，每张图由 PageThumbnail 管理重试和取消 | BookPreviews 和 PageExplorer 共用 PageThumbnail。浏览缩略图不写进度 |
 | `web/src/ShelfSort.vue`、`CatalogPagination.vue` | 系列与卷册排序、上下分页、跳页和键盘导航 | 排序值由页面写入路由，分页保留已有查询参数，历史记录用 hasNext |
 | `web/src/ReadBadge.vue`、`readStatus.ts` | 封面已读角标、读取进度、等待进度写入 | 书架和首页由 catalog 在列表中返回当前账号的完成状态，详情以 overview=1 一并获取当前用户进度和下载权限 |
 | `web/src/MetadataValues.vue`、`BookTagEditor.vue` | 系列多值字段与卷册标签输入、逐项增删 | SeriesMetadata 保存题材和别名。BookTags 展示全部筛选链接，BookTagEditor 通过 bookEdits 仅提交标签差量 |
