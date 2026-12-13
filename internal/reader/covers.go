@@ -187,10 +187,9 @@ func (b *renderBudget) renderCover(ctx context.Context, path string, page int, p
 		return nil, errors.New("封面页不存在")
 	}
 	file := volume.Pages[page-1]
-	open, size := file.Open, file.ImageBytes()
 	if strings.HasSuffix(file.Name, ".chapter") {
 		if volume.EPUBCover != nil {
-			open, size = volume.EPUBCover, 0
+			file = *volume.EPUBCover
 		} else {
 			// Use a book silhouette when the publication supplies only text.
 			cover := image.NewRGBA(image.Rect(0, 0, 212, 300))
@@ -204,7 +203,8 @@ func (b *renderBudget) renderCover(ctx context.Context, path string, page int, p
 			return result.Bytes(), err
 		}
 	}
-	return b.renderImage(ctx, open, archive.MaxPageJPEGPixels, priority, size)
+	size, window := file.PreviewBytes()
+	return b.renderImage(ctx, file.Open, archive.MaxPageJPEGPixels, priority, size, window)
 }
 
 var ErrInvalidCover = errors.New("无效的封面图片")
@@ -232,7 +232,7 @@ func (c *Covers) UploadThumbnail(ctx context.Context, image []byte) ([]byte, err
 	return c.budget.run(ctx, "", foreground, func() ([]byte, error) {
 		thumbnail, err := c.budget.renderImage(ctx, func() (io.ReadCloser, error) {
 			return io.NopCloser(bytes.NewReader(image)), nil
-		}, archive.MaxThumbnailPixels, foreground, uint64(len(image)))
+		}, archive.MaxThumbnailPixels, foreground, uint64(len(image)), 0)
 		if err != nil {
 			return nil, ErrInvalidCover
 		}
@@ -254,7 +254,58 @@ func (r pageInput) Read(p []byte) (int, error) {
 	return r.src.Read(p[:min(len(p), 64<<10)])
 }
 
-func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadCloser, error), jpegLimit int, priority renderPriority, size uint64) ([]byte, error) {
+func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadCloser, error), jpegLimit int, priority renderPriority, size uint64, window int64) ([]byte, error) {
+	opts := archive.DecodeOptions{Context: ctx, Size: size}
+	if b.memory.limit == 0 {
+		return b.decodeImage(open, jpegLimit, priority, opts)
+	}
+
+	// Acquire the archive window before opening a RAR stream. A codec can
+	// discover larger requirements after reading headers or coefficients.
+	// Never wait while retaining a partial grant and an open decoder.
+	var held, retry int64
+	defer func() {
+		if held != 0 {
+			b.releaseDecode(held)
+		}
+	}()
+	opts.Reserve = func(cost int64) error {
+		cost += window
+		if priority == readingPage {
+			cost += 24 << 20 // resize buffers and encoded output
+		}
+		if cost <= held {
+			return nil
+		}
+		if held == 0 {
+			if err := b.acquireDecode(ctx, priority, cost); err != nil {
+				return err
+			}
+		} else if !b.growDecode(held, cost) {
+			retry = cost
+			return errDecodeGrowth
+		}
+		held = cost
+		return nil
+	}
+	for next := window; ; next = retry {
+		if next > 0 {
+			if err := b.acquireDecode(ctx, priority, next); err != nil {
+				return nil, err
+			}
+		}
+		held = next
+		data, err := b.decodeImage(open, jpegLimit, priority, opts)
+		if !errors.Is(err, errDecodeGrowth) {
+			return data, err
+		}
+		b.releaseDecode(held)
+		held = 0
+	}
+}
+
+func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), jpegLimit int, priority renderPriority, opts archive.DecodeOptions) ([]byte, error) {
+	ctx, size := opts.Context, opts.Size
 	reading := priority == readingPage
 	stream, err := open()
 	if err != nil {
@@ -287,34 +338,22 @@ func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadClos
 		}
 		pixels = pageInput{ctx, stream}
 	}
-	var reserved, retryCost int64
-	reserve := func(cost int64) error {
-		if reading {
-			cost += 24 << 20 // resize buffers and encoded output
-		}
-		if reserved != 0 {
-			if !b.growDecode(reserved, cost) {
-				retryCost = cost
-				return errDecodeGrowth
-			}
-		} else if err := b.acquireDecode(ctx, cost); err != nil {
-			return err
-		}
-		reserved = cost
-		return nil
-	}
-	defer func() {
-		if reserved != 0 {
-			b.releaseDecode(reserved)
-		}
-	}()
-	if format == "avif" || (reading && format == "png") {
+	// JPEG and PNG reserve inside the codec once the decode path is known.
+	// The other decoders may keep an entire frame and the encoded input.
+	if opts.Reserve != nil && format != "jpeg" && format != "png" {
 		area := int64(config.Width * config.Height)
 		cost := area * 6
-		if format == "avif" && !reopen && b.decodeBytes > 0 && archive.CompactAVIF(buffered) {
+		if format == "avif" && !reopen && archive.CompactAVIF(buffered) {
 			cost = area * 5 / 2
 		}
-		if err := reserve(cost); err != nil {
+		if format == "avif" || format == "webp" {
+			input := size
+			if input == 0 {
+				input = archive.MaxEncodedImageBytes
+			}
+			cost += int64(min(input, archive.MaxEncodedImageBytes))
+		}
+		if err := opts.Reserve(cost); err != nil {
 			stream.Close()
 			return nil, err
 		}
@@ -346,34 +385,11 @@ func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadClos
 	case "webp":
 		source, err = archive.DecodeWebP(pixels, w, h, size)
 	case "jpeg", "png":
-		decode := func(r io.Reader, grant func(int64) error) error {
-			var err error
-			opts := archive.JPEGDecode{Context: ctx, Size: size, Reserve: grant}
-			if reading && format == "jpeg" && orientation == 1 {
-				encoded, err = archive.TranscodeJPEG(r, config, w, h, quality, opts)
-				if err != nil || encoded != nil {
-					return err
-				}
-			}
-			source, err = archive.DecodeThumbnail(r, format, config, w, h, opts)
-			return err
+		if reading && format == "jpeg" && orientation == 1 {
+			encoded, err = archive.TranscodeJPEG(pixels, config, w, h, quality, opts)
 		}
-		err = decode(pixels, reserve)
-		if errors.Is(err, errDecodeGrowth) {
-			// The failed call has already destroyed its coefficient store.
-			// Release before waiting and reopen only after winning the full grant.
-			stream.Close()
-			b.releaseDecode(reserved)
-			reserved = 0
-			if err := b.acquireDecode(ctx, retryCost); err != nil {
-				return nil, err
-			}
-			reserved = retryCost
-			stream, err = open()
-			if err != nil {
-				return nil, err
-			}
-			err = decode(pageInput{ctx, stream}, nil)
+		if err == nil && encoded == nil {
+			source, err = archive.DecodeThumbnail(pixels, format, config, w, h, opts)
 		}
 	default:
 		source, _, err = image.Decode(pixels)

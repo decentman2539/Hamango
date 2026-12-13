@@ -74,8 +74,6 @@ import (
 	"runtime"
 )
 
-const encodedLimit = 32 << 20
-
 func init() {
 	decode := func(r io.Reader) (image.Image, error) { return DecodeAVIF(r, 0, 0, 0, 1) }
 	config := func(r io.Reader) (image.Config, error) {
@@ -105,7 +103,7 @@ func avifHeader(r *bufio.Reader, size int) (C.avif_header, bool) {
 	if len(data) == 0 || (err != nil && err != io.EOF) {
 		return header, false
 	}
-	ok := C.prefixSize((*C.uint8_t)(&data[0]), C.size_t(len(data)), encodedLimit, &header)
+	ok := C.prefixSize((*C.uint8_t)(&data[0]), C.size_t(len(data)), MaxEncodedImageBytes, &header)
 	return header, ok != 0
 }
 
@@ -122,7 +120,7 @@ func DecodeAVIF(r io.Reader, width, height int, size uint64, threads int) (image
 }
 
 func readEncodedImage(r io.Reader, size uint64) ([]byte, error) {
-	if size > encodedLimit {
+	if size > MaxEncodedImageBytes {
 		return nil, errors.New("encoded image too large")
 	}
 	if size > 0 {
@@ -139,8 +137,8 @@ func readEncodedImage(r io.Reader, size uint64) ([]byte, error) {
 		}
 		return buf.Bytes(), nil
 	}
-	data, err := io.ReadAll(io.LimitReader(r, encodedLimit+1))
-	if err == nil && (len(data) == 0 || len(data) > encodedLimit) {
+	data, err := io.ReadAll(io.LimitReader(r, MaxEncodedImageBytes+1))
+	if err == nil && (len(data) == 0 || len(data) > MaxEncodedImageBytes) {
 		return nil, errors.New("invalid encoded image size")
 	}
 	return data, err

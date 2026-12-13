@@ -12,9 +12,12 @@ import (
 // MaxThumbnailPixels limits uploaded images and decoders that may need a full frame.
 const MaxThumbnailPixels = 32_000_000
 
-// JPEGDecode supplies the archive entry length and the reader's admission
+// MaxEncodedImageBytes is the native AVIF and WebP input limit.
+const MaxEncodedImageBytes = 32 << 20
+
+// DecodeOptions supplies the archive entry length and the reader's admission
 // and cancellation policy. Unknown lengths use the streaming decoder.
-type JPEGDecode struct {
+type DecodeOptions struct {
 	Context context.Context
 	Size    uint64
 	Reserve func(int64) error

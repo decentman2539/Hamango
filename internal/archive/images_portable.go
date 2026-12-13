@@ -24,13 +24,17 @@ func encodeRGBA(img *image.RGBA, quality int) ([]byte, error) { return encodeGoJ
 
 func CompactAVIF(*bufio.Reader) bool { return false }
 
-func TranscodeJPEG(io.Reader, image.Config, int, int, int, JPEGDecode) ([]byte, error) {
+func TranscodeJPEG(io.Reader, image.Config, int, int, int, DecodeOptions) ([]byte, error) {
 	return nil, nil
 }
 
-func DecodeThumbnail(r io.Reader, format string, cfg image.Config, _, _ int, opts JPEGDecode) (image.Image, error) {
-	if format == "jpeg" && opts.Reserve != nil {
-		if err := opts.Reserve(int64(cfg.Width) * int64(cfg.Height) * 6); err != nil {
+func DecodeThumbnail(r io.Reader, format string, cfg image.Config, _, _ int, opts DecodeOptions) (image.Image, error) {
+	if opts.Reserve != nil {
+		cost := int64(cfg.Width) * int64(cfg.Height) * 6
+		if format == "png" {
+			cost = int64(cfg.Width) * int64(cfg.Height) * 8
+		}
+		if err := opts.Reserve(cost); err != nil {
 			return nil, err
 		}
 	}

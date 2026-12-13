@@ -425,7 +425,7 @@ func (v *Volume) loadEPUB(files []*zip.File, page int) error {
 	paths := make(map[string]string, len(book.Manifest))
 	setCover := func(name string) {
 		if index[name] != nil && ImageType(name) != "" {
-			v.EPUBCover = index[name].Open
+			v.EPUBCover = &member{name, index[name]}
 		}
 	}
 	for _, item := range book.Manifest {

@@ -37,7 +37,7 @@ type Volume struct {
 	dimensions  *pageDimensions
 	bookInfo    ComicInfo
 	pageWarning error
-	EPUBCover   func() (io.ReadCloser, error)
+	EPUBCover   *member
 	closer      io.Closer
 	metadata    *member
 	Pages       []member

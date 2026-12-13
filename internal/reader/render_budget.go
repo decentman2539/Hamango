@@ -21,7 +21,7 @@ const (
 )
 
 var errBusy = errors.New("thumbnail renderer busy")
-var errDecodeGrowth = errors.New("dense JPEG must restart with a larger reservation")
+var errDecodeGrowth = errors.New("image must restart with a larger reservation")
 
 type renderJob struct {
 	done chan struct{}
@@ -30,18 +30,26 @@ type renderJob struct {
 }
 
 type renderBudget struct {
-	cores       int
-	available   int
-	readers     list.List
-	previews    list.List
-	readBurst   int
-	mu          sync.Mutex
-	jobs        map[string]*renderJob
-	pending     int
-	idle        chan struct{}
-	decodeBytes int64
-	decodeUsed  int64
-	decodeReady chan struct{}
+	mu      sync.Mutex
+	cpu     renderQueue
+	memory  renderQueue
+	jobs    map[string]*renderJob
+	pending int
+	idle    chan struct{}
+}
+
+// CPU slots and decode bytes use the same priority and cancellation rules.
+// Each queue grants only its own resource, under renderBudget.mu.
+type renderQueue struct {
+	limit, used       int64
+	previewReserve    int64
+	readers, previews list.List
+	readBurst         int
+}
+
+type renderWaiter struct {
+	cost  int64
+	ready chan struct{}
 }
 
 func renderCores() int {
@@ -51,15 +59,19 @@ func renderCores() int {
 		period, _ := os.ReadFile("/sys/fs/cgroup/cpu/cpu.cfs_period_us")
 		quota = append(append(limit, ' '), period...)
 	}
-	return availableCores(runtime.GOMAXPROCS(0), string(quota))
+	// An explicit GOMAXPROCS can be higher than the process's CPU affinity.
+	return availableCores(min(runtime.NumCPU(), runtime.GOMAXPROCS(0)), string(quota))
 }
 
 func newRenderBudget(cores int) *renderBudget {
-	slots := min(cores, 2)
-	if cores >= 4 {
-		slots = 4
+	b := &renderBudget{jobs: make(map[string]*renderJob)}
+	b.cpu.limit = int64(cores)
+	b.memory.limit = decodeBudget()
+	// Leave room for an arriving page when we can still run two previews.
+	if b.cpu.limit > 2*b.slots(foreground) {
+		b.cpu.previewReserve = 1
 	}
-	return &renderBudget{cores: cores, available: slots, jobs: make(map[string]*renderJob), decodeBytes: decodeBudget()}
+	return b
 }
 
 func availableCores(procs int, quota string) int {
@@ -74,17 +86,15 @@ func availableCores(procs int, quota string) int {
 	return procs
 }
 
-// Leave room for both renderer slots. Small pages and idle warmup don't
-// warrant the extra decoder worker.
+// Large foreground AVIFs can use both slots charged to a preview.
 func (b *renderBudget) avifThreads(priority renderPriority, pixels int) int {
-	if priority == foreground && b.cores >= 4 && pixels >= 4_000_000 {
+	if priority == foreground && b.slots(priority) == 2 && pixels >= 4_000_000 {
 		return 2
 	}
 	return 1
 }
 
-// Reserve a quarter of the container for other work. Without a container
-// limit, the normal renderer slots suffice.
+// Reserve a quarter of a finite container limit for other work.
 func decodeBudget() int64 {
 	for _, path := range []string{"/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"} {
 		data, err := os.ReadFile(path)
@@ -97,122 +107,126 @@ func decodeBudget() int64 {
 	return 0
 }
 
-func (b *renderBudget) acquireDecode(ctx context.Context, bytes int64) error {
-	if b.decodeBytes == 0 {
+func (b *renderBudget) acquireDecode(ctx context.Context, priority renderPriority, bytes int64) error {
+	if b.memory.limit == 0 {
 		return ctx.Err()
 	}
-	for {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		b.mu.Lock()
-		// Always allow a single page to make progress.
-		if b.decodeUsed == 0 || b.decodeUsed+bytes <= b.decodeBytes {
-			b.decodeUsed += bytes
-			b.mu.Unlock()
-			return nil
-		}
-		if b.decodeReady == nil {
-			b.decodeReady = make(chan struct{})
-		}
-		ready := b.decodeReady
-		b.mu.Unlock()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ready:
-		}
-	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.memory.acquire(ctx, &b.mu, priority, bytes)
 }
 
 func (b *renderBudget) releaseDecode(bytes int64) {
-	if b.decodeBytes == 0 {
+	if b.memory.limit == 0 {
 		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.decodeUsed -= bytes
-	if b.decodeReady != nil {
-		close(b.decodeReady)
-		b.decodeReady = nil
-	}
+	b.memory.release(bytes)
 }
 
 // Two decoders holding partial grants must never wait on each other.
 // A lone decoder can always grow, just as in acquireDecode.
 func (b *renderBudget) growDecode(current, next int64) bool {
-	if b.decodeBytes == 0 {
+	if b.memory.limit == 0 {
 		return true
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	others := b.decodeUsed - current
-	if others != 0 && others+next > b.decodeBytes {
+	others := b.memory.used - current
+	if others != 0 && next > b.memory.limit-others {
 		return false
 	}
-	b.decodeUsed = others + next
+	b.memory.used = others + next
 	return true
 }
 
-// With four CPU slots a preview reserves two, including the extra AVIF
-// worker. A reading page needs one. Decoded memory is admitted separately.
-func (b *renderBudget) slots(priority renderPriority) int {
-	if b.cores >= 4 && priority != readingPage {
+// Preview slots cover the possible extra AVIF worker.
+func (b *renderBudget) slots(priority renderPriority) int64 {
+	if b.cpu.limit >= 4 && priority != readingPage {
 		return 2
 	}
 	return 1
 }
 
-// After three reading pages, let the oldest preview collect both slots
-// even if readers keep arriving. The queues and slot count share b.mu.
-func (b *renderBudget) dispatch() {
-	for b.available > 0 {
-		queue, cost := &b.readers, b.slots(readingPage)
-		if b.previews.Len() > 0 && (b.readers.Len() == 0 || b.readBurst >= 3) {
-			queue, cost = &b.previews, b.slots(foreground)
+func (b *renderBudget) acquireSlot(ctx context.Context, priority renderPriority) error {
+	return b.cpu.acquire(ctx, &b.mu, priority, b.slots(priority))
+}
+
+func (q *renderQueue) grant(cost int64, reading bool) bool {
+	free := q.limit - q.used
+	if !reading {
+		free -= q.previewReserve
+	}
+	// An image larger than the decode budget may proceed alone.
+	if cost > free && (q.used != 0 || q.limit == 0) {
+		return false
+	}
+	q.used += cost
+	return true
+}
+
+func (q *renderQueue) release(cost int64) {
+	q.used -= cost
+	q.dispatch()
+}
+
+// Let space accumulate for the head request. After three reading pages,
+// give the oldest preview a turn even if readers keep arriving.
+func (q *renderQueue) dispatch() {
+	for q.used < q.limit {
+		queue := &q.readers
+		if q.previews.Len() > 0 && (q.readers.Len() == 0 || q.readBurst >= 3) {
+			queue = &q.previews
 		}
-		if queue.Len() == 0 || b.available < cost {
+		entry := queue.Front()
+		if entry == nil {
 			return
 		}
-		if queue == &b.readers && b.previews.Len() > 0 {
-			b.readBurst++
-		} else {
-			b.readBurst = 0
+		waiter := entry.Value.(renderWaiter)
+		if !q.grant(waiter.cost, queue == &q.readers) {
+			return
 		}
-		b.available -= cost
-		close(queue.Remove(queue.Front()).(chan struct{}))
+		if queue == &q.readers && q.previews.Len() > 0 {
+			q.readBurst++
+		} else {
+			q.readBurst = 0
+		}
+		queue.Remove(entry)
+		close(waiter.ready)
 	}
 }
 
 // Enter and return with mu locked. A cancellation racing with handoff
-// returns the slots and lets other waiters use the released capacity.
-func (b *renderBudget) acquireSlot(ctx context.Context, priority renderPriority) error {
-	cost := b.slots(priority)
-	if b.available >= cost && b.previews.Len() == 0 && b.readers.Len() == 0 {
-		b.available -= cost
+// must return an already granted reservation to the next waiter.
+func (q *renderQueue) acquire(ctx context.Context, mu *sync.Mutex, priority renderPriority, cost int64) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if q.previews.Len() == 0 && q.readers.Len() == 0 && q.grant(cost, priority == readingPage) {
 		return nil
 	}
-	queue := &b.previews
+	queue := &q.previews
 	if priority == readingPage {
-		queue = &b.readers
+		queue = &q.readers
 	}
 	ready := make(chan struct{})
-	entry := queue.PushBack(ready)
-	b.dispatch()
-	b.mu.Unlock()
+	entry := queue.PushBack(renderWaiter{cost, ready})
+	q.dispatch()
+	mu.Unlock()
 	select {
 	case <-ready:
 	case <-ctx.Done():
 	}
-	b.mu.Lock()
+	mu.Lock()
 	if err := ctx.Err(); err != nil {
 		select {
 		case <-ready:
-			b.available += cost
+			q.used -= cost
 		default:
 			queue.Remove(entry)
 		}
-		b.dispatch()
+		q.dispatch()
 		return err
 	}
 	return nil
@@ -266,8 +280,7 @@ func (b *renderBudget) run(ctx context.Context, key string, priority renderPrior
 		defer func() {
 			b.mu.Lock()
 			if acquired {
-				b.available += b.slots(priority)
-				b.dispatch()
+				b.cpu.release(b.slots(priority))
 			}
 			delete(b.jobs, key)
 			close(job.done)

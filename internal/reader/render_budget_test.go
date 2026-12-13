@@ -115,12 +115,81 @@ func TestFourCoreReadingAndPreviewSlots(t *testing.T) {
 				t.Fatalf("idle cores with %v: %v", requests, err)
 			}
 		}
+		short, stop := context.WithTimeout(ctx, 20*time.Millisecond)
+		err := b.acquireSlot(short, readingPage)
+		stop()
 		cancel()
-		err := b.acquireSlot(ctx, readingPage)
 		b.mu.Unlock()
-		if !errors.Is(err, context.Canceled) {
+		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("admitted an extra reader during %v: %v", requests, err)
 		}
+	}
+}
+
+func TestReadingUsesAvailableCPUs(t *testing.T) {
+	for _, tc := range []struct {
+		procs int
+		quota string
+		want  int
+	}{
+		{32, "max 100000", 32},
+		{32, "850000 100000", 8},
+		{3, "1600000 100000", 3},
+		{32, "50000 100000", 1},
+	} {
+		b := newRenderBudget(availableCores(tc.procs, tc.quota))
+		ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+		b.mu.Lock()
+		for i := range tc.want {
+			if err := b.acquireSlot(ctx, readingPage); err != nil {
+				t.Errorf("%+v: only admitted %d readers: %v", tc, i, err)
+				break
+			}
+		}
+		short, stop := context.WithTimeout(ctx, 20*time.Millisecond)
+		if err := b.acquireSlot(short, readingPage); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("%+v: exceeded the CPU allocation", tc)
+		}
+		stop()
+		cancel()
+		b.mu.Unlock()
+	}
+}
+
+func TestPreviewQueueLeavesRoomForReading(t *testing.T) {
+	b := newRenderBudget(8)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for range 3 {
+		if err := b.acquireSlot(ctx, foreground); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Neither immediate admission nor queue dispatch may consume all
+	// capacity with previews. A page can still start without a release.
+	short, stop := context.WithTimeout(ctx, 25*time.Millisecond)
+	defer stop()
+	if err := b.acquireSlot(short, foreground); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("fourth preview took the last reading slot: %v", err)
+	}
+	ready := make(chan struct{})
+	b.cpu.previews.PushBack(renderWaiter{2, ready})
+	if err := b.acquireSlot(ctx, readingPage); err != nil {
+		t.Fatal(err)
+	}
+	b.cpu.release(1) // page finished
+	select {
+	case <-ready:
+		t.Fatal("queued preview took the last reading slot")
+	default:
+	}
+	b.cpu.release(2) // preview finished
+	select {
+	case <-ready:
+	default:
+		t.Fatal("preview did not resume")
 	}
 }
 
@@ -181,9 +250,9 @@ func TestReadingOvertakesPreviewsWithoutStarvingThem(t *testing.T) {
 
 func TestAVIFWaitsForLargeJPEG(t *testing.T) {
 	b := newRenderBudget(2)
-	b.decodeBytes = 144 << 20
+	b.memory.limit = 144 << 20
 	ctx := context.Background()
-	if err := b.acquireDecode(ctx, 5000*5100*6); err != nil {
+	if err := b.acquireDecode(ctx, foreground, 5000*5100*6); err != nil {
 		t.Fatal(err)
 	}
 	short, stop := context.WithTimeout(ctx, 100*time.Millisecond)
@@ -201,25 +270,25 @@ func TestAVIFWaitsForLargeJPEG(t *testing.T) {
 
 func TestLargeJPEGAdmission(t *testing.T) {
 	b := newRenderBudget(2)
-	b.decodeBytes = 144 << 20
+	b.memory.limit = 144 << 20
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if err := b.acquireDecode(ctx, 3840*5495*6); err != nil {
+	if err := b.acquireDecode(ctx, foreground, 3840*5495*6); err != nil {
 		t.Fatal(err)
 	}
 	short, stop := context.WithTimeout(ctx, 20*time.Millisecond)
 	defer stop()
-	if err := b.acquireDecode(short, 3840*5495*6); !errors.Is(err, context.DeadlineExceeded) {
+	if err := b.acquireDecode(short, foreground, 3840*5495*6); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("second large JPEG should wait until canceled: %v", err)
 	}
-	if err := b.acquireDecode(ctx, 1200*1800*6); err != nil {
+	if err := b.acquireDecode(ctx, foreground, 1200*1800*6); err != nil {
 		t.Fatal(err)
 	}
 	b.releaseDecode(1200 * 1800 * 6)
 	b.releaseDecode(3840 * 5495 * 6)
-	b.decodeBytes = 1024 << 20
+	b.memory.limit = 1024 << 20
 	for range 2 {
-		if err := b.acquireDecode(ctx, 3840*5495*6); err != nil {
+		if err := b.acquireDecode(ctx, foreground, 3840*5495*6); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -240,7 +309,7 @@ func TestAVIFWorkerLimit(t *testing.T) {
 		{4, "", speculative, 28000000, 1},
 		{4, "", backfill, 28000000, 1},
 	} {
-		b := renderBudget{cores: availableCores(tc.procs, tc.quota)}
+		b := newRenderBudget(availableCores(tc.procs, tc.quota))
 		if got := b.avifThreads(tc.priority, tc.pixels); got != tc.want {
 			t.Errorf("%+v: got %d workers", tc, got)
 		}

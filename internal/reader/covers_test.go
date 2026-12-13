@@ -46,12 +46,12 @@ func TestCancelMidDecode(t *testing.T) {
 	defer cancel()
 	stream := cancelPageStream{bytes.NewReader(src.Bytes()), cancel}
 	b := newRenderBudget(1)
-	b.decodeBytes = 16 << 20
+	b.memory.limit = 16 << 20
 	_, err := b.renderImage(ctx, func() (io.ReadCloser, error) {
 		return io.NopCloser(stream), nil
-	}, archive.MaxPageJPEGPixels, foreground, uint64(src.Len()))
-	if !errors.Is(err, context.Canceled) || stream.Len() < src.Len()/2 || b.decodeUsed != 0 {
-		t.Fatalf("canceled decode: %v, unread %d/%d, reserved %d", err, stream.Len(), src.Len(), b.decodeUsed)
+	}, archive.MaxPageJPEGPixels, foreground, uint64(src.Len()), 0)
+	if !errors.Is(err, context.Canceled) || stream.Len() < src.Len()/2 || b.memory.used != 0 {
+		t.Fatalf("canceled decode: %v, unread %d/%d, reserved %d", err, stream.Len(), src.Len(), b.memory.used)
 	}
 }
 
@@ -65,9 +65,93 @@ func TestJPEGThumbnailSingleStream(t *testing.T) {
 	_, err := newRenderBudget(1).renderImage(context.Background(), func() (io.ReadCloser, error) {
 		opens++
 		return io.NopCloser(bytes.NewReader(src.Bytes())), nil
-	}, archive.MaxPageJPEGPixels, foreground, uint64(src.Len()))
+	}, archive.MaxPageJPEGPixels, foreground, uint64(src.Len()), 0)
 	if err != nil || opens != 1 {
 		t.Fatalf("opened %d times: %v", opens, err)
+	}
+}
+
+func TestPreviewWaitsForDecodeMemory(t *testing.T) {
+	img := image.NewNRGBA(image.Rect(0, 0, 640, 320))
+	var p, g bytes.Buffer
+	if err := png.Encode(&p, img); err != nil {
+		t.Fatal(err)
+	}
+	if err := gif.Encode(&g, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	samples := map[string][]byte{"png": p.Bytes(), "gif": g.Bytes()}
+	if archive.CanEncodeWebP {
+		data, err := archive.EncodeWebP(img)
+		if err != nil {
+			t.Fatal(err)
+		}
+		samples["webp"] = data
+	}
+	for name, data := range samples {
+		t.Run(name, func(t *testing.T) {
+			b := newRenderBudget(32)
+			b.memory.limit = 8 << 20
+			open := func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(data)), nil }
+			if err := b.acquireDecode(context.Background(), foreground, b.memory.limit); err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+			defer cancel()
+			_, err := b.renderImage(ctx, open, archive.MaxThumbnailPixels, foreground, uint64(len(data)), 0)
+			b.releaseDecode(b.memory.limit)
+			if !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("preview bypassed exhausted budget: %v", err)
+			}
+			result, err := b.renderImage(context.Background(), open, archive.MaxThumbnailPixels, foreground, uint64(len(data)), 0)
+			if err != nil || len(result) == 0 || b.memory.used != 0 {
+				t.Fatalf("preview after cancellation: %v, %d bytes held", err, b.memory.used)
+			}
+		})
+	}
+}
+
+func TestSmallPreviewsCannotStarveReadingMemory(t *testing.T) {
+	var p bytes.Buffer
+	if err := png.Encode(&p, image.NewGray(image.Rect(0, 0, 640, 320))); err != nil {
+		t.Fatal(err)
+	}
+	open := func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(p.Bytes())), nil }
+	b := newRenderBudget(32)
+	b.memory.limit = 32 << 20
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	// A page needs more than the remaining 16 MiB. Later small requests
+	// must let the free space accumulate until the page can start.
+	if err := b.acquireDecode(ctx, foreground, 16<<20); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, err := b.renderImage(ctx, open, archive.MaxThumbnailPixels, readingPage, uint64(p.Len()), 0)
+		done <- err
+	}()
+	for {
+		b.mu.Lock()
+		waiting := b.memory.readers.Len() > 0
+		b.mu.Unlock()
+		if waiting {
+			break
+		}
+		if ctx.Err() != nil {
+			t.Fatal("page never queued")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	short, stop := context.WithTimeout(ctx, 40*time.Millisecond)
+	defer stop()
+	_, err := b.renderImage(short, open, archive.MaxThumbnailPixels, foreground, uint64(p.Len()), 0)
+	b.releaseDecode(16 << 20)
+	if pageErr := <-done; pageErr != nil {
+		t.Fatal(pageErr)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a smaller preview bypassed the waiting page: %v", err)
 	}
 }
 
@@ -403,6 +487,29 @@ func TestJPEGCoverWithXMPBeforeEXIF(t *testing.T) {
 	}
 	if !bytes.Equal(data, want) {
 		t.Fatal("adding XMP changed the displayed cover")
+	}
+}
+
+func TestRARWindowAndPixelsShareBudget(t *testing.T) {
+	const path = "../archive/testdata/colors.cbr"
+	b := newRenderBudget(32)
+	b.memory.limit = 2 << 20
+	// Less space remains than even the smallest RAR dictionary.
+	const other = (2 << 20) - (128 << 10)
+	b.memory.used = other
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	if _, err := b.renderCover(ctx, path, 2, foreground); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("CBR skipped the archive window: %v", err)
+	}
+	if b.memory.used != other {
+		t.Fatalf("canceled CBR retained memory: %d", b.memory.used)
+	}
+	b.releaseDecode(other)
+	ctx, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
+	if data, err := b.renderCover(ctx, path, 2, foreground); err != nil || len(data) == 0 || b.memory.used != 0 {
+		t.Fatalf("CBR after release: %v, held %d", err, b.memory.used)
 	}
 }
 

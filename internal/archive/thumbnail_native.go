@@ -27,7 +27,7 @@ import (
 
 type thumbnailInput struct {
 	io.Reader
-	opts JPEGDecode
+	opts DecodeOptions
 	err  error
 }
 
@@ -109,7 +109,7 @@ func fullFrameJPEG(cfg image.Config) bool {
 // TranscodeJPEG returns nil without consuming the input if row-wise
 // conversion is unavailable. Large single-scan pages keep the same limits
 // and header checks as DecodeThumbnail.
-func TranscodeJPEG(r io.Reader, cfg image.Config, width, height, quality int, opts JPEGDecode) ([]byte, error) {
+func TranscodeJPEG(r io.Reader, cfg image.Config, width, height, quality int, opts DecodeOptions) ([]byte, error) {
 	w, h := cfg.Width, cfg.Height
 	if width < 1 || height < 1 || width > 1800 || height > 1800 || w < width || h < height || w > MaxPageJPEGPixels/h || fullFrameJPEG(cfg) {
 		return nil, nil
@@ -142,7 +142,7 @@ func TranscodeJPEG(r io.Reader, cfg image.Config, width, height, quality int, op
 
 // DecodeThumbnail reduces JPEG during IDCT and finishes modest reductions
 // as rows arrive. The reader handles larger residual reductions.
-func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height int, opts JPEGDecode) (image.Image, error) {
+func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height int, opts DecodeOptions) (image.Image, error) {
 	w, h := cfg.Width, cfg.Height
 	if width < 1 || height < 1 || w < width || h < height || w > MaxPageJPEGPixels/h {
 		return nil, errors.New("invalid thumbnail dimensions")
@@ -173,14 +173,33 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 		if sw > 2*width || sh > 2*height {
 			width, height = sw, sh
 		}
+		// Reserve the actual RGBA frame before allocating it. libjpeg
+		// refines this estimate once it knows the scan layout.
+		if opts.Reserve != nil {
+			if err := opts.Reserve(int64(width) * int64(height) * 4); err != nil {
+				return nil, err
+			}
+		}
 	case "png":
 		buffer := bufio.NewReader(r)
 		header, err := buffer.Peek(29)
 		if err != nil {
 			return nil, err
 		}
-		// Adam7 revisits each row across passes. Use Go for those files.
-		if header[28] != 0 || w > 1000000 || h > 1000000 {
+		// Adam7 revisits each row across passes. The Go fallback can hold
+		// a full 16-bit RGBA frame. libpng needs the scaled output, input
+		// rows and one row of box accumulators.
+		fullPNG := header[28] != 0 || w > 1000000 || h > 1000000
+		if opts.Reserve != nil {
+			cost := int64(width)*int64(height)*4 + int64(w)*16 + int64(width)*40 + (1 << 20)
+			if fullPNG {
+				cost = int64(w) * int64(h) * 8
+			}
+			if err := opts.Reserve(cost); err != nil {
+				return nil, err
+			}
+		}
+		if fullPNG {
 			return png.Decode(buffer)
 		}
 		r = buffer
