@@ -14,9 +14,10 @@ steps:
     volumes:
       - mangagopher-gomod-${CI_PIPELINE_EVENT}:/go/pkg/mod
       - mangagopher-go-build-${CI_PIPELINE_EVENT}:/root/.cache/go-build
+      - mangagopher-apt-trixie-${CI_PIPELINE_EVENT}-archives:/var/cache/apt/archives
+      - mangagopher-apt-trixie-${CI_PIPELINE_EVENT}-lists:/var/lib/apt/lists
     commands:
-      - apt-get update
-      - apt-get install -y --no-install-recommends poppler-utils libavif-dev libwebp-dev libjpeg62-turbo-dev libpng-dev zlib1g-dev
+      - sh scripts/ci-install-deps.sh poppler-utils libavif-dev libwebp-dev libjpeg62-turbo-dev libpng-dev zlib1g-dev
       - go test -tags nativeimages -count=1 ./...
       - go test -tags nodynamic ./internal/archive ./internal/reader
       - go vet -tags nativeimages ./...
@@ -29,7 +30,7 @@ steps:
       - mangagopher-npm-${CI_PIPELINE_EVENT}:/root/.npm
     commands:
       - cd web
-      - npm ci
+      - npm ci --prefer-offline --no-fund
       - npm run build
 
   - name: reader
@@ -42,10 +43,11 @@ steps:
       CHROME_BIN: /usr/bin/chromium
     volumes:
       - mangagopher-npm-${CI_PIPELINE_EVENT}:/root/.npm
+      - mangagopher-apt-trixie-${CI_PIPELINE_EVENT}-archives:/var/cache/apt/archives
+      - mangagopher-apt-trixie-${CI_PIPELINE_EVENT}-lists:/var/lib/apt/lists
     commands:
-      - apt-get update
-      - apt-get install -y --no-install-recommends chromium fonts-noto-cjk fonts-dejavu-core poppler-utils python3-pil debianutils libavif16 libwebp7 libjpeg62-turbo libpng16-16t64 zlib1g
-      - npm install --prefix /tmp/reader-js playwright@1.62.1
+      - sh scripts/ci-install-deps.sh chromium fonts-noto-cjk fonts-dejavu-core poppler-utils python3-pil debianutils libavif16 libwebp7 libjpeg62-turbo libpng16-16t64 zlib1g
+      - npm install --prefer-offline --no-fund --prefix /tmp/reader-js playwright@1.62.1
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --live-shelf
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --mihon-browser-links
