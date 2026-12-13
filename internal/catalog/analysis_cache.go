@@ -43,7 +43,7 @@ type restoredShelfEntry struct {
 
 func (lib *Library) restoreAnalysis() error {
 	var count int
-	if err := lib.db.QueryRow("SELECT count(*) FROM shelf").Scan(&count); err != nil {
+	if err := lib.db.QueryRow(shelfTotalSQL).Scan(&count); err != nil {
 		return err
 	}
 	rows, err := lib.db.Query(`SELECT s.id,s.search,s.volume_key,s.writer_key,s.release_date,s.library_id,s.series,s.pages,s.modified,coalesce(d.added,0),

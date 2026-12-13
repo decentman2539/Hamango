@@ -21,6 +21,26 @@ const volumeDigits = `CASE WHEN (` + titleDigits + `) <> '' AND (` + titleDigits
 const volumeSortKey = `coalesce(volume_key, CASE WHEN (` + volumeDigits + `) IS NOT NULL THEN printf('%020d',length(` + volumeDigits + `)) || (` + volumeDigits + `) || '.' END)`
 const volumeOrder = `(` + volumeSortKey + `) IS NULL,` + volumeSortKey + `,title,id`
 
+// Keep totals in the same transaction as the shelf, including batch scans and
+// offline imports. Empty libraries need no row.
+const shelfTotalSQL = "SELECT coalesce(sum(books),0) FROM shelf_totals"
+const addShelfVolume = `
+ INSERT INTO shelf_totals(library_id,books) VALUES(NEW.library_id,1)
+ ON CONFLICT(library_id) DO UPDATE SET books=books+1;`
+const removeShelfVolume = `
+ UPDATE shelf_totals SET books=books-1 WHERE library_id=OLD.library_id;
+ DELETE FROM shelf_totals WHERE library_id=OLD.library_id AND books=0;`
+const shelfTotalsSchema = `
+ CREATE TABLE IF NOT EXISTS shelf_totals (
+ library_id TEXT PRIMARY KEY, books INTEGER NOT NULL CHECK(books>=0)) WITHOUT ROWID;
+ CREATE TRIGGER IF NOT EXISTS shelf_total_insert AFTER INSERT ON shelf
+ BEGIN` + addShelfVolume + ` END;
+ CREATE TRIGGER IF NOT EXISTS shelf_total_delete AFTER DELETE ON shelf
+ BEGIN` + removeShelfVolume + ` END;
+ CREATE TRIGGER IF NOT EXISTS shelf_total_move AFTER UPDATE OF library_id ON shelf
+ WHEN OLD.library_id<>NEW.library_id
+ BEGIN` + removeShelfVolume + addShelfVolume + ` END;`
+
 // Legacy series links can address root books. A directory takes precedence
 // only when both names exist, independently of the current shelf filters.
 const shelfSchema = identitySchema + sourceMetadataSchema + `CREATE TABLE IF NOT EXISTS shelf (
@@ -45,7 +65,7 @@ const shelfSchema = identitySchema + sourceMetadataSchema + `CREATE TABLE IF NOT
  CREATE INDEX IF NOT EXISTS shelf_by_title ON shelf(library_id,title,id);
  DROP INDEX IF EXISTS shelf_by_volume;
  DROP INDEX IF EXISTS shelf_by_volume_number;
- CREATE INDEX IF NOT EXISTS shelf_by_effective_volume ON shelf(library_id,series,` + volumeOrder + `);`
+ CREATE INDEX IF NOT EXISTS shelf_by_effective_volume ON shelf(library_id,series,` + volumeOrder + `);` + shelfTotalsSchema
 
 func initializeShelf(db *sql.DB) error {
 	tx, err := db.Begin()
@@ -62,8 +82,10 @@ func initializeShelf(db *sql.DB) error {
 // The offline importer also writes the shelf. Keep migrations in its transaction
 // so a preview or a failed import leaves the original schema intact.
 func ensureShelfSchema(tx *sql.Tx) error {
-	var needsKind bool
-	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('shelf')) AND NOT EXISTS(SELECT 1 FROM pragma_table_info('shelf') WHERE name='loose')").Scan(&needsKind); err != nil {
+	var needsKind, needsTotals bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('shelf'))
+ AND NOT EXISTS(SELECT 1 FROM pragma_table_info('shelf') WHERE name='loose'),
+ NOT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='shelf_totals')`).Scan(&needsKind, &needsTotals); err != nil {
 		return err
 	}
 	if needsKind {
@@ -74,8 +96,16 @@ func ensureShelfSchema(tx *sql.Tx) error {
 			return err
 		}
 	}
-	_, err := tx.Exec(shelfSchema)
-	return err
+	if _, err := tx.Exec(shelfSchema); err != nil {
+		return err
+	}
+	if needsTotals {
+		// Both indexes can cover this query. Avoid reading every book title.
+		_, err := tx.Exec(`INSERT INTO shelf_totals(library_id,books)
+ SELECT library_id,count(*) FROM shelf INDEXED BY shelf_by_kind GROUP BY library_id`)
+		return err
+	}
+	return nil
 }
 
 func writerKey(writer string) string { return strings.ToLower(strings.TrimSpace(writer)) }
@@ -101,15 +131,31 @@ func volumeKey(number string) sql.NullString {
 	return sql.NullString{String: fmt.Sprintf("%020d%s.%s", len(integer), integer, strings.TrimRight(fraction, "0")), Valid: true}
 }
 
-const indexBookSQL = "INSERT OR REPLACE INTO shelf(id,library_id,series,title,search,pages,modified,volume_key,writer_key,release_date,loose) VALUES(?,?,?,?,?,?,?,?,?,?,?)"
+const shelfBatchSize = 64
+const shelfInsert = `INSERT INTO shelf(id,library_id,series,title,search,pages,modified,volume_key,writer_key,release_date,loose) VALUES`
+const shelfRow = "(?,?,?,?,?,?,?,?,?,?,?)"
+
+// REPLACE can suppress delete triggers, counting a metadata edit as a new book.
+const shelfUpdate = ` ON CONFLICT(id) DO UPDATE SET
+ library_id=excluded.library_id,series=excluded.series,title=excluded.title,search=excluded.search,
+ pages=excluded.pages,modified=excluded.modified,volume_key=excluded.volume_key,
+ writer_key=excluded.writer_key,release_date=excluded.release_date,loose=excluded.loose`
+
+func shelfInsertSQL(rows int) string {
+	return shelfInsert + strings.Repeat(shelfRow+",", rows-1) + shelfRow + shelfUpdate
+}
+
+var shelfBatchSQL = shelfInsertSQL(shelfBatchSize)
 
 type bookIndexWriter struct {
 	shelf, deleteCreators, insertCreator scanWrite
+	rows                                 int
+	args                                 []any
 }
 
 func newBookIndexWriter() bookIndexWriter {
 	return bookIndexWriter{
-		shelf:          scanWrite{query: indexBookSQL},
+		shelf:          scanWrite{query: shelfBatchSQL},
 		deleteCreators: scanWrite{query: "DELETE FROM book_creators WHERE book_id=?"},
 		insertCreator:  scanWrite{query: "INSERT INTO book_creators(book_id,role,name_key,name) VALUES(?,?,?,?)"},
 	}
@@ -117,15 +163,38 @@ func newBookIndexWriter() bookIndexWriter {
 
 func indexBook(tx *sql.Tx, b Book) error {
 	writer := newBookIndexWriter()
-	return writer.indexBook(tx, b)
-}
-
-func (w *bookIndexWriter) indexBook(tx *sql.Tx, b Book) error {
-	_, err := w.shelf.exec(tx, b.ID, b.LibraryID, b.Series, b.Title, searchText(b), b.Pages, b.Modified, volumeKey(b.Number), writerKey(b.Writer), b.ReleaseDate, b.Source != "" && !strings.Contains(b.Source, "/"))
-	if err != nil {
+	if err := writer.queueBook(tx, b); err != nil {
 		return err
 	}
-	return w.indexCreators(tx, b.ID, b.Creators())
+	return writer.flush(tx)
+}
+
+// Batch the shelf writes so SQLite can share a statement journal across rows
+// with triggers. Flush the final partial batch before committing the transaction.
+func (w *bookIndexWriter) queueBook(tx *sql.Tx, b Book) error {
+	if err := w.indexCreators(tx, b.ID, b.Creators()); err != nil {
+		return err
+	}
+	w.args = append(w.args, b.ID, b.LibraryID, b.Series, b.Title, searchText(b), b.Pages, b.Modified, volumeKey(b.Number), writerKey(b.Writer), b.ReleaseDate, b.Source != "" && !strings.Contains(b.Source, "/"))
+	w.rows++
+	if w.rows == shelfBatchSize {
+		return w.flush(tx)
+	}
+	return nil
+}
+
+func (w *bookIndexWriter) flush(tx *sql.Tx) error {
+	if w.rows == 0 {
+		return nil
+	}
+	var err error
+	if w.rows == shelfBatchSize {
+		_, err = w.shelf.exec(tx, w.args...)
+	} else {
+		_, err = tx.Exec(shelfInsertSQL(w.rows), w.args...)
+	}
+	w.rows, w.args = 0, w.args[:0]
+	return err
 }
 
 func (w *bookIndexWriter) indexCreators(tx *sql.Tx, id string, creators []archive.Creator) error {
@@ -277,22 +346,30 @@ func (s *Tags) Shelf(ctx context.Context, q ShelfFilter) (ShelfPage, error) {
 
 func shelfPage(ctx context.Context, tx *sql.Tx, q ShelfFilter, order string) (ShelfPage, error) {
 	result := ShelfPage{Items: []ShelfItem{}}
-	where, args, err := shelfSelection(ctx, tx, q)
+	selection, err := shelfSelection(ctx, tx, q)
 	if err != nil {
 		return result, err
 	}
-	if err := tx.QueryRowContext(ctx, "SELECT COUNT(*)"+where, args...).Scan(&result.Total); err != nil {
+	var total *sql.Row
+	if selection.librariesOnly {
+		scope, args := libraryFilter(q.Libraries)
+		total = tx.QueryRowContext(ctx, shelfTotalSQL+" WHERE "+scope, args...)
+	} else {
+		total = tx.QueryRowContext(ctx, "SELECT COUNT(*)"+selection.clause, selection.args...)
+	}
+	if err := total.Scan(&result.Total); err != nil {
 		return result, err
 	}
 	if q.Offset >= result.Total {
 		return result, nil
 	}
+	args := selection.args
 	completed := "0"
 	if q.IncludeProgress {
 		completed = completedVolume
 		args = append([]any{q.UserID}, args...)
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT "+cardColumns+","+completed+where+" ORDER BY "+order+" LIMIT ? OFFSET ?", append(args, q.Limit, q.Offset)...)
+	rows, err := tx.QueryContext(ctx, "SELECT "+cardColumns+","+completed+selection.clause+" ORDER BY "+order+" LIMIT ? OFFSET ?", append(args, q.Limit, q.Offset)...)
 	if err != nil {
 		return result, err
 	}
@@ -307,13 +384,21 @@ func shelfPage(ctx context.Context, tx *sql.Tx, q ShelfFilter, order string) (Sh
 	return result, rows.Err()
 }
 
-func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []any, error) {
+// Keep the library scope separate from the predicates that restrict membership.
+// A progress join used only for sorting does not change the number of books.
+type shelfQuery struct {
+	clause        string
+	args          []any
+	librariesOnly bool
+}
+
+func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (shelfQuery, error) {
 	scope, args := libraryFilter(q.Libraries)
 	from := " FROM shelf"
 	if q.Series != "" {
 		from = " FROM series_members shelf"
 	}
-	where := " WHERE " + scope
+	where := ""
 	if len(q.States) > 0 || IsReadTimeSort(q.Sort) {
 		from += " LEFT JOIN progress p ON p.book_id=shelf.id AND p.user_id=?"
 		args = append([]any{q.UserID}, args...)
@@ -329,7 +414,7 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 			case "read":
 				conditions = append(conditions, "p.page >= shelf.pages")
 			default:
-				return "", nil, ErrReadState
+				return shelfQuery{}, ErrReadState
 			}
 		}
 		where += " AND (" + strings.Join(conditions, " OR ") + ")"
@@ -345,7 +430,7 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 			case "read":
 				conditions = append(conditions, "count(CASE WHEN position.page>=volume.pages THEN 1 END)=count(*)")
 			default:
-				return "", nil, ErrReadState
+				return shelfQuery{}, ErrReadState
 			}
 		}
 		libraries, libraryArgs := libraryFilter(q.Libraries)
@@ -397,13 +482,13 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 	}
 
 	if len(q.ReleaseYears) > 100 {
-		return "", nil, ErrReleaseYear
+		return shelfQuery{}, ErrReleaseYear
 	}
 	if len(q.ReleaseYears) > 0 {
 		for _, value := range q.ReleaseYears {
 			year, err := strconv.Atoi(value)
 			if err != nil || year < 1 || year > 9999 || fmt.Sprintf("%04d", year) != value {
-				return "", nil, ErrReleaseYear
+				return shelfQuery{}, ErrReleaseYear
 			}
 			args = append(args, value)
 		}
@@ -414,7 +499,7 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 	} else if q.AgeRating != "" {
 		rating, err := strconv.Atoi(q.AgeRating)
 		if err != nil || rating < 0 {
-			return "", nil, ErrSeriesAgeRating
+			return shelfQuery{}, ErrSeriesAgeRating
 		}
 		where += " AND (shelf.library_id,shelf.series) IN (SELECT library_id,series FROM series_metadata WHERE age_rating=?)"
 		args = append(args, rating)
@@ -442,7 +527,7 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 		placeholders := make([]string, 0, 4)
 		for _, status := range q.SeriesStatuses {
 			if !validSeriesStatus(status) {
-				return "", nil, ErrSeriesStatus
+				return shelfQuery{}, ErrSeriesStatus
 			}
 			if !statuses[status] {
 				statuses[status] = true
@@ -482,7 +567,7 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 	if q.Format != "" {
 		extensions, valid := shelfFormats[q.Format]
 		if !valid {
-			return "", nil, ErrShelfFormat
+			return shelfQuery{}, ErrShelfFormat
 		}
 		matches := make([]string, 0, len(extensions))
 		for _, extension := range extensions {
@@ -499,7 +584,7 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 	if len(q.AnyTags) > 0 {
 		tags, err := mappedTags(tx, q.AnyTags)
 		if err != nil {
-			return "", nil, err
+			return shelfQuery{}, err
 		}
 		if len(tags) == 0 {
 			where += " AND 0"
@@ -513,7 +598,7 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 
 	tags, err := mappedTags(tx, q.Tags)
 	if err != nil {
-		return "", nil, err
+		return shelfQuery{}, err
 	}
 	if len(tags) > 1 {
 		// Start with the smallest posting list. Each remaining membership check
@@ -523,10 +608,10 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 		for i, tag := range tags {
 			var count int64
 			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM book_tags WHERE tag=?", tag).Scan(&count); err != nil {
-				return "", nil, err
+				return shelfQuery{}, err
 			}
 			if count == 0 {
-				return " FROM shelf WHERE 0", nil, nil
+				return shelfQuery{clause: " FROM shelf WHERE 0"}, nil
 			}
 			if smallest < 0 || count < smallest {
 				smallest, seed = count, i
@@ -546,7 +631,7 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 		// For common tags SQLite can walk the shelf in the requested order.
 		more, err := spansPage(tags[0])
 		if err != nil {
-			return "", nil, err
+			return shelfQuery{}, err
 		}
 		if more {
 			where += " AND id IN (SELECT book_id FROM book_tags WHERE tag=?)"
@@ -558,12 +643,12 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 	}
 	excluded, err := mappedTags(tx, q.ExcludedTags)
 	if err != nil {
-		return "", nil, err
+		return shelfQuery{}, err
 	}
 	for _, tag := range excluded {
 		more, err := spansPage(tag)
 		if err != nil {
-			return "", nil, err
+			return shelfQuery{}, err
 		}
 		if more {
 			where += " AND NOT EXISTS (SELECT 1 FROM book_tags excluded WHERE excluded.book_id=shelf.id AND excluded.tag=?)"
@@ -572,7 +657,7 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 		}
 		args = append(args, tag)
 	}
-	return from + where, args, nil
+	return shelfQuery{clause: from + " WHERE " + scope + where, args: args, librariesOnly: where == ""}, nil
 }
 
 func (s *Tags) ShelfCreators(ctx context.Context, libraries []string, series string) ([]archive.Creator, error) {

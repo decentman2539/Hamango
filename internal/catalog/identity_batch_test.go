@@ -25,7 +25,7 @@ func TestScanIdentityBatchRollbackAndRetry(t *testing.T) {
 	ids := make(map[string]int, len(books))
 	for i := range books {
 		id := fmt.Sprintf("%03d", i)
-		books[i] = Book{ID: id, Source: id + ".cbz", digest: "digest"}
+		books[i] = Book{ID: id, LibraryID: lib.primaryID, Source: id + ".cbz", digest: "digest"}
 		ids[id] = i
 	}
 	if _, err := db.Exec(`CREATE TRIGGER reject_identity BEFORE INSERT ON volume_identity
@@ -42,8 +42,24 @@ func TestScanIdentityBatchRollbackAndRetry(t *testing.T) {
 	if _, err := db.Exec("DROP TRIGGER reject_identity"); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := db.Exec(`CREATE TRIGGER reject_shelf BEFORE INSERT ON shelf
+ WHEN NEW.id='064' BEGIN SELECT RAISE(ABORT, 'reject tail shelf entry'); END`); err != nil {
+		t.Fatal(err)
+	}
+	if err := lib.recordDiscoveries(books, ids, nil); err == nil {
+		t.Fatal("expected the final shelf entry to fail")
+	}
+	if err := db.QueryRow("SELECT count(*) FROM shelf_totals").Scan(&count); err != nil || count != 0 {
+		t.Fatalf("rolled back totals: count=%d err=%v", count, err)
+	}
+	if _, err := db.Exec("DROP TRIGGER reject_shelf"); err != nil {
+		t.Fatal(err)
+	}
 	if err := lib.recordDiscoveries(books, ids, nil); err != nil {
 		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT books FROM shelf_totals WHERE library_id=?", lib.primaryID).Scan(&count); err != nil || count != len(books) {
+		t.Fatalf("retried total: count=%d err=%v", count, err)
 	}
 	if err := db.QueryRow("SELECT count(*) FROM volume_identity WHERE source=id||'.cbz' AND digest='digest'").Scan(&count); err != nil || count != len(books) {
 		t.Fatalf("retried identities: count=%d err=%v", count, err)

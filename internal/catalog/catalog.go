@@ -761,7 +761,7 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 			if err := cacheAnalysis(tx, &analysisWrite, *book); err != nil {
 				return err
 			}
-			if err := indexWriter.indexBook(tx, *book); err != nil {
+			if err := indexWriter.queueBook(tx, *book); err != nil {
 				return err
 			}
 		}
@@ -791,6 +791,9 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 			}
 		}
 		books[i].Added = discoveredAt
+	}
+	if err := indexWriter.flush(tx); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return err

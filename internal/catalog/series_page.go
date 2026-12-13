@@ -138,11 +138,11 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 			return page, nil
 		}
 	}
-	selection, args, err := shelfSelection(ctx, tx, filter)
+	selection, err := shelfSelection(ctx, tx, filter)
 	if err != nil {
 		return page, err
 	}
-	args = append(sortArgs, args...)
+	args := append(sortArgs, selection.args...)
 	groupBy := "library_id,series"
 	if filter.Mixed {
 		page.MixedTotals = &MixedTotals{}
@@ -152,7 +152,7 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 	} else {
 		groupColumns += ",NULL AS loose_id"
 	}
-	groups := "SELECT " + groupColumns + selection + " GROUP BY " + groupBy
+	groups := "SELECT " + groupColumns + selection.clause + " GROUP BY " + groupBy
 	if seriesName != "" {
 		groups = "SELECT * FROM (" + groups + ") WHERE instr(unicode_lower(series),?)>0 OR (library_id,series) IN (" + seriesAliasMatches + ")"
 		term := strings.ToLower(seriesName)

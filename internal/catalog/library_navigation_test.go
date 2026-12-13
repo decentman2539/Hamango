@@ -8,6 +8,9 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/mattn/go-sqlite3"
+	"mangagopher/internal/reader"
 )
 
 func TestLibraryIdentity(t *testing.T) {
@@ -109,6 +112,118 @@ func TestMixedStandalonePage(t *testing.T) {
 	}
 }
 
+func TestShelfTotalsScopeAndFilters(t *testing.T) {
+	store, err := OpenTags(filepath.Join(t.TempDir(), "shelf.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.db.Exec(shelfSchema+`
+ INSERT INTO shelf(id,library_id,series,title,search,pages,modified,loose) VALUES
+ ('a',?,'Alpha','Alpha','alpha',1,'',1),('b',?,'Beta','Beta','beta',1,'',1),('c',?,'Alpha','Alpha','alpha',1,'',1);
+ INSERT INTO book_tags VALUES('a','rare'),('c','rare');`, testLibrary, testLibrary, testOtherLibrary); err != nil {
+		t.Fatal(err)
+	}
+	progress, err := reader.New(store.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := progress.Save(5, "a", 1); err != nil {
+		t.Fatal(err)
+	}
+	// Beyond the last page only the total is needed. No volume index should be scanned.
+	reads := 0
+	observeScanSQL(t, store.db, func(op int, table, _ string) {
+		if op == sqlite3.SQLITE_READ && table == "shelf" {
+			reads++
+		}
+	})
+	check := func(q ShelfFilter, want int) {
+		t.Helper()
+		q.Limit, q.Offset = 1, 10
+		page, err := store.Shelf(context.Background(), q)
+		if err != nil || page.Total != want || len(page.Items) != 0 {
+			t.Fatalf("%+v: %+v, %v", q, page, err)
+		}
+	}
+	one := []string{testLibrary}
+	check(ShelfFilter{}, 0)
+	check(ShelfFilter{Libraries: one}, 2)
+	check(ShelfFilter{Libraries: []string{testLibrary, testOtherLibrary, testLibrary}}, 3)
+	check(ShelfFilter{Libraries: one, Sort: "read-desc", UserID: 5}, 2)
+	if reads != 0 {
+		t.Errorf("unfiltered totals read the volume table %d times", reads)
+	}
+	check(ShelfFilter{Libraries: one, Tags: []string{"rare"}}, 1)
+	check(ShelfFilter{Libraries: one, Search: "alpha"}, 1)
+	check(ShelfFilter{Libraries: one, Initial: "#"}, 0)
+	check(ShelfFilter{Libraries: one, States: []string{"read"}, UserID: 5}, 1)
+	check(ShelfFilter{Libraries: one, PageImagesOnly: true}, 2)
+	if reads == 0 {
+		t.Error("filtered totals did not consult the volume table")
+	}
+}
+
+func TestShelfTotalsBackfillAndWrites(t *testing.T) {
+	store, err := OpenTags(filepath.Join(t.TempDir(), "shelf.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	db := store.db
+	if _, err := db.Exec(`CREATE TABLE shelf (
+ id TEXT PRIMARY KEY, library_id TEXT NOT NULL, series TEXT NOT NULL, title TEXT NOT NULL,
+ search TEXT NOT NULL, pages INTEGER NOT NULL, modified TEXT NOT NULL, volume_key TEXT,
+ writer_key TEXT, release_date TEXT, loose INTEGER NOT NULL) WITHOUT ROWID;
+ INSERT INTO shelf VALUES ('a',?,'A','A','a',1,'',NULL,'','',1), ('b',?,'B','B','b',1,'',NULL,'','',1)`,
+		testLibrary, testOtherLibrary); err != nil {
+		t.Fatal(err)
+	}
+	check := func(a, b int) {
+		t.Helper()
+		for id, want := range map[string]int{testLibrary: a, testOtherLibrary: b} {
+			page, err := store.Shelf(context.Background(), ShelfFilter{Libraries: []string{id}, Limit: 10})
+			if err != nil || page.Total != want || len(page.Items) != want {
+				t.Fatalf("%s: got %+v, want %d, %v", id, page, want, err)
+			}
+		}
+	}
+	for range 2 {
+		if err := initializeShelf(db); err != nil {
+			t.Fatal(err)
+		}
+		check(1, 1)
+	}
+	write := func(library string, commit bool) {
+		t.Helper()
+		tx, err := db.Begin()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		book := Book{ID: "a", LibraryID: library, Source: "a.cbz"}
+		book.Title = "Edited"
+		if err := indexBook(tx, book); err != nil {
+			t.Fatal(err)
+		}
+		if commit {
+			if err := tx.Commit(); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	write(testLibrary, true)
+	check(1, 1)
+	write(testOtherLibrary, false)
+	check(1, 1)
+	write(testOtherLibrary, true)
+	check(0, 2)
+	if _, err := db.Exec("DELETE FROM shelf WHERE library_id=?", testOtherLibrary); err != nil {
+		t.Fatal(err)
+	}
+	check(0, 0)
+}
+
 func BenchmarkLibraryNavigation(b *testing.B) {
 	store, err := OpenTags(filepath.Join(b.TempDir(), "bench.db"))
 	if err != nil {
@@ -133,12 +248,15 @@ func BenchmarkLibraryNavigation(b *testing.B) {
 			book.Source = book.Series + "/" + id + ".cbz"
 		}
 		book.Title = id
-		if err = writer.indexBook(tx, book); err != nil {
+		if err = writer.queueBook(tx, book); err != nil {
 			b.Fatal(err)
 		}
 		if _, err = tx.Exec("INSERT INTO volume_identity VALUES(?,?,?,'')", id, book.LibraryID, book.Source); err != nil {
 			b.Fatal(err)
 		}
+	}
+	if err = writer.flush(tx); err != nil {
+		b.Fatal(err)
 	}
 	if err = tx.Commit(); err != nil {
 		b.Fatal(err)

@@ -192,6 +192,9 @@ func ImportKomga(db *sql.DB, input io.Reader, dictionary []byte, apply bool) (Ko
 			return report, fmt.Errorf("卷册 %s: %w", target.id, err)
 		}
 	}
+	if err = index.flush(tx); err != nil {
+		return report, err
+	}
 	if !apply {
 		return report, tx.Rollback()
 	}
@@ -272,7 +275,7 @@ func (report *KomgaReport) importBook(tx *sql.Tx, id string, row *KomgaBook, ind
 			return err
 		}
 	}
-	if err = index.indexBook(tx, book); err != nil {
+	if err = index.queueBook(tx, book); err != nil {
 		return err
 	}
 	report.Changed++
