@@ -35,9 +35,9 @@ func TestOPDSSearchPageLinks(t *testing.T) {
 }
 
 func TestOPDSSeriesLinkPreservesIdentity(t *testing.T) {
-	link := opdsSeriesLink(catalog.SeriesRef{LibraryID: "A000000000001", Series: "春 & 秋 #1"})
+	link := opdsSeriesLink(catalog.SeriesRef{LibraryID: "A0000001", Series: "春 & 秋 #1"})
 	u, err := url.Parse(link.Href)
-	if err != nil || u.Path != "/opds/v2/libraries/A000000000001/series/春 & 秋 #1" || u.Fragment != "" || link.Title != "春 & 秋 #1" {
+	if err != nil || u.Path != "/opds/v2/libraries/A0000001/series/春 & 秋 #1" || u.Fragment != "" || link.Title != "春 & 秋 #1" {
 		t.Fatal(link, err)
 	}
 }
@@ -45,7 +45,7 @@ func TestOPDSSeriesLinkPreservesIdentity(t *testing.T) {
 func TestCollectionSeriesPage(t *testing.T) {
 	members := make([]catalog.SeriesRef, size+2)
 	for i := range members {
-		members[i] = catalog.SeriesRef{LibraryID: []string{"A000000000001", "B000000000002"}[i%2], Series: "春 / 秋 " + strconv.Itoa(i)}
+		members[i] = catalog.SeriesRef{LibraryID: []string{"A0000001", "B0000002"}[i%2], Series: "春 / 秋 " + strconv.Itoa(i)}
 	}
 	for _, offset := range []int{0, size, 2 * size} {
 
@@ -64,7 +64,7 @@ func TestCollectionSeriesPage(t *testing.T) {
 func BenchmarkCollectionSeriesPage(b *testing.B) {
 	members := make([]catalog.SeriesRef, 3000)
 	for i := range members {
-		members[i] = catalog.SeriesRef{LibraryID: "A000000000001", Series: "春 / 秋 " + strconv.Itoa(i)}
+		members[i] = catalog.SeriesRef{LibraryID: "A0000001", Series: "春 / 秋 " + strconv.Itoa(i)}
 	}
 	b.ReportAllocs()
 	b.ResetTimer()

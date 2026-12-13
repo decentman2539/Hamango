@@ -105,7 +105,7 @@ func TestKomgaImportAndTags(t *testing.T) {
 	if err != nil || !next.HasMore || !slices.Equal(next.Items, []string{"unknown:chinese", "其他:中式"}) {
 		t.Fatalf("popular next %+v %v", next, err)
 	}
-	if _, err = store.db.Exec("INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('hidden','B000000000002','S','H','h',1,'')"); err != nil {
+	if _, err = store.db.Exec("INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('hidden','B0000002','S','H','h',1,'')"); err != nil {
 		t.Fatal(err)
 	}
 	if err = store.Replace("hidden", []string{"language:old english", "language:chinese"}); err != nil {

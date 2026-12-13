@@ -8,7 +8,7 @@ Go 服务通过 HTTP 提供书库 API 和构建后的 Vue 前端，SQLite 保存
 
 catalog 在书架事务内用触发器更新 `shelf_totals`，首次创建时用 `shelf_by_kind` 回填。仅限定可读书库的卷册分页直接汇总各库本数，附加筛选仍共用列表条件计数。扫描和 Komga 导入用 `bookIndexWriter` 分批更新卷册，在提交前写入最后一批。
 
-catalog 在创建书库时分配 13 位字母数字 ID。library_roots.id 是唯一的书库标识，使用 TEXT 主键和 WITHOUT ROWID。所有关联字段、合集成员、接口与浏览器路由共用这个值。is_primary 表示启动目录绑定的主库，access 按该标记计算默认权限，显式授权或拒绝优先。httpapi 的 readableSources 和 libraryScope 限定可读范围。Vue 用 library.ts 生成地址并校验可读书库。登录状态、可读书库和版本可由 `/api/session?catalog=1` 一次取得。旧库的离线转换。
+catalog 在创建书库时分配 8 位字母数字 ID。添加书库时在扫描锁内排除已有 ID，发生碰撞就重新生成。library_roots.id 是唯一的书库标识，使用 TEXT 主键和 WITHOUT ROWID。所有关联字段、合集成员、接口与浏览器路由共用这个值。is_primary 表示启动目录绑定的主库，access 按该标记计算默认权限，显式授权或拒绝优先。httpapi 的 readableSources 和 libraryScope 限定可读范围。Vue 用 library.ts 生成地址并校验可读书库。登录状态、可读书库和版本可由 `/api/session?catalog=1` 一次取得。旧库离线转换使用 `scripts/migrate_library_ids.py`。
 
 本地阅读使用 Go、SQLite、从 SQLite 分析记录和扫描结果恢复的内存书目，以及 Vue 3、TypeScript 和 Vite 构建的前端。access 管理账号、角色和登录会话，reader 按用户和书籍保存页码。管理员维护书库目录和读者授权。access 按会话取得书库范围，HTTP 在书目、历史、页面和下载入口检查范围。目录和授权保存在 SQLite。scan 发现文件，catalog 按扫描到的文件版本判断是否需要重新分析，Linux 还核对设备、inode 和状态变更时间，HTTP 读取最新快照。按业务能力组织 Go 包，先从一个包内的函数和文件开始。
 

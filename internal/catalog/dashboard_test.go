@@ -75,7 +75,7 @@ func TestShelfReadingStateUsesCurrentReader(t *testing.T) {
 	if _, err = store.db.Exec(shelfSchema); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.db.Exec("INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a','A000000000001','S','A','a',2,''),('b','A000000000001','S','B','b',2,''),('c','A000000000001','S','C','c',2,'')"); err != nil {
+	if _, err = store.db.Exec("INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a','A0000001','S','A','a',2,''),('b','A0000001','S','B','b',2,''),('c','A0000001','S','C','c',2,'')"); err != nil {
 		t.Fatal(err)
 	}
 	progress, err := reader.New(store.db)
@@ -112,7 +112,7 @@ func TestSeriesReadingEntry(t *testing.T) {
 	if _, err = store.db.Exec(shelfSchema); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.db.Exec(`INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a','A000000000001','Moon','01','',10,''),('b','A000000000001','Moon','02','',10,''),('c','B000000000002','Moon','00','',10,'')`); err != nil {
+	if _, err = store.db.Exec(`INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a','A0000001','Moon','01','',10,''),('b','A0000001','Moon','02','',10,''),('c','B0000002','Moon','00','',10,'')`); err != nil {
 		t.Fatal(err)
 	}
 	progress, err := reader.New(store.db)

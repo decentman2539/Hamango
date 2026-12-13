@@ -1,4 +1,4 @@
-"""Offline, one-time conversion of an integer catalog. Stop the server and back up first."""
+"""Convert library IDs to eight characters offline. Stop the server and back up first."""
 
 import argparse
 import json
@@ -8,11 +8,17 @@ import secrets
 import sqlite3
 
 
-def new_id():
-    while True:
-        key = "".join(secrets.choice("0123456789ABCDEFGHJKMNPQRSTVWXYZ") for _ in range(13))
-        if not key.isalpha() and not key.isdigit():
-            return key
+ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+KEY = re.compile(f"[{ALPHABET}]{{8}}")
+LIBRARY_COLUMN = re.compile(r"\blibrary_id\s+(?:INTEGER|TEXT)\b", re.I)
+
+
+def allocate(used, preferred=""):
+    key = preferred[:8]
+    while not KEY.fullmatch(key) or key.isalpha() or key.isdigit() or key in used:
+        key = "".join(secrets.choice(ALPHABET) for _ in range(8))
+    used.add(key)
+    return key
 
 
 def rebuild(db, table, schema):
@@ -21,7 +27,7 @@ def rebuild(db, table, schema):
         "SELECT sql FROM sqlite_master WHERE tbl_name=? AND type IN ('index','trigger') AND sql IS NOT NULL",
         (table,),
     ).fetchall()
-    updated, count = re.subn(r"\blibrary_id INTEGER\b", "library_id TEXT", schema, flags=re.I)
+    updated, count = LIBRARY_COLUMN.subn("library_id TEXT", schema)
     if count != 1:
         raise ValueError(f"unexpected library_id definition in {table}")
     if table == "scan_jobs":
@@ -43,27 +49,33 @@ def rebuild(db, table, schema):
 
 def migrate(db):
     columns = {row[1]: row[2] for row in db.execute("PRAGMA table_info(library_roots)")}
-    if columns.get("id") == "TEXT" and "is_primary" in columns:
-        return False
-    if columns.get("id") != "INTEGER":
-        raise ValueError("expected a MangaGopher catalog with integer library IDs")
+    text = columns.get("id") == "TEXT" and "is_primary" in columns
+    if not text and columns.get("id") != "INTEGER":
+        raise ValueError("expected a MangaGopher catalog")
+    if text:
+        schema, = db.execute("SELECT sql FROM sqlite_master WHERE name='library_roots'").fetchone()
+        if re.search(r"\blength\(id\)\s*=\s*8\b", schema, re.I):
+            return False
     db.execute("PRAGMA legacy_alter_table=ON")
     with db:
         db.execute("BEGIN IMMEDIATE")
         tables = dict(db.execute("SELECT name,sql FROM sqlite_master WHERE type='table'"))
         hours = "scan_hours" if "scan_hours" in columns else "0"
-        public = "public_id" if "public_id" in columns else "NULL"
-        roots = db.execute(f"SELECT id,name,path,{hours},{public} FROM library_roots").fetchall()
-        keys = {row[0]: row[4] or new_id() for row in roots}
-        if 1 not in keys:
-            raise ValueError("missing primary library")
+        public = "id" if text else ("public_id" if "public_id" in columns else "NULL")
+        primary = "is_primary" if text else "id=1"
+        roots = db.execute(f"SELECT id,name,path,{hours},{public},{primary} AS main "
+                           "FROM library_roots ORDER BY main DESC,id").fetchall()
+        if sum(row[5] for row in roots) != 1:
+            raise ValueError("expected one primary library")
+        used = set()
+        keys = {row[0]: allocate(used, row[4] or "") for row in roots}
         db.execute("DROP TABLE library_roots")
         schema = Path(__file__).resolve().parents[1] / "internal/catalog/library_roots.sql"
         for statement in schema.read_text().strip().split(";"):
             if statement.strip():
                 db.execute(statement)
         db.executemany("INSERT INTO library_roots(id,name,path,scan_hours,is_primary) VALUES(?,?,?,?,?)",
-                       ((keys[n], name, path, interval, n == 1) for n, name, path, interval, _ in roots))
+                       ((keys[n], name, path, interval, main) for n, name, path, interval, _, main in roots))
         db.execute("DROP TABLE IF EXISTS library_id_sequence")
 
         # Only scan history and stale collection entries may refer to removed libraries.
@@ -72,17 +84,19 @@ def migrate(db):
         def historical_key(n):
             if n in keys:
                 return keys[n]
-            if not isinstance(n, int) or n <= 0:
+            valid = isinstance(n, str) and n if text else isinstance(n, int) and n > 0
+            if not valid:
                 raise ValueError("invalid library reference")
             if n not in removed:
-                removed[n] = new_id()
+                removed[n] = allocate(used)
             return removed[n]
 
+        # Copy before restoring triggers so shelf moves don't update totals a second time.
         for name, sql in tables.items():
-            if not sql or not re.search(r"\blibrary_id INTEGER\b", sql, re.I):
+            if not sql or not LIBRARY_COLUMN.search(sql):
                 continue
             if name == "scan_jobs":
-                db.create_function("library_key", 1, lambda n: "" if n == 0 else historical_key(n))
+                db.create_function("library_key", 1, lambda n: "" if n in (0, "") else historical_key(n))
             else:
                 db.create_function("library_key", 1, keys.__getitem__)
             rebuild(db, name, sql)

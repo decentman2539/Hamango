@@ -106,14 +106,14 @@ func TestMarkSeriesScopedToReaderAndLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec("CREATE TABLE series_members(id TEXT PRIMARY KEY,library_id TEXT,series TEXT,pages INTEGER); INSERT INTO series_members VALUES('a','A000000000001','Moon',5),('b','A000000000001','Moon',3),('c','B000000000002','Moon',8)")
+	_, err = db.Exec("CREATE TABLE series_members(id TEXT PRIMARY KEY,library_id TEXT,series TEXT,pages INTEGER); INSERT INTO series_members VALUES('a','A0000001','Moon',5),('b','A0000001','Moon',3),('c','B0000002','Moon',8)")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = p.Save(2, "a", 2); err != nil {
 		t.Fatal(err)
 	}
-	if err = p.MarkSeries(1, "A000000000001", "Moon", true); err != nil {
+	if err = p.MarkSeries(1, "A0000001", "Moon", true); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -125,7 +125,7 @@ func TestMarkSeriesScopedToReaderAndLibrary(t *testing.T) {
 			t.Fatal(tc, page, err)
 		}
 	}
-	if err = p.MarkSeries(1, "A000000000001", "Moon", false); err != nil {
+	if err = p.MarkSeries(1, "A0000001", "Moon", false); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := p.RecordedPage(2, "a"); err != nil || got != 2 {

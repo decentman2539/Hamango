@@ -7,8 +7,10 @@ import (
 	"encoding/base32"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/mattn/go-sqlite3"
@@ -22,21 +24,21 @@ const libraryLetters = "ABCDEFGHJKMNPQRSTVWXYZ"
 
 var libraryAlphabet = base32.NewEncoding(libraryDigits + libraryLetters).WithPadding(base32.NoPadding)
 
-func newLibraryID() (string, error) {
-	var raw [8]byte
+func newLibraryID(random io.Reader, sources []Source) (string, error) {
+	var raw [5]byte
 	for {
-		if _, err := rand.Read(raw[:]); err != nil {
+		if _, err := io.ReadFull(random, raw[:]); err != nil {
 			return "", err
 		}
 		id := libraryAlphabet.EncodeToString(raw[:])
-		if ValidLibraryID(id) {
+		if ValidLibraryID(id) && !slices.ContainsFunc(sources, func(s Source) bool { return s.ID == id }) {
 			return id, nil
 		}
 	}
 }
 
 func ValidLibraryID(id string) bool {
-	return len(id) == 13 && strings.ContainsAny(id, libraryDigits) && strings.ContainsAny(id, libraryLetters) && strings.Trim(id, libraryDigits+libraryLetters) == ""
+	return len(id) == 8 && strings.ContainsAny(id, libraryDigits) && strings.ContainsAny(id, libraryLetters) && strings.Trim(id, libraryDigits+libraryLetters) == ""
 }
 
 func openPrimaryLibrary(db *sql.DB, root string) (string, error) {
@@ -44,12 +46,17 @@ func openPrimaryLibrary(db *sql.DB, root string) (string, error) {
 		return "", fmt.Errorf("初始化书库失败，旧库需先运行 scripts/migrate_library_ids.py: %w", err)
 	}
 	var id, path string
-	err := db.QueryRow("SELECT id,path FROM library_roots WHERE is_primary=1").Scan(&id, &path)
+	var primary bool
+	err := db.QueryRow("SELECT id,path,is_primary FROM library_roots ORDER BY is_primary DESC LIMIT 1").Scan(&id, &path, &primary)
 	if errors.Is(err, sql.ErrNoRows) {
-		id, err = newLibraryID()
+		id, err = newLibraryID(rand.Reader, nil)
 		if err == nil {
 			_, err = db.Exec("INSERT INTO library_roots(id,name,path,is_primary) VALUES(?,'我的书库',?,1)", id, root)
 		}
+	} else if err == nil && !primary {
+		return "", errors.New("缺少主书库")
+	} else if err == nil && !ValidLibraryID(id) {
+		return "", errors.New("书库标识格式已变更，请先运行 scripts/migrate_library_ids.py")
 	} else if err == nil && path != root {
 		_, err = db.Exec("UPDATE library_roots SET path=? WHERE id=?", root, id)
 	}
@@ -118,7 +125,8 @@ func (lib *Library) AddLibrary(name, path string) (Source, error) {
 			return source, errors.New("书库名称重复或目录重叠")
 		}
 	}
-	id, err := newLibraryID()
+	// scanMu keeps the source list stable until the new library is committed.
+	id, err := newLibraryID(rand.Reader, sources)
 	if err != nil {
 		return source, err
 	}

@@ -44,7 +44,7 @@ func BenchmarkShelf50k(b *testing.B) {
 	}
 	for i := 0; i < 3000; i++ {
 		if _, err := tx.Exec(`INSERT INTO series_metadata(library_id,series,summary,publisher,language,status,alternate_titles,total_book_count)
-VALUES('A000000000001',?,'','','','',json_array(?,?),17)`, fmt.Sprintf("Series %04d", i), fmt.Sprintf("Alias %04d", i), fmt.Sprintf("別名 %04d", i)); err != nil {
+VALUES('A0000001',?,'','','','',json_array(?,?),17)`, fmt.Sprintf("Series %04d", i), fmt.Sprintf("Alias %04d", i), fmt.Sprintf("別名 %04d", i)); err != nil {
 			b.Fatal(err)
 		}
 	}

@@ -374,7 +374,7 @@ func TestShelfTagSearchScopesAndContinues(t *testing.T) {
 	if _, err := store.db.Exec(shelfSchema); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec("INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a','A000000000001','S','A','a',2,''),('b','B000000000002','S','B','b',2,''),('c','A000000000001','Other','C','c',2,'')"); err != nil {
+	if _, err := store.db.Exec("INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a','A0000001','S','A','a',2,''),('b','B0000002','S','B','b',2,''),('c','A0000001','Other','C','c',2,'')"); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Replace("a", []string{"Café", "night CAFÉ", "sun"}); err != nil {
@@ -507,7 +507,7 @@ func TestSeriesSortBeforePagination(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	_, err = store.db.Exec(shelfSchema + `INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a','A000000000001','Alpha','A','match',2,'2026-12-01'),('b','A000000000001','Zulu','B','match',2,'2026-12-03'),('c','B000000000002','Zulu','C','match',2,'2026-12-03'),('d','B000000000002','Other','D','excluded',2,''),('e','A000000000001','Zulu','E','match',2,'2026-12-02'),('f','A000000000001','Alpha','F','excluded',2,''),('g','A000000000001','Alpha','G','excluded',2,'');
+	_, err = store.db.Exec(shelfSchema + `INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a','A0000001','Alpha','A','match',2,'2026-12-01'),('b','A0000001','Zulu','B','match',2,'2026-12-03'),('c','B0000002','Zulu','C','match',2,'2026-12-03'),('d','B0000002','Other','D','excluded',2,''),('e','A0000001','Zulu','E','match',2,'2026-12-02'),('f','A0000001','Alpha','F','excluded',2,''),('g','A0000001','Alpha','G','excluded',2,'');
 CREATE TABLE discovery(book_id TEXT PRIMARY KEY,added INTEGER NOT NULL) WITHOUT ROWID;
 INSERT INTO discovery VALUES ('a',20),('b',30),('e',10),('f',1);
 CREATE TABLE progress(user_id INTEGER,book_id TEXT,page INTEGER,read_at INTEGER,PRIMARY KEY(user_id,book_id));

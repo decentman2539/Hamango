@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
@@ -12,6 +13,24 @@ import (
 	"github.com/mattn/go-sqlite3"
 	"mangagopher/internal/reader"
 )
+
+func TestLibraryIDRetriesInvalidAndTakenCandidates(t *testing.T) {
+	var stream bytes.Buffer
+	for _, id := range []string{"11111111", "ZZZZZZZZ", "A1234567", "B1234567"} {
+		data, err := libraryAlphabet.DecodeString(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		stream.Write(data)
+	}
+	id, err := newLibraryID(&stream, []Source{{ID: "A1234567"}})
+	if err != nil || id != "B1234567" {
+		t.Fatal(id, err)
+	}
+	if _, err := newLibraryID(&stream, nil); err == nil {
+		t.Fatal("ignored entropy source error")
+	}
+}
 
 func TestLibraryIdentity(t *testing.T) {
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "libraries.db"))
@@ -50,11 +69,51 @@ func TestLibraryIdentity(t *testing.T) {
 	if err != nil || len(sources) != 2 || sources[0].ID != first || sources[1].ID != second.ID || first == second.ID {
 		t.Fatal(sources, err)
 	}
-	format := regexp.MustCompile("^[0-9A-Z]{13}$")
+	format := regexp.MustCompile("^[0-9A-Z]{8}$")
 	for _, source := range sources {
 		if !format.MatchString(source.ID) || !strings.ContainsAny(source.ID, "0123456789") || !strings.ContainsAny(source.ID, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
 			t.Fatalf("invalid ID: %q", source.ID)
 		}
+	}
+}
+
+func TestLibraryIDConstraints(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(librarySchema); err != nil {
+		t.Fatal(err)
+	}
+	for id, valid := range map[string]bool{
+		"0ABCXYZ9": true, "A1234567": true, "A123456": false, "A12345678": false,
+		"A123456789012": false, "12345678": false, "ABCDEFGH": false,
+		"A123456i": false, "A123456I": false, "A123456/": false,
+	} {
+		_, err := db.Exec("INSERT INTO library_roots(id,name,path) VALUES(?,?,?)", id, id, id)
+		if ValidLibraryID(id) != valid || (err == nil) != valid {
+			t.Errorf("ID %q: valid=%v, insert=%v", id, ValidLibraryID(id), err)
+		}
+	}
+}
+
+func TestLibraryIDRequiresOfflineMigration(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`CREATE TABLE library_roots(id TEXT PRIMARY KEY, path TEXT, is_primary INTEGER);
+ INSERT INTO library_roots VALUES('A123456789012','/old',1)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := openPrimaryLibrary(db, "/new"); err == nil || !strings.Contains(err.Error(), "migrate_library_ids.py") {
+		t.Fatalf("expected offline migration error, got %v", err)
+	}
+	var path string
+	if err := db.QueryRow("SELECT path FROM library_roots").Scan(&path); err != nil || path != "/old" {
+		t.Fatal(path, err)
 	}
 }
 

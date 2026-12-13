@@ -75,7 +75,7 @@ func TestRetryDuringScanRechecksFailedArchives(t *testing.T) {
 	db.SetMaxOpenConns(1)
 	started, release := make(chan struct{}), make(chan struct{})
 	var passes []bool
-	scope := Scope{LibraryID: "B000000000002", LibraryName: "第二书库"}
+	scope := Scope{LibraryID: "B0000002", LibraryName: "第二书库"}
 	jobs, err := NewJobs(db, func(libraryID string, retry bool, _ func(Progress)) (Report, error) {
 		if libraryID != scope.LibraryID {
 			return Report{}, errors.New("unexpected library")
@@ -151,7 +151,7 @@ func TestMaintenanceKindMigratesOldHistory(t *testing.T) {
 	}
 	defer db.Close()
 	_, err = db.Exec(`CREATE TABLE scan_jobs(id INTEGER PRIMARY KEY,state TEXT,started INTEGER,finished INTEGER,report TEXT,library_id TEXT,library_name TEXT,deep INTEGER,metadata INTEGER,analysis INTEGER);
- INSERT INTO scan_jobs VALUES(1,'done',1,2,'{}','A000000000001','Primary',1,0,0),(2,'done',1,2,'{}','A000000000001','Primary',0,1,0),(3,'done',1,2,'{}','A000000000001','Primary',0,0,1),(4,'done',1,2,'{}','','',0,0,0)`)
+ INSERT INTO scan_jobs VALUES(1,'done',1,2,'{}','A0000001','Primary',1,0,0),(2,'done',1,2,'{}','A0000001','Primary',0,1,0),(3,'done',1,2,'{}','A0000001','Primary',0,0,1),(4,'done',1,2,'{}','','',0,0,0)`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,7 +206,7 @@ func TestDirectoryJobFallsBackAndDoesNotAbsorbManualScan(t *testing.T) {
 	fallback := 0
 	jobs, err := NewJobs(db, func(id string, _ bool, _ func(Progress)) (Report, error) {
 		fallback++
-		if id != "A000000000001" {
+		if id != "A0000001" {
 			t.Errorf("unexpected library %s", id)
 		}
 		return Report{Books: 4}, nil
@@ -215,7 +215,7 @@ func TestDirectoryJobFallsBackAndDoesNotAbsorbManualScan(t *testing.T) {
 		t.Fatal(err)
 	}
 	release := make(chan struct{})
-	id, err := jobs.StartDirectories(Scope{LibraryID: "A000000000001"}, func() (Report, error) {
+	id, err := jobs.StartDirectories(Scope{LibraryID: "A0000001"}, func() (Report, error) {
 		<-release
 		return Report{}, errors.New("directory disappeared")
 	})
@@ -223,7 +223,7 @@ func TestDirectoryJobFallsBackAndDoesNotAbsorbManualScan(t *testing.T) {
 		close(release)
 		t.Fatal(err)
 	}
-	_, busy := jobs.Start(Scope{LibraryID: "A000000000001"}, false)
+	_, busy := jobs.Start(Scope{LibraryID: "A0000001"}, false)
 	close(release)
 	jobs.Wait()
 	if !errors.Is(busy, ErrBusy) || fallback != 1 {
@@ -246,7 +246,7 @@ func TestWatcherReconcileWaitsForActiveScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	scope := Scope{LibraryID: "A000000000001"}
+	scope := Scope{LibraryID: "A0000001"}
 	first, err := jobs.Start(scope, false)
 	if err != nil {
 		close(release)

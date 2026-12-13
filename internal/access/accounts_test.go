@@ -157,7 +157,7 @@ func TestDownloadPermissionIsIndependentOfLibraryAccess(t *testing.T) {
 			t.Fatal(err)
 		}
 		user, err = accounts.Resolve(token)
-		if err != nil || user.Download != enabled || !user.CanRead("A000000000001") || user.CanRead("B000000000002") {
+		if err != nil || user.Download != enabled || !user.CanRead("A0000001") || user.CanRead("B0000002") {
 			t.Fatal(user, err)
 		}
 		readers, err := accounts.Readers()
@@ -207,7 +207,7 @@ func accountsDB(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Close() })
-	if _, err := db.Exec("CREATE TABLE library_roots(id TEXT PRIMARY KEY,is_primary INTEGER); INSERT INTO library_roots VALUES('A000000000001',1),('B000000000002',0)"); err != nil {
+	if _, err := db.Exec("CREATE TABLE library_roots(id TEXT PRIMARY KEY,is_primary INTEGER); INSERT INTO library_roots VALUES('A0000001',1),('B0000002',0)"); err != nil {
 		t.Fatal(err)
 	}
 	return db

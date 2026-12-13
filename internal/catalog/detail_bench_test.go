@@ -19,7 +19,7 @@ func longSeriesStore(b *testing.B) *Tags {
 		b.Fatal(err)
 	}
 	_, err = store.db.Exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000)
- INSERT INTO shelf(id,library_id,series,title,search,pages,modified) SELECT cast(i AS TEXT),'A000000000001','Moon',cast(i AS TEXT),'',1,'' FROM n`)
+ INSERT INTO shelf(id,library_id,series,title,search,pages,modified) SELECT cast(i AS TEXT),'A0000001','Moon',cast(i AS TEXT),'',1,'' FROM n`)
 	if err != nil {
 		b.Fatal(err)
 	}

@@ -78,7 +78,7 @@ func benchmarkMemberFixture(b *testing.B) (*ReadLists, int64) {
 	}
 	if _, err = db.Exec(shelfSchema + `WITH RECURSIVE nums(n) AS (
 		VALUES(1) UNION ALL SELECT n+1 FROM nums WHERE n<50000
-	) INSERT INTO shelf(id,library_id,series,title,search,pages,modified) SELECT CAST(n AS TEXT),CASE n%2 WHEN 0 THEN 'A000000000001' ELSE 'B000000000002' END,'','','',1,'' FROM nums`); err != nil {
+	) INSERT INTO shelf(id,library_id,series,title,search,pages,modified) SELECT CAST(n AS TEXT),CASE n%2 WHEN 0 THEN 'A0000001' ELSE 'B0000002' END,'','','',1,'' FROM nums`); err != nil {
 		b.Fatal(err)
 	}
 	list := ReadList{Name: "Ordered"}

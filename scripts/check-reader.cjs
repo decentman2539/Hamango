@@ -14,7 +14,7 @@ async function primaryLibraryID(page, base) {
   const sources = await (await page.request.get(base + '/api/libraries')).json()
   const source = sources.find(item => item.primary)
   assert(source, '缺少主书库')
-  assert.match(source.id, /^[0-9A-Z]{13}$/)
+  assert.match(source.id, /^[0-9A-HJKMNP-TV-Z]{8}$/)
   return source.id
 }
 
@@ -949,7 +949,7 @@ async function verifyReaderConnection(page, base, email, temp) {
   const headers = {Authorization:'Basic ' + Buffer.from(email + ':' + selected).toString('base64')}
   const catalog = await fetch(feed, {headers})
   assert.equal(catalog.status, 200)
-  const library = (await catalog.json()).navigation.find(link => /^\/opds\/v2\/libraries\/[0-9A-Z]{13}$/.test(link.href))
+  const library = (await catalog.json()).navigation.find(link => /^\/opds\/v2\/libraries\/[0-9A-HJKMNP-TV-Z]{8}$/.test(link.href))
   const publications = await (await fetch(new URL(library.href, feed), {headers})).json()
   const sample = publications.publications.find(book => book.metadata.title === 'Amber Coast')
   const acquisition = sample.links.find(link => link.rel === 'http://opds-spec.org/acquisition')
@@ -1323,7 +1323,7 @@ updated.replace(volume)
   const count = await card.count()
   if (count !== 1) {
     const view = await page.locator('main').innerText()
-    const libraryID = new URL(page.url()).hash.match(/^#\/library\/([0-9A-Z]{13})/)?.[1]
+    const libraryID = new URL(page.url()).hash.match(/^#\/library\/([0-9A-HJKMNP-TV-Z]{8})/)?.[1]
     const query = new URLSearchParams({page: '1'})
     if (libraryID) query.set('library', libraryID)
     const shelf = await page.request.get(`${base}/api/shelf?${query}`)
@@ -1839,7 +1839,7 @@ async function checkCatalogRetry(admin, base) {
   await chosen.check()
   await libraryError.getByRole('button', {name:'重试'}).click()
   await libraryError.waitFor({state:'detached'})
-  assert.match(await admin.locator('.sidebar .nav-sub-item').first().getAttribute('href'), /^#\/library\/[0-9A-Z]{13}$/)
+  assert.match(await admin.locator('.sidebar .nav-sub-item').first().getAttribute('href'), /^#\/library\/[0-9A-HJKMNP-TV-Z]{8}$/)
   assert.equal(await libraryError.count(), 0)
   assert(await chosen.isChecked(), '重试加载书库后应保留书架勾选')
   await chosen.uncheck()
@@ -2230,8 +2230,8 @@ with ZipFile(sys.argv[1], 'a') as book:
       admin.setDefaultTimeout(5000)
       await admin.locator('.shelf-ready .card').first().waitFor()
       const [source] = await (await admin.request.get(base + '/api/libraries')).json()
-      assert.match(source.id, /^(?=.*[0-9])(?=.*[A-Z])[0-9A-Z]{13}$/)
-      for (const path of ['/library/1', '/library/1/volumes', '/library/1/series/Moon', '/library/UNKNOWN']) {
+      assert.match(source.id, /^(?=.*[0-9])(?=.*[A-Z])[0-9A-HJKMNP-TV-Z]{8}$/)
+      for (const path of ['/library/1', '/library/1/volumes', '/library/1/series/Moon', '/library/UNKNOWN', '/library/' + source.id + '00000']) {
         await admin.goto(base + '/#' + path)
         await admin.getByRole('alert').filter({hasText:'书库不可用'}).waitFor()
         assert.equal(new URL(admin.url()).hash, '#' + path)

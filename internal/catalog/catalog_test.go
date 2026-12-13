@@ -1223,5 +1223,5 @@ func TestInitialScanResumesFromCommittedVolume(t *testing.T) {
 	}
 }
 
-const testLibrary = "A000000000001"
-const testOtherLibrary = "B000000000002"
+const testLibrary = "A0000001"
+const testOtherLibrary = "B0000002"

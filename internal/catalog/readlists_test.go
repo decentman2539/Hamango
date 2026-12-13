@@ -121,7 +121,7 @@ func TestReadListNavigationSkipsUnavailableMembers(t *testing.T) {
 	if _, err = db.Exec(shelfSchema); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec("INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a','A000000000001','Moon','A','a',1,''),('b','B000000000002','Moon','B','b',1,''),('c','A000000000001','Moon','C','c',1,'')"); err != nil {
+	if _, err = db.Exec("INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a','A0000001','Moon','A','a',1,''),('b','B0000002','Moon','B','b',1,''),('c','A0000001','Moon','C','c',1,'')"); err != nil {
 		t.Fatal(err)
 	}
 	lists, err := NewReadLists(db)
@@ -221,7 +221,7 @@ func TestSearchCollectionNamesRespectsSeriesLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(shelfSchema + "INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a','A000000000001','Moon','Book','book',3,'')"); err != nil {
+	if _, err = db.Exec(shelfSchema + "INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a','A0000001','Moon','Book','book',3,'')"); err != nil {
 		t.Fatal(err)
 	}
 	for _, id := range []string{testLibrary, testOtherLibrary} {
@@ -286,7 +286,7 @@ func TestReadListResumeFollowsPersonalProgressAndVisibleOrder(t *testing.T) {
 	}
 	defer db.Close()
 	_, err = db.Exec(shelfSchema + `CREATE TABLE progress(user_id INTEGER, book_id TEXT,page INTEGER,read_at INTEGER);
-	INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a','A000000000001','M','A','a',4,''),('b','B000000000002','M','B','b',4,''),('c','A000000000001','M','C','c',4,'');
+	INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a','A0000001','M','A','a',4,''),('b','B0000002','M','B','b',4,''),('c','A0000001','M','C','c',4,'');
 	INSERT INTO progress VALUES(7,'b',2,99),(7,'a',2,90);`)
 	if err != nil {
 		t.Fatal(err)
@@ -324,7 +324,7 @@ func TestSummaryLooksUpOneListWithinScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := db.Exec(shelfSchema + "INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a','A000000000001','M','A','a',1,''); INSERT INTO readlists(id,name,revision,books) VALUES (1,'target',1,'[\"a\",\"missing\"]'),(2,'other',1,'invalid')"); err != nil {
+	if _, err := db.Exec(shelfSchema + "INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a','A0000001','M','A','a',1,''); INSERT INTO readlists(id,name,revision,books) VALUES (1,'target',1,'[\"a\",\"missing\"]'),(2,'other',1,'invalid')"); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
