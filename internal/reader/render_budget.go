@@ -55,7 +55,11 @@ func renderCores() int {
 }
 
 func newRenderBudget(cores int) *renderBudget {
-	return &renderBudget{cores: cores, available: min(2, cores), jobs: make(map[string]*renderJob), decodeBytes: decodeBudget()}
+	slots := min(cores, 2)
+	if cores >= 4 {
+		slots = 4
+	}
+	return &renderBudget{cores: cores, available: slots, jobs: make(map[string]*renderJob), decodeBytes: decodeBudget()}
 }
 
 func availableCores(procs int, quota string) int {
@@ -150,31 +154,42 @@ func (b *renderBudget) growDecode(current, next int64) bool {
 	return true
 }
 
-// A released slot passes directly to one waiter. After three reading pages
-// under contention, give the oldest preview a turn.
-func (b *renderBudget) releaseSlot() {
-	if b.readers.Len() == 0 && b.previews.Len() == 0 {
-		b.available++
-		b.readBurst = 0
-		return
+// With four CPU slots a preview reserves two, including the extra AVIF
+// worker. A reading page needs one. Decoded memory is admitted separately.
+func (b *renderBudget) slots(priority renderPriority) int {
+	if b.cores >= 4 && priority != readingPage {
+		return 2
 	}
-	queue := &b.readers
-	if b.previews.Len() > 0 && (b.readers.Len() == 0 || b.readBurst >= 3) {
-		queue = &b.previews
-		b.readBurst = 0
-	} else if b.previews.Len() > 0 {
-		b.readBurst++
-	} else {
-		b.readBurst = 0
+	return 1
+}
+
+// After three reading pages, let the oldest preview collect both slots
+// even if readers keep arriving. The queues and slot count share b.mu.
+func (b *renderBudget) dispatch() {
+	for b.available > 0 {
+		queue, cost := &b.readers, b.slots(readingPage)
+		if b.previews.Len() > 0 && (b.readers.Len() == 0 || b.readBurst >= 3) {
+			queue, cost = &b.previews, b.slots(foreground)
+		}
+		if queue.Len() == 0 || b.available < cost {
+			return
+		}
+		if queue == &b.readers && b.previews.Len() > 0 {
+			b.readBurst++
+		} else {
+			b.readBurst = 0
+		}
+		b.available -= cost
+		close(queue.Remove(queue.Front()).(chan struct{}))
 	}
-	close(queue.Remove(queue.Front()).(chan struct{}))
 }
 
 // Enter and return with mu locked. A cancellation racing with handoff
-// returns the slot instead of leaving the next waiter blocked.
+// returns the slots and lets other waiters use the released capacity.
 func (b *renderBudget) acquireSlot(ctx context.Context, priority renderPriority) error {
-	if b.available > 0 {
-		b.available--
+	cost := b.slots(priority)
+	if b.available >= cost && b.previews.Len() == 0 && b.readers.Len() == 0 {
+		b.available -= cost
 		return nil
 	}
 	queue := &b.previews
@@ -183,6 +198,7 @@ func (b *renderBudget) acquireSlot(ctx context.Context, priority renderPriority)
 	}
 	ready := make(chan struct{})
 	entry := queue.PushBack(ready)
+	b.dispatch()
 	b.mu.Unlock()
 	select {
 	case <-ready:
@@ -192,10 +208,11 @@ func (b *renderBudget) acquireSlot(ctx context.Context, priority renderPriority)
 	if err := ctx.Err(); err != nil {
 		select {
 		case <-ready:
-			b.releaseSlot()
+			b.available += cost
 		default:
 			queue.Remove(entry)
 		}
+		b.dispatch()
 		return err
 	}
 	return nil
@@ -249,7 +266,8 @@ func (b *renderBudget) run(ctx context.Context, key string, priority renderPrior
 		defer func() {
 			b.mu.Lock()
 			if acquired {
-				b.releaseSlot()
+				b.available += b.slots(priority)
+				b.dispatch()
 			}
 			delete(b.jobs, key)
 			close(job.done)

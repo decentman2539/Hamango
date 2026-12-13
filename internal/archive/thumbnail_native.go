@@ -8,7 +8,7 @@ package archive
 #include <stdlib.h>
 #include <jmorecfg.h>
 unsigned long mgEncodeJPEG(uint8_t *pixels, int w, int h, int stride, int quality, uint8_t **output);
-unsigned long mgJPEG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height, int denom, int singleScan, int quality, uint8_t **output);
+unsigned long mgJPEG(uintptr_t input, uint64_t size, uint8_t *pixels, int w, int h, int width, int height, int denom, int singleScan, int quality, uint8_t **output);
 int mgPNG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height);
 */
 import "C"
@@ -27,8 +27,8 @@ import (
 
 type thumbnailInput struct {
 	io.Reader
-	reserveJPEG func(int64) error
-	err         error
+	opts JPEGDecode
+	err  error
 }
 
 // Only libjpeg knows the scan type and sampling factors of this stream.
@@ -37,8 +37,22 @@ type thumbnailInput struct {
 //export mgReserveJPEG
 func mgReserveJPEG(input C.uintptr_t, bytes C.int64_t) C.int {
 	in := cgo.Handle(input).Value().(*thumbnailInput)
-	if in.reserveJPEG != nil {
-		in.err = in.reserveJPEG(int64(bytes))
+	if in.opts.Reserve != nil {
+		in.err = in.opts.Reserve(int64(bytes))
+		if in.err != nil {
+			return 0
+		}
+	}
+	return 1
+}
+
+// Buffered progressive scans no longer call Read while decoding each row.
+//
+//export mgJPEGActive
+func mgJPEGActive(input C.uintptr_t) C.int {
+	in := cgo.Handle(input).Value().(*thumbnailInput)
+	if in.opts.Context != nil {
+		in.err = in.opts.Context.Err()
 		if in.err != nil {
 			return 0
 		}
@@ -95,7 +109,7 @@ func fullFrameJPEG(cfg image.Config) bool {
 // TranscodeJPEG returns nil without consuming the input if row-wise
 // conversion is unavailable. Large single-scan pages keep the same limits
 // and header checks as DecodeThumbnail.
-func TranscodeJPEG(r io.Reader, cfg image.Config, width, height, quality int, reserve func(int64) error) ([]byte, error) {
+func TranscodeJPEG(r io.Reader, cfg image.Config, width, height, quality int, opts JPEGDecode) ([]byte, error) {
 	w, h := cfg.Width, cfg.Height
 	if width < 1 || height < 1 || width > 1800 || height > 1800 || w < width || h < height || w > MaxPageJPEGPixels/h || fullFrameJPEG(cfg) {
 		return nil, nil
@@ -111,11 +125,11 @@ func TranscodeJPEG(r io.Reader, cfg image.Config, width, height, quality int, re
 		}
 		singleScan = 1
 	}
-	in := &thumbnailInput{Reader: r, reserveJPEG: reserve}
+	in := &thumbnailInput{Reader: r, opts: opts}
 	input := cgo.NewHandle(in)
 	defer input.Delete()
 	var output *C.uint8_t
-	n := C.mgJPEG(C.uintptr_t(input), nil, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), singleScan, C.int(quality), &output)
+	n := C.mgJPEG(C.uintptr_t(input), C.uint64_t(opts.Size), nil, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), singleScan, C.int(quality), &output)
 	defer C.free(unsafe.Pointer(output))
 	if in.err != nil {
 		return nil, in.err
@@ -128,7 +142,7 @@ func TranscodeJPEG(r io.Reader, cfg image.Config, width, height, quality int, re
 
 // DecodeThumbnail reduces JPEG during IDCT and finishes modest reductions
 // as rows arrive. The reader handles larger residual reductions.
-func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height int, reserveJPEG func(int64) error) (image.Image, error) {
+func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height int, opts JPEGDecode) (image.Image, error) {
 	w, h := cfg.Width, cfg.Height
 	if width < 1 || height < 1 || w < width || h < height || w > MaxPageJPEGPixels/h {
 		return nil, errors.New("invalid thumbnail dimensions")
@@ -147,8 +161,8 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 	switch format {
 	case "jpeg":
 		if fullJPEG {
-			if reserveJPEG != nil {
-				if err := reserveJPEG(int64(w) * int64(h) * 6); err != nil {
+			if opts.Reserve != nil {
+				if err := opts.Reserve(int64(w) * int64(h) * 6); err != nil {
 					return nil, err
 				}
 			}
@@ -174,13 +188,13 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 		return nil, errors.New("unsupported thumbnail format")
 	}
 	out := image.NewRGBA(image.Rect(0, 0, width, height))
-	in := &thumbnailInput{Reader: r, reserveJPEG: reserveJPEG}
+	in := &thumbnailInput{Reader: r, opts: opts}
 	input := cgo.NewHandle(in)
 	defer input.Delete()
 	pixels := (*C.uint8_t)(&out.Pix[0])
 	var ok C.int
 	if format == "jpeg" {
-		ok = C.int(C.mgJPEG(C.uintptr_t(input), pixels, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), singleScan, 0, nil))
+		ok = C.int(C.mgJPEG(C.uintptr_t(input), C.uint64_t(opts.Size), pixels, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), singleScan, 0, nil))
 		if in.err != nil {
 			return nil, in.err
 		}

@@ -5,6 +5,7 @@ package archive
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"errors"
@@ -102,7 +103,7 @@ func TestPNGThumbnailWithTransparencyAndMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := DecodeThumbnail(&file, "png", cfg, 2, 2, nil)
+	got, err := DecodeThumbnail(&file, "png", cfg, 2, 2, JPEGDecode{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +135,7 @@ func TestScaledComicImages(t *testing.T) {
 				t.Fatal(err)
 			}
 			decode := func(data []byte) (image.Image, error) {
-				return DecodeThumbnail(bytes.NewReader(data), format, cfg, 320, 213, nil)
+				return DecodeThumbnail(bytes.NewReader(data), format, cfg, 320, 213, JPEGDecode{})
 			}
 			got, err := decode(buf.Bytes())
 			if err != nil {
@@ -176,13 +177,13 @@ func TestJPEGFinalResize(t *testing.T) {
 	}
 	// Compare the streamed resize with the previous two-pass box filter.
 	// Include shared boundary pixels, one-axis resizing and odd dimensions.
-	full, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, cfg.Width, cfg.Height, nil)
+	full, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, cfg.Width, cfg.Height, JPEGDecode{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, size := range []image.Point{{38, 33}, {57, 30}, {29, 49}, {49, 48}} {
 		want := imaging.Resize(full, size.X, size.Y, imaging.Box)
-		got, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, size.X, size.Y, nil)
+		got, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, size.X, size.Y, JPEGDecode{})
 		if err != nil || got.Bounds().Size() != size || !bytes.Equal(got.(*image.RGBA).Pix, want.Pix) {
 			t.Fatalf("wrong streamed pixels at %v: %v", size, err)
 		}
@@ -208,15 +209,15 @@ func TestProgressivePreview(t *testing.T) {
 			}
 			for _, scale := range []int{8, 4, 2, 1} {
 				w, h := cfg.Width/scale, cfg.Height/scale
-				want, err := DecodeThumbnail(bytes.NewReader(reference), "jpeg", cfg, w, h, nil)
+				want, err := DecodeThumbnail(bytes.NewReader(reference), "jpeg", cfg, w, h, JPEGDecode{})
 				if err != nil {
 					t.Fatal(err)
 				}
 				var cost int64
-				got, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, w, h, func(n int64) error {
+				got, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, w, h, JPEGDecode{Reserve: func(n int64) error {
 					cost = n
 					return nil
-				})
+				}})
 				if err != nil || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) {
 					t.Fatalf("1/%d pixel mismatch: %v", scale, err)
 				}
@@ -228,12 +229,12 @@ func TestProgressivePreview(t *testing.T) {
 			cut := bytes.LastIndex(data, []byte{0xff, 0xda})
 			partial := append(bytes.Clone(data[:cut+40]), 0xff, 0xd9)
 			for _, scale := range []int{8, 2} {
-				if _, err := DecodeThumbnail(bytes.NewReader(partial), "jpeg", cfg, cfg.Width/scale, cfg.Height/scale, nil); err == nil {
+				if _, err := DecodeThumbnail(bytes.NewReader(partial), "jpeg", cfg, cfg.Width/scale, cfg.Height/scale, JPEGDecode{}); err == nil {
 					t.Fatalf("accepted damage in the final refinement scan at 1/%d", scale)
 				}
 			}
 			busy := errors.New("canceled while waiting for memory")
-			if _, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, 7, 6, func(int64) error { return busy }); !errors.Is(err, busy) {
+			if _, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, 7, 6, JPEGDecode{Reserve: func(int64) error { return busy }}); !errors.Is(err, busy) {
 				t.Fatalf("lost admission error: %v", err)
 			}
 		})
@@ -251,7 +252,7 @@ func TestProgressiveGrowth(t *testing.T) {
 	}
 	busy := errors.New("no space to grow")
 	var first int64
-	_, err = DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, 16, 16, func(n int64) error {
+	_, err = DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, 16, 16, JPEGDecode{Reserve: func(n int64) error {
 		if first == 0 {
 			first = n
 			return nil
@@ -260,9 +261,61 @@ func TestProgressiveGrowth(t *testing.T) {
 			t.Fatal("missing increased reservation")
 		}
 		return busy
-	})
+	}})
 	if !errors.Is(err, busy) {
 		t.Fatalf("dense coefficients exceeded the initial grant without asking: %v", err)
+	}
+}
+
+func TestProgressiveRows(t *testing.T) {
+	data, err := os.ReadFile("testdata/rows-444.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, size := range []image.Point{{1200, 900}, {801, 601}, {470, 350}, {250, 187}} {
+		want, err := TranscodeJPEG(bytes.NewReader(data), cfg, size.X, size.Y, 80, JPEGDecode{})
+		if err != nil || len(want) == 0 {
+			t.Fatalf("reference %v: %v", size, err)
+		}
+		opts := JPEGDecode{Size: uint64(len(data)), Reserve: func(cost int64) error {
+			if cost > 2<<20 {
+				t.Fatalf("excessive reservation at %v: %d", size, cost)
+			}
+			return nil
+		}}
+		got, err := TranscodeJPEG(bytes.NewReader(data), cfg, size.X, size.Y, 80, opts)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("row transcode changed output at %v: %v", size, err)
+		}
+	}
+	last := bytes.LastIndex(data, []byte{0xff, 0xda})
+	partial := append(bytes.Clone(data[:last+11]), 0xff, 0xd9)
+	broken := JPEGDecode{Size: uint64(len(partial))}
+	if got, err := TranscodeJPEG(bytes.NewReader(partial), cfg, 801, 601, 80, broken); err == nil || got != nil {
+		t.Fatal("partial final scan produced a JPEG")
+	}
+	// A comment between scans must fall back without losing buffered bytes.
+	comment := append(bytes.Clone(data[:last]), 0xff, 0xfe, 0, 3, 'x')
+	comment = append(comment, data[last:]...)
+	want, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, 250, 187, JPEGDecode{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, input := range [][]byte{data, comment} {
+		got, err := DecodeThumbnail(bytes.NewReader(input), "jpeg", cfg, 250, 187, JPEGDecode{Size: uint64(len(input))})
+		if err != nil || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) {
+			t.Fatalf("wrong preview with %d input bytes: %v", len(input), err)
+		}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	opts := JPEGDecode{Size: uint64(len(data)), Context: ctx, Reserve: func(int64) error { cancel(); return nil }}
+	if got, err := TranscodeJPEG(bytes.NewReader(data), cfg, 801, 601, 80, opts); got != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled after admission: %v", err)
 	}
 }
 
@@ -277,7 +330,7 @@ func TestJPEGRowTranscode(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, size := range []image.Point{{cfg.Width, cfg.Height}, {31, 28}, {13, 11}} {
-			img, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, size.X, size.Y, nil)
+			img, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, size.X, size.Y, JPEGDecode{})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -285,16 +338,16 @@ func TestJPEGRowTranscode(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := TranscodeJPEG(bytes.NewReader(data), cfg, size.X, size.Y, 80, nil)
+			got, err := TranscodeJPEG(bytes.NewReader(data), cfg, size.X, size.Y, 80, JPEGDecode{})
 			if err != nil || !bytes.Equal(got, want) {
 				t.Fatalf("%s %v: changed JPEG output: %v", name, size, err)
 			}
 		}
-		if got, err := TranscodeJPEG(bytes.NewReader(data[:len(data)-10]), cfg, 31, 28, 80, nil); err == nil || got != nil {
+		if got, err := TranscodeJPEG(bytes.NewReader(data[:len(data)-10]), cfg, 31, 28, 80, JPEGDecode{}); err == nil || got != nil {
 			t.Fatal("returned partial JPEG", name)
 		}
 		r := bytes.NewReader(data)
-		if got, err := TranscodeJPEG(r, cfg, 1, 1, 80, nil); got != nil || err != nil || r.Len() != len(data) {
+		if got, err := TranscodeJPEG(r, cfg, 1, 1, 80, JPEGDecode{}); got != nil || err != nil || r.Len() != len(data) {
 			t.Fatal("unsupported scale consumed input", name)
 		}
 	}

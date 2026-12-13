@@ -13,9 +13,19 @@ import (
 
 // Run with -benchtime=1x in a fresh process for cold-start and peak RSS measurements.
 func BenchmarkPreviewBatch(b *testing.B) {
+	benchmarkPageBatch(b, 24, (*Covers).Preview)
+}
+
+// Use an archive whose first 48 pages qualify for the saving mode.
+// An original-image fallback would otherwise make a regression look faster.
+func BenchmarkReadingBatch(b *testing.B) {
+	benchmarkPageBatch(b, 48, (*Covers).ReadingImage)
+}
+
+func benchmarkPageBatch(b *testing.B, pages int, render func(*Covers, context.Context, string, int, string) ([]byte, error)) {
 	path := os.Getenv("MG_BENCH_BOOK")
 	if path == "" {
-		b.Skip("set MG_BENCH_BOOK to an archive with at least 24 pages")
+		b.Skipf("set MG_BENCH_BOOK to an archive with at least %d pages", pages)
 	}
 	db, err := sql.Open("sqlite3", filepath.Join(b.TempDir(), "preview.sqlite"))
 	if err != nil {
@@ -30,11 +40,11 @@ func BenchmarkPreviewBatch(b *testing.B) {
 	batch := func(round int) time.Duration {
 		var wg sync.WaitGroup
 		start := time.Now()
-		for i := range 24 {
+		for i := range pages {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				data, err := c.Preview(context.Background(), path, i+1, fmt.Sprintf("%d-%d", round, i))
+				data, err := render(c, context.Background(), path, i+1, fmt.Sprintf("%d-%d", round, i))
 				if err != nil || len(data) == 0 {
 					b.Errorf("page %d: %v", i+1, err)
 				}

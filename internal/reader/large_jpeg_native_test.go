@@ -60,6 +60,29 @@ func TestDenseJPEGReleasesBeforeRetry(t *testing.T) {
 	}
 }
 
+func TestProgressiveRowsShareBudget(t *testing.T) {
+	data, err := os.ReadFile("../archive/testdata/rows-444.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(data)), nil }
+	b := newRenderBudget(2)
+	want, err := b.renderImage(context.Background(), open, archive.MaxPageJPEGPixels, readingPage, 0)
+	if err != nil || len(want) == 0 {
+		t.Fatal("reference transcode", err)
+	}
+	// A concurrent reader has left 27 MiB: 24 MiB for the reading
+	// workspace and 3 MiB for compressed input and coefficient rows.
+	b.decodeBytes = 32 << 20
+	b.decodeUsed = 5 << 20
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	got, err := b.renderImage(ctx, open, archive.MaxPageJPEGPixels, readingPage, uint64(len(data)))
+	if err != nil || !bytes.Equal(got, want) || b.decodeUsed != 5<<20 {
+		t.Fatalf("cannot share decoder budget: %v, held %d", err, b.decodeUsed)
+	}
+}
+
 func TestLargeSingleScanJPEGPreview(t *testing.T) {
 	var data bytes.Buffer
 	if err := jpeg.Encode(&data, image.NewGray(image.Rect(0, 0, 6000, 5600)), nil); err != nil {

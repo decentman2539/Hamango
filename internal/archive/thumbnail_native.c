@@ -15,6 +15,7 @@
 typedef struct {
     struct jpeg_source_mgr src;
     uintptr_t input;
+    int fills;
     JOCTET buffer[32768];
 } jpeg_stream;
 
@@ -36,11 +37,14 @@ static void noop(j_decompress_ptr d) {}
 
 static boolean jpeg_fill(j_decompress_ptr d) {
     jpeg_stream *s = (jpeg_stream *)d->src;
+    s->fills++;
     s->src.bytes_in_buffer = mgReadImage(s->input, s->buffer, sizeof(s->buffer));
     if (!s->src.bytes_in_buffer) jpeg_fail((j_common_ptr)d);
     s->src.next_input_byte = s->buffer;
     return TRUE;
 }
+
+#include "jpeg_rows.h"
 
 static void jpeg_skip(j_decompress_ptr d, long n) {
     if (n <= 0) return;
@@ -78,6 +82,19 @@ static void start_encoder(j_compress_ptr c, int w, int h, int quality,
     jpeg_start_compress(c, TRUE);
 }
 
+// Average four channels at once. memcpy keeps unaligned pixel reads valid.
+static inline void average_pixel(uint8_t *out, const uint8_t *a, const uint8_t *b) {
+#ifdef __SSE2__
+    int x, y;
+    memcpy(&x, a, 4);
+    memcpy(&y, b, 4);
+    int avg = _mm_cvtsi128_si32(_mm_avg_epu8(_mm_cvtsi32_si128(x), _mm_cvtsi32_si128(y)));
+    memcpy(out, &avg, 4);
+#else
+    for (int i = 0; i < 4; ++i) out[i] = (a[i] + b[i] + 1) >> 1;
+#endif
+}
+
 // JPEG output is opaque. Round after each axis to match the two-pass
 // filter, keeping just the two horizontal rows used by this output row.
 static int resize_jpeg(j_decompress_ptr d, j_compress_ptr c, uint8_t *pixels, int width, int height) {
@@ -95,18 +112,32 @@ static int resize_jpeg(j_decompress_ptr d, j_compress_ptr c, uint8_t *pixels, in
             for (int x = 0; x < width; ++x) {
                 const uint8_t *a = rows[2] + cols[x].first * 4;
                 const uint8_t *b = rows[2] + cols[x].last * 4;
-                for (int i = 0; i < 4; ++i) out[x*4+i] = (a[i] + b[i] + 1) >> 1;
+                average_pixel(out + x*4, a, b);
             }
         }
-        const uint8_t *a = rows[ys.first % 2], *b = rows[ys.last % 2];
+        JSAMPROW a = rows[ys.first % 2], b = rows[ys.last % 2];
         JSAMPROW dst = c ? rows[2] : pixels + (size_t)y * width * 4;
-        for (int i = 0; i < width*4; ++i) dst[i] = (a[i] + b[i] + 1) >> 1;
+        if (a == b) {
+            if (c) dst = a;
+            else memcpy(dst, a, width*4);
+        } else {
+            int i = 0;
+#ifdef __SSE2__
+            for (; i+16 <= width*4; i += 16) {
+                __m128i x = _mm_loadu_si128((const __m128i *)(a+i));
+                __m128i z = _mm_loadu_si128((const __m128i *)(b+i));
+                _mm_storeu_si128((__m128i *)(dst+i), _mm_avg_epu8(x, z));
+            }
+#endif
+            for (; i < width*4; ++i) dst[i] = (a[i] + b[i] + 1) >> 1;
+        }
         if (c && jpeg_write_scanlines(c, &dst, 1) != 1) return 0;
     }
     return 1;
 }
 
-static int read_jpeg(struct jpeg_decompress_struct *d, uintptr_t input, uint8_t *pixels,
+static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
+                     uintptr_t input, uint64_t size, uint8_t *pixels,
                      int w, int h, int width, int height, int denom, int singleScan,
                      j_compress_ptr c, int quality, uint8_t **output, unsigned long *length) {
     jpeg_failure failure;
@@ -130,6 +161,7 @@ static int read_jpeg(struct jpeg_decompress_struct *d, uintptr_t input, uint8_t 
     d->out_color_space = JCS_EXT_RGBA;
     jpeg_calc_output_dimensions(d);
     int64_t cost = (int64_t)w * h * 6;
+    int rows = 0;
     if (compact_blocks(d)) {
         d->mem->request_virt_barray = request_blocks;
         d->mem->access_virt_barray = access_blocks;
@@ -148,13 +180,16 @@ static int read_jpeg(struct jpeg_decompress_struct *d, uintptr_t input, uint8_t 
             store->dense_cost = blocks * (10 + 63 * sizeof(JCOEF));
             cost = blocks * 10 + store->remaining;
         }
+        rows = prepare_rows(d, scans, &s, size, &cost, c ? 0 : (int64_t)width * height * 4);
     } else if (!jpeg_has_multiple_scans(d)) {
         // Sequential JPEG streams only need scanlines, never a full
         // coefficient array. Reserve a row workspace and the output.
         cost = (int64_t)w * 128 + (int64_t)width * height * 4 + (1 << 20);
     }
-    if (!mgReserveJPEG(input, cost)) return 0;
-    jpeg_start_decompress(d);
+    if (!rows) {
+        if (!mgReserveJPEG(input, cost)) return 0;
+        jpeg_start_decompress(d);
+    }
     if (d->output_components != 4) return 0;
     // Both codecs share this call's error boundary. No encoded bytes
     // escape until the entire input has been validated.
@@ -175,24 +210,31 @@ static int read_jpeg(struct jpeg_decompress_struct *d, uintptr_t input, uint8_t 
             }
         }
     }
+    if (rows) {
+        if (scans->row != d->total_iMCU_rows || !jpeg_finish_output(d)) return 0;
+        for (int i = 0; i < scans->created; ++i)
+            if (!jpeg_finish_decompress(&scans->later[i])) return 0;
+    }
     if (!jpeg_finish_decompress(d)) return 0;
     if (c) jpeg_finish_compress(c);
     return 1;
 }
 
-unsigned long mgJPEG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height,
+unsigned long mgJPEG(uintptr_t input, uint64_t size, uint8_t *pixels, int w, int h, int width, int height,
                      int denom, int singleScan, int quality, uint8_t **output) {
     struct jpeg_decompress_struct d = {0};
     struct jpeg_compress_struct c = {0};
     block_store store = {0};
+    row_scans scans = {0};
     d.client_data = &store;
     unsigned long length = 1;
-    int ok = read_jpeg(&d, input, pixels, w, h, width, height, denom, singleScan,
+    int ok = read_jpeg(&d, &scans, input, size, pixels, w, h, width, height, denom, singleScan,
                        output ? &c : NULL, quality, output, &length);
     if (output) {
         if (!ok && *output) c.dest->term_destination(&c);
         jpeg_destroy_compress(&c);
     }
+    free_scans(&scans);
     free_blocks(&store);
     jpeg_destroy_decompress(&d);
     return ok ? length : 0;

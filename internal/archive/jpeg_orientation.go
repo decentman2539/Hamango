@@ -3,6 +3,7 @@ package archive
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/binary"
 	"image"
 	"io"
@@ -10,6 +11,14 @@ import (
 
 // MaxThumbnailPixels limits uploaded images and decoders that may need a full frame.
 const MaxThumbnailPixels = 32_000_000
+
+// JPEGDecode supplies the archive entry length and the reader's admission
+// and cancellation policy. Unknown lengths use the streaming decoder.
+type JPEGDecode struct {
+	Context context.Context
+	Size    uint64
+	Reserve func(int64) error
+}
 
 // ImageHeader leaves the page ready for decoding when its header fits in
 // the buffer. For longer headers, the caller must reopen before decoding.

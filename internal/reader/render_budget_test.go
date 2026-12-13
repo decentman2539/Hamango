@@ -99,6 +99,31 @@ func TestPreviewReusesWarmedPage(t *testing.T) {
 	}
 }
 
+func TestFourCoreReadingAndPreviewSlots(t *testing.T) {
+	for _, requests := range [][]renderPriority{
+		{readingPage, readingPage, readingPage, readingPage},
+		{foreground, readingPage, readingPage},
+		{foreground, foreground},
+	} {
+		b := newRenderBudget(4)
+		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+		b.mu.Lock()
+		for _, priority := range requests {
+			if err := b.acquireSlot(ctx, priority); err != nil {
+				cancel()
+				b.mu.Unlock()
+				t.Fatalf("idle cores with %v: %v", requests, err)
+			}
+		}
+		cancel()
+		err := b.acquireSlot(ctx, readingPage)
+		b.mu.Unlock()
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("admitted an extra reader during %v: %v", requests, err)
+		}
+	}
+}
+
 func TestReadingOvertakesPreviewsWithoutStarvingThem(t *testing.T) {
 	b := newRenderBudget(1)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)

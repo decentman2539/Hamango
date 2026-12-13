@@ -348,13 +348,14 @@ func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadClos
 	case "jpeg", "png":
 		decode := func(r io.Reader, grant func(int64) error) error {
 			var err error
+			opts := archive.JPEGDecode{Context: ctx, Size: size, Reserve: grant}
 			if reading && format == "jpeg" && orientation == 1 {
-				encoded, err = archive.TranscodeJPEG(r, config, w, h, quality, grant)
+				encoded, err = archive.TranscodeJPEG(r, config, w, h, quality, opts)
 				if err != nil || encoded != nil {
 					return err
 				}
 			}
-			source, err = archive.DecodeThumbnail(r, format, config, w, h, grant)
+			source, err = archive.DecodeThumbnail(r, format, config, w, h, opts)
 			return err
 		}
 		err = decode(pixels, reserve)
