@@ -1,6 +1,6 @@
 module mangagopher
 
-go 1.22
+go 1.22.0
 
 require github.com/mattn/go-sqlite3 v1.14.32
 
@@ -18,6 +18,6 @@ require (
 
 require (
 	github.com/ebitengine/purego v0.8.1 // indirect
-	github.com/tetratelabs/wazero v1.8.1 // indirect
+	github.com/tetratelabs/wazero v1.9.0 // indirect
 	golang.org/x/sys v0.30.0 // indirect
 )
