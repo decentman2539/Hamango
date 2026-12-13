@@ -47,7 +47,7 @@ func TestMihonPageListRespectsLibraryAccess(t *testing.T) {
 		req := httptest.NewRequest("GET", "/api/v1/books/"+book.ID+"/pages", nil)
 		user := access.User{Admin: admin}
 		if !admin {
-			user.Permissions = map[int64]bool{1: false}
+			user.Permissions = map[string]bool{book.LibraryID: false}
 		}
 		req = req.WithContext(context.WithValue(req.Context(), scopeKey{}, user))
 		w := httptest.NewRecorder()
@@ -170,6 +170,7 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	primary := primaryLibrary(t, lib)
 	hiddenSource, err := lib.AddLibrary("Hidden", hidden)
 	if err != nil {
 		t.Fatal(err)
@@ -196,9 +197,12 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	shelf, err := store.Shelf(context.Background(), catalog.ShelfFilter{Libraries: []int64{1, 2}, Limit: 2})
+	shelf, err := store.Shelf(context.Background(), catalog.ShelfFilter{Libraries: []string{primary, hiddenSource.ID}, Limit: 2})
 	if err != nil || len(shelf.Items) != 2 {
 		t.Fatalf("fixture: %+v %v", shelf, err)
+	}
+	if shelf.Items[0].LibraryID != primary {
+		slices.Reverse(shelf.Items)
 	}
 	list := catalog.ReadList{Name: "Weekend", Books: []string{shelf.Items[1].ID, shelf.Items[0].ID}}
 	if err := lists.Save(&list); err != nil {
@@ -208,7 +212,7 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	collection := catalog.Collection{Name: "Atlas Picks", Series: []catalog.SeriesRef{{LibraryID: 2, Series: "Atlas"}, {LibraryID: 1, Series: "Atlas"}}}
+	collection := catalog.Collection{Name: "Atlas Picks", Series: []catalog.SeriesRef{{LibraryID: hiddenSource.ID, Series: "Atlas"}, {LibraryID: primary, Series: "Atlas"}}}
 	if err := collections.Save(&collection); err != nil {
 		t.Fatal(err)
 	}
@@ -223,10 +227,10 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 	if err := store.Replace(shelf.Items[1].ID, []string{"hidden-tag"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveSeriesMetadata(catalog.SeriesRef{LibraryID: 1, Series: "Atlas"}, catalog.SeriesMetadata{Publisher: "Visible Press", Genres: []string{"Fantasy"}}); err != nil {
+	if err := store.SaveSeriesMetadata(catalog.SeriesRef{LibraryID: primary, Series: "Atlas"}, catalog.SeriesMetadata{Publisher: "Visible Press", Genres: []string{"Fantasy"}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveSeriesMetadata(catalog.SeriesRef{LibraryID: 2, Series: "Atlas"}, catalog.SeriesMetadata{Publisher: "Hidden Press", Genres: []string{"Mystery"}}); err != nil {
+	if err := store.SaveSeriesMetadata(catalog.SeriesRef{LibraryID: hiddenSource.ID, Series: "Atlas"}, catalog.SeriesMetadata{Publisher: "Hidden Press", Genres: []string{"Mystery"}}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -243,12 +247,12 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 		}
 		for _, sample := range []struct{ path, want string }{
 			{"/api/shelf/genres", `["Fantasy"]`},
-			{"/api/shelf/genres?library=" + hiddenSource.PublicID, `[]`},
+			{"/api/shelf/genres?library=" + hiddenSource.ID, `[]`},
 			{"/api/shelf?genre=missing&genre=fantasy&tag=visible-tag", `"total":1`},
 			{"/api/series?genre=fantasy&tag=missing", `"total":0`},
 			{"/api/series?genre=Mystery", `"total":0`},
 			{"/api/series?mixed=true", `"seriesTotal":1`},
-			{"/api/series?mixed=true&library=" + hiddenSource.PublicID, `"bookTotal":0`},
+			{"/api/series?mixed=true&library=" + hiddenSource.ID, `"bookTotal":0`},
 		} {
 			request := httptest.NewRequest("GET", sample.path, nil)
 			request.AddCookie(cookies[0])
@@ -269,7 +273,7 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 			}
 			return stamp
 		}
-		ref := catalog.SeriesRef{LibraryID: 1, Series: "Atlas"}
+		ref := catalog.SeriesRef{LibraryID: primary, Series: "Atlas"}
 		metadata, err := store.SeriesMetadata(ref)
 		if err != nil {
 			t.Fatal(err)
@@ -378,7 +382,7 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 		}
 	}
 
-	if err := store.SaveSeriesMetadata(catalog.SeriesRef{LibraryID: 1, Series: "Atlas"}, catalog.SeriesMetadata{Status: "ONGOING", Publisher: "Visible Press", Summary: "Atlas description"}); err != nil {
+	if err := store.SaveSeriesMetadata(catalog.SeriesRef{LibraryID: primary, Series: "Atlas"}, catalog.SeriesMetadata{Status: "ONGOING", Publisher: "Visible Press", Summary: "Atlas description"}); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -485,7 +489,7 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 		{"size=1&page=1", 1, 2, 1, "Weekend"},
 		{"size=1&page=2", 0, 2, 2, ""},
 		{"size=1&page=2&unpaged=true", 2, 2, 0, newer.Name},
-		{"size=1&library_id=2&library_id=1", 1, 2, 0, newer.Name},
+		{"size=1&library_id=" + hiddenSource.ID + "&library_id=" + primary, 1, 2, 0, newer.Name},
 	} {
 		req := httptest.NewRequest("GET", "/api/v1/readlists?"+tc.query, nil)
 		req.Header.Set("X-API-Key", key.Secret)
@@ -509,8 +513,8 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 		status int
 		body   string
 	}{
-		{"/api/v1/readlists?search=week&library_id=1&page=0", 200, `"name":"Weekend"`},
-		{"/api/v1/readlists?search=week&library_id=2", 200, `"content":[]`},
+		{"/api/v1/readlists?search=week&library_id=" + primary + "&page=0", 200, `"name":"Weekend"`},
+		{"/api/v1/readlists?search=week&library_id=" + hiddenSource.ID, 200, `"content":[]`},
 		{"/api/v1/readlists?search=%5C%28first%5C%29", 200, `"name":"Alphabetical (first)"`},
 		{listPath, 200, `"filtered":true`},
 		{listPath + "/books?unpaged=true", 200, `"tags":["visible-tag"]`},
@@ -529,7 +533,7 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 		page, library string
 		count, total  int
 	}{
-		{"0", "1", 1, 1}, {"1", "1", 0, 1}, {"0", "2", 0, 0},
+		{"0", primary, 1, 1}, {"1", primary, 0, 1}, {"0", hiddenSource.ID, 0, 0},
 	} {
 		request := httptest.NewRequest("POST", "/api/v1/books/list?page="+tc.page+"&sort=metadata.title,desc", strings.NewReader(fmt.Sprintf(`{"search":"Color Study","condition":{"allOf":[{"deleted":{"operator":"isFalse"}},{"libraryId":{"operator":"is","value":%q}}]}}`, tc.library)))
 		request.Header.Set("X-API-Key", key.Secret)
@@ -549,7 +553,7 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 			response := httptest.NewRecorder()
 			handler.ServeHTTP(response, detail)
 			var found mihonBook
-			if err := json.Unmarshal(response.Body.Bytes(), &found); err != nil || response.Code != 200 || found.ID != book.ID || found.Metadata.NumberSort != book.Metadata.NumberSort || !slices.Equal(book.Metadata.Tags, found.Metadata.Tags) || book.LibraryID != "1" {
+			if err := json.Unmarshal(response.Body.Bytes(), &found); err != nil || response.Code != 200 || found.ID != book.ID || found.Metadata.NumberSort != book.Metadata.NumberSort || !slices.Equal(book.Metadata.Tags, found.Metadata.Tags) || book.LibraryID != primary || found.LibraryID != primary {
 				t.Fatalf("book detail: %d %s", response.Code, response.Body.String())
 			}
 		}
@@ -559,13 +563,13 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 	librariesResponse := httptest.NewRecorder()
 	handler.ServeHTTP(librariesResponse, librariesRequest)
 	var libraries []struct{ ID string }
-	if err := json.Unmarshal(librariesResponse.Body.Bytes(), &libraries); err != nil || librariesResponse.Code != 200 || len(libraries) != 1 || libraries[0].ID != "1" {
+	if err := json.Unmarshal(librariesResponse.Body.Bytes(), &libraries); err != nil || librariesResponse.Code != 200 || len(libraries) != 1 || libraries[0].ID != primary {
 		t.Fatalf("libraries: %d %s", librariesResponse.Code, librariesResponse.Body.String())
 	}
 	for _, tc := range []struct {
 		library string
 		total   int
-	}{{"1", 1}, {"2", 0}} {
+	}{{primary, 1}, {hiddenSource.ID, 0}} {
 		filtered := httptest.NewRequest("POST", mihonSeriesListPath, strings.NewReader(fmt.Sprintf(`{"condition":{"allOf":[{"anyOf":[{"libraryId":{"operator":"is","value":%q}}]}]}}`, tc.library)))
 		filtered.Header.Set("X-API-Key", key.Secret)
 		response := httptest.NewRecorder()
@@ -683,15 +687,12 @@ func TestMihonBrowserLinks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := lib.LibraryPublicID(1)
-	if err != nil {
-		t.Fatal(err)
-	}
+	key := primaryLibrary(t, lib)
 	mux := Handler(lib, nil, nil, nil, nil, nil, nil, nil)
 	for _, tc := range []struct{ path, location string }{
 		{"/books/book-id", "/#/book/book-id"},
 		{"/readlists/42", "/#/readlists/42"},
-		{"/series/" + mihonSeriesID(catalog.SeriesRef{LibraryID: 1, Series: "A/B #1"}), "/#/library/" + key + "/series/A%2FB%20%231"},
+		{"/series/" + mihonSeriesID(catalog.SeriesRef{LibraryID: key, Series: "A/B #1"}), "/#/library/" + key + "/series/A%2FB%20%231"},
 		{"/series/not-an-id", ""},
 	} {
 		response := httptest.NewRecorder()

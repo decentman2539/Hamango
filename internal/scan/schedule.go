@@ -15,12 +15,12 @@ type deadline struct {
 
 // Schedule tracks deadlines for a single scheduler goroutine. Its zero value is ready to use.
 type Schedule struct {
-	deadlines map[int64]deadline
+	deadlines map[string]deadline
 }
 
 // Check reconciles current settings and submits due scans. A rejected submission stays due.
 func (s *Schedule) Check(now time.Time, libraries []ScheduledLibrary, submit func(Scope) bool) {
-	next := make(map[int64]deadline, len(libraries))
+	next := make(map[string]deadline, len(libraries))
 	for _, library := range libraries {
 		if library.Interval <= 0 {
 			continue

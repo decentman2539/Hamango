@@ -46,9 +46,9 @@ func registerOPDSSearch(mux *http.ServeMux, lib *catalog.Library, store *catalog
 		groups := []searchGroup{}
 		if len(series.Items) > 0 {
 			group := searchGroup{Metadata: map[string]any{"title": "系列"}}
-			keys := publicLibraryKeys(sources)
+
 			for _, item := range series.Items {
-				group.Navigation = append(group.Navigation, opdsSeriesLink(keys[item.LibraryID], item.SeriesRef))
+				group.Navigation = append(group.Navigation, opdsSeriesLink(item.SeriesRef))
 			}
 			groups = append(groups, group)
 		}
@@ -62,7 +62,7 @@ func registerOPDSSearch(mux *http.ServeMux, lib *catalog.Library, store *catalog
 		more := page*size < max(series.Total, shelf.Total)
 		for _, category := range []struct {
 			title, path string
-			search      func(context.Context, string, []int64, bool, int) ([]catalog.NamedList, error)
+			search      func(context.Context, string, []string, bool, int) ([]catalog.NamedList, error)
 		}{{"系列合集", "/opds/v2/collections/", collections.SearchNames}, {"阅读列表", "/opds/v2/readlists/", lists.SearchNames}} {
 			matches, err := category.search(r.Context(), term, scope, false, offset)
 			if err != nil {

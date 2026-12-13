@@ -162,11 +162,11 @@ func TestRenameLibraries(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		id   int64
+		id   string
 		name string
 		ok   bool
 	}{
-		{1, " First ", true}, {second.ID, "First", false}, {1, " ", false}, {99, "Unknown", false}, {second.ID, "Other", true},
+		{lib.primaryID, " First ", true}, {second.ID, "First", false}, {lib.primaryID, " ", false}, {"unknown", "Unknown", false}, {second.ID, "Other", true},
 	} {
 		if _, err := lib.RenameLibrary(tc.id, tc.name); (err == nil) != tc.ok {
 			t.Fatalf("%+v: %v", tc, err)
@@ -301,7 +301,7 @@ func TestScanErrorsIdentifyLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = lib.RenameLibrary(1, "North"); err != nil {
+	if _, err = lib.RenameLibrary(lib.primaryID, "North"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = lib.AddLibrary("South", other); err != nil {
@@ -586,7 +586,7 @@ func TestAddLibraryUnderFilesystemRoot(t *testing.T) {
 	}
 	// Register the filesystem root without walking it during setup.
 	root := filepath.VolumeName(dir) + string(filepath.Separator)
-	if _, err := db.Exec("UPDATE library_roots SET path=? WHERE id=1", root); err != nil {
+	if _, err := db.Exec("UPDATE library_roots SET path=? WHERE is_primary=1", root); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := lib.AddLibrary("Nested", dir); err == nil {
@@ -670,7 +670,7 @@ func TestAmbiguousRenamedCopiesKeepOriginalReadingLists(t *testing.T) {
 	}
 	checkMembers := func(want []string) {
 		t.Helper()
-		ids, err := lists.MemberIDs(list.ID, 0, false, []int64{1})
+		ids, err := lists.MemberIDs(list.ID, 0, false, []string{lib.primaryID})
 		if err != nil || !slices.Equal(ids, want) {
 			t.Fatalf("members %v, want %v: %v", ids, want, err)
 		}
@@ -797,14 +797,14 @@ func BenchmarkKOReaderDuplicateLookup(b *testing.B) {
 	lib := Library{books: make([]Book, copies), byID: make(map[string]int, copies), documents: map[string][]string{"same": make([]string, copies)}}
 	for i := range copies {
 		id := fmt.Sprint(i)
-		lib.books[i] = Book{ID: id, LibraryID: 1}
+		lib.books[i] = Book{ID: id, LibraryID: testLibrary}
 		lib.byID[id] = i
 		lib.documents["same"][i] = id
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		if _, err := lib.DocumentBook("same", func(int64) bool { return true }); err != ErrAmbiguousDocument {
+		if _, err := lib.DocumentBook("same", func(string) bool { return true }); err != ErrAmbiguousDocument {
 			b.Fatal("expected ambiguous document")
 		}
 	}
@@ -903,8 +903,8 @@ func TestLibraryIDsAreNotReusedAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if next.ID <= first.ID {
-		t.Fatalf("reused library ID: previous=%d next=%d", first.ID, next.ID)
+	if next.ID == first.ID {
+		t.Fatalf("reused library ID: previous=%s next=%s", first.ID, next.ID)
 	}
 }
 
@@ -926,7 +926,7 @@ func TestRemoveLibraryRollsBackAndKeepsFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := lib.List()[1]
-	if err := lib.RemoveLibrary(source.ID, func(*sql.Tx, int64) error { return sql.ErrTxDone }); err != sql.ErrTxDone {
+	if err := lib.RemoveLibrary(source.ID, func(*sql.Tx, string) error { return sql.ErrTxDone }); err != sql.ErrTxDone {
 		t.Fatal(err)
 	}
 	if _, ok := lib.Lookup(old.ID); !ok {
@@ -967,7 +967,7 @@ func TestScanAndRemoveLibraryConcurrently(t *testing.T) {
 	release := make(chan struct{})
 	removed := make(chan error, 1)
 	go func() {
-		removed <- lib.RemoveLibrary(source.ID, func(*sql.Tx, int64) error {
+		removed <- lib.RemoveLibrary(source.ID, func(*sql.Tx, string) error {
 			close(entered)
 			<-release
 			return nil
@@ -1023,11 +1023,11 @@ func TestDeepScanReopensUnchangedArchives(t *testing.T) {
 	if _, err := lib.SetMetadata(book.ID, MetadataEdit{Title: &lockedTitle}); err != nil {
 		t.Fatal(err)
 	}
-	ordinary, err := lib.ScanLibrary(1, false)
+	ordinary, err := lib.ScanLibrary(lib.primaryID, false)
 	if err != nil || ordinary.Opened != 0 {
 		t.Fatal(ordinary, err)
 	}
-	deep, err := lib.DeepScanLibrary(1)
+	deep, err := lib.DeepScanLibrary(lib.primaryID)
 	if err != nil || deep.Books != 1 || deep.Opened != 1 || deep.OpenReasons["forced"] != 1 {
 		t.Fatal(deep, err)
 	}
@@ -1101,9 +1101,6 @@ func TestLibraryScanIntervalPersists(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.Exec("CREATE TABLE library_roots(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,path TEXT NOT NULL UNIQUE)"); err != nil {
-		t.Fatal(err)
-	}
 	lib, err := Open(root, db)
 	if err != nil {
 		t.Fatal(err)
@@ -1112,10 +1109,10 @@ func TestLibraryScanIntervalPersists(t *testing.T) {
 	if err != nil || len(sources) != 1 || sources[0].ScanHours != 0 {
 		t.Fatalf("default: %#v, %v", sources, err)
 	}
-	if err := lib.SetLibraryScanHours(1, 24); err != nil {
+	if err := lib.SetLibraryScanHours(lib.primaryID, 24); err != nil {
 		t.Fatal(err)
 	}
-	if err := lib.SetLibraryScanHours(1, 2); err == nil {
+	if err := lib.SetLibraryScanHours(lib.primaryID, 2); err == nil {
 		t.Fatal("invalid interval accepted")
 	}
 	lib, err = Open(root, db)
@@ -1142,7 +1139,7 @@ func TestInitialScanPublishesReadableVolumeBeforeCompletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	var firstID string
-	report, err := lib.ScanLibraryWithProgress(0, false, func(p scan.Progress) {
+	report, err := lib.ScanLibraryWithProgress("", false, func(p scan.Progress) {
 		if p.Phase != "archives" || p.Processed != 1 {
 			return
 		}
@@ -1201,7 +1198,7 @@ func TestInitialScanResumesFromCommittedVolume(t *testing.T) {
 				panic(value)
 			}
 		}()
-		_, err := lib.ScanLibraryWithProgress(0, false, func(p scan.Progress) {
+		_, err := lib.ScanLibraryWithProgress("", false, func(p scan.Progress) {
 			if p.Phase == "archives" && p.Processed == 1 {
 				books := lib.List()
 				if len(books) != 1 {
@@ -1225,3 +1222,6 @@ func TestInitialScanResumesFromCommittedVolume(t *testing.T) {
 		t.Fatalf("first volume identity changed: %+v", book)
 	}
 }
+
+const testLibrary = "A000000000001"
+const testOtherLibrary = "B000000000002"

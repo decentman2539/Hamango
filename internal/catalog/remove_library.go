@@ -9,8 +9,8 @@ var ErrPrimaryLibrary = errors.New("主书库由启动配置管理")
 
 // RemoveLibrary removes catalog records and invokes the owning stores' cleanup
 // in the same transaction. Volume identities remain available until cleanup ends.
-func (lib *Library) RemoveLibrary(id int64, cleanup ...func(*sql.Tx, int64) error) error {
-	if id == 1 {
+func (lib *Library) RemoveLibrary(id string, cleanup ...func(*sql.Tx, string) error) error {
+	if id == lib.primaryID {
 		return ErrPrimaryLibrary
 	}
 	lib.scanMu.Lock()

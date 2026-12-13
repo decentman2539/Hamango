@@ -72,14 +72,14 @@ func TestMetadataFollowsArchiveExceptLockedFields(t *testing.T) {
 		t.Fatalf("creator overrides: %+v %v", book, err)
 	}
 	store := &Tags{db: db}
-	for _, scope := range []int64{1, 2} {
-		creators, err := store.ShelfCreators(context.Background(), []int64{scope}, "")
-		if err != nil || (scope == 1 && len(creators) != 3) || (scope == 2 && len(creators) != 0) {
-			t.Fatalf("creator options in library %d: %+v %v", scope, creators, err)
+	for _, scope := range []string{lib.primaryID, testOtherLibrary} {
+		creators, err := store.ShelfCreators(context.Background(), []string{scope}, "")
+		if err != nil || (scope == lib.primaryID && len(creators) != 3) || (scope == testOtherLibrary && len(creators) != 0) {
+			t.Fatalf("creator options in library %s: %+v %v", scope, creators, err)
 		}
 	}
 
-	filter := ShelfFilter{Libraries: []int64{1}, Limit: 24, AnyCreators: []archive.Creator{{Role: "colorist", Name: "ada"}}}
+	filter := ShelfFilter{Libraries: []string{lib.primaryID}, Limit: 24, AnyCreators: []archive.Creator{{Role: "colorist", Name: "ada"}}}
 	page, err := store.Shelf(context.Background(), filter)
 	if err != nil || page.Total != 1 {
 		t.Fatalf("colorist match: %+v %v", page, err)
@@ -95,12 +95,12 @@ func TestMetadataFollowsArchiveExceptLockedFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, total := range map[string]int{"writer a": 1, "WRITER B": 1, writers: 1, "Ada": 0} {
-		page, err := store.Shelf(context.Background(), ShelfFilter{Libraries: []int64{1}, Limit: 24, Writer: name})
+		page, err := store.Shelf(context.Background(), ShelfFilter{Libraries: []string{lib.primaryID}, Limit: 24, Writer: name})
 		if err != nil || page.Total != total {
 			t.Fatalf("writer filter %q: %+v %v", name, page, err)
 		}
 	}
-	options, err := store.WriterSuggestions(context.Background(), []int64{1}, "", "writer")
+	options, err := store.WriterSuggestions(context.Background(), []string{lib.primaryID}, "", "writer")
 	if err != nil || len(options) != 2 || options[0] != "writer a" || options[1] != "writer b" {
 		t.Fatalf("writer suggestions: %v %v", options, err)
 	}
@@ -115,7 +115,7 @@ func TestMetadataFollowsArchiveExceptLockedFields(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	creators, err := store.ShelfCreators(context.Background(), []int64{1}, "")
+	creators, err := store.ShelfCreators(context.Background(), []string{lib.primaryID}, "")
 	if err != nil || len(creators) != 3 || creators[0].Name != "Ada" || creators[0].Role != "colorist" {
 		t.Fatalf("creators after upgrade before scan: %+v %v", creators, err)
 	}
@@ -167,7 +167,7 @@ func TestSearchFollowsWriterEditsAndUpgradesCachedBooks(t *testing.T) {
 	}
 	check := func(term string, want int) {
 		t.Helper()
-		result, err := store.Shelf(context.Background(), ShelfFilter{Libraries: []int64{1}, Limit: 24, Search: term})
+		result, err := store.Shelf(context.Background(), ShelfFilter{Libraries: []string{lib.primaryID}, Limit: 24, Search: term})
 		if err != nil || result.Total != want || len(result.Items) != want {
 			t.Fatalf("search %q: %+v %v", term, result, err)
 		}
@@ -188,7 +188,7 @@ func TestSearchFollowsWriterEditsAndUpgradesCachedBooks(t *testing.T) {
 	}
 	check(writer, 1)
 	for name, want := range map[string]int{" 林舟 ": 1, "林": 0, "Élodie": 0} {
-		page, err := store.Shelf(context.Background(), ShelfFilter{Libraries: []int64{1}, Limit: 24, Writer: name})
+		page, err := store.Shelf(context.Background(), ShelfFilter{Libraries: []string{lib.primaryID}, Limit: 24, Writer: name})
 		if err != nil || page.Total != want || len(page.Items) != want {
 			t.Fatalf("writer filter %q after upgrade: %+v, %v", name, page, err)
 		}
@@ -261,7 +261,7 @@ func TestConcurrentScanAndFieldEdits(t *testing.T) {
 			t.Fatalf("unexpected metadata after scan and patches: %+v", book)
 		}
 		for _, term := range []string{title, writer} {
-			result, err := store.Shelf(context.Background(), ShelfFilter{Libraries: []int64{1}, Limit: 24, Search: term})
+			result, err := store.Shelf(context.Background(), ShelfFilter{Libraries: []string{lib.primaryID}, Limit: 24, Search: term})
 			if err != nil || result.Total != 1 || len(result.Items) != 1 || result.Items[0].ID != id || result.Items[0].Title != title {
 				t.Fatalf("shelf search %q: %+v %v", term, result, err)
 			}
@@ -295,7 +295,7 @@ func TestRefreshMetadataUsesIndexedBooksAndKeepsLocks(t *testing.T) {
 	}
 	metadataBook(t, filename, "New", "Writer B")
 	metadataBook(t, filepath.Join(root, "Undiscovered.cbz"), "Undiscovered", "Writer C")
-	report, err := lib.RefreshLibraryMetadata(1)
+	report, err := lib.RefreshLibraryMetadata(lib.primaryID)
 	if err != nil || report.Opened != 1 || len(report.Errors) != 0 {
 		t.Fatal(report, err)
 	}
@@ -336,7 +336,7 @@ func TestAnalyzeLibraryUpdatesIndexedPageCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture(t, root, "Undiscovered.cbz")
-	report, err := lib.AnalyzeLibrary(1)
+	report, err := lib.AnalyzeLibrary(lib.primaryID)
 	if err != nil || report.Opened != 1 || len(report.Errors) != 0 {
 		t.Fatal(report, err)
 	}

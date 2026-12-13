@@ -31,7 +31,7 @@ type SeriesPage struct {
 	Total int          `json:"total"`
 }
 
-func (s *Tags) SeriesPage(ctx context.Context, libraries []int64, search string, limit, offset int) (SeriesPage, error) {
+func (s *Tags) SeriesPage(ctx context.Context, libraries []string, search string, limit, offset int) (SeriesPage, error) {
 	return s.seriesPage(ctx, ShelfFilter{Libraries: libraries, Limit: limit, Offset: offset}, search)
 }
 
@@ -167,7 +167,7 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 	query := `WITH grouped AS MATERIALIZED (` + groups + `),
  visible AS (SELECT * FROM grouped visible ORDER BY ` + order + ` LIMIT ? OFFSET ?),
  totals AS (SELECT count(*) AS total,count(loose_id) AS books FROM grouped)
- SELECT totals.total, totals.books, cover.id IS NOT NULL, coalesce(visible.library_id,0),
+ SELECT totals.total, totals.books, cover.id IS NOT NULL, coalesce(visible.library_id,''),
  coalesce(visible.loose_id,''),iif(visible.loose_id IS NULL,'',cover.title),iif(visible.loose_id IS NULL,0,cover.pages),
  coalesce(visible.series,''), coalesce(visible.volumes,0), coalesce(cover.id,''), coalesce(cover.modified,''),` + completed + `
  FROM totals LEFT JOIN visible ON true LEFT JOIN shelf cover ON cover.id=coalesce(visible.loose_id,` + seriesCoverID + `)

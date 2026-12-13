@@ -55,12 +55,7 @@ func registerOPDSGroups(mux *http.ServeMux, lib *catalog.Library, lists *catalog
 					found = true
 					title = row.Name
 					total = len(row.Series)
-					sources, err := readableSources(lib, user)
-					if err != nil {
-						http.Error(w, "无法读取书库", 500)
-						return
-					}
-					feed["navigation"] = collectionSeriesPage(row.Series, offset, publicLibraryKeys(sources))
+					feed["navigation"] = collectionSeriesPage(row.Series, offset)
 					break
 				}
 			} else {
@@ -111,13 +106,11 @@ func registerOPDSGroups(mux *http.ServeMux, lib *catalog.Library, lists *catalog
 	}
 }
 
-func collectionSeriesPage(series []catalog.SeriesRef, offset int, keys map[int64]string) []opdsLink {
+func collectionSeriesPage(series []catalog.SeriesRef, offset int) []opdsLink {
 	series = series[min(offset, len(series)):min(offset+size, len(series))]
 	links := make([]opdsLink, 0, len(series))
 	for _, member := range series {
-		if key, ok := keys[member.LibraryID]; ok {
-			links = append(links, opdsSeriesLink(key, member))
-		}
+		links = append(links, opdsSeriesLink(member))
 	}
 	return links
 }

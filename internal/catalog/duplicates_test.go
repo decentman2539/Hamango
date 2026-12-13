@@ -10,7 +10,7 @@ import (
 func TestDuplicateBooks(t *testing.T) {
 	lib := &Library{books: []Book{
 		{ID: "e", digest: "second"}, {ID: "d", digest: "second"},
-		{ID: "b", LibraryID: 2, digest: "first"}, {ID: "a", LibraryID: 1, digest: "first"},
+		{ID: "b", LibraryID: testOtherLibrary, digest: "first"}, {ID: "a", LibraryID: testLibrary, digest: "first"},
 		{ID: "c", digest: "unique"}, {ID: "f"}, {ID: "g"},
 	}}
 	var ids [][]string

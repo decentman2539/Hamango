@@ -220,7 +220,7 @@ func (p *Progress) History(user int64) ([]HistoryEntry, error) {
 }
 
 // MarkSeries updates all volumes in the selected library and series in one statement.
-func (p *Progress) MarkSeries(user, library int64, series string, completed bool) error {
+func (p *Progress) MarkSeries(user int64, library string, series string, completed bool) error {
 	if !completed {
 		_, err := p.db.Exec(`DELETE FROM progress WHERE user_id=? AND book_id IN
    (SELECT id FROM series_members WHERE library_id=? AND series=?)`, user, library, series)
@@ -233,7 +233,7 @@ func (p *Progress) MarkSeries(user, library int64, series string, completed bool
 	return err
 }
 
-func (p *Progress) RemoveLibraryProgress(tx *sql.Tx, id int64) error {
+func (p *Progress) RemoveLibraryProgress(tx *sql.Tx, id string) error {
 	_, err := tx.Exec("DELETE FROM progress WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?)", id)
 	return err
 }

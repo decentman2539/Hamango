@@ -16,6 +16,14 @@ func TestSessionResolutionDuringDatabaseWrite(t *testing.T) {
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
+	lib, err := catalog.Open(t.TempDir(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources, err := lib.Sources()
+	if err != nil {
+		t.Fatal(err)
+	}
 	accounts, closeReads, err := openAccounts(db, path)
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +48,7 @@ func TestSessionResolutionDuringDatabaseWrite(t *testing.T) {
 	resolved := make(chan bool, 1)
 	go func() {
 		user, err := accounts.Resolve(token)
-		resolved <- err == nil && user.Email == email && user.Download && user.CanRead(1)
+		resolved <- err == nil && user.Email == email && user.Download && user.CanRead(sources[0].ID)
 	}()
 	select {
 	case ok := <-resolved:

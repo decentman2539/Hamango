@@ -9,7 +9,7 @@ import (
 func BenchmarkSnapshotComparison(b *testing.B) {
 	previous := make([]Book, 50000)
 	for i := range previous {
-		previous[i].LibraryID = int64(i%2 + 1)
+		previous[i].LibraryID = []string{testLibrary, testOtherLibrary}[i%2]
 		previous[i].Pages = i%100 + 1
 	}
 	next := slices.Clone(previous)

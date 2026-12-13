@@ -193,19 +193,19 @@ func archiveDefaults(info archive.ComicInfo, title string) archive.ComicInfo {
 	return info
 }
 
-func (lib *Library) RefreshLibraryMetadata(id int64) (scan.Report, error) {
+func (lib *Library) RefreshLibraryMetadata(id string) (scan.Report, error) {
 	return lib.refreshIndexedBooks(id, false)
 }
 
-func (lib *Library) AnalyzeLibrary(id int64) (scan.Report, error) {
+func (lib *Library) AnalyzeLibrary(id string) (scan.Report, error) {
 	return lib.refreshIndexedBooks(id, true)
 }
 
-func (lib *Library) refreshIndexedBooks(id int64, analyze bool) (scan.Report, error) {
+func (lib *Library) refreshIndexedBooks(id string, analyze bool) (scan.Report, error) {
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
 	report := scan.Report{Errors: []string{}, OpenReasons: map[string]int{}}
-	var sourceID int64
+	var sourceID string
 	if err := lib.db.QueryRow("SELECT id FROM library_roots WHERE id=?", id).Scan(&sourceID); err != nil {
 		return report, err
 	}

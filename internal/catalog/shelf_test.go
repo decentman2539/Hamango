@@ -39,7 +39,7 @@ func TestSeriesWithLooseNamesake(t *testing.T) {
 		}
 		check := func(user int64, want bool) {
 			t.Helper()
-			q := ShelfFilter{Libraries: []int64{1}, Limit: 10, Mixed: true, UserID: user, IncludeProgress: true}
+			q := ShelfFilter{Libraries: []string{lib.primaryID}, Limit: 10, Mixed: true, UserID: user, IncludeProgress: true}
 			mixed, err := store.FilteredSeriesPage(ctx, q)
 			if err != nil {
 				t.Fatal(err)
@@ -67,7 +67,7 @@ func TestSeriesWithLooseNamesake(t *testing.T) {
 		}
 		check(7, false)
 	})
-	filter := ShelfFilter{Libraries: []int64{1}, Limit: 2, Mixed: true, Sort: "name-asc"}
+	filter := ShelfFilter{Libraries: []string{lib.primaryID}, Limit: 2, Mixed: true, Sort: "name-asc"}
 	first, err := store.FilteredSeriesPage(ctx, filter)
 	if err != nil || first.Total != 4 || first.MixedTotals == nil || first.SeriesTotal != 2 || first.BookTotal != 2 || len(first.Items) != 2 || first.Items[0].Volumes != 2 || first.Items[0].BookID != "" || first.Items[1].BookID != loose.ID || first.Items[1].Title != "A" || first.Items[1].Pages != 1 || first.Items[1].CoverID != loose.ID {
 		t.Fatalf("first page: %+v %v", first, err)
@@ -96,7 +96,7 @@ func TestSeriesWithLooseNamesake(t *testing.T) {
 	if err != nil || edited.Items[0].BookID != loose.ID {
 		t.Fatalf("edited title order: %+v %v", edited, err)
 	}
-	page, err := store.Shelf(ctx, ShelfFilter{Libraries: []int64{1}, Series: "A", Limit: 10})
+	page, err := store.Shelf(ctx, ShelfFilter{Libraries: []string{lib.primaryID}, Series: "A", Limit: 10})
 	if err != nil || page.Total != 2 {
 		t.Errorf("directory: %+v %v", page, err)
 	}
@@ -113,12 +113,12 @@ func TestSeriesWithLooseNamesake(t *testing.T) {
 	if err := progress.Save(1, loose.ID, 1); err != nil {
 		t.Fatal(err)
 	}
-	ref := SeriesRef{1, "A"}
+	ref := SeriesRef{lib.primaryID, "A"}
 	entry, err := store.SeriesReading(ref, 1)
 	if err != nil || entry.Total != 2 || entry.Completed != 0 || entry.BookID != books["A/1.cbz"].ID {
 		t.Errorf("reading: %+v %v", entry, err)
 	}
-	if err := progress.MarkSeries(1, 1, "A", false); err != nil {
+	if err := progress.MarkSeries(1, lib.primaryID, "A", false); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := progress.RecordedPage(1, loose.ID); err != nil || got != 1 {
@@ -160,7 +160,7 @@ func TestShelfPagesScopeTagsAndRefresh(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	q := ShelfFilter{Libraries: []int64{1}, Tags: []string{"A", "B", "A"}, Series: "Moon", Search: "mOoN", Limit: 1, Offset: 1}
+	q := ShelfFilter{Libraries: []string{lib.primaryID}, Tags: []string{"A", "B", "A"}, Series: "Moon", Search: "mOoN", Limit: 1, Offset: 1}
 	page, err := store.Shelf(context.Background(), q)
 	if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0].Title != "02" {
 		t.Fatalf("page %+v %v", page, err)
@@ -234,19 +234,20 @@ func TestSeriesPageGroupsByLibraryBeforePaging(t *testing.T) {
 	}
 	second := t.TempDir()
 	fixture(t, second, "Étoile/03.cbz")
-	if _, err = lib.AddLibrary("Second", second); err != nil {
+	added, err := lib.AddLibrary("Second", second)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = lib.Refresh(); err != nil {
 		t.Fatal(err)
 	}
-	page, err := store.SeriesPage(context.Background(), []int64{1, 2}, "éTOILE", 1, 1)
-	if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0].SeriesRef != (SeriesRef{2, "Étoile"}) {
+	page, err := store.SeriesPage(context.Background(), []string{lib.primaryID, added.ID}, "éTOILE", 1, 1)
+	if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0].SeriesRef != (SeriesRef{max(added.ID, lib.primaryID), "Étoile"}) {
 		t.Fatalf("%+v %v", page, err)
 	}
 	var coverID string
 	for _, book := range lib.List() {
-		if book.LibraryID == 1 && book.Source == "Étoile/01.cbz" {
+		if book.LibraryID == lib.primaryID && book.Source == "Étoile/01.cbz" {
 			coverID = book.ID
 			break
 		}
@@ -255,32 +256,32 @@ func TestSeriesPageGroupsByLibraryBeforePaging(t *testing.T) {
 		t.Fatal("missing first Étoile volume")
 	}
 
-	first, err := store.SeriesPage(context.Background(), []int64{1}, "éTOILE", 1, 0)
+	first, err := store.SeriesPage(context.Background(), []string{lib.primaryID}, "éTOILE", 1, 0)
 	if err != nil || len(first.Items) != 1 || first.Items[0].Volumes != 2 || first.Items[0].CoverID != coverID {
 		t.Fatalf("%+v %v", first, err)
 	}
-	page, err = store.SeriesPage(context.Background(), []int64{1}, "éTOILE", 1, 1)
+	page, err = store.SeriesPage(context.Background(), []string{lib.primaryID}, "éTOILE", 1, 1)
 	if err != nil || page.Total != 1 || len(page.Items) != 0 {
 		t.Fatalf("%+v %v", page, err)
 	}
-	initial, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []int64{1, 2}, Initial: "#", Limit: 1})
+	initial, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []string{lib.primaryID, added.ID}, Initial: "#", Limit: 1})
 	if err != nil || initial.Total != 3 || len(initial.Items) != 1 {
 		t.Fatalf("initial group: %+v, %v", initial, err)
 	}
-	initial, err = store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []int64{1}, Initial: "Z", Limit: 1})
+	initial, err = store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []string{lib.primaryID}, Initial: "Z", Limit: 1})
 	if err != nil || initial.Total != 0 {
 		t.Fatalf("initial Z: %+v, %v", initial, err)
 	}
 
 	for offset, name := range []string{"Moon", "maple"} {
-		p, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []int64{1}, Initial: "M", Limit: 1, Offset: offset})
+		p, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []string{lib.primaryID}, Initial: "M", Limit: 1, Offset: offset})
 		if err != nil || p.Total != 2 || len(p.Items) != 1 || p.Items[0].Series != name {
 			t.Fatalf("initial M, offset %d: %+v, %v", offset, p, err)
 		}
 	}
 
 	expected := 2
-	for _, libraryID := range []int64{1, 2} {
+	for _, libraryID := range []string{lib.primaryID, added.ID} {
 		ref := SeriesRef{libraryID, "Étoile"}
 		if err := store.SaveSeriesMetadata(ref, SeriesMetadata{TotalBookCount: &expected}); err != nil {
 			t.Fatal(err)
@@ -288,9 +289,9 @@ func TestSeriesPageGroupsByLibraryBeforePaging(t *testing.T) {
 	}
 	for _, tc := range []struct {
 		complete  string
-		libraryID int64
-	}{{"true", 1}, {"false", 2}} {
-		filter := ShelfFilter{Libraries: []int64{1, 2}, Search: "éTOILE", Complete: tc.complete, Limit: 24}
+		libraryID string
+	}{{"true", lib.primaryID}, {"false", added.ID}} {
+		filter := ShelfFilter{Libraries: []string{lib.primaryID, added.ID}, Search: "éTOILE", Complete: tc.complete, Limit: 24}
 		page, err := store.FilteredSeriesPage(context.Background(), filter)
 		if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].LibraryID != tc.libraryID {
 			t.Fatalf("complete=%s: %+v, %v", tc.complete, page, err)
@@ -299,8 +300,8 @@ func TestSeriesPageGroupsByLibraryBeforePaging(t *testing.T) {
 }
 
 func TestBookCardsPreserveVisibleOrder(t *testing.T) {
-	lib := Library{books: []Book{{ID: "a", LibraryID: 1}, {ID: "b", LibraryID: 1}, {ID: "c", LibraryID: 2}}, byID: map[string]int{"a": 0, "b": 1, "c": 2}}
-	cards := lib.BookCards([]string{"b", "missing", "c", "a"}, func(id int64) bool { return id == 1 })
+	lib := Library{books: []Book{{ID: "a", LibraryID: testLibrary}, {ID: "b", LibraryID: testLibrary}, {ID: "c", LibraryID: testOtherLibrary}}, byID: map[string]int{"a": 0, "b": 1, "c": 2}}
+	cards := lib.BookCards([]string{"b", "missing", "c", "a"}, func(id string) bool { return id == testLibrary })
 	if len(cards) != 2 || cards[0].ID != "b" || cards[1].ID != "a" {
 		t.Fatalf("%+v", cards)
 	}
@@ -340,7 +341,7 @@ INSERT INTO progress SELECT 1,id,1,10 FROM shelf WHERE title='Z';
 INSERT INTO progress SELECT 2,id,1,20 FROM shelf WHERE title='A';`); err != nil {
 		t.Fatal(err)
 	}
-	filtered, err := store.Shelf(context.Background(), ShelfFilter{Libraries: []int64{1}, ReleaseYears: []string{"2024", "2023"}, Limit: 1})
+	filtered, err := store.Shelf(context.Background(), ShelfFilter{Libraries: []string{lib.primaryID}, ReleaseYears: []string{"2024", "2023"}, Limit: 1})
 	if err != nil || filtered.Total != 1 || len(filtered.Items) != 1 || filtered.Items[0].Title != "A" {
 		t.Fatalf("release year filter: %+v, %v", filtered, err)
 	}
@@ -357,7 +358,7 @@ INSERT INTO progress SELECT 2,id,1,20 FROM shelf WHERE title='A';`); err != nil 
 		{"file-name-asc", 0, "A"}, {"file-name-desc", 0, "Z"},
 		{"file-size-asc", 0, "A"}, {"file-size-desc", 0, "Z"},
 	} {
-		page, err := store.Shelf(context.Background(), ShelfFilter{Libraries: []int64{1}, UserID: 1, Sort: tc.sort, Offset: tc.offset, Limit: 1})
+		page, err := store.Shelf(context.Background(), ShelfFilter{Libraries: []string{lib.primaryID}, UserID: 1, Sort: tc.sort, Offset: tc.offset, Limit: 1})
 		if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0].Title != tc.want {
 			t.Fatalf("%+v: %+v %v", tc, page, err)
 		}
@@ -373,7 +374,7 @@ func TestShelfTagSearchScopesAndContinues(t *testing.T) {
 	if _, err := store.db.Exec(shelfSchema); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.db.Exec("INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a',1,'S','A','a',2,''),('b',2,'S','B','b',2,''),('c',1,'Other','C','c',2,'')"); err != nil {
+	if _, err := store.db.Exec("INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a','A000000000001','S','A','a',2,''),('b','B000000000002','S','B','b',2,''),('c','A000000000001','Other','C','c',2,'')"); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Replace("a", []string{"Café", "night CAFÉ", "sun"}); err != nil {
@@ -385,11 +386,11 @@ func TestShelfTagSearchScopesAndContinues(t *testing.T) {
 	if err := store.Replace("c", []string{"Café other series"}); err != nil {
 		t.Fatal(err)
 	}
-	first, err := store.ShelfTags(context.Background(), []int64{1}, "S", "CAFÉ", "", 1)
+	first, err := store.ShelfTags(context.Background(), []string{testLibrary}, "S", "CAFÉ", "", 1)
 	if err != nil || !first.HasMore || len(first.Items) != 1 || first.Items[0] != "Café" {
 		t.Fatalf("%+v %v", first, err)
 	}
-	next, err := store.ShelfTags(context.Background(), []int64{1}, "S", "CAFÉ", first.Items[0], 1)
+	next, err := store.ShelfTags(context.Background(), []string{testLibrary}, "S", "CAFÉ", first.Items[0], 1)
 	if err != nil || next.HasMore || len(next.Items) != 1 || next.Items[0] != "night CAFÉ" {
 		t.Fatalf("%+v %v", next, err)
 	}
@@ -409,7 +410,7 @@ func TestNumericVolumeOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page, err := store.Shelf(context.Background(), ShelfFilter{Libraries: []int64{1}, Series: "Moon", Limit: 6})
+	page, err := store.Shelf(context.Background(), ShelfFilter{Libraries: []string{lib.primaryID}, Series: "Moon", Limit: 6})
 	if err != nil || len(page.Items) != 6 {
 		t.Fatal(page, err)
 	}
@@ -477,24 +478,24 @@ func TestSeriesPageFiltersBeforeGrouping(t *testing.T) {
 		}
 	}
 	total := 2
-	if err := store.SaveSeriesMetadata(SeriesRef{LibraryID: 1, Series: "A"}, SeriesMetadata{TotalBookCount: &total}); err != nil {
+	if err := store.SaveSeriesMetadata(SeriesRef{LibraryID: lib.primaryID, Series: "A"}, SeriesMetadata{TotalBookCount: &total}); err != nil {
 		t.Fatal(err)
 	}
-	complete, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []int64{1}, Search: "01", Complete: "true", Limit: 24})
+	complete, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []string{lib.primaryID}, Search: "01", Complete: "true", Limit: 24})
 	if err != nil || complete.Total != 1 || complete.Items[0].Series != "A" {
 		t.Fatalf("complete series: %+v, %v", complete, err)
 	}
 
 	total = 3
-	if err := store.SaveSeriesMetadata(SeriesRef{LibraryID: 1, Series: "A"}, SeriesMetadata{TotalBookCount: &total}); err != nil {
+	if err := store.SaveSeriesMetadata(SeriesRef{LibraryID: lib.primaryID, Series: "A"}, SeriesMetadata{TotalBookCount: &total}); err != nil {
 		t.Fatal(err)
 	}
-	incomplete, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []int64{1}, Complete: "false", Limit: 24})
+	incomplete, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []string{lib.primaryID}, Complete: "false", Limit: 24})
 	if err != nil || incomplete.Total != 1 || incomplete.Items[0].Series != "A" {
 		t.Fatalf("incomplete series: %+v, %v", incomplete, err)
 	}
 
-	result, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []int64{1}, Search: "01", Tags: []string{"keep"}, ExcludedTags: []string{"hide"}, Limit: 1})
+	result, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []string{lib.primaryID}, Search: "01", Tags: []string{"keep"}, ExcludedTags: []string{"hide"}, Limit: 1})
 	if err != nil || result.Total != 1 || len(result.Items) != 1 || result.Items[0].Series != "A" || result.Items[0].Volumes != 1 {
 		t.Fatalf("filtered series: %+v, %v", result, err)
 	}
@@ -506,7 +507,7 @@ func TestSeriesSortBeforePagination(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	_, err = store.db.Exec(shelfSchema + `INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a',1,'Alpha','A','match',2,'2026-12-01'),('b',1,'Zulu','B','match',2,'2026-12-03'),('c',2,'Zulu','C','match',2,'2026-12-03'),('d',2,'Other','D','excluded',2,''),('e',1,'Zulu','E','match',2,'2026-12-02'),('f',1,'Alpha','F','excluded',2,''),('g',1,'Alpha','G','excluded',2,'');
+	_, err = store.db.Exec(shelfSchema + `INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a','A000000000001','Alpha','A','match',2,'2026-12-01'),('b','A000000000001','Zulu','B','match',2,'2026-12-03'),('c','B000000000002','Zulu','C','match',2,'2026-12-03'),('d','B000000000002','Other','D','excluded',2,''),('e','A000000000001','Zulu','E','match',2,'2026-12-02'),('f','A000000000001','Alpha','F','excluded',2,''),('g','A000000000001','Alpha','G','excluded',2,'');
 CREATE TABLE discovery(book_id TEXT PRIMARY KEY,added INTEGER NOT NULL) WITHOUT ROWID;
 INSERT INTO discovery VALUES ('a',20),('b',30),('e',10),('f',1);
 CREATE TABLE progress(user_id INTEGER,book_id TEXT,page INTEGER,read_at INTEGER,PRIMARY KEY(user_id,book_id));
@@ -516,7 +517,7 @@ INSERT INTO progress VALUES (1,'a',1,10),(1,'b',1,5),(1,'e',1,20),(1,'f',1,30),(
 	}
 	for sort, want := range map[string][]string{"": {"a", "b", "c"}, "name-asc": {"a", "b", "c"}, "name-desc": {"b", "c", "a"}, "updated-desc": {"b", "c", "a"}, "updated-asc": {"a", "b", "c"}, "volumes-desc": {"b", "a", "c"}, "volumes-asc": {"a", "c", "b"}, "added-desc": {"a", "b", "c"}, "added-asc": {"b", "a", "c"}, "read-desc": {"b", "a", "c"}, "read-asc": {"a", "b", "c"}} {
 		for offset, id := range want {
-			page, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []int64{1, 2}, Search: "match", UserID: 1, Sort: sort, Limit: 1, Offset: offset})
+			page, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []string{testLibrary, testOtherLibrary}, Search: "match", UserID: 1, Sort: sort, Limit: 1, Offset: offset})
 			if err != nil || page.Total != 3 || len(page.Items) != 1 || page.Items[0].CoverID != id {
 				t.Fatalf("sort %q offset %d: got %+v, %v; want %s", sort, offset, page, err, id)
 			}
@@ -526,18 +527,18 @@ INSERT INTO progress VALUES (1,'a',1,10),(1,'b',1,5),(1,'e',1,20),(1,'f',1,30),(
 	if err != nil {
 		t.Fatal(err)
 	}
-	collection := Collection{Name: "Selected", Series: []SeriesRef{{1, "Zulu"}, {2, "Zulu"}, {1, "Alpha"}}}
+	collection := Collection{Name: "Selected", Series: []SeriesRef{{testLibrary, "Zulu"}, {testOtherLibrary, "Zulu"}, {testLibrary, "Alpha"}}}
 	if err := collections.Save(&collection); err != nil {
 		t.Fatal(err)
 	}
 	for offset, want := range []string{"Zulu", "Alpha"} {
-		page, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []int64{1}, CollectionID: collection.ID, Sort: "collection", Limit: 1, Offset: offset})
+		page, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []string{testLibrary}, CollectionID: collection.ID, Sort: "collection", Limit: 1, Offset: offset})
 		if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0].Series != want {
 			t.Fatalf("collection page %d: %+v, %v", offset, page, err)
 		}
 	}
 
-	filter := ShelfFilter{Libraries: []int64{1, 2}, Search: "match", Sort: "random-1234abcd", Limit: 3}
+	filter := ShelfFilter{Libraries: []string{testLibrary, testOtherLibrary}, Search: "match", Sort: "random-1234abcd", Limit: 3}
 	full, err := store.FilteredSeriesPage(context.Background(), filter)
 	if err != nil || full.Total != 3 || len(full.Items) != 3 {
 		t.Fatalf("random series: %+v, %v", full, err)
@@ -564,7 +565,7 @@ func TestCatalogQueriesHonorCancellation(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	filter := ShelfFilter{Libraries: []int64{1}, Search: "volume", Limit: 24}
+	filter := ShelfFilter{Libraries: []string{testLibrary}, Search: "volume", Limit: 24}
 	if _, err := store.Shelf(ctx, filter); !errors.Is(err, context.Canceled) {
 		t.Errorf("shelf: %v", err)
 	}

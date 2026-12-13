@@ -10,7 +10,7 @@ type ReadingCard struct {
 
 const cardColumns = "id,library_id,title,series,pages,modified"
 
-func (s *Tags) ReadingCards(user int64, libraries []int64, incomplete bool, limit, offset int) ([]ReadingCard, error) {
+func (s *Tags) ReadingCards(user int64, libraries []string, incomplete bool, limit, offset int) ([]ReadingCard, error) {
 	if limit < 1 || limit > 100 || offset < 0 {
 		return nil, errors.New("invalid pagination")
 	}
@@ -36,7 +36,7 @@ func (s *Tags) ReadingCards(user int64, libraries []int64, incomplete bool, limi
 	return cards, rows.Err()
 }
 
-func (s *Tags) RecentCards(user int64, libraries []int64, bySeries bool) ([]ShelfItem, error) {
+func (s *Tags) RecentCards(user int64, libraries []string, bySeries bool) ([]ShelfItem, error) {
 	scope, args := libraryFilter(libraries)
 	source := " FROM shelf JOIN discovery ON book_id=id WHERE " + scope
 	var query string

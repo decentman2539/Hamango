@@ -72,12 +72,13 @@ with tempfile.TemporaryDirectory() as directory:
             response.read()
         db = sqlite3.connect(database)
         with db:
+            library_id, = db.execute("SELECT id FROM library_roots WHERE is_primary=1").fetchone()
             for i in range(50_000):
                 book = f"{i:05}"
                 series = f"Series {i % 3000:04}"
                 title = "Volume " + book
-                db.execute("INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES(?,1,?,?,?,8,'')",
-                           (book, series, title, (title + " " + series).lower()))
+                db.execute("INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES(?,?,?,?,?,8,'')",
+                           (book, library_id, series, title, (title + " " + series).lower()))
                 tags = [tag_names[i % len(tag_names)]]
                 if i % 2 == 0:
                     tags.append(popular)

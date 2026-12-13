@@ -8,11 +8,11 @@ import (
 	"strconv"
 )
 
-func visibleCollections(store *catalog.Collections, lib *catalog.Library, canRead func(int64) bool, id int64) ([]catalog.Collection, error) {
+func visibleCollections(store *catalog.Collections, lib *catalog.Library, canRead func(string) bool, id int64) ([]catalog.Collection, error) {
 	return scopedCollections(store, lib, canRead, id, nil)
 }
 
-func scopedCollections(store *catalog.Collections, lib *catalog.Library, canRead func(int64) bool, id int64, filtered map[int64]bool) ([]catalog.Collection, error) {
+func scopedCollections(store *catalog.Collections, lib *catalog.Library, canRead func(string) bool, id int64, filtered map[int64]bool) ([]catalog.Collection, error) {
 	rows, err := store.Matching(id)
 	if err != nil || canRead == nil {
 		return rows, err

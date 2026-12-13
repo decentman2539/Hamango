@@ -52,7 +52,7 @@ func TestInitialScanDoesNotRematchPublishedCopies(t *testing.T) {
 			digestReads++
 		}
 	})
-	report, err := lib.ScanLibraryWithProgress(0, false, func(scan.Progress) {})
+	report, err := lib.ScanLibraryWithProgress("", false, func(scan.Progress) {})
 	if err != nil || report.Books != 130 || report.Opened != 130 {
 		t.Fatalf("initial scan: %+v, %v", report, err)
 	}
@@ -130,7 +130,7 @@ func TestInitialScanRetriesOnlyUnpublishedSuffix(t *testing.T) {
 		t.Fatal(err)
 	}
 	scanAll := func() (scan.Report, error) {
-		return lib.ScanLibraryWithProgress(0, false, func(scan.Progress) {})
+		return lib.ScanLibraryWithProgress("", false, func(scan.Progress) {})
 	}
 	if _, err := scanAll(); err == nil {
 		t.Fatal("expected the last batch to roll back")

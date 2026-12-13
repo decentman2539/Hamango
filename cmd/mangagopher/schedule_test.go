@@ -23,7 +23,11 @@ func TestScheduledScanPublishesNewVolume(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := lib.SetLibraryScanHours(1, 1); err != nil {
+	sources, err := lib.Sources()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := lib.SetLibraryScanHours(sources[0].ID, 1); err != nil {
 		t.Fatal(err)
 	}
 	jobs, err := scan.NewJobs(db, lib.ScanLibraryWithProgress)
@@ -48,7 +52,7 @@ func TestScheduledScanPublishesNewVolume(t *testing.T) {
 		t.Fatalf("scheduled scan published %d books", len(lib.List()))
 	}
 	history, err := jobs.Recent(context.Background())
-	if err != nil || len(history) != 1 || history[0].State != "done" || history[0].LibraryID != 1 {
+	if err != nil || len(history) != 1 || history[0].State != "done" || history[0].LibraryID != sources[0].ID {
 		t.Fatalf("history: %+v, %v", history, err)
 	}
 }

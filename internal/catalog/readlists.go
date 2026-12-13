@@ -165,7 +165,7 @@ type ListNavigation struct {
 	Next     string `json:"next"`
 }
 
-func (l *ReadLists) Navigation(listID int64, bookID string, libraries []int64) (ListNavigation, error) {
+func (l *ReadLists) Navigation(listID int64, bookID string, libraries []string) (ListNavigation, error) {
 	members, args := listMemberRows(false, libraries)
 	query := `WITH target AS MATERIALIZED (
  SELECT member.key AS position FROM readlists list CROSS JOIN json_each(list.books) member
@@ -208,7 +208,7 @@ type ListReading struct {
 	Page   int    `json:"page"`
 }
 
-func (l *ReadLists) Reading(listID, user int64, libraries []int64) (ListReading, error) {
+func (l *ReadLists) Reading(listID, user int64, libraries []string) (ListReading, error) {
 	members, args := listMemberRows(false, libraries)
 	query := `SELECT shelf.id, coalesce(p.page,0)` + members + `
  LEFT JOIN progress AS p ON p.book_id=shelf.id AND p.user_id=?
@@ -223,7 +223,7 @@ func (l *ReadLists) Reading(listID, user int64, libraries []int64) (ListReading,
 	return reading, err
 }
 
-func (l *ReadLists) RemoveLibraryMembers(tx *sql.Tx, id int64) error {
+func (l *ReadLists) RemoveLibraryMembers(tx *sql.Tx, id string) error {
 	_, err := tx.Exec(`UPDATE `+l.table+` SET revision=revision+1, modified_at=?, books=(
  SELECT json_group_array(value) FROM (
  SELECT value FROM json_each(books) WHERE value NOT IN (SELECT id FROM volume_identity WHERE library_id=?) ORDER BY key

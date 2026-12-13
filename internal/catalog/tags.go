@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/mattn/go-sqlite3"
@@ -24,8 +23,8 @@ func init() {
 		}, true); err != nil {
 			return err
 		}
-		return conn.RegisterFunc("series_shuffle", func(seed string, library int64, series string) []byte {
-			key := sha256.Sum256([]byte(seed + "/" + strconv.FormatInt(library, 10) + "/" + series))
+		return conn.RegisterFunc("series_shuffle", func(seed string, library string, series string) []byte {
+			key := sha256.Sum256([]byte(seed + "/" + library + "/" + series))
 			return key[:]
 		}, true)
 	}})
@@ -225,7 +224,7 @@ func (s *Tags) Books(lib *Library, filter []string) ([]Book, error) {
 	return selected, rows.Err()
 }
 
-func (s *Tags) RemoveLibraryData(tx *sql.Tx, id int64) error {
+func (s *Tags) RemoveLibraryData(tx *sql.Tx, id string) error {
 	for _, query := range []string{
 		"DELETE FROM book_tags WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?)",
 		"DELETE FROM series_genres WHERE library_id=?",

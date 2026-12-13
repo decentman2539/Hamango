@@ -7,7 +7,7 @@ import {completedScan,libraries,seriesPath,message} from './library'
 import {user} from './session'
 import {restoreShelfScroll} from './shelfScroll'
 
-interface Series { libraryId:number; series:string }
+interface Series { libraryId:string; series:string }
 interface Collection { id:number; revision:number; name:string; series:Series[] }
 const route=useRoute(), router=useRouter()
 const rows=ref<Collection[]>([]), loadState=ref<'loading'|'ready'|'error'>('loading'), busy=ref(false)

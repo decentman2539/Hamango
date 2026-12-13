@@ -19,7 +19,7 @@ type OfflinePreview struct {
 	Revision string `json:"revision,omitempty"`
 }
 
-func (lib *Library) PreviewOfflineVolumes(ctx context.Context, library int64) (OfflinePreview, error) {
+func (lib *Library) PreviewOfflineVolumes(ctx context.Context, library string) (OfflinePreview, error) {
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
 	ids, err := offlineVolumeIDs(ctx, lib.db, library)
@@ -37,7 +37,7 @@ func offlineRevision(scope []byte) string {
 
 var ErrOfflineCandidatesChanged = errors.New("离线卷册已变化，请重新检查")
 
-func (lib *Library) ClearOfflineVolumes(ctx context.Context, library int64, expected string, cleanup ...func(*sql.Tx, string) error) (int, error) {
+func (lib *Library) ClearOfflineVolumes(ctx context.Context, library string, expected string, cleanup ...func(*sql.Tx, string) error) (int, error) {
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
 	tx, err := lib.db.BeginTx(ctx, nil)
@@ -86,7 +86,7 @@ type offlineQuery interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
-func offlineVolumeIDs(ctx context.Context, db offlineQuery, library int64) ([]string, error) {
+func offlineVolumeIDs(ctx context.Context, db offlineQuery, library string) ([]string, error) {
 	var root string
 	if err := db.QueryRowContext(ctx, "SELECT path FROM library_roots WHERE id=?", library).Scan(&root); err != nil {
 		return nil, err

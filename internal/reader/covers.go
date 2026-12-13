@@ -513,7 +513,7 @@ func coverSize(w, h, orientation int) (int, int) {
 	return max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))
 }
 
-func (c *Covers) RemoveLibraryCovers(tx *sql.Tx, id int64) error {
+func (c *Covers) RemoveLibraryCovers(tx *sql.Tx, id string) error {
 	_, err := tx.Exec("DELETE FROM covers WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?); DELETE FROM cover_candidates WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?)", id, id)
 	return err
 }

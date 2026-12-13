@@ -5,12 +5,12 @@ import {computed, nextTick, ref, watch} from 'vue'
 import {useRouter} from 'vue-router'
 import {useVolumeImport} from './volumeImport'
 import {user} from './session'
-import {completedScan, libraries, libraryKey, scan, scanning, type LibrarySource} from './library'
+import {completedScan, libraries, scan, scanning, type LibrarySource} from './library'
 
 const router = useRouter()
 
 // Multi-select state for contextual top action bar
-const selectedIds = ref<number[]>([])
+const selectedIds = ref<string[]>([])
 const selectedLibraries = computed(() =>
   libraries.value.filter(l => selectedIds.value.includes(l.id))
 )
@@ -21,7 +21,7 @@ const allSelected = computed(() =>
   libraries.value.length > 0 && selectedIds.value.length === libraries.value.length
 )
 
-function toggleSelect(id: number) {
+function toggleSelect(id: string) {
   if (selectedIds.value.includes(id)) {
     selectedIds.value = selectedIds.value.filter(x => x !== id)
   } else {
@@ -91,11 +91,11 @@ function hideSuggestions() {
 
 const {importing, results, activeFile, skippedUploads, retryBatch, retryUpload, resultLibrary, importVolume, uploadPercent, cancelUpload} = useVolumeImport()
 
-const offline = ref<{id: number; message: string; revision?: string}>()
-async function checkOffline(id: number) {
+const offline = ref<{id: string; message: string; revision?: string}>()
+async function checkOffline(id: string) {
   offline.value = {id, message: '正在检查离线卷册…'}
   try {
-    const response = await fetch(`/api/libraries/${libraryKey(id)}/offline`)
+    const response = await fetch(`/api/libraries/${id}/offline`)
     if (offline.value?.id !== id) return
     if (!response.ok) throw Error((await response.text()).trim())
     const {count, revision} = await response.json()
@@ -107,10 +107,10 @@ async function checkOffline(id: number) {
   }
 }
 
-async function clearOffline(id: number, revision: string) {
+async function clearOffline(id: string, revision: string) {
   offline.value = {id, message: '正在清理离线卷册…'}
   try {
-    const response = await fetch(`/api/libraries/${libraryKey(id)}/offline`, {
+    const response = await fetch(`/api/libraries/${id}/offline`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(revision),
@@ -124,7 +124,7 @@ async function clearOffline(id: number, revision: string) {
 }
 
 // Rename
-const editing = ref<number>()
+const editing = ref<string>()
 const draft = ref('')
 const renameError = ref('')
 const renaming = ref(false)
@@ -138,13 +138,13 @@ async function editName(library: LibrarySource) {
   nameInputs.value[0]?.select()
 }
 
-async function saveName(id: number) {
+async function saveName(id: string) {
   if (renaming.value) return
   const editor = user.value
   renaming.value = true
   renameError.value = ''
   try {
-    const response = await fetch('/api/libraries/' + libraryKey(id), {
+    const response = await fetch('/api/libraries/' + id, {
       method: 'PATCH',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({name: draft.value}),
@@ -162,7 +162,7 @@ async function saveName(id: number) {
 }
 
 // Schedule
-const scheduled = ref<number>()
+const scheduled = ref<string>()
 const scanHours = ref(0)
 const scheduleError = ref('')
 const savingSchedule = ref(false)
@@ -174,14 +174,14 @@ function editSchedule(library: LibrarySource) {
   scheduleError.value = ''
 }
 
-async function saveSchedule(id: number) {
+async function saveSchedule(id: string) {
   if (savingSchedule.value) return
   const editor = user.value
   const hours = scanHours.value
   savingSchedule.value = true
   scheduleError.value = ''
   try {
-    const response = await fetch(`/api/libraries/${libraryKey(id)}/scan-schedule`, {
+    const response = await fetch(`/api/libraries/${id}/scan-schedule`, {
       method: 'PUT',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({scanHours: hours}),
@@ -209,7 +209,7 @@ async function removeLibrary() {
   deleting.value = true
   removeError.value = ''
   try {
-    const response = await fetch('/api/libraries/' + library.publicId, {method: 'DELETE'})
+    const response = await fetch('/api/libraries/' + library.id, {method: 'DELETE'})
     if (!response.ok) throw Error(response.status === 404 ? '书库已移除' : '无法移除书库，请重试')
     if (user.value !== owner) return
     libraries.value = libraries.value.filter(source => source.id !== library.id)
@@ -242,7 +242,7 @@ async function addLibrary() {
     name.value = ''
     path.value = ''
     showAddModal.value = false
-    if (router.currentRoute.value === origin) await router.push('/library/' + library.publicId)
+    if (router.currentRoute.value === origin) await router.push('/library/' + library.id)
   } catch (e) {
     error.value = e instanceof Error ? e.message : '无法添加书库'
   } finally {
@@ -274,7 +274,7 @@ async function addLibrary() {
             导入卷册
             <input type="file" multiple accept=".cbz,.zip,.pdf,.epub" :disabled="!!importing" @change="importVolume(singleSelected.id, $event)" hidden>
           </label>
-          <button v-if="singleSelected && libraries.length > 1" type="button" class="btn-xs btn-danger" @click="removing = singleSelected; removeError = ''">移除</button>
+          <button v-if="singleSelected && !singleSelected.primary" type="button" class="btn-xs btn-danger" @click="removing = singleSelected; removeError = ''">移除</button>
         </div>
       </div>
 
@@ -322,7 +322,7 @@ async function addLibrary() {
                 <Folder :size="18" aria-hidden="true"/>
               </span>
               <div class="lib-title-text">
-                <RouterLink :to="'/library/' + lib.publicId" class="lib-name" @click.stop>{{ lib.name }}</RouterLink>
+                <RouterLink :to="'/library/' + lib.id" class="lib-name" @click.stop>{{ lib.name }}</RouterLink>
                 <span class="lib-schedule-tag">定时扫描：{{ frequencies.get(lib.scanHours) || '关闭' }}</span>
               </div>
             </div>

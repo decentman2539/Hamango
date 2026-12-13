@@ -15,7 +15,7 @@ import (
 )
 
 const identitySchema = `CREATE TABLE IF NOT EXISTS volume_identity (
- id TEXT PRIMARY KEY, library_id INTEGER NOT NULL, source TEXT NOT NULL, digest TEXT NOT NULL
+ id TEXT PRIMARY KEY, library_id TEXT NOT NULL, source TEXT NOT NULL, digest TEXT NOT NULL
 ) WITHOUT ROWID;
  CREATE INDEX IF NOT EXISTS volume_identity_digest ON volume_identity(digest);`
 
@@ -120,11 +120,11 @@ func (d *archiveDigester) identifyStream(ctx context.Context, src io.Reader) (ar
 }
 
 type volumePath struct {
-	library int64
+	library string
 	source  string
 }
 type volumeContent struct {
-	library int64
+	library string
 	digest  string
 }
 type identityRecord struct {

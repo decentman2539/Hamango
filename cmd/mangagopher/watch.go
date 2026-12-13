@@ -14,7 +14,7 @@ func watchSources(ctx context.Context, ticks <-chan time.Time, sources func() ([
 		cancel context.CancelFunc
 		done   chan struct{}
 	}
-	active := map[int64]registration{}
+	active := map[string]registration{}
 	defer func() {
 		for _, entry := range active {
 			entry.cancel()
@@ -27,7 +27,7 @@ func watchSources(ctx context.Context, ticks <-chan time.Time, sources func() ([
 		if err != nil {
 			log.Printf("读取监视书库: %v", err)
 		} else {
-			wanted := make(map[int64]catalog.Source, len(current))
+			wanted := make(map[string]catalog.Source, len(current))
 			for _, source := range current {
 				wanted[source.ID] = source
 			}

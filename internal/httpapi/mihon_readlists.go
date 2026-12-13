@@ -36,7 +36,7 @@ func registerMihonReadLists(mux *http.ServeMux, lib *catalog.Library, tags *cata
 	if lists == nil {
 		return
 	}
-	visible := func(row catalog.ReadList, scope []int64) mihonReadList {
+	visible := func(row catalog.ReadList, scope []string) mihonReadList {
 		result := mihonReadList{ID: strconv.FormatInt(row.ID, 10), Name: row.Name, BookIDs: make([]string, 0, len(row.Books))}
 		for _, id := range row.Books {
 			if book, ok := lib.Lookup(id); ok && slices.Contains(scope, book.LibraryID) && !strings.EqualFold(filepath.Ext(book.Path), ".epub") {
@@ -76,7 +76,7 @@ func registerMihonReadLists(mux *http.ServeMux, lib *catalog.Library, tags *cata
 		}
 		if values := query["library_id"]; len(values) > 0 {
 			requested := strings.Split(strings.Join(values, ","), ",")
-			scope = slices.DeleteFunc(scope, func(id int64) bool { return !slices.Contains(requested, strconv.FormatInt(id, 10)) })
+			scope = slices.DeleteFunc(scope, func(id string) bool { return !slices.Contains(requested, id) })
 		}
 		rows, err := lists.All()
 		if err != nil {

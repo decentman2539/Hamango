@@ -111,7 +111,7 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
 <div class="wrap">
   <ShelfFilters v-model:ready="filtersReady" :revision="completedScan">
     <template #heading>
-      <h1>{{libraries.find(l=>l.publicId===library)?.name || (library ? '书库不可用' : '全部书库')}}</h1>
+      <h1>{{libraries.find(l=>l.id===library)?.name || (library ? '书库不可用' : '全部书库')}}</h1>
       <span v-if="!error && (!loading || keepVisibleDuringRefresh)" class="shelf-count">{{counts}}</span>
     </template>
     <template #before>

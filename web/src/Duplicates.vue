@@ -7,7 +7,7 @@ import {routePage} from './pagination'
 import {restoreShelfScroll} from './shelfScroll'
 import {user} from './session'
 
-interface DuplicateBook { id: string; title: string; libraryId: number; source: string }
+interface DuplicateBook { id: string; title: string; libraryId: string; source: string }
 const groups = ref<DuplicateBook[][]>([])
 const state = ref<'loading' | 'ready' | 'error'>('loading')
 const retry = ref(0)

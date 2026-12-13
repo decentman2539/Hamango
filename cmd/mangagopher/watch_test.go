@@ -13,7 +13,7 @@ func TestWatchSourcesReload(t *testing.T) {
 	defer cancel()
 	ticks := make(chan time.Time)
 	configs := make(chan []catalog.Source, 1)
-	configs <- []catalog.Source{{ID: 1, Path: "/old"}}
+	configs <- []catalog.Source{{ID: "A000000000001", Path: "/old"}}
 	events := make(chan string, 8)
 	done := make(chan struct{})
 	go func() {
@@ -40,7 +40,7 @@ func TestWatchSourcesReload(t *testing.T) {
 		}
 	}
 	expect("/old")
-	configs <- []catalog.Source{{ID: 1, Path: "/new"}}
+	configs <- []catalog.Source{{ID: "A000000000001", Path: "/new"}}
 	ticks <- time.Now()
 	expect("stop /old")
 	expect("reconcile /new")

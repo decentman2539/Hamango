@@ -219,7 +219,7 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 	mux.HandleFunc("GET /api/shelf/release-years", handler)
 }
 
-func visibleLibraries(lib *catalog.Library, r *http.Request, filter string) ([]int64, error) {
+func visibleLibraries(lib *catalog.Library, r *http.Request, filter string) ([]string, error) {
 	sources, err := readableSources(lib, currentUser(r))
 	if err != nil {
 		return nil, err
@@ -227,10 +227,10 @@ func visibleLibraries(lib *catalog.Library, r *http.Request, filter string) ([]i
 	return libraryScope(sources, filter), nil
 }
 
-func libraryScope(sources []catalog.Source, filter string) []int64 {
-	var allowed []int64
+func libraryScope(sources []catalog.Source, filter string) []string {
+	var allowed []string
 	for _, source := range sources {
-		if filter == "" || filter == source.PublicID {
+		if filter == "" || filter == source.ID {
 			allowed = append(allowed, source.ID)
 		}
 	}

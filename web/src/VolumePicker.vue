@@ -2,7 +2,7 @@
 import {ChevronLeft as PageBack, ChevronRight as PageNext} from '@lucide/vue'
 import type {LocationQueryRaw} from 'vue-router'
 import {computed, nextTick, ref, watch} from 'vue'
-import {cardSubtitles, libraryKey, completedScan, type Book} from './library'
+import {cardSubtitles, completedScan, type Book} from './library'
 
 import {loadShelfPage, type ShelfCard} from './shelfPages'
 import {user} from './session'
@@ -46,7 +46,7 @@ watch([opened, page, attempt, completedScan], async ([visible, currentPage], _, 
   failed.value = false
   try {
     const params = new URLSearchParams({
-      library: libraryKey(props.book.libraryId),
+      library: props.book.libraryId,
       series: props.book.series,
       page: String(currentPage)
     })

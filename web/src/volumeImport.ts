@@ -1,5 +1,5 @@
 import {onScopeDispose, ref} from 'vue'
-import {checkCatalogVersion, libraryKey} from './library'
+import {checkCatalogVersion} from './library'
 
 function uploadVolume(url: string, file: File, signal: AbortSignal, report: (percent: number | undefined) => void) {
   return new Promise<{id:string}>((resolve, reject) => {
@@ -33,9 +33,9 @@ function uploadVolume(url: string, file: File, signal: AbortSignal, report: (per
 
 export function useVolumeImport() {
   const uploadPercent = ref<number>()
-  const importing = ref<number>()
+  const importing = ref<string>()
   const results = ref<{name?:string; id?:string; message:string}[]>([])
-  const resultLibrary = ref<number>()
+  const resultLibrary = ref<string>()
   const activeFile = ref<string>()
   const skippedUploads = ref(0)
   let upload: AbortController | undefined
@@ -46,10 +46,10 @@ export function useVolumeImport() {
     if (uploadPercent.value !== 100) upload?.abort(Error('已取消上传'))
   }
 
-  type UploadBatch = {library:number; files:File[]; showNames:boolean}
+  type UploadBatch = {library:string; files:File[]; showNames:boolean}
   const retryBatch = ref<UploadBatch>()
 
-  async function importVolume(library: number, event: Event) {
+  async function importVolume(library: string, event: Event) {
     const input = event.target as HTMLInputElement
     const files = Array.from(input.files ?? [])
     input.value = ''
@@ -74,7 +74,7 @@ export function useVolumeImport() {
           uploadPercent.value = undefined
           const query = new URLSearchParams({name:file.name})
           try {
-            return await uploadVolume(`/api/libraries/${libraryKey(library)}/import?${query}`, file, controller.signal, percent => {
+            return await uploadVolume(`/api/libraries/${library}/import?${query}`, file, controller.signal, percent => {
               uploadPercent.value = percent
             })
           } catch (error) {
@@ -90,7 +90,7 @@ export function useVolumeImport() {
     }
   }
 
-  async function runImport(library: number, entries: {name?:string; submit: () => Promise<{id:string}>}[], signal: AbortSignal, retry: boolean) {
+  async function runImport(library: string, entries: {name?:string; submit: () => Promise<{id:string}>}[], signal: AbortSignal, retry: boolean) {
     if (importing.value) return
     importing.value = library
     resultLibrary.value = library

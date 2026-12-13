@@ -19,7 +19,7 @@ func longSeriesStore(b *testing.B) *Tags {
 		b.Fatal(err)
 	}
 	_, err = store.db.Exec(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<10000)
- INSERT INTO shelf(id,library_id,series,title,search,pages,modified) SELECT cast(i AS TEXT),1,'Moon',cast(i AS TEXT),'',1,'' FROM n`)
+ INSERT INTO shelf(id,library_id,series,title,search,pages,modified) SELECT cast(i AS TEXT),'A000000000001','Moon',cast(i AS TEXT),'',1,'' FROM n`)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -33,7 +33,7 @@ func BenchmarkLongSeriesReading(b *testing.B) {
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		entry, err := store.SeriesReading(SeriesRef{1, "Moon"}, 1)
+		entry, err := store.SeriesReading(SeriesRef{testLibrary, "Moon"}, 1)
 		if err != nil || entry.BookID != "1" || entry.Total != 10000 || entry.Completed != 0 {
 			b.Fatal(entry, err)
 		}
@@ -44,7 +44,7 @@ func BenchmarkLongSeriesDetail(b *testing.B) {
 	store := longSeriesStore(b)
 	for _, position := range []int{1, 5000, 10000} {
 		b.Run(strconv.Itoa(position), func(b *testing.B) {
-			book := Book{ID: strconv.Itoa(position), LibraryID: 1, Series: "Moon"}
+			book := Book{ID: strconv.Itoa(position), LibraryID: testLibrary, Series: "Moon"}
 			previous, next := "", ""
 			if position > 1 {
 				previous = strconv.Itoa(position - 1)
@@ -87,7 +87,7 @@ func BenchmarkLongReadListNavigation(b *testing.B) {
 			}
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {
-				nav, err := lists.Navigation(list.ID, list.Books[index], []int64{1})
+				nav, err := lists.Navigation(list.ID, list.Books[index], []string{testLibrary})
 				if err != nil || nav.Previous != previous || nav.Next != next {
 					b.Fatal(nav, err)
 				}

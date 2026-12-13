@@ -14,11 +14,11 @@ import (
 )
 
 type User struct {
-	ID          int64          `json:"id"`
-	Email       string         `json:"email"`
-	Permissions map[int64]bool `json:"permissions,omitempty"`
-	Download    bool           `json:"download"`
-	Admin       bool           `json:"admin"`
+	ID          int64           `json:"id"`
+	Email       string          `json:"email"`
+	Permissions map[string]bool `json:"permissions,omitempty"`
+	Download    bool            `json:"download"`
+	Admin       bool            `json:"admin"`
 }
 type Accounts struct{ db, credentials *sql.DB }
 
@@ -29,7 +29,7 @@ func New(db *sql.DB) (*Accounts, error) {
 // NewWithCredentialReader uses a separate pool for read-only request authentication.
 func NewWithCredentialReader(db, credentials *sql.DB) (*Accounts, error) {
 	_, err := db.Exec(keySchema + `CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE NOT NULL,password BLOB NOT NULL,admin INTEGER NOT NULL);
- CREATE TABLE IF NOT EXISTS sessions(hash BLOB PRIMARY KEY,user_id INTEGER NOT NULL,expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS library_permissions(user_id INTEGER NOT NULL,library_id INTEGER NOT NULL,allowed INTEGER NOT NULL,PRIMARY KEY(user_id,library_id));`)
+ CREATE TABLE IF NOT EXISTS sessions(hash BLOB PRIMARY KEY,user_id INTEGER NOT NULL,expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS library_permissions(user_id INTEGER NOT NULL,library_id TEXT NOT NULL,allowed INTEGER NOT NULL,PRIMARY KEY(user_id,library_id));`)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +175,7 @@ func (a *Accounts) replacePassword(id int64, previous []byte, replacement string
 	return tx.Commit()
 }
 
-func (a *Accounts) RemoveLibraryPermissions(tx *sql.Tx, id int64) error {
+func (a *Accounts) RemoveLibraryPermissions(tx *sql.Tx, id string) error {
 	_, err := tx.Exec("DELETE FROM library_permissions WHERE library_id=?", id)
 	return err
 }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {vNearbyCover} from './nearbyCover'
-import {libraryPath, libraryKey, creatorFields, cardSeries, isStandalone, coverURL, seriesPath} from './library'
+import {libraryPath, creatorFields, cardSeries, isStandalone, coverURL, seriesPath} from './library'
 import {ArrowLeft, BookOpen, ChevronLeft, ChevronRight, Download, EyeOff, Pencil, Play, X} from '@lucide/vue'
 import BookTagEditor from './BookTagEditor.vue'
 import {loadShelfPage, type ShelfCard} from './shelfPages'
@@ -89,7 +89,7 @@ watch(book, (current, previous, cleanup) => {
   const controller = new AbortController()
   const {signal} = controller
   cleanup(() => controller.abort())
-  loadShelfPage(user.value.id, 'library='+libraryKey(current.libraryId)+'&page=1', signal).then(({items}) => {
+  loadShelfPage(user.value.id, 'library='+current.libraryId+'&page=1', signal).then(({items}) => {
     if (!signal.aborted) recommendations.value = items.filter(b => b.id !== current.id).slice(0,8)
   }).catch(() => {})
 }, {immediate:true})
@@ -232,7 +232,7 @@ watch(book, (current, previous, cleanup) => {
               <BookTagEditor ref="tagEditor" :book="book" @saved="afterEdit"/>
               <div class="actions cover-actions">
                 <CoverPicker :book="book"/>
-                <SeriesCoverButton v-if="!isStandalone(book)" :library="libraryKey(book.libraryId)" :series="book.series" :book-id="book.id"/>
+                <SeriesCoverButton v-if="!isStandalone(book)" :library="book.libraryId" :series="book.series" :book-id="book.id"/>
               </div>
             </div>
           </div>

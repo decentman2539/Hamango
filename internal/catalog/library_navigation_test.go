@@ -10,60 +10,48 @@ import (
 	"testing"
 )
 
-func TestLibraryPublicIdentity(t *testing.T) {
+func TestLibraryIdentity(t *testing.T) {
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "libraries.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	root := t.TempDir()
-	if _, err = db.Exec("CREATE TABLE library_roots(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,path TEXT NOT NULL UNIQUE); INSERT INTO library_roots VALUES(1,'old',?),(2,'second',?)", root, t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
 	lib, err := Open(root, db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	ids := map[int64]string{}
-	before, err := lib.Sources()
-	if err != nil || len(before) != 2 {
-		t.Fatal(err)
+	var valid bool
+	if err := db.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_table_info('library_roots') WHERE name='id' AND type='TEXT' AND pk=1)
+ AND NOT EXISTS(SELECT 1 FROM pragma_table_info('library_roots') WHERE name='public_id')
+ AND NOT EXISTS(SELECT 1 FROM sqlite_master WHERE name='library_id_sequence')`).Scan(&valid); err != nil || !valid {
+		t.Fatal("expected a single text primary key", err)
 	}
-	for _, source := range before {
-		ids[source.ID] = source.PublicID
+	sources, err := lib.Sources()
+	if err != nil || len(sources) != 1 || !sources[0].Primary {
+		t.Fatal(sources, err)
 	}
-	third, err := lib.AddLibrary("new", t.TempDir())
+	first := sources[0].ID
+	second, err := lib.AddLibrary("new", t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
-	ids[third.ID] = third.PublicID
-	if renamed, err := lib.RenameLibrary(third.ID, "renamed"); err != nil || renamed.PublicID != third.PublicID {
+	if renamed, err := lib.RenameLibrary(second.ID, "renamed"); err != nil || renamed.ID != second.ID || renamed.Primary {
 		t.Fatal(renamed, err)
 	}
 	lib, err = Open(root, db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sources, err := lib.Sources()
-	if err != nil || len(sources) != 3 {
+	sources, err = lib.Sources()
+	if err != nil || len(sources) != 2 || sources[0].ID != first || sources[1].ID != second.ID || first == second.ID {
 		t.Fatal(sources, err)
-	}
-	seen := map[string]bool{}
-	for _, id := range []string{"1", "02", "+3", "999"} {
-		if resolved, err := lib.ResolveLibraryID(id); err != sql.ErrNoRows || resolved != 0 {
-			t.Errorf("resolved internal key %q as %d, err=%v", id, resolved, err)
-		}
 	}
 	format := regexp.MustCompile("^[0-9A-Z]{13}$")
 	for _, source := range sources {
-		token := source.PublicID
-		if resolved, err := lib.ResolveLibraryID(token); err != nil || resolved != source.ID {
-			t.Fatal(resolved, err)
+		if !format.MatchString(source.ID) || !strings.ContainsAny(source.ID, "0123456789") || !strings.ContainsAny(source.ID, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") {
+			t.Fatalf("invalid ID: %q", source.ID)
 		}
-		if !format.MatchString(token) || !strings.ContainsAny(token, "0123456789") || !strings.ContainsAny(token, "ABCDEFGHIJKLMNOPQRSTUVWXYZ") || seen[token] || ids[source.ID] != token {
-			t.Fatalf("unstable ID: %q", token)
-		}
-		seen[token] = true
 	}
 }
 
@@ -96,7 +84,7 @@ func TestMixedStandalonePage(t *testing.T) {
 	if _, err = store.db.Exec("UPDATE shelf SET title='A' WHERE title='c'"); err != nil {
 		t.Fatal(err)
 	}
-	q := ShelfFilter{Libraries: []int64{1}, Mixed: true, Limit: 2, Offset: 1}
+	q := ShelfFilter{Libraries: []string{lib.primaryID}, Mixed: true, Limit: 2, Offset: 1}
 	page, err := store.FilteredSeriesPage(context.Background(), q)
 	if err != nil || page.BookTotal != 3 || page.SeriesTotal != 0 || len(page.Items) != 2 || page.Items[0].Title != "a" || page.Items[1].Title != "b" || page.Items[0].CoverID != page.Items[0].BookID || page.Items[0].Volumes != 1 {
 		t.Fatal(page, err)
@@ -138,9 +126,9 @@ func BenchmarkLibraryNavigation(b *testing.B) {
 	writer := newBookIndexWriter()
 	for i := 0; i < 50064; i++ {
 		id := fmt.Sprintf("%064x", i)
-		book := Book{ID: id, LibraryID: 1, Series: id, Source: id + ".cbz"}
+		book := Book{ID: id, LibraryID: testLibrary, Series: id, Source: id + ".cbz"}
 		if i >= 50000 {
-			book.LibraryID = 2
+			book.LibraryID = testOtherLibrary
 			book.Series = fmt.Sprintf("S%d", i%2)
 			book.Source = book.Series + "/" + id + ".cbz"
 		}
@@ -157,11 +145,11 @@ func BenchmarkLibraryNavigation(b *testing.B) {
 	}
 	for _, sample := range []struct {
 		name  string
-		lib   int64
+		lib   string
 		total int
-	}{{"standalone", 1, 50000}, {"series", 2, 2}} {
+	}{{"standalone", testLibrary, 50000}, {"series", testOtherLibrary, 2}} {
 		b.Run(sample.name, func(b *testing.B) {
-			q := ShelfFilter{Libraries: []int64{sample.lib}, Mixed: true, Limit: 24}
+			q := ShelfFilter{Libraries: []string{sample.lib}, Mixed: true, Limit: 24}
 			for i := 0; i < b.N; i++ {
 				page, err := store.FilteredSeriesPage(context.Background(), q)
 				if err != nil || page.Total != sample.total || len(page.Items) != min(24, sample.total) {

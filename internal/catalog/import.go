@@ -16,7 +16,7 @@ import (
 
 var ErrInvalidImport = errors.New("无法读取卷册文件")
 
-func (lib *Library) ImportVolume(ctx context.Context, library int64, name string, body io.Reader) (Book, error) {
+func (lib *Library) ImportVolume(ctx context.Context, library string, name string, body io.Reader) (Book, error) {
 	return lib.importVolume(ctx, SeriesRef{LibraryID: library}, name, body)
 }
 

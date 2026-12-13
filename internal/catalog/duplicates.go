@@ -5,7 +5,7 @@ import "sort"
 type DuplicateBook struct {
 	ID        string `json:"id"`
 	Title     string `json:"title"`
-	LibraryID int64  `json:"libraryId"`
+	LibraryID string `json:"libraryId"`
 	Source    string `json:"source"`
 }
 

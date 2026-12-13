@@ -12,6 +12,21 @@ import (
 	"mangagopher/internal/catalog"
 )
 
+func primaryLibrary(t *testing.T, lib *catalog.Library) string {
+	t.Helper()
+	sources, err := lib.Sources()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range sources {
+		if s.Primary {
+			return s.ID
+		}
+	}
+	t.Fatal("missing primary library")
+	return ""
+}
+
 func TestPublicLibraryScope(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "library.db")
 	db, err := catalog.OpenDatabase(path)
@@ -55,24 +70,27 @@ func TestPublicLibraryScope(t *testing.T) {
 		Libraries []catalog.Source
 		Version   string
 	}
-	if err = json.Unmarshal(initial.Body.Bytes(), &state); err != nil || len(state.Libraries) != 1 || state.Libraries[0].PublicID == "" || state.Version != lib.Version() || strings.Contains(initial.Body.String(), hidden.PublicID) {
+	if err = json.Unmarshal(initial.Body.Bytes(), &state); err != nil || len(state.Libraries) != 1 || state.Libraries[0].ID == "" || state.Version != lib.Version() || strings.Contains(initial.Body.String(), hidden.ID) {
 		t.Fatalf("scope: %+v, %v", state, err)
 	}
-	key := state.Libraries[0].PublicID
-	if _, err = db.Exec("INSERT INTO shelf(id,library_id,series,title,search,pages,modified,loose) VALUES('a',1,'X','A','',1,'',1),('b',2,'Y','B','',1,'',1); CREATE TABLE shelf_revisions(owner INTEGER PRIMARY KEY,revision INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS progress(user_id INTEGER,book_id TEXT,page INTEGER)"); err != nil {
+	key := state.Libraries[0].ID
+	if _, err = db.Exec("INSERT INTO shelf(id,library_id,series,title,search,pages,modified,loose) VALUES('a',?,'X','A','',1,'',1),('b',?,'Y','B','',1,'',1)", key, hidden.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.Exec("CREATE TABLE shelf_revisions(owner INTEGER PRIMARY KEY,revision INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS progress(user_id INTEGER,book_id TEXT,page INTEGER)"); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
 		key   string
 		count int
-	}{{key, 1}, {hidden.PublicID, 0}, {"UNKNOWN", 0}, {"1", 0}} {
+	}{{key, 1}, {hidden.ID, 0}, {"UNKNOWN", 0}, {"1", 0}} {
 		result := request("/api/series?mixed=true&library=" + tc.key)
 		var page catalog.SeriesPage
 		if err = json.Unmarshal(result.Body.Bytes(), &page); err != nil || page.Total != tc.count || len(page.Items) != tc.count {
 			t.Errorf("%q status=%d response %s", tc.key, result.Code, result.Body.String())
 		}
 	}
-	if result := request("/api/series/metadata?library=" + hidden.PublicID + "&series=X"); result.Code != 404 {
+	if result := request("/api/series/metadata?library=" + hidden.ID + "&series=X"); result.Code != 404 {
 		t.Fatal(result.Code)
 	}
 	for _, tc := range []struct {

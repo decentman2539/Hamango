@@ -24,13 +24,14 @@ func TestSeriesMetadataScopedAndPersistent(t *testing.T) {
 	}
 	other := t.TempDir()
 	fixture(t, other, "Moon/02.cbz")
-	if _, err = lib.AddLibrary("Other", other); err != nil {
+	added, err := lib.AddLibrary("Other", other)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = lib.Refresh(); err != nil {
 		t.Fatal(err)
 	}
-	ref := SeriesRef{LibraryID: 1, Series: "Moon"}
+	ref := SeriesRef{LibraryID: lib.primaryID, Series: "Moon"}
 	age, total := 0, 12
 	want := SeriesMetadata{AgeRating: &age, TotalBookCount: &total, ReadingDirection: "rtl", Summary: "A journey", Publisher: "Small Press", Language: "zh", Status: "ONGOING"}
 	want.Links = []SeriesLink{{Label: "官网", URL: "https://example.org/series"}}
@@ -68,80 +69,80 @@ func TestSeriesMetadataScopedAndPersistent(t *testing.T) {
 		t.Fatalf("metadata after rollback: %+v, %v", got, err)
 	}
 	ctx := context.Background()
-	otherRef := SeriesRef{LibraryID: 2, Series: "Moon"}
+	otherRef := SeriesRef{LibraryID: added.ID, Series: "Moon"}
 	if err := s.SaveSeriesMetadata(otherRef, SeriesMetadata{Genres: []string{"Mystery"}}); err != nil {
 		t.Fatal(err)
 	}
-	options, err := read.ShelfGenres(ctx, []int64{1}, "")
+	options, err := read.ShelfGenres(ctx, []string{lib.primaryID}, "")
 	if err != nil || !reflect.DeepEqual(options, []string{"Fantasy", "科幻"}) {
 		t.Fatalf("scoped genres: %v, %v", options, err)
 	}
-	q := ShelfFilter{Libraries: []int64{1, 2}, AnyGenres: []string{" FANTASY ", "Mystery"}, Limit: 1}
+	q := ShelfFilter{Libraries: []string{lib.primaryID, added.ID}, AnyGenres: []string{" FANTASY ", "Mystery"}, Limit: 1}
 	volumesByGenre, err := read.Shelf(ctx, q)
 	if err != nil || volumesByGenre.Total != 2 || len(volumesByGenre.Items) != 1 {
 		t.Fatalf("genre volume page: %+v, %v", volumesByGenre, err)
 	}
 	q.Offset = 1
 	seriesByGenre, err := read.FilteredSeriesPage(ctx, q)
-	if err != nil || seriesByGenre.Total != 2 || len(seriesByGenre.Items) != 1 || seriesByGenre.Items[0].LibraryID != 2 {
+	if err != nil || seriesByGenre.Total != 2 || len(seriesByGenre.Items) != 1 || seriesByGenre.Items[0].LibraryID != max(lib.primaryID, added.ID) {
 		t.Fatalf("genre series page: %+v, %v", seriesByGenre, err)
 	}
-	q.Libraries = []int64{1}
+	q.Libraries = []string{lib.primaryID}
 	q.Offset = 0
 	q.AnyGenres = []string{"Mystery"}
 	volumesByGenre, err = read.Shelf(ctx, q)
 	if err != nil || volumesByGenre.Total != 0 {
 		t.Fatalf("restricted genre page: %+v, %v", volumesByGenre, err)
 	}
-	otherMetadata, err := read.SeriesMetadata(SeriesRef{LibraryID: 2, Series: "Moon"})
+	otherMetadata, err := read.SeriesMetadata(SeriesRef{LibraryID: added.ID, Series: "Moon"})
 	if err != nil || !reflect.DeepEqual(otherMetadata.Genres, []string{"Mystery"}) {
 		t.Fatalf("other library genres: %v, %v", otherMetadata.Genres, err)
 	}
-	for _, library := range []int64{1, 2} {
-		names, err := read.PublisherSuggestions(context.Background(), []int64{library}, "Moon", "pRESS")
-		if err != nil || (library == 1 && !reflect.DeepEqual(names, []string{"Small Press"})) || (library == 2 && len(names) != 0) {
-			t.Fatalf("publisher suggestions in library %d: %v, %v", library, names, err)
+	for _, library := range []string{lib.primaryID, added.ID} {
+		names, err := read.PublisherSuggestions(context.Background(), []string{library}, "Moon", "pRESS")
+		if err != nil || (library == lib.primaryID && !reflect.DeepEqual(names, []string{"Small Press"})) || (library == added.ID && len(names) != 0) {
+			t.Fatalf("publisher suggestions in library %s: %v, %v", library, names, err)
 		}
 	}
-	names, err := read.PublisherSuggestions(context.Background(), []int64{1}, "", "")
+	names, err := read.PublisherSuggestions(context.Background(), []string{lib.primaryID}, "", "")
 	if err != nil || !reflect.DeepEqual(names, []string{"Small Press"}) {
 		t.Fatalf("default publisher suggestions: %v, %v", names, err)
 	}
 	for _, sample := range []struct {
 		value   string
-		library int64
-	}{{"0", 1}, {"unrated", 2}} {
-		page, err := read.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []int64{1, 2}, AgeRating: sample.value, Limit: 1})
+		library string
+	}{{"0", lib.primaryID}, {"unrated", added.ID}} {
+		page, err := read.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []string{lib.primaryID, added.ID}, AgeRating: sample.value, Limit: 1})
 		if err != nil || page.Total != 1 || len(page.Items) != 1 || page.Items[0].LibraryID != sample.library {
 			t.Fatalf("age rating %q: %+v, %v", sample.value, page, err)
 		}
 	}
-	statusFilter := ShelfFilter{Libraries: []int64{1, 2}, SeriesStatuses: []string{"ONGOING", "ENDED", "ONGOING"}, Limit: 1}
+	statusFilter := ShelfFilter{Libraries: []string{lib.primaryID, added.ID}, SeriesStatuses: []string{"ONGOING", "ENDED", "ONGOING"}, Limit: 1}
 	statusPage, err := read.Shelf(context.Background(), statusFilter)
-	if err != nil || statusPage.Total != 1 || len(statusPage.Items) != 1 || statusPage.Items[0].LibraryID != 1 {
+	if err != nil || statusPage.Total != 1 || len(statusPage.Items) != 1 || statusPage.Items[0].LibraryID != lib.primaryID {
 		t.Fatalf("status filter: %+v, %v", statusPage, err)
 	}
 	statusFilter.SeriesStatuses = []string{"ONGOING", "invalid"}
 	if _, err := read.FilteredSeriesPage(context.Background(), statusFilter); !errors.Is(err, ErrSeriesStatus) {
 		t.Fatalf("invalid status: %v", err)
 	}
-	filter := ShelfFilter{Libraries: []int64{1, 2}, Search: "lUNAR aTLAS", Limit: 1}
+	filter := ShelfFilter{Libraries: []string{lib.primaryID, added.ID}, Search: "lUNAR aTLAS", Limit: 1}
 	volumes, err := read.Shelf(context.Background(), filter)
-	if err != nil || volumes.Total != 1 || len(volumes.Items) != 1 || volumes.Items[0].LibraryID != 1 {
+	if err != nil || volumes.Total != 1 || len(volumes.Items) != 1 || volumes.Items[0].LibraryID != lib.primaryID {
 		t.Fatalf("alias volume search: %+v, %v", volumes, err)
 	}
 	series, err := read.FilteredSeriesPage(context.Background(), filter)
-	if err != nil || series.Total != 1 || len(series.Items) != 1 || series.Items[0].LibraryID != 1 {
+	if err != nil || series.Total != 1 || len(series.Items) != 1 || series.Items[0].LibraryID != lib.primaryID {
 		t.Fatalf("alias series search: %+v, %v", series, err)
 	}
 	for _, tc := range []struct {
 		name                string
-		scope               []int64
+		scope               []string
 		offset, total, rows int
 	}{
-		{"matching library", []int64{1}, 0, 1, 1},
-		{"same name outside scope", []int64{2}, 0, 0, 0},
-		{"past last page", []int64{1}, 1, 1, 0},
+		{"matching library", []string{lib.primaryID}, 0, 1, 1},
+		{"same name outside scope", []string{added.ID}, 0, 0, 0},
+		{"past last page", []string{lib.primaryID}, 1, 1, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			page, err := read.SeriesPage(context.Background(), tc.scope, "月球图鉴", 1, tc.offset)
@@ -179,11 +180,11 @@ func TestSeriesMetadataScopedAndPersistent(t *testing.T) {
 	if err != nil || volumes.Total != 0 {
 		t.Fatalf("cleared alias search: %+v, %v", volumes, err)
 	}
-	got, err = read.SeriesMetadata(SeriesRef{LibraryID: 2, Series: "Moon"})
+	got, err = read.SeriesMetadata(SeriesRef{LibraryID: added.ID, Series: "Moon"})
 	if err != nil || !reflect.DeepEqual(got, SeriesMetadata{Genres: []string{"Mystery"}}) {
 		t.Fatal(got, err)
 	}
-	if err = s.SaveSeriesMetadata(SeriesRef{LibraryID: 2, Series: "Absent"}, want); !errors.Is(err, sql.ErrNoRows) {
+	if err = s.SaveSeriesMetadata(SeriesRef{LibraryID: added.ID, Series: "Absent"}, want); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal(err)
 	}
 }

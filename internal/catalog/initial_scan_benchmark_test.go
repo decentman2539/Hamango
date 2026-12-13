@@ -35,9 +35,9 @@ func BenchmarkScanSingleVolume(b *testing.B) {
 			start := time.Now()
 			var report scan.Report
 			if i == 2 {
-				report, err = lib.DeepScanLibrary(1)
+				report, err = lib.DeepScanLibrary(lib.primaryID)
 			} else {
-				report, err = lib.ScanLibrary(1, false)
+				report, err = lib.ScanLibrary(lib.primaryID, false)
 			}
 			*elapsed += time.Since(start)
 			want := [...]int{1, 0, 1}
@@ -91,7 +91,7 @@ func benchmarkInitialScan(b *testing.B, sample, extension string) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		report, err := lib.ScanLibraryWithProgress(0, false, func(scan.Progress) {})
+		report, err := lib.ScanLibraryWithProgress("", false, func(scan.Progress) {})
 		if err != nil || report.Books != volumes {
 			b.Fatalf("%+v %v", report, err)
 		}
@@ -116,7 +116,7 @@ func BenchmarkAddOneTo50000CBZNestedScoped(b *testing.B) {
 func benchmarkAddOneTo50000CBZ(b *testing.B, nested, scoped bool) {
 	const volumes = 50000
 	root, data := benchmarkCBZFiles(b, volumes, nested)
-	benchmarkAddOne(b, root, data, volumes, nested, scoped, 0)
+	benchmarkAddOne(b, root, data, volumes, nested, scoped, false)
 }
 
 func benchmarkCBZFiles(b *testing.B, volumes int, nested bool) (string, []byte) {
@@ -163,7 +163,7 @@ func BenchmarkLibraryScan5000CBZ(b *testing.B) {
 				b.Fatal(err)
 			}
 			b.StartTimer()
-			report, err := lib.ScanLibraryWithProgress(0, false, func(scan.Progress) {})
+			report, err := lib.ScanLibraryWithProgress("", false, func(scan.Progress) {})
 			b.StopTimer()
 			if err != nil || report.Books != volumes || report.Opened != volumes || len(report.Errors) != 0 {
 				b.Fatalf("%+v %v", report, err)
@@ -192,7 +192,7 @@ func BenchmarkLibraryScan5000CBZ(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
-			report, err := lib.ScanLibraryWithProgress(1, false, func(scan.Progress) {})
+			report, err := lib.ScanLibraryWithProgress(lib.primaryID, false, func(scan.Progress) {})
 			if err != nil || report.Books != volumes || report.Opened != 0 || len(report.Errors) != 0 || lib.Version() != version {
 				b.Fatalf("%+v %v", report, err)
 			}
@@ -200,11 +200,11 @@ func BenchmarkLibraryScan5000CBZ(b *testing.B) {
 		b.StopTimer()
 	})
 	b.Run("AddOne", func(b *testing.B) {
-		benchmarkAddOne(b, root, data, volumes, true, false, 1)
+		benchmarkAddOne(b, root, data, volumes, true, false, true)
 	})
 }
 
-func benchmarkAddOne(b *testing.B, root string, data []byte, volumes int, nested, scoped bool, libraryID int64) {
+func benchmarkAddOne(b *testing.B, root string, data []byte, volumes int, nested, scoped, single bool) {
 	b.Helper()
 	db, err := sql.Open("sqlite3", filepath.Join(b.TempDir(), "catalog.sqlite"))
 	if err != nil {
@@ -220,9 +220,9 @@ func benchmarkAddOne(b *testing.B, root string, data []byte, volumes int, nested
 		directory = "series-001"
 	}
 	refresh := lib.Refresh
-	if libraryID != 0 {
+	if single {
 		refresh = func() (scan.Report, error) {
-			return lib.ScanLibraryWithProgress(libraryID, false, func(scan.Progress) {})
+			return lib.ScanLibraryWithProgress(lib.primaryID, false, func(scan.Progress) {})
 		}
 	}
 	expectedBooks := volumes + 1
@@ -231,7 +231,7 @@ func benchmarkAddOne(b *testing.B, root string, data []byte, volumes int, nested
 		expectedDirectories += (volumes + 99) / 100
 	}
 	if scoped {
-		refresh = func() (scan.Report, error) { return lib.ScanDirectories(1, []string{directory}) }
+		refresh = func() (scan.Report, error) { return lib.ScanDirectories(lib.primaryID, []string{directory}) }
 		expectedBooks = 101
 		expectedDirectories = 1
 	}

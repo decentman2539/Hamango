@@ -6,7 +6,7 @@ Go 服务通过 HTTP 提供书库 API 和构建后的 Vue 前端，SQLite 保存
 
 单库浏览由 `web/src/SeriesBrowser.vue` 经 `/api/series?mixed=true` 调用 `catalog.FilteredSeriesPage`。catalog 在写入书架索引时按相对路径维护 `shelf.loose`。纯散本库默认和书名排序复用卷册分页。混合库按目录和根文件分组，series_members 供目录详情、封面、导航与 reader 批量进度共用。页面根据 bookId 决定跳转。Shelf 与 SeriesBrowser 共用 ShelfFilters、ShelfMode、ShelfScan。Users 与 Libraries 共用 AdminDialog，合集和书单共用 directory.css。
 
-catalog 为每个书库分配稳定的 `library_roots.public_id`，整数键用于库内关联。书库地址和查询参数只接受公开标识。httpapi 通过 readableSources 和 libraryScope 限定可读书库，单库操作通过 ResolveLibraryID 查询后检查权限。Vue 通过 library.ts 生成地址，页面和阅读返回链接共用 canOpenShelf 校验可读范围。登录状态、可读书库和版本可由 `/api/session?catalog=1` 一次取得。
+catalog 在创建书库时分配 13 位字母数字 ID。library_roots.id 是唯一的书库标识，使用 TEXT 主键和 WITHOUT ROWID。所有关联字段、合集成员、接口与浏览器路由共用这个值。is_primary 表示启动目录绑定的主库，access 按该标记计算默认权限，显式授权或拒绝优先。httpapi 的 readableSources 和 libraryScope 限定可读范围。Vue 用 library.ts 生成地址并校验可读书库。登录状态、可读书库和版本可由 `/api/session?catalog=1` 一次取得。旧库的离线转换。
 
 本地阅读使用 Go、SQLite、从 SQLite 分析记录和扫描结果恢复的内存书目，以及 Vue 3、TypeScript 和 Vite 构建的前端。access 管理账号、角色和登录会话，reader 按用户和书籍保存页码。管理员维护书库目录和读者授权。access 按会话取得书库范围，HTTP 在书目、历史、页面和下载入口检查范围。目录和授权保存在 SQLite。scan 发现文件，catalog 按扫描到的文件版本判断是否需要重新分析，Linux 还核对设备、inode 和状态变更时间，HTTP 读取最新快照。按业务能力组织 Go 包，先从一个包内的函数和文件开始。
 

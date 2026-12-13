@@ -3,10 +3,11 @@ package catalog
 import (
 	"database/sql"
 	"encoding/json"
+	"time"
 )
 
 type SeriesRef struct {
-	LibraryID int64  `json:"libraryId"`
+	LibraryID string `json:"libraryId"`
 	Series    string `json:"series"`
 }
 type Collection struct {
@@ -25,7 +26,7 @@ func NewCollections(db *sql.DB) (*Collections, error) {
 func (s *Collections) Save(c *Collection) error {
 	row := ReadList{ID: c.ID, Revision: c.Revision, Name: c.Name}
 	for _, series := range c.Series {
-		if series.LibraryID <= 0 || series.Series == "" {
+		if !ValidLibraryID(series.LibraryID) || series.Series == "" {
 			return ErrInvalidList
 		}
 		key, err := json.Marshal(series)
@@ -63,6 +64,10 @@ func (s *Collections) Delete(id, revision int64) error {
 	return s.rows.Delete(id, revision)
 }
 
-func (c *Collections) RemoveLibraryMembers(tx *sql.Tx, id int64) error {
-	return c.rows.RemoveLibraryMembers(tx, id)
+func (c *Collections) RemoveLibraryMembers(tx *sql.Tx, id string) error {
+	_, err := tx.Exec(`UPDATE collections SET revision=revision+1, modified_at=?, books=(
+ SELECT json_group_array(value) FROM (
+ SELECT value FROM json_each(books) WHERE json_extract(value,'$.libraryId')<>? ORDER BY key
+ )) WHERE EXISTS (SELECT 1 FROM json_each(books) WHERE json_extract(value,'$.libraryId')=?)`, time.Now().UnixNano(), id, id)
+	return err
 }

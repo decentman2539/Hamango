@@ -49,7 +49,7 @@ func TestScanDirectoriesPreservesMoveAndUntouchedVolumes(t *testing.T) {
 	if err := os.Remove(filepath.Join(root, "C", "untouched.cbz")); err != nil {
 		t.Fatal(err)
 	}
-	report, err := lib.ScanDirectories(1, []string{"A", "B"})
+	report, err := lib.ScanDirectories(lib.primaryID, []string{"A", "B"})
 	if err != nil || report.Opened != 1 || report.Directories != 2 {
 		t.Fatalf("%+v %v", report, err)
 	}
@@ -60,7 +60,7 @@ func TestScanDirectoriesPreservesMoveAndUntouchedVolumes(t *testing.T) {
 		t.Fatal("deleted out-of-scope entry")
 	}
 	fixture(t, root, "B/pending.cbz")
-	if _, err := lib.ScanDirectories(1, []string{"B", "missing"}); err == nil {
+	if _, err := lib.ScanDirectories(lib.primaryID, []string{"B", "missing"}); err == nil {
 		t.Fatal("expected directory scan to fail")
 	}
 	var count int
@@ -92,7 +92,7 @@ func TestScanDirectoriesCopyKeepsOriginalIdentity(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "B", "copy.cbz"), contents, 0600); err != nil {
 		t.Fatal(err)
 	}
-	report, err := lib.ScanDirectories(1, []string{"B"})
+	report, err := lib.ScanDirectories(lib.primaryID, []string{"B"})
 	if err != nil || report.Opened != 1 {
 		t.Fatalf("%+v %v", report, err)
 	}
@@ -131,7 +131,7 @@ func TestScanDirectoriesRollsBackDeletionOnWriteFailure(t *testing.T) {
 	if _, err := db.Exec(`CREATE TRIGGER fail_shelf_insert BEFORE INSERT ON shelf BEGIN SELECT RAISE(ABORT, 'test write failure'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lib.ScanDirectories(1, []string{"A"}); err == nil {
+	if _, err := lib.ScanDirectories(lib.primaryID, []string{"A"}); err == nil {
 		t.Fatal("expected write failure")
 	}
 	var count int
@@ -144,7 +144,7 @@ func TestScanDirectoriesRollsBackDeletionOnWriteFailure(t *testing.T) {
 	if _, err := db.Exec("DROP TRIGGER fail_shelf_insert"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lib.ScanDirectories(1, []string{"A"}); err != nil {
+	if _, err := lib.ScanDirectories(lib.primaryID, []string{"A"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.QueryRow("SELECT COUNT(*) FROM shelf WHERE id=?", old.ID).Scan(&count); err != nil || count != 0 {

@@ -10,20 +10,20 @@ type NamedList struct {
 	Name string `json:"name"`
 }
 
-func (s *Collections) SearchNames(ctx context.Context, term string, libraries []int64, admin bool, offset int) ([]NamedList, error) {
+func (s *Collections) SearchNames(ctx context.Context, term string, libraries []string, admin bool, offset int) ([]NamedList, error) {
 	return s.rows.SearchNames(ctx, term, libraries, admin, offset)
 }
 
 // SearchNames returns one extra match so the caller can offer another page.
-func (s *ReadLists) SearchNames(ctx context.Context, term string, libraries []int64, admin bool, offset int) ([]NamedList, error) {
+func (s *ReadLists) SearchNames(ctx context.Context, term string, libraries []string, admin bool, offset int) ([]NamedList, error) {
 	return s.namedMatches(ctx, term, libraries, admin, "", 25, offset)
 }
 
-func (s *Collections) ScopedSummaries(ctx context.Context, libraries []int64, series string) ([]NamedList, error) {
+func (s *Collections) ScopedSummaries(ctx context.Context, libraries []string, series string) ([]NamedList, error) {
 	return s.rows.namedMatches(ctx, "", libraries, false, series, -1, 0)
 }
 
-func (s *ReadLists) namedMatches(ctx context.Context, term string, libraries []int64, admin bool, series string, limit, offset int) ([]NamedList, error) {
+func (s *ReadLists) namedMatches(ctx context.Context, term string, libraries []string, admin bool, series string, limit, offset int) ([]NamedList, error) {
 	query := "SELECT list.id,list.name FROM " + s.table + " list WHERE instr(unicode_lower(list.name),?)>0"
 	args := []any{strings.ToLower(term)}
 	if !admin {

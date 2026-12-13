@@ -27,18 +27,18 @@ type SeriesMetadata struct {
 }
 
 const seriesMetadataSchema = `CREATE TABLE IF NOT EXISTS series_metadata (
- library_id INTEGER NOT NULL, series TEXT NOT NULL, summary TEXT NOT NULL,
+ library_id TEXT NOT NULL, series TEXT NOT NULL, summary TEXT NOT NULL,
  publisher TEXT NOT NULL, language TEXT NOT NULL, status TEXT NOT NULL, age_rating INTEGER CHECK(age_rating>=0), total_book_count INTEGER CHECK(total_book_count>0), reading_direction TEXT NOT NULL DEFAULT '', alternate_titles TEXT NOT NULL DEFAULT '[]', links TEXT NOT NULL DEFAULT '[]',
  PRIMARY KEY(library_id,series)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS series_genres (
- library_id INTEGER NOT NULL, series TEXT NOT NULL, genre_key TEXT NOT NULL, name TEXT NOT NULL, position INTEGER NOT NULL,
+ library_id TEXT NOT NULL, series TEXT NOT NULL, genre_key TEXT NOT NULL, name TEXT NOT NULL, position INTEGER NOT NULL,
  PRIMARY KEY(library_id,series,genre_key)) WITHOUT ROWID;
  CREATE INDEX IF NOT EXISTS series_genres_by_key ON series_genres(genre_key,library_id,series);
- CREATE TABLE IF NOT EXISTS series_covers(library_id INTEGER NOT NULL,series TEXT NOT NULL,book_id TEXT NOT NULL,
+ CREATE TABLE IF NOT EXISTS series_covers(library_id TEXT NOT NULL,series TEXT NOT NULL,book_id TEXT NOT NULL,
  PRIMARY KEY(library_id,series)) WITHOUT ROWID;
- CREATE TABLE IF NOT EXISTS series_artwork(library_id INTEGER NOT NULL,series TEXT NOT NULL,thumbnail BLOB NOT NULL,
+ CREATE TABLE IF NOT EXISTS series_artwork(library_id TEXT NOT NULL,series TEXT NOT NULL,thumbnail BLOB NOT NULL,
  PRIMARY KEY(library_id,series)) WITHOUT ROWID;
- CREATE TABLE IF NOT EXISTS series_artwork_candidates(id INTEGER PRIMARY KEY AUTOINCREMENT,library_id INTEGER NOT NULL,series TEXT NOT NULL,thumbnail BLOB NOT NULL,UNIQUE(library_id,series,thumbnail));
+ CREATE TABLE IF NOT EXISTS series_artwork_candidates(id INTEGER PRIMARY KEY AUTOINCREMENT,library_id TEXT NOT NULL,series TEXT NOT NULL,thumbnail BLOB NOT NULL,UNIQUE(library_id,series,thumbnail));
  INSERT OR IGNORE INTO series_artwork_candidates(library_id,series,thumbnail) SELECT library_id,series,thumbnail FROM series_artwork;`
 
 // Match whole alias values independently so JSON punctuation never becomes searchable.

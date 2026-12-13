@@ -13,7 +13,7 @@ type ListSummary struct {
 	Count    int    `json:"count"`
 }
 
-func listMemberRows(admin bool, libraries []int64) (string, []any) {
+func listMemberRows(admin bool, libraries []string) (string, []any) {
 	const members = " FROM readlists list CROSS JOIN json_each(list.books) member"
 	if admin {
 		return members, nil
@@ -23,15 +23,15 @@ func listMemberRows(admin bool, libraries []int64) (string, []any) {
 	return members + " CROSS JOIN shelf ON shelf.id=member.value AND " + where, args
 }
 
-func (l *ReadLists) Summaries(id int64, admin bool, libraries []int64) ([]ListSummary, error) {
+func (l *ReadLists) Summaries(id int64, admin bool, libraries []string) ([]ListSummary, error) {
 	return l.summaries(id, admin, libraries, "")
 }
 
-func (l *ReadLists) ScopedSummaries(id int64, libraries []int64, series string) ([]ListSummary, error) {
+func (l *ReadLists) ScopedSummaries(id int64, libraries []string, series string) ([]ListSummary, error) {
 	return l.summaries(id, false, libraries, series)
 }
 
-func (l *ReadLists) summaries(id int64, admin bool, libraries []int64, series string) ([]ListSummary, error) {
+func (l *ReadLists) summaries(id int64, admin bool, libraries []string, series string) ([]ListSummary, error) {
 	var args []any
 	query := "SELECT list.id,list.name,list.revision,json_array_length(list.books) FROM readlists list"
 	if !admin {
@@ -65,7 +65,7 @@ func (l *ReadLists) summaries(id int64, admin bool, libraries []int64, series st
 	}
 	return result, rows.Err()
 }
-func (l *ReadLists) MemberIDs(id int64, offset int, admin bool, libraries []int64) ([]string, error) {
+func (l *ReadLists) MemberIDs(id int64, offset int, admin bool, libraries []string) ([]string, error) {
 	scope, args := listMemberRows(admin, libraries)
 	query := "SELECT member.value" + scope + " WHERE list.id=? ORDER BY member.key LIMIT 24 OFFSET ?"
 	rows, err := l.db.Query(query, append(args, id, offset)...)

@@ -42,7 +42,7 @@ func registerMihonOptions(mux *http.ServeMux, lib *catalog.Library, store *catal
 	}
 }
 
-func mihonTags(ctx context.Context, store *catalog.Tags, scope []int64) ([]string, error) {
+func mihonTags(ctx context.Context, store *catalog.Tags, scope []string) ([]string, error) {
 	tags := []string{}
 	after := ""
 	for {

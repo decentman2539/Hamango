@@ -24,7 +24,7 @@ func BenchmarkShelf50k(b *testing.B) {
 	defer tx.Rollback()
 	for i := 0; i < 50000; i++ {
 		id := fmt.Sprintf("%05d", i)
-		book := Book{ID: id, LibraryID: 1, Series: fmt.Sprintf("Series %04d", i%3000)}
+		book := Book{ID: id, LibraryID: testLibrary, Series: fmt.Sprintf("Series %04d", i%3000)}
 		book.Title = "Volume " + id
 		if err := indexBook(tx, book); err != nil {
 			b.Fatal(err)
@@ -44,13 +44,13 @@ func BenchmarkShelf50k(b *testing.B) {
 	}
 	for i := 0; i < 3000; i++ {
 		if _, err := tx.Exec(`INSERT INTO series_metadata(library_id,series,summary,publisher,language,status,alternate_titles,total_book_count)
-VALUES(1,?,'','','','',json_array(?,?),17)`, fmt.Sprintf("Series %04d", i), fmt.Sprintf("Alias %04d", i), fmt.Sprintf("別名 %04d", i)); err != nil {
+VALUES('A000000000001',?,'','','','',json_array(?,?),17)`, fmt.Sprintf("Series %04d", i), fmt.Sprintf("Alias %04d", i), fmt.Sprintf("別名 %04d", i)); err != nil {
 			b.Fatal(err)
 		}
 	}
 	for i := range 32 {
 		id := fmt.Sprintf("small-%02d", i)
-		book := Book{ID: id, LibraryID: 2, Series: "Series 0001"}
+		book := Book{ID: id, LibraryID: testOtherLibrary, Series: "Series 0001"}
 		book.Title = "Volume " + id
 		if err := indexBook(tx, book); err != nil {
 			b.Fatal(err)
@@ -61,7 +61,7 @@ VALUES(1,?,'','','','',json_array(?,?),17)`, fmt.Sprintf("Series %04d", i), fmt.
 	}
 	b.Run("age-rating-options", func(b *testing.B) {
 		for i := 0; i < b.N; i++ {
-			options, err := store.ShelfAgeRatings(context.Background(), []int64{1}, "")
+			options, err := store.ShelfAgeRatings(context.Background(), []string{testLibrary}, "")
 			if err != nil || len(options) != 1 || options[0] != "unrated" {
 				b.Fatalf("unexpected age ratings: %v, %v", options, err)
 			}
@@ -72,10 +72,10 @@ VALUES(1,?,'','','','',json_array(?,?),17)`, fmt.Sprintf("Series %04d", i), fmt.
 		filter ShelfFilter
 		total  int
 	}{
-		{"series-unfiltered", ShelfFilter{Libraries: []int64{1}, Limit: 24}, 3000},
-		{"series-complete", ShelfFilter{Libraries: []int64{1}, Limit: 24, Complete: "true"}, 2000},
-		{"series-incomplete", ShelfFilter{Libraries: []int64{1}, Limit: 24, Complete: "false"}, 1000},
-		{"series-filtered", ShelfFilter{Libraries: []int64{1}, Limit: 24, Offset: 240, Sort: "name-desc", Tags: []string{"A", "B"}}, 500},
+		{"series-unfiltered", ShelfFilter{Libraries: []string{testLibrary}, Limit: 24}, 3000},
+		{"series-complete", ShelfFilter{Libraries: []string{testLibrary}, Limit: 24, Complete: "true"}, 2000},
+		{"series-incomplete", ShelfFilter{Libraries: []string{testLibrary}, Limit: 24, Complete: "false"}, 1000},
+		{"series-filtered", ShelfFilter{Libraries: []string{testLibrary}, Limit: 24, Offset: 240, Sort: "name-desc", Tags: []string{"A", "B"}}, 500},
 	} {
 		b.Run(sample.name, func(b *testing.B) {
 			filter := sample.filter
@@ -88,7 +88,7 @@ VALUES(1,?,'','','','',json_array(?,?),17)`, fmt.Sprintf("Series %04d", i), fmt.
 		})
 	}
 	b.Run("volume-by-series-alias", func(b *testing.B) {
-		filter := ShelfFilter{Libraries: []int64{1}, Search: "別名 0001", Limit: 24}
+		filter := ShelfFilter{Libraries: []string{testLibrary}, Search: "別名 0001", Limit: 24}
 		for i := 0; i < b.N; i++ {
 			page, err := store.Shelf(context.Background(), filter)
 			if err != nil || page.Total != 17 || len(page.Items) != 17 || page.Items[0].Series != "Series 0001" {
@@ -98,13 +98,13 @@ VALUES(1,?,'','','','',json_array(?,?),17)`, fmt.Sprintf("Series %04d", i), fmt.
 	})
 	for _, sample := range []struct {
 		name      string
-		libraries []int64
+		libraries []string
 		search    string
 		total     int
 	}{
-		{"volume-search-broad", []int64{1}, "Volume", 50000},
-		{"volume-search-small-library", []int64{2}, "Volume", 32},
-		{"volume-search-alias-outside-library", []int64{2}, "別名 0001", 0},
+		{"volume-search-broad", []string{testLibrary}, "Volume", 50000},
+		{"volume-search-small-library", []string{testOtherLibrary}, "Volume", 32},
+		{"volume-search-alias-outside-library", []string{testOtherLibrary}, "別名 0001", 0},
 	} {
 		b.Run(sample.name, func(b *testing.B) {
 			filter := ShelfFilter{Libraries: sample.libraries, Search: sample.search, Limit: 24}
@@ -117,7 +117,7 @@ VALUES(1,?,'','','','',json_array(?,?),17)`, fmt.Sprintf("Series %04d", i), fmt.
 		})
 	}
 	b.Run("title-deep", func(b *testing.B) {
-		q := ShelfFilter{Libraries: []int64{1}, Sort: "title", Limit: 24, Offset: 48000}
+		q := ShelfFilter{Libraries: []string{testLibrary}, Sort: "title", Limit: 24, Offset: 48000}
 		for i := 0; i < b.N; i++ {
 			page, err := store.Shelf(context.Background(), q)
 			if err != nil || page.Total != 50000 || len(page.Items) != 24 || page.Items[0].ID != "48000" || page.Items[23].ID != "48023" {
@@ -127,7 +127,7 @@ VALUES(1,?,'','','','',json_array(?,?),17)`, fmt.Sprintf("Series %04d", i), fmt.
 	})
 	b.Run("tag-search", func(b *testing.B) {
 		for i := 0; i < b.N; i++ {
-			page, err := store.ShelfTags(context.Background(), []int64{1}, "", "013", "", 24)
+			page, err := store.ShelfTags(context.Background(), []string{testLibrary}, "", "013", "", 24)
 			if err != nil || len(page.Items) != 24 || !page.HasMore {
 				b.Fatalf("tags %+v, %v", page, err)
 			}
@@ -144,7 +144,7 @@ VALUES(1,?,'','','','',json_array(?,?),17)`, fmt.Sprintf("Series %04d", i), fmt.
 		{"single-common", []string{"A"}, 25000, 0}, {"single-rare", []string{"t00002"}, 4, 0},
 	} {
 		b.Run(sample.name, func(b *testing.B) {
-			q := ShelfFilter{Libraries: []int64{1}, Tags: sample.tags, Limit: 24, Offset: sample.offset}
+			q := ShelfFilter{Libraries: []string{testLibrary}, Tags: sample.tags, Limit: 24, Offset: sample.offset}
 			for i := 0; i < b.N; i++ {
 				page, err := store.Shelf(context.Background(), q)
 				if err != nil || page.Total != sample.total || len(page.Items) != min(24, max(0, sample.total-sample.offset)) {

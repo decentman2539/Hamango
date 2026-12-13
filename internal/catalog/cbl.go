@@ -19,7 +19,7 @@ type CBLCandidate struct {
 	ID          string `json:"id"`
 	Title       string `json:"title"`
 	Source      string `json:"source"`
-	LibraryID   int64  `json:"libraryId"`
+	LibraryID   string `json:"libraryId"`
 	releaseYear string
 }
 
@@ -74,7 +74,7 @@ func cblDecoder(input io.Reader) (*xml.Decoder, error) {
 	return decoder, nil
 }
 
-func (lib *Library) PreviewCBL(input io.Reader, libraries []int64) (CBLPreview, error) {
+func (lib *Library) PreviewCBL(input io.Reader, libraries []string) (CBLPreview, error) {
 	var preview CBLPreview
 	decoder, err := cblDecoder(input)
 	if err != nil {
@@ -105,7 +105,7 @@ func (lib *Library) PreviewCBL(input io.Reader, libraries []int64) (CBLPreview, 
 		}
 	}
 	type key struct{ series, number string }
-	allowed := make(map[int64]bool, len(libraries))
+	allowed := make(map[string]bool, len(libraries))
 	for _, id := range libraries {
 		allowed[id] = true
 	}
@@ -241,7 +241,7 @@ func cblSource(value string) string {
 	return value
 }
 
-func (l *ReadLists) ExportCBL(lib *Library, id int64, libraries []int64) ([]byte, error) {
+func (l *ReadLists) ExportCBL(lib *Library, id int64, libraries []string) ([]byte, error) {
 	if id < 1 {
 		return nil, sql.ErrNoRows
 	}
@@ -252,7 +252,7 @@ func (l *ReadLists) ExportCBL(lib *Library, id int64, libraries []int64) ([]byte
 	if len(lists) == 0 {
 		return nil, sql.ErrNoRows
 	}
-	allowed := make(map[int64]bool, len(libraries))
+	allowed := make(map[string]bool, len(libraries))
 	for _, library := range libraries {
 		allowed[library] = true
 	}

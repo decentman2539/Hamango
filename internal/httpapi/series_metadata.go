@@ -11,9 +11,9 @@ import (
 
 func registerSeriesMetadata(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags) {
 	handler := func(w http.ResponseWriter, r *http.Request) {
-		library, err := lib.ResolveLibraryID(r.URL.Query().Get("library"))
+		library := r.URL.Query().Get("library")
 		ref := catalog.SeriesRef{LibraryID: library, Series: r.URL.Query().Get("series")}
-		if err != nil || library <= 0 || ref.Series == "" {
+		if !catalog.ValidLibraryID(library) || ref.Series == "" {
 			http.Error(w, "需要指定书库和系列", 400)
 			return
 		}
@@ -22,6 +22,7 @@ func registerSeriesMetadata(mux *http.ServeMux, lib *catalog.Library, store *cat
 			http.NotFound(w, r)
 			return
 		}
+		var err error
 		var metadata catalog.SeriesMetadata
 		var response any = &metadata
 		if r.Method == http.MethodPut {

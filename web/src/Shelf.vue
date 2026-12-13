@@ -21,7 +21,7 @@ import {appendShelfFilters, shelfFilters} from './shelfFilters'
 import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
 const route=useRoute()
 const router=useRouter()
-const current=computed(()=>libraries.value.find(lib=>lib.publicId===route.params.library))
+const current=computed(()=>libraries.value.find(lib=>lib.id===route.params.library))
 const series=computed(()=>String(route.params.series || ''))
 const library=computed(()=>String(route.params.library || ''))
 const seriesMetadata=ref<InstanceType<typeof SeriesMetadata>>()

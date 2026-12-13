@@ -5,7 +5,7 @@ import {libraries} from './library'
 import {saveReadList} from './readlists'
 
 const emit = defineEmits<{created: [id:number]}>()
-interface Candidate {id:string; title:string; source:string; libraryId:number}
+interface Candidate {id:string; title:string; source:string; libraryId:string}
 interface Entry {series:string; number:string; fileName:string; candidates:Candidate[]}
 function entryLabel(entry: Entry, index: number) {
   const volume = [entry.series.trim(), entry.number.trim()].filter(Boolean).join(' ')

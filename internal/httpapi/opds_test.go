@@ -35,9 +35,9 @@ func TestOPDSSearchPageLinks(t *testing.T) {
 }
 
 func TestOPDSSeriesLinkPreservesIdentity(t *testing.T) {
-	link := opdsSeriesLink("03PUBLICKEY42", catalog.SeriesRef{LibraryID: 2, Series: "春 & 秋 #1"})
+	link := opdsSeriesLink(catalog.SeriesRef{LibraryID: "A000000000001", Series: "春 & 秋 #1"})
 	u, err := url.Parse(link.Href)
-	if err != nil || u.Path != "/opds/v2/libraries/03PUBLICKEY42/series/春 & 秋 #1" || u.Fragment != "" || link.Title != "春 & 秋 #1" {
+	if err != nil || u.Path != "/opds/v2/libraries/A000000000001/series/春 & 秋 #1" || u.Fragment != "" || link.Title != "春 & 秋 #1" {
 		t.Fatal(link, err)
 	}
 }
@@ -45,16 +45,16 @@ func TestOPDSSeriesLinkPreservesIdentity(t *testing.T) {
 func TestCollectionSeriesPage(t *testing.T) {
 	members := make([]catalog.SeriesRef, size+2)
 	for i := range members {
-		members[i] = catalog.SeriesRef{LibraryID: int64(i%2 + 1), Series: "春 / 秋 " + strconv.Itoa(i)}
+		members[i] = catalog.SeriesRef{LibraryID: []string{"A000000000001", "B000000000002"}[i%2], Series: "春 / 秋 " + strconv.Itoa(i)}
 	}
 	for _, offset := range []int{0, size, 2 * size} {
-		keys := map[int64]string{1: "KEY1", 2: "KEY2"}
-		page := collectionSeriesPage(members, offset, keys)
+
+		page := collectionSeriesPage(members, offset)
 		if page == nil || len(page) != min(size, max(0, len(members)-offset)) {
 			t.Fatalf("offset %d, page length %d", offset, len(page))
 		}
 		for i, link := range page {
-			if want := opdsSeriesLink(keys[members[offset+i].LibraryID], members[offset+i]); link != want {
+			if want := opdsSeriesLink(members[offset+i]); link != want {
 				t.Fatalf("offset %d item %d: got %+v want %+v", offset, i, link, want)
 			}
 		}
@@ -64,11 +64,11 @@ func TestCollectionSeriesPage(t *testing.T) {
 func BenchmarkCollectionSeriesPage(b *testing.B) {
 	members := make([]catalog.SeriesRef, 3000)
 	for i := range members {
-		members[i] = catalog.SeriesRef{LibraryID: 1, Series: "春 / 秋 " + strconv.Itoa(i)}
+		members[i] = catalog.SeriesRef{LibraryID: "A000000000001", Series: "春 / 秋 " + strconv.Itoa(i)}
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
-		collectionSeriesPage(members, size, map[int64]string{1: "KEY1"})
+		collectionSeriesPage(members, size)
 	}
 }

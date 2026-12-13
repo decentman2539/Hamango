@@ -30,7 +30,7 @@ const (
 
 type Scope struct {
 	Kind        Kind   `json:"kind,omitempty"`
-	LibraryID   int64  `json:"libraryId,omitempty"`
+	LibraryID   string `json:"libraryId,omitempty"`
 	LibraryName string `json:"libraryName,omitempty"`
 }
 
@@ -61,8 +61,8 @@ type Job struct {
 type Jobs struct {
 	live            atomic.Pointer[liveProgress]
 	db              *sql.DB
-	refresh         func(libraryID int64, retryFailed bool, update func(Progress)) (Report, error)
-	maintenance     map[Kind]func(int64) (Report, error)
+	refresh         func(libraryID string, retryFailed bool, update func(Progress)) (Report, error)
+	maintenance     map[Kind]func(string) (Report, error)
 	mu              sync.Mutex
 	active          int64
 	activeScope     Scope
@@ -71,13 +71,13 @@ type Jobs struct {
 	workers         sync.WaitGroup
 }
 
-func NewJobs(db *sql.DB, refresh func(libraryID int64, retryFailed bool, update func(Progress)) (Report, error), maintenance ...map[Kind]func(int64) (Report, error)) (*Jobs, error) {
+func NewJobs(db *sql.DB, refresh func(libraryID string, retryFailed bool, update func(Progress)) (Report, error), maintenance ...map[Kind]func(string) (Report, error)) (*Jobs, error) {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS scan_jobs(id INTEGER PRIMARY KEY,state TEXT NOT NULL,started INTEGER NOT NULL,finished INTEGER NOT NULL DEFAULT 0,report TEXT NOT NULL DEFAULT '{}')`)
 	if err != nil {
 		return nil, err
 	}
 	for _, column := range []struct{ name, definition string }{
-		{"kind", "TEXT NOT NULL DEFAULT ''"}, {"library_id", "INTEGER NOT NULL DEFAULT 0"}, {"library_name", "TEXT NOT NULL DEFAULT ''"},
+		{"kind", "TEXT NOT NULL DEFAULT ''"}, {"library_id", "TEXT NOT NULL DEFAULT ''"}, {"library_name", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		var exists bool
 		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('scan_jobs') WHERE name=?)", column.name).Scan(&exists); err != nil {
@@ -114,7 +114,7 @@ func (j *Jobs) Start(scope Scope, retryFailed bool) (int64, error) {
 
 // StartDirectories runs a directory batch and reconciles the full library if the batch fails.
 func (j *Jobs) StartDirectories(scope Scope, scanBatch func() (Report, error)) (int64, error) {
-	if scope.Kind != Scan || scope.LibraryID <= 0 || scanBatch == nil || j.refresh == nil {
+	if scope.Kind != Scan || scope.LibraryID == "" || scanBatch == nil || j.refresh == nil {
 		return 0, errors.New("无效的目录扫描任务")
 	}
 	return j.start(scope, false, true, scanBatch)
@@ -122,7 +122,7 @@ func (j *Jobs) StartDirectories(scope Scope, scanBatch func() (Report, error)) (
 
 // StartReconcile requires a fresh scan because the active scan may have missed the change.
 func (j *Jobs) StartReconcile(scope Scope) (int64, error) {
-	if scope.Kind != Scan || scope.LibraryID <= 0 || j.refresh == nil {
+	if scope.Kind != Scan || scope.LibraryID == "" || j.refresh == nil {
 		return 0, errors.New("无效的书库核对任务")
 	}
 	return j.start(scope, false, true, nil)

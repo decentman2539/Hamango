@@ -26,7 +26,7 @@ import (
 )
 
 type Book struct {
-	LibraryID int64    `json:"libraryId"`
+	LibraryID string   `json:"libraryId"`
 	Added     int64    `json:"added"`
 	Tags      []string `json:"tags"`
 	Source    string   `json:"source"`
@@ -49,6 +49,7 @@ type Book struct {
 }
 
 type Library struct {
+	primaryID     string
 	imported      map[string]*SourceMetadata    // Loaded once, keyed by stable volume identity.
 	invalidZIP    map[string]scan.File          // Previous scan, guarded by scanMu.
 	restoredIndex map[string]restoredShelfEntry // Released after the startup scan reconciles the on-disk index.
@@ -105,20 +106,10 @@ func Open(root string, db *sql.DB) (*Library, error) {
 	if err := initializeShelf(db); err != nil {
 		return nil, err
 	}
-	_, err = db.Exec(analysisSchema + "CREATE TABLE IF NOT EXISTS discovery(book_id TEXT PRIMARY KEY, added INTEGER NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS library_roots(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,path TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS metadata_edits(book_id TEXT PRIMARY KEY,fields TEXT NOT NULL) WITHOUT ROWID")
+	_, err = db.Exec(analysisSchema + "CREATE TABLE IF NOT EXISTS discovery(book_id TEXT PRIMARY KEY, added INTEGER NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS metadata_edits(book_id TEXT PRIMARY KEY,fields TEXT NOT NULL) WITHOUT ROWID")
 	if err != nil {
 		return nil, err
 	}
-	var hasScanHours bool
-	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('library_roots') WHERE name='scan_hours')").Scan(&hasScanHours); err != nil {
-		return nil, err
-	}
-	if !hasScanHours {
-		if _, err := db.Exec("ALTER TABLE library_roots ADD COLUMN scan_hours INTEGER NOT NULL DEFAULT 0 CHECK(scan_hours IN (0,1,24,168))"); err != nil {
-			return nil, err
-		}
-	}
-
 	var hasReleaseDate bool
 	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('shelf') WHERE name='release_date')").Scan(&hasReleaseDate); err != nil {
 		return nil, err
@@ -129,19 +120,11 @@ func Open(root string, db *sql.DB) (*Library, error) {
 		}
 	}
 
-	_, err = db.Exec("INSERT INTO library_roots(id,name,path) VALUES(1,'我的书库',?) ON CONFLICT(id) DO UPDATE SET path=excluded.path WHERE path<>excluded.path", root)
+	primary, err := openPrimaryLibrary(db, root)
 	if err != nil {
 		return nil, err
 	}
-	if err := initializeLibraryIDs(db); err != nil {
-		return nil, err
-	}
-	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS library_id_sequence(singleton INTEGER PRIMARY KEY CHECK(singleton=1), last_id INTEGER NOT NULL);
- INSERT INTO library_id_sequence(singleton,last_id) SELECT 1,MAX(id) FROM library_roots WHERE true
- ON CONFLICT(singleton) DO UPDATE SET last_id=MAX(last_id,excluded.last_id)`); err != nil {
-		return nil, err
-	}
-	lib := &Library{db: db}
+	lib := &Library{db: db, primaryID: primary}
 	if lib.imported, err = readSourceMetadata(db); err != nil {
 		return nil, err
 	}
@@ -169,7 +152,7 @@ func (lib *Library) StartupSnapshotReady() (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	roots := make(map[int64]string, len(sources))
+	roots := make(map[string]string, len(sources))
 	for _, source := range sources {
 		roots[source.ID] = source.Path
 	}
@@ -195,29 +178,29 @@ func (lib *Library) Refresh() (scan.Report, error) {
 }
 
 func (lib *Library) Scan(retryFailed bool) (scan.Report, error) {
-	return lib.ScanLibrary(0, retryFailed)
+	return lib.ScanLibrary("", retryFailed)
 }
 
-func (lib *Library) ScanLibrary(libraryID int64, retryFailed bool) (scan.Report, error) {
+func (lib *Library) ScanLibrary(libraryID string, retryFailed bool) (scan.Report, error) {
 	return lib.ScanLibraryWithProgress(libraryID, retryFailed, nil)
 }
 
-func (lib *Library) ScanLibraryWithProgress(libraryID int64, retryFailed bool, update func(scan.Progress)) (scan.Report, error) {
+func (lib *Library) ScanLibraryWithProgress(libraryID string, retryFailed bool, update func(scan.Progress)) (scan.Report, error) {
 	return lib.scanLibrary(libraryID, retryFailed, false, update)
 }
 
-func (lib *Library) DeepScanLibrary(libraryID int64) (scan.Report, error) {
+func (lib *Library) DeepScanLibrary(libraryID string) (scan.Report, error) {
 	return lib.scanLibrary(libraryID, true, true, nil)
 }
 
-func (lib *Library) scanLibrary(libraryID int64, retryFailed, force bool, update func(scan.Progress)) (scan.Report, error) {
+func (lib *Library) scanLibrary(libraryID string, retryFailed, force bool, update func(scan.Progress)) (scan.Report, error) {
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
 	sources, err := lib.Sources()
 	if err != nil {
 		return scan.Report{}, err
 	}
-	if libraryID != 0 {
+	if libraryID != "" {
 		for _, source := range sources {
 			if source.ID == libraryID {
 				return lib.refresh([]Source{source}, retryFailed, force, nil, true, nil, update)
@@ -229,7 +212,7 @@ func (lib *Library) scanLibrary(libraryID int64, retryFailed, force bool, update
 }
 
 // ScanDirectories reconciles a batch of relative directory trees in one library.
-func (lib *Library) ScanDirectories(libraryID int64, directories []string) (scan.Report, error) {
+func (lib *Library) ScanDirectories(libraryID string, directories []string) (scan.Report, error) {
 	if len(directories) == 0 {
 		return scan.Report{}, errors.New("缺少扫描目录")
 	}
@@ -308,7 +291,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 	}
 	var primaryScanErr error
 	var readableSource bool
-	previousCounts := make(map[int64]int, len(sources))
+	previousCounts := make(map[string]int, len(sources))
 	if newSource == nil {
 		for i := range lib.books {
 			previousCounts[lib.books[i].LibraryID]++
@@ -362,7 +345,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 					retained = append(retained, book)
 				}
 			}
-			if source.ID == 1 && len(retained) == 0 {
+			if source.Primary && len(retained) == 0 {
 				primaryScanErr = err
 			}
 			sort.Slice(retained, func(i, j int) bool { return retained[i].Source < retained[j].Source })
@@ -745,23 +728,8 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 	defer tx.Rollback()
 	previousIDs := lib.byID
 	if newSource != nil {
-		newSource.PublicID, err = newLibraryPublicID()
-		if err != nil {
+		if _, err := tx.Exec("INSERT INTO library_roots(id,name,path) VALUES(?,?,?)", newSource.ID, newSource.Name, newSource.Path); err != nil {
 			return err
-		}
-		if _, err := tx.Exec("INSERT INTO library_roots(id,name,path,public_id) VALUES(?,?,?,?)", newSource.ID, newSource.Name, newSource.Path, newSource.PublicID); err != nil {
-			return err
-		}
-		result, err := tx.Exec("UPDATE library_id_sequence SET last_id=? WHERE singleton=1 AND last_id=?", newSource.ID, newSource.ID-1)
-		if err != nil {
-			return err
-		}
-		updated, err := result.RowsAffected()
-		if err != nil {
-			return err
-		}
-		if updated != 1 {
-			return errors.New("library ID allocation changed")
 		}
 		previousIDs = nil
 	}
@@ -833,7 +801,7 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 
 var ErrAmbiguousDocument = errors.New("多个卷册具有相同文档标识")
 
-func (lib *Library) DocumentBook(hash string, canRead func(int64) bool) (Book, error) {
+func (lib *Library) DocumentBook(hash string, canRead func(string) bool) (Book, error) {
 	lib.mu.RLock()
 	defer lib.mu.RUnlock()
 	var match *Book

@@ -2,29 +2,25 @@ package access
 
 import "database/sql"
 
-func (u User) CanRead(library int64) bool {
-	if u.Admin {
-		return true
-	}
-	if granted, exists := u.Permissions[library]; exists {
-		return granted
-	}
-	return library == 1
+func (u User) CanRead(library string) bool {
+	return u.Admin || u.Permissions[library]
 }
 
-func (a *Accounts) permissions(user int64) (map[int64]bool, error) {
+func (a *Accounts) permissions(user int64) (map[string]bool, error) {
 	return readPermissions(a.db, user)
 }
 
-func readPermissions(db *sql.DB, user int64) (map[int64]bool, error) {
-	rows, err := db.Query("SELECT library_id,allowed FROM library_permissions WHERE user_id=?", user)
+func readPermissions(db *sql.DB, user int64) (map[string]bool, error) {
+	rows, err := db.Query(`SELECT l.id, COALESCE(p.allowed, l.is_primary)
+ FROM library_roots l LEFT JOIN library_permissions p ON p.library_id=l.id AND p.user_id=?
+ WHERE l.is_primary=1 OR p.allowed IS NOT NULL`, user)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	permissions := map[int64]bool{}
+	permissions := map[string]bool{}
 	for rows.Next() {
-		var id int64
+		var id string
 		var allowed bool
 		if err := rows.Scan(&id, &allowed); err != nil {
 			return nil, err
@@ -62,7 +58,7 @@ func (a *Accounts) Readers() ([]User, error) {
 	return users, nil
 }
 
-func (a *Accounts) SetPermission(user, library int64, allowed bool) error {
+func (a *Accounts) SetPermission(user int64, library string, allowed bool) error {
 	result, err := a.db.Exec(`INSERT INTO library_permissions(user_id,library_id,allowed) SELECT id,?,? FROM users WHERE id=? AND admin=0
  ON CONFLICT(user_id,library_id) DO UPDATE SET allowed=excluded.allowed`, library, allowed, user)
 	if err != nil {

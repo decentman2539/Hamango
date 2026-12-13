@@ -97,25 +97,25 @@ func TestKomgaImportAndTags(t *testing.T) {
 	if err = store.Replace(lib.List()[1].ID, []string{"本地"}); err != nil {
 		t.Fatal(err)
 	}
-	popular, err := store.PopularTags(ctx, []int64{1}, "S", "", 1)
+	popular, err := store.PopularTags(ctx, []string{lib.primaryID}, "S", "", 1)
 	if err != nil || !popular.HasMore || !slices.Equal(popular.Items, []string{"本地"}) || popular.Counts["本地"] != 2 {
 		t.Fatalf("popular %+v %v", popular, err)
 	}
-	next, err := store.PopularTags(ctx, []int64{1}, "S", "本地", 2)
+	next, err := store.PopularTags(ctx, []string{lib.primaryID}, "S", "本地", 2)
 	if err != nil || !next.HasMore || !slices.Equal(next.Items, []string{"unknown:chinese", "其他:中式"}) {
 		t.Fatalf("popular next %+v %v", next, err)
 	}
-	if _, err = store.db.Exec("INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('hidden',2,'S','H','h',1,'')"); err != nil {
+	if _, err = store.db.Exec("INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('hidden','B000000000002','S','H','h',1,'')"); err != nil {
 		t.Fatal(err)
 	}
 	if err = store.Replace("hidden", []string{"language:old english", "language:chinese"}); err != nil {
 		t.Fatal(err)
 	}
-	tags, err := store.ShelfTags(ctx, []int64{1}, "S", "LANGUAGE:old_eng", "", 24)
+	tags, err := store.ShelfTags(ctx, []string{lib.primaryID}, "S", "LANGUAGE:old_eng", "", 24)
 	if err != nil || !slices.Equal(tags.Items, []string{"语言:古英语"}) || tags.Counts["语言:古英语"] != 1 {
 		t.Fatalf("tags %+v %v", tags, err)
 	}
-	query := ShelfFilter{Libraries: []int64{1}, Tags: []string{"language:old_english", "语言:古英语"}, Sort: "updated-asc", Limit: 24}
+	query := ShelfFilter{Libraries: []string{lib.primaryID}, Tags: []string{"language:old_english", "语言:古英语"}, Sort: "updated-asc", Limit: 24}
 	page, err := store.Shelf(ctx, query)
 	if err != nil || page.Total != 1 || page.Items[0].ID != book.ID {
 		t.Fatalf("%+v %v", page, err)
@@ -169,7 +169,7 @@ func TestKomgaInvalidDateRollsBack(t *testing.T) {
 			t.Fatal("unexpected migration state", count, err)
 		}
 	}
-	page, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []int64{1}, Mixed: true, Limit: 24})
+	page, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []string{lib.primaryID}, Mixed: true, Limit: 24})
 	if err != nil || page.MixedTotals == nil || page.BookTotal != 2 || page.SeriesTotal != 0 {
 		t.Fatal(page, err)
 	}

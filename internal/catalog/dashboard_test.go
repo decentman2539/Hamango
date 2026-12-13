@@ -34,10 +34,10 @@ func TestDashboardFiltersBeforeLimiting(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		scope      []int64
+		scope      []string
 		incomplete bool
 		count      int
-	}{{[]int64{1}, false, 1}, {[]int64{2}, false, 0}, {[]int64{1}, true, 0}} {
+	}{{[]string{lib.primaryID}, false, 1}, {[]string{testOtherLibrary}, false, 0}, {[]string{lib.primaryID}, true, 0}} {
 		got, err := store.ReadingCards(7, tc.scope, tc.incomplete, 12, 0)
 		if err != nil || len(got) != tc.count {
 			t.Fatalf("history %+v %v", got, err)
@@ -46,7 +46,7 @@ func TestDashboardFiltersBeforeLimiting(t *testing.T) {
 			t.Fatalf("shortened volume has %d pages, history reports page %d", books[0].Pages, got[0].Page)
 		}
 	}
-	recent, err := store.RecentCards(7, []int64{1}, false)
+	recent, err := store.RecentCards(7, []string{lib.primaryID}, false)
 	if err != nil || len(recent) != len(books) {
 		t.Fatalf("recent %+v %v", recent, err)
 	}
@@ -55,7 +55,7 @@ func TestDashboardFiltersBeforeLimiting(t *testing.T) {
 			t.Fatalf("wrong reader progress %+v", card)
 		}
 	}
-	series, err := store.RecentCards(7, []int64{1}, true)
+	series, err := store.RecentCards(7, []string{lib.primaryID}, true)
 	if err != nil || len(series) != 2 {
 		t.Fatalf("series %+v %v", series, err)
 	}
@@ -75,7 +75,7 @@ func TestShelfReadingStateUsesCurrentReader(t *testing.T) {
 	if _, err = store.db.Exec(shelfSchema); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.db.Exec("INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a',1,'S','A','a',2,''),('b',1,'S','B','b',2,''),('c',1,'S','C','c',2,'')"); err != nil {
+	if _, err = store.db.Exec("INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a','A000000000001','S','A','a',2,''),('b','A000000000001','S','B','b',2,''),('c','A000000000001','S','C','c',2,'')"); err != nil {
 		t.Fatal(err)
 	}
 	progress, err := reader.New(store.db)
@@ -96,7 +96,7 @@ func TestShelfReadingStateUsesCurrentReader(t *testing.T) {
 	}{
 		{1, []string{"unread"}, 1, "c"}, {1, []string{"reading"}, 1, "a"}, {1, []string{"read"}, 1, "b"}, {1, []string{"unread", "reading"}, 2, "a"}, {2, []string{"unread"}, 3, "a"},
 	} {
-		got, err := store.Shelf(context.Background(), ShelfFilter{Libraries: []int64{1}, UserID: tc.user, States: tc.states, Limit: 1})
+		got, err := store.Shelf(context.Background(), ShelfFilter{Libraries: []string{testLibrary}, UserID: tc.user, States: tc.states, Limit: 1})
 		if err != nil || got.Total != tc.total || len(got.Items) != 1 || got.Items[0].ID != tc.first {
 			t.Fatalf("%+v: %+v %v", tc, got, err)
 		}
@@ -112,7 +112,7 @@ func TestSeriesReadingEntry(t *testing.T) {
 	if _, err = store.db.Exec(shelfSchema); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = store.db.Exec(`INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a',1,'Moon','01','',10,''),('b',1,'Moon','02','',10,''),('c',2,'Moon','00','',10,'')`); err != nil {
+	if _, err = store.db.Exec(`INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES ('a','A000000000001','Moon','01','',10,''),('b','A000000000001','Moon','02','',10,''),('c','B000000000002','Moon','00','',10,'')`); err != nil {
 		t.Fatal(err)
 	}
 	progress, err := reader.New(store.db)
@@ -121,7 +121,7 @@ func TestSeriesReadingEntry(t *testing.T) {
 	}
 	check := func(user int64, id string, page, read int) {
 		t.Helper()
-		result, err := store.SeriesReading(SeriesRef{1, "Moon"}, user)
+		result, err := store.SeriesReading(SeriesRef{testLibrary, "Moon"}, user)
 		if err != nil || result.CoverID != "a" || result.BookID != id || result.Page != page || result.Completed != read || result.Total != 2 {
 			t.Fatalf("%+v %v", result, err)
 		}
@@ -160,18 +160,18 @@ func TestSeriesCoverSelectionAndFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	books := lib.List()
-	ref := SeriesRef{1, "Moon"}
+	ref := SeriesRef{lib.primaryID, "Moon"}
 	check := func(id string) {
 		t.Helper()
 		entry, err := store.SeriesReading(ref, 7)
 		if err != nil || entry.CoverID != id {
 			t.Fatal(entry, err)
 		}
-		page, err := store.SeriesPage(context.Background(), []int64{1}, "Moon", 1, 0)
+		page, err := store.SeriesPage(context.Background(), []string{lib.primaryID}, "Moon", 1, 0)
 		if err != nil || len(page.Items) != 1 || page.Items[0].CoverID != id {
 			t.Fatal(page, err)
 		}
-		cards, err := store.RecentCards(7, []int64{1}, true)
+		cards, err := store.RecentCards(7, []string{lib.primaryID}, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -188,7 +188,7 @@ func TestSeriesCoverSelectionAndFallback(t *testing.T) {
 	if err := store.SetSeriesArtwork(context.Background(), ref, []byte("artwork")); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SetSeriesArtwork(context.Background(), SeriesRef{2, "Moon"}, []byte("wrong")); err != sql.ErrNoRows {
+	if err := store.SetSeriesArtwork(context.Background(), SeriesRef{testOtherLibrary, "Moon"}, []byte("wrong")); err != sql.ErrNoRows {
 		t.Fatal(err)
 	}
 	if artwork, err := store.SeriesArtwork(context.Background(), ref); err != nil || string(artwork) != "artwork" {

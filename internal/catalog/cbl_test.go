@@ -12,11 +12,11 @@ import (
 )
 
 func TestPreviewCBL(t *testing.T) {
-	book := func(id string, library int64, number string) Book {
+	book := func(id string, library string, number string) Book {
 		return Book{ID: id, LibraryID: library, Series: "Example", ComicInfo: archive.ComicInfo{Number: number}, Source: id + ".cbz"}
 	}
-	lib := Library{books: []Book{book("first", 1, "01"), book("hidden", 2, "1"), book("second", 1, "2"), book("copy", 1, "2")}}
-	result, err := lib.PreviewCBL(strings.NewReader(`<ReadingList><Name>My list</Name><Books><Book Series="Example" Number="2"/><Book Series="Example" Number="1"/><Book Series="Example" Number="3"/></Books></ReadingList>`), []int64{1})
+	lib := Library{books: []Book{book("first", testLibrary, "01"), book("hidden", testOtherLibrary, "1"), book("second", testLibrary, "2"), book("copy", testLibrary, "2")}}
+	result, err := lib.PreviewCBL(strings.NewReader(`<ReadingList><Name>My list</Name><Books><Book Series="Example" Number="2"/><Book Series="Example" Number="1"/><Book Series="Example" Number="3"/></Books></ReadingList>`), []string{testLibrary})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -24,30 +24,30 @@ func TestPreviewCBL(t *testing.T) {
 		t.Fatalf("unexpected preview: %+v", result)
 	}
 	for _, invalid := range []string{`<Books/>`, `<ReadingList><Books>`, `<ReadingList/> <Other/>`} {
-		if _, err := lib.PreviewCBL(strings.NewReader(invalid), []int64{1}); err == nil {
+		if _, err := lib.PreviewCBL(strings.NewReader(invalid), []string{testLibrary}); err == nil {
 			t.Fatalf("accepted %s", invalid)
 		}
 	}
 }
 
 func TestPreviewCBLCandidateBudget(t *testing.T) {
-	book := Book{ID: "copy", LibraryID: 1, Series: "Example", ComicInfo: archive.ComicInfo{Number: "1"}}
+	book := Book{ID: "copy", LibraryID: testLibrary, Series: "Example", ComicInfo: archive.ComicInfo{Number: "1"}}
 	lib := Library{books: make([]Book, 101)}
 	for i := range lib.books {
 		lib.books[i] = book
 	}
 	input := `<ReadingList><Books>` + strings.Repeat(`<Book Series="Example" Number="1"/>`, 100) + `</Books></ReadingList>`
-	if _, err := lib.PreviewCBL(strings.NewReader(input), []int64{1}); err == nil {
+	if _, err := lib.PreviewCBL(strings.NewReader(input), []string{testLibrary}); err == nil {
 		t.Fatal("accepted more than 10000 candidate rows")
 	}
 }
 
 func TestPreviewCBLExactNumbers(t *testing.T) {
 	lib := Library{books: []Book{
-		{ID: "correct", LibraryID: 1, Series: "Example", ComicInfo: archive.ComicInfo{Number: "9007199254740992"}},
-		{ID: "adjacent", LibraryID: 1, Series: "Example", ComicInfo: archive.ComicInfo{Number: "9007199254740993"}},
+		{ID: "correct", LibraryID: testLibrary, Series: "Example", ComicInfo: archive.ComicInfo{Number: "9007199254740992"}},
+		{ID: "adjacent", LibraryID: testLibrary, Series: "Example", ComicInfo: archive.ComicInfo{Number: "9007199254740993"}},
 	}}
-	preview, err := lib.PreviewCBL(strings.NewReader(`<ReadingList><Books><Book Series="Example" Number="09007199254740992.00"/></Books></ReadingList>`), []int64{1})
+	preview, err := lib.PreviewCBL(strings.NewReader(`<ReadingList><Books><Book Series="Example" Number="09007199254740992.00"/></Books></ReadingList>`), []string{testLibrary})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,12 +59,12 @@ func TestPreviewCBLExactNumbers(t *testing.T) {
 
 func TestPreviewCBLFileNameOnly(t *testing.T) {
 	lib := Library{books: []Book{
-		{ID: "one", LibraryID: 1, Source: "First/Issue.cbz"},
-		{ID: "two", LibraryID: 1, Source: "Second/issue.zip"},
-		{ID: "hidden", LibraryID: 2, Source: "Private/Issue.cbz"},
+		{ID: "one", LibraryID: testLibrary, Source: "First/Issue.cbz"},
+		{ID: "two", LibraryID: testLibrary, Source: "Second/issue.zip"},
+		{ID: "hidden", LibraryID: testOtherLibrary, Source: "Private/Issue.cbz"},
 	}}
 	input := `<ReadingList><Books><Book><FileName>D:\Comics\ISSUE.ZIP</FileName></Book></Books></ReadingList>`
-	preview, err := lib.PreviewCBL(strings.NewReader(input), []int64{1})
+	preview, err := lib.PreviewCBL(strings.NewReader(input), []string{testLibrary})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,11 +76,11 @@ func TestPreviewCBLFileNameOnly(t *testing.T) {
 
 func TestPreviewCBLIncompleteMetadata(t *testing.T) {
 	lib := Library{books: []Book{
-		{ID: "original", LibraryID: 1, Series: "Example", Source: "Example/Issue.cbz"},
-		{ID: "other", LibraryID: 1, Series: "Other", Source: "Other/Issue.cbz"},
+		{ID: "original", LibraryID: testLibrary, Series: "Example", Source: "Example/Issue.cbz"},
+		{ID: "other", LibraryID: testLibrary, Series: "Other", Source: "Other/Issue.cbz"},
 	}}
 	input := `<ReadingList><Books><Book Series="Example"><FileName>Example/Issue.cbz</FileName></Book><Book Number="1"><FileName>Other/Issue.cbz</FileName></Book></Books></ReadingList>`
-	preview, err := lib.PreviewCBL(strings.NewReader(input), []int64{1})
+	preview, err := lib.PreviewCBL(strings.NewReader(input), []string{testLibrary})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -114,11 +114,11 @@ func TestPreviewCBLUTF16(t *testing.T) {
 
 func TestPreviewCBLPublicationYear(t *testing.T) {
 	lib := Library{books: []Book{
-		{ID: "old", LibraryID: 1, Series: "Example", Source: "old.cbz", ComicInfo: archive.ComicInfo{Number: "1", ReleaseDate: "1990-01-01"}},
-		{ID: "new", LibraryID: 1, Series: "Example", Source: "new.cbz", ComicInfo: archive.ComicInfo{Number: "1", ReleaseDate: "2020-01-01"}},
+		{ID: "old", LibraryID: testLibrary, Series: "Example", Source: "old.cbz", ComicInfo: archive.ComicInfo{Number: "1", ReleaseDate: "1990-01-01"}},
+		{ID: "new", LibraryID: testLibrary, Series: "Example", Source: "new.cbz", ComicInfo: archive.ComicInfo{Number: "1", ReleaseDate: "2020-01-01"}},
 	}}
 	xml := `<ReadingList><Books><Book Series="Example" Number="1" Year="2020"/><Book Series="Example" Number="1" Year="2030"/><Book Series="Example" Number="1" Year="2020"><FileName>old.cbz</FileName></Book></Books></ReadingList>`
-	preview, err := lib.PreviewCBL(strings.NewReader(xml), []int64{1})
+	preview, err := lib.PreviewCBL(strings.NewReader(xml), []string{testLibrary})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,17 +148,17 @@ func TestExportCBL(t *testing.T) {
 		t.Fatal(err)
 	}
 	lib := Library{books: []Book{
-		{ID: "first", LibraryID: 1, Source: "First.cbz"},
-		{ID: "second", LibraryID: 1, Series: "Example", Source: "Example/Second.cbz", ComicInfo: archive.ComicInfo{Number: "2", ReleaseDate: "2020-01-01"}},
-		{ID: "hidden", LibraryID: 2, Source: "Hidden.cbz"},
-		{ID: "copy", LibraryID: 1, Series: "Example", Source: "Other/Second.cbz", ComicInfo: archive.ComicInfo{Number: "2", ReleaseDate: "2020-01-01"}},
-		{ID: "case-copy", LibraryID: 1, Series: "Example", Source: "example/Second.cbz", ComicInfo: archive.ComicInfo{Number: "2", ReleaseDate: "2020-01-01"}},
+		{ID: "first", LibraryID: testLibrary, Source: "First.cbz"},
+		{ID: "second", LibraryID: testLibrary, Series: "Example", Source: "Example/Second.cbz", ComicInfo: archive.ComicInfo{Number: "2", ReleaseDate: "2020-01-01"}},
+		{ID: "hidden", LibraryID: testOtherLibrary, Source: "Hidden.cbz"},
+		{ID: "copy", LibraryID: testLibrary, Series: "Example", Source: "Other/Second.cbz", ComicInfo: archive.ComicInfo{Number: "2", ReleaseDate: "2020-01-01"}},
+		{ID: "case-copy", LibraryID: testLibrary, Series: "Example", Source: "example/Second.cbz", ComicInfo: archive.ComicInfo{Number: "2", ReleaseDate: "2020-01-01"}},
 	}, byID: map[string]int{"first": 0, "second": 1, "hidden": 2}}
-	data, err := store.ExportCBL(&lib, list.ID, []int64{1})
+	data, err := store.ExportCBL(&lib, list.ID, []string{testLibrary})
 	if err != nil {
 		t.Fatal(err)
 	}
-	preview, err := lib.PreviewCBL(bytes.NewReader(data), []int64{1})
+	preview, err := lib.PreviewCBL(bytes.NewReader(data), []string{testLibrary})
 	if err != nil {
 		t.Fatal(err)
 	}

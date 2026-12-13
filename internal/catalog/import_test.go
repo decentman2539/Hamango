@@ -30,16 +30,16 @@ func TestImportVolume(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if _, err := lib.ImportVolume(ctx, 1, "sample.cbz", bytes.NewReader(data)); err != nil {
+	if _, err := lib.ImportVolume(ctx, lib.primaryID, "sample.cbz", bytes.NewReader(data)); err != nil {
 		t.Fatal(err)
 	}
 	if len(lib.List()) != 1 {
 		t.Fatal(lib.List())
 	}
-	if _, err := lib.ImportVolume(ctx, 1, "sample.cbz", bytes.NewReader(data)); !errors.Is(err, os.ErrExist) {
+	if _, err := lib.ImportVolume(ctx, lib.primaryID, "sample.cbz", bytes.NewReader(data)); !errors.Is(err, os.ErrExist) {
 		t.Fatal(err)
 	}
-	if _, err := lib.ImportVolume(ctx, 1, "broken.cbz", bytes.NewReader([]byte("bad"))); !errors.Is(err, ErrInvalidImport) {
+	if _, err := lib.ImportVolume(ctx, lib.primaryID, "broken.cbz", bytes.NewReader([]byte("bad"))); !errors.Is(err, ErrInvalidImport) {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "broken.cbz")); !errors.Is(err, os.ErrNotExist) {
@@ -68,8 +68,8 @@ func TestImportIntoSeries(t *testing.T) {
 	if _, err := lib.AddLibrary("Other", other); err != nil {
 		t.Fatal(err)
 	}
-	book, err := lib.ImportSeriesVolume(context.Background(), SeriesRef{1, "Moon"}, "02.cbz", bytes.NewReader(data))
-	if err != nil || book.LibraryID != 1 || book.Series != "Moon" || book.Path != filepath.Join(root, "nested/Moon/02.cbz") {
+	book, err := lib.ImportSeriesVolume(context.Background(), SeriesRef{lib.primaryID, "Moon"}, "02.cbz", bytes.NewReader(data))
+	if err != nil || book.LibraryID != lib.primaryID || book.Series != "Moon" || book.Path != filepath.Join(root, "nested/Moon/02.cbz") {
 		t.Fatal(book, err)
 	}
 }
@@ -90,7 +90,7 @@ func TestScanWhileUploadIsWaiting(t *testing.T) {
 	done := make(chan error, 1)
 	started := make(chan struct{})
 	go func() {
-		_, err := lib.ImportVolume(context.Background(), 1, "sample.cbz", notifyImportRead{reader, started})
+		_, err := lib.ImportVolume(context.Background(), lib.primaryID, "sample.cbz", notifyImportRead{reader, started})
 		done <- err
 	}()
 	select {
@@ -101,7 +101,7 @@ func TestScanWhileUploadIsWaiting(t *testing.T) {
 		t.Fatal("upload not started")
 	}
 	scanned := make(chan error, 1)
-	go func() { _, err := lib.ScanLibrary(1, false); scanned <- err }()
+	go func() { _, err := lib.ScanLibrary(lib.primaryID, false); scanned <- err }()
 	select {
 	case err := <-scanned:
 		if err != nil {
@@ -186,7 +186,7 @@ func checkMoveRollback(t *testing.T, external string) {
 		BEGIN SELECT RAISE(ABORT, 'injected move index failure'); END`); err != nil {
 		t.Fatal(err)
 	}
-	ref := SeriesRef{LibraryID: 1, Series: "Moon"}
+	ref := SeriesRef{LibraryID: lib.primaryID, Series: "Moon"}
 	if _, err := lib.MoveServerVolume(context.Background(), ref, source, ""); err == nil || !strings.Contains(err.Error(), "injected move index failure") {
 		t.Fatalf("expected index failure, got %v", err)
 	}
@@ -247,7 +247,7 @@ func TestPublishStagedMoveRejectsChangedSource(t *testing.T) {
 	if err := os.WriteFile(source, []byte("changed while copying"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := lib.publishServerMove(context.Background(), SeriesRef{1, "Moon"}, source, filepath.Base(source), before, stage, target); !errors.Is(err, ErrInvalidImport) {
+	if _, _, err := lib.publishServerMove(context.Background(), SeriesRef{lib.primaryID, "Moon"}, source, filepath.Base(source), before, stage, target); !errors.Is(err, ErrInvalidImport) {
 		t.Fatalf("expected changed source rejection, got %v", err)
 	}
 	if data, err := os.ReadFile(source); err != nil || string(data) != "changed while copying" {

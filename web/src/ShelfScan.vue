@@ -5,7 +5,7 @@ import {RefreshCw} from '@lucide/vue'
 import {libraries,scan,scanning} from './library'
 import {user} from './session'
 const route=useRoute()
-const current=computed(()=>libraries.value.find(l=>l.publicId===route.params.library))
+const current=computed(()=>libraries.value.find(l=>l.id===route.params.library))
 const label=computed(()=>route.params.library ? '扫描当前书库' : '扫描全部书库')
 </script>
 <template>

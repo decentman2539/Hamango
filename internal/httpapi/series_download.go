@@ -16,9 +16,9 @@ import (
 func registerSeriesDownload(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags) {
 	mux.HandleFunc("GET /api/series/file", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
-		library, err := lib.ResolveLibraryID(query.Get("library"))
+		library := query.Get("library")
 		series := query.Get("series")
-		if err != nil || library <= 0 || series == "" {
+		if !catalog.ValidLibraryID(library) || series == "" {
 			http.Error(w, "需要指定书库和系列", 400)
 			return
 		}

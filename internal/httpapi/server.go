@@ -24,7 +24,7 @@ import (
 func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts, progress *reader.Progress, lists *catalog.ReadLists, collections *catalog.Collections, jobs *scan.Jobs, covers *reader.Covers) http.Handler {
 	mux := http.NewServeMux()
 	registerShelf(mux, lib, tags)
-	registerMihonBrowserLinks(mux, lib)
+	registerMihonBrowserLinks(mux)
 	registerMihonSeries(mux, lib, tags)
 	registerMihonReadLists(mux, lib, tags, lists)
 	registerOPDS(mux, lib, tags)
@@ -89,9 +89,9 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 	})
 	mux.HandleFunc("PUT /api/readers/{user}/libraries/{library}", func(w http.ResponseWriter, r *http.Request) {
 		uid, e1 := strconv.ParseInt(r.PathValue("user"), 10, 64)
-		id, e2 := lib.ResolveLibraryID(r.PathValue("library"))
+		id := r.PathValue("library")
 		var allowed *bool
-		if e1 != nil || e2 != nil || json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&allowed) != nil || allowed == nil {
+		if e1 != nil || !catalog.ValidLibraryID(id) || json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&allowed) != nil || allowed == nil {
 			http.Error(w, "无效权限", 400)
 			return
 		}
@@ -172,11 +172,12 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			http.Error(w, "需要管理员权限", http.StatusForbidden)
 			return
 		}
-		id, err := lib.ResolveLibraryID(r.PathValue("id"))
-		if err != nil || id <= 0 {
+		id := r.PathValue("id")
+		if !catalog.ValidLibraryID(id) {
 			http.Error(w, "无效书库", http.StatusBadRequest)
 			return
 		}
+		var err error
 		var preview catalog.OfflinePreview
 		if r.Method == http.MethodPost {
 			var expected string
@@ -204,13 +205,14 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 	mux.HandleFunc("GET /api/libraries/{id}/offline", offline)
 	mux.HandleFunc("POST /api/libraries/{id}/offline", offline)
 	mux.HandleFunc("POST /api/libraries/{id}/import", func(w http.ResponseWriter, r *http.Request) {
-		id, err := lib.ResolveLibraryID(r.PathValue("id"))
-		if err != nil || id <= 0 {
+		id := r.PathValue("id")
+		if !catalog.ValidLibraryID(id) {
 			http.Error(w, "无效书库", 400)
 			return
 		}
 		query := r.URL.Query()
 		body := http.MaxBytesReader(w, r.Body, 2<<30)
+		var err error
 		var book catalog.Book
 		if strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
 			var input struct {
@@ -262,11 +264,11 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			http.Error(w, "需要管理员权限", 403)
 			return
 		}
-		id, err := lib.ResolveLibraryID(r.PathValue("id"))
+		id := r.PathValue("id")
 		var input struct {
 			ScanHours *int `json:"scanHours"`
 		}
-		if err != nil || id < 1 || json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil || input.ScanHours == nil {
+		if !catalog.ValidLibraryID(id) || json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil || input.ScanHours == nil {
 			http.Error(w, "无效的扫描频率", 400)
 			return
 		}
@@ -282,9 +284,9 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		}
 	})
 	mux.HandleFunc("PATCH /api/libraries/{id}", func(w http.ResponseWriter, r *http.Request) {
-		id, err := lib.ResolveLibraryID(r.PathValue("id"))
+		id := r.PathValue("id")
 		var input struct{ Name string }
-		if err != nil || json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil {
+		if !catalog.ValidLibraryID(id) || json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil {
 			http.Error(w, "无效书库", 400)
 			return
 		}
@@ -308,12 +310,12 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			http.Error(w, "需要管理员权限", 403)
 			return
 		}
-		id, err := lib.ResolveLibraryID(r.PathValue("id"))
-		if err != nil || id < 1 {
+		id := r.PathValue("id")
+		if !catalog.ValidLibraryID(id) {
 			http.NotFound(w, r)
 			return
 		}
-		err = lib.RemoveLibrary(id, tags.RemoveLibraryData, lists.RemoveLibraryMembers,
+		err := lib.RemoveLibrary(id, tags.RemoveLibraryData, lists.RemoveLibraryMembers,
 			collections.RemoveLibraryMembers, progress.RemoveLibraryProgress, covers.RemoveLibraryCovers, accounts.RemoveLibraryPermissions)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
@@ -494,9 +496,9 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		var scope scan.Scope
 		query := r.URL.Query()
 		if query.Has("library") {
-			id, err := lib.ResolveLibraryID(query.Get("library"))
-			if err != nil || id < 1 {
-				http.Error(w, "书库编号无效", http.StatusBadRequest)
+			id := query.Get("library")
+			if !catalog.ValidLibraryID(id) {
+				http.Error(w, "书库标识无效", http.StatusBadRequest)
 				return
 			}
 			sources, err := lib.Sources()
@@ -510,7 +512,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 					break
 				}
 			}
-			if scope.LibraryID == 0 {
+			if scope.LibraryID == "" {
 				http.Error(w, "书库不存在", http.StatusNotFound)
 				return
 			}
@@ -522,7 +524,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			http.Error(w, "无效的书库维护操作", 400)
 			return
 		}
-		if scope.Kind != scan.Scan && scope.LibraryID == 0 {
+		if scope.Kind != scan.Scan && scope.LibraryID == "" {
 			http.Error(w, "请选择书库", 400)
 			return
 		}
@@ -554,7 +556,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			http.Error(w, "无法读取书库", 500)
 			return
 		}
-		active := make(map[int64]bool, len(sources))
+		active := make(map[string]bool, len(sources))
 		for _, source := range sources {
 			active[source.ID] = true
 		}
@@ -564,7 +566,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		}
 		tasks := make([]taskStatus, 0, len(history))
 		for _, task := range history {
-			tasks = append(tasks, taskStatus{Job: task, LibraryRemoved: task.LibraryID != 0 && !active[task.LibraryID]})
+			tasks = append(tasks, taskStatus{Job: task, LibraryRemoved: task.LibraryID != "" && !active[task.LibraryID]})
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(tasks)

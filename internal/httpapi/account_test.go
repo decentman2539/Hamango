@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"mangagopher/internal/access"
+	"mangagopher/internal/catalog"
 )
 
 func TestRememberMeControlsCookiePersistence(t *testing.T) {
@@ -17,6 +18,9 @@ func TestRememberMeControlsCookiePersistence(t *testing.T) {
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
+	if _, err := catalog.Open(t.TempDir(), db); err != nil {
+		t.Fatal(err)
+	}
 	accounts, err := access.New(db)
 	if err != nil {
 		t.Fatal(err)
@@ -46,6 +50,9 @@ func TestOPDSReaderCredentials(t *testing.T) {
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
+	if _, err := catalog.Open(t.TempDir(), db); err != nil {
+		t.Fatal(err)
+	}
 	accounts, err := access.New(db)
 	if err != nil {
 		t.Fatal(err)

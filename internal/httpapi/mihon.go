@@ -23,7 +23,7 @@ type mihonPage struct {
 }
 
 // Mihon strips /api/v1 when it opens an item in the browser.
-func registerMihonBrowserLinks(mux *http.ServeMux, lib *catalog.Library) {
+func registerMihonBrowserLinks(mux *http.ServeMux) {
 	mux.HandleFunc("GET /books/{id}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/#/book/"+url.PathEscape(r.PathValue("id")), http.StatusTemporaryRedirect)
 	})
@@ -41,12 +41,7 @@ func registerMihonBrowserLinks(mux *http.ServeMux, lib *catalog.Library) {
 			http.NotFound(w, r)
 			return
 		}
-		key, err := lib.LibraryPublicID(ref.LibraryID)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		target := "/#/library/" + key + "/series/" + url.PathEscape(ref.Series)
+		target := "/#/library/" + ref.LibraryID + "/series/" + url.PathEscape(ref.Series)
 		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
 	})
 }
@@ -110,7 +105,7 @@ func registerMihonSeries(mux *http.ServeMux, lib *catalog.Library, store *catalo
 		result := make([]library, 0, len(sources))
 		for _, source := range sources {
 			if currentUser(r).CanRead(source.ID) {
-				result = append(result, library{ID: strconv.FormatInt(source.ID, 10), Name: source.Name})
+				result = append(result, library{ID: source.ID, Name: source.Name})
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -477,20 +472,20 @@ func mihonListFilter(w http.ResponseWriter, r *http.Request, lib *catalog.Librar
 			http.Error(w, "不支持的筛选", 400)
 			return catalog.ShelfFilter{}, false
 		}
-		selected := make(map[int64]bool, len(alternatives))
+		selected := make(map[string]bool, len(alternatives))
 		for _, option := range alternatives {
 			if option.LibraryID == nil || option.LibraryID.Operator != "is" || option.Deleted != nil || option.CollectionID != nil || option.SeriesStatus != nil || option.ReadStatus != nil || option.AnyOf != nil || option.Tag != nil || option.Genre != nil || option.Publisher != nil || option.Author != nil {
 				http.Error(w, "不支持的筛选", 400)
 				return catalog.ShelfFilter{}, false
 			}
-			id, err := strconv.ParseInt(option.LibraryID.Value, 10, 64)
-			if err != nil || id < 1 {
-				http.Error(w, "无效书库编号", 400)
+			id := option.LibraryID.Value
+			if !catalog.ValidLibraryID(id) {
+				http.Error(w, "无效书库标识", 400)
 				return catalog.ShelfFilter{}, false
 			}
 			selected[id] = true
 		}
-		allowed = slices.DeleteFunc(allowed, func(id int64) bool { return !selected[id] })
+		allowed = slices.DeleteFunc(allowed, func(id string) bool { return !selected[id] })
 	}
 
 	if sort == "collection" && collectionID == 0 {
@@ -587,7 +582,7 @@ func mihonSeriesDetails(r *http.Request, lib *catalog.Library, store *catalog.Ta
 
 func mihonSeriesDTO(ref catalog.SeriesRef, volumes int, modified string, metadata catalog.SeriesMetadata) map[string]any {
 	return map[string]any{
-		"id": mihonSeriesID(ref), "libraryId": strconv.FormatInt(ref.LibraryID, 10), "name": ref.Series,
+		"id": mihonSeriesID(ref), "libraryId": ref.LibraryID, "name": ref.Series,
 		"booksCount": volumes, "created": nil, "lastModified": nil, "fileLastModified": modified,
 		"metadata": map[string]any{
 			"status": metadata.Status, "created": nil, "lastModified": nil, "title": ref.Series, "titleSort": ref.Series,
@@ -637,7 +632,7 @@ type mihonBook struct {
 type mihonAuthor = archive.Creator
 
 func mihonBookDTO(book catalog.Book, seriesID string, index int) mihonBook {
-	result := mihonBook{ID: book.ID, SeriesID: seriesID, SeriesTitle: book.Series, LibraryID: strconv.FormatInt(book.LibraryID, 10), Name: book.Title, FileLastModified: book.Modified}
+	result := mihonBook{ID: book.ID, SeriesID: seriesID, SeriesTitle: book.Series, LibraryID: book.LibraryID, Name: book.Title, FileLastModified: book.Modified}
 	result.Media.Status = "READY"
 	result.Media.MediaType = archive.BookMediaType(book.Path)
 	result.Media.PagesCount = book.Pages
@@ -660,12 +655,12 @@ func mihonBookDTO(book catalog.Book, seriesID string, index int) mihonBook {
 }
 
 func mihonSeriesID(ref catalog.SeriesRef) string {
-	return strconv.FormatInt(ref.LibraryID, 10) + "-" + base64.RawURLEncoding.EncodeToString([]byte(ref.Series))
+	return ref.LibraryID + "-" + base64.RawURLEncoding.EncodeToString([]byte(ref.Series))
 }
 
 func mihonSeriesRef(value string) (catalog.SeriesRef, bool) {
 	library, encoded, ok := strings.Cut(value, "-")
-	id, idErr := strconv.ParseInt(library, 10, 64)
+
 	name, nameErr := base64.RawURLEncoding.DecodeString(encoded)
-	return catalog.SeriesRef{LibraryID: id, Series: string(name)}, ok && idErr == nil && id > 0 && nameErr == nil && len(name) > 0
+	return catalog.SeriesRef{LibraryID: library, Series: string(name)}, ok && catalog.ValidLibraryID(library) && nameErr == nil && len(name) > 0
 }

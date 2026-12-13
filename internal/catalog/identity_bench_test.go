@@ -23,7 +23,7 @@ func benchmarkVolumeIdentities(b *testing.B, add bool) {
 	}
 	b.Cleanup(func() { db.Close() })
 	_, err = db.Exec(identitySchema + `WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<50000)
- INSERT INTO volume_identity SELECT printf('%064x',i),1,printf('%d.cbz',i),printf('%064x',i) FROM seq`)
+ INSERT INTO volume_identity SELECT printf('%064x',i),'A000000000001',printf('%d.cbz',i),printf('%064x',i) FROM seq`)
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -31,11 +31,11 @@ func benchmarkVolumeIdentities(b *testing.B, add bool) {
 	for i := 1; i <= 50000; i++ {
 		id := fmt.Sprintf("%064x", i)
 		lib.byID[id] = len(lib.books)
-		lib.books = append(lib.books, Book{ID: id, LibraryID: 1, Source: fmt.Sprintf("%d.cbz", i), digest: id, Added: 1})
+		lib.books = append(lib.books, Book{ID: id, LibraryID: testLibrary, Source: fmt.Sprintf("%d.cbz", i), digest: id, Added: 1})
 	}
 	staged := append([]Book(nil), lib.books...)
 	if add {
-		staged = append(staged, Book{Source: "new.cbz", LibraryID: 1, digest: "new"})
+		staged = append(staged, Book{Source: "new.cbz", LibraryID: testLibrary, digest: "new"})
 	}
 	title := "修订标题"
 	first := staged[0].ID

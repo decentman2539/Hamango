@@ -3,14 +3,14 @@ import AdminDialog from './AdminDialog.vue'
 import {onMounted, ref} from 'vue'
 import {Plus} from '@lucide/vue'
 import ChangePassword from './ChangePassword.vue'
-import {libraries, libraryKey, message} from './library'
+import {libraries, message} from './library'
 import {accountError, connectionError, user} from './session'
 
 type Reader = {
   id: number
   email: string
   download?: boolean
-  permissions?: Record<number, boolean>
+  permissions?: Record<string, boolean>
 }
 
 const readers = ref<Reader[]>([])
@@ -27,8 +27,8 @@ const newPassword = ref('')
 const addError = ref('')
 const adding = ref(false)
 
-function hasLibraryAccess(reader: Reader, libId: number): boolean {
-  return reader.permissions?.[libId] ?? (libId === 1)
+function hasLibraryAccess(reader: Reader, libId: string): boolean {
+  return reader.permissions?.[libId] ?? false
 }
 
 async function loadReaders() {
@@ -72,7 +72,7 @@ async function createReader() {
   }
 }
 
-async function togglePermission(reader: Reader, target: 'download' | number, event: Event) {
+async function togglePermission(reader: Reader, target: string, event: Event) {
   const input = event.target as HTMLInputElement
   const allowed = input.checked
   const key = `${reader.id}:${target}`
@@ -84,7 +84,7 @@ async function togglePermission(reader: Reader, target: 'download' | number, eve
   try {
     const url = target === 'download'
       ? `/api/readers/${reader.id}/download`
-      : `/api/readers/${reader.id}/libraries/${libraryKey(target)}`
+      : `/api/readers/${reader.id}/libraries/${target}`
     const res = await fetch(url, {
       method: 'PUT',
       headers: {'Content-Type': 'application/json'},

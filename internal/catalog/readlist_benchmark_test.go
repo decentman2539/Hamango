@@ -26,7 +26,7 @@ func BenchmarkReadListSummaries(b *testing.B) {
 			for i := 0; i < 64; i++ {
 				id := fmt.Sprint(i)
 				books = append(books, id)
-				if _, err := db.Exec("INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES (?,?,'','','',1,'')", id, i%2+1); err != nil {
+				if _, err := db.Exec("INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES (?,?,'','','',1,'')", id, []string{testLibrary, testOtherLibrary}[i%2]); err != nil {
 					b.Fatal(err)
 				}
 			}
@@ -54,7 +54,7 @@ func BenchmarkReadListSummaries(b *testing.B) {
 			}{{"detail", int64(listCount), 1}, {"directory", 0, listCount}} {
 				b.Run(query.name, func(b *testing.B) {
 					for i := 0; i < b.N; i++ {
-						rows, err := lists.Summaries(query.id, false, []int64{1})
+						rows, err := lists.Summaries(query.id, false, []string{testLibrary})
 						if err != nil || len(rows) != query.rows || rows[0].Count != 32 {
 							b.Fatal(len(rows), err)
 						}
@@ -78,7 +78,7 @@ func benchmarkMemberFixture(b *testing.B) (*ReadLists, int64) {
 	}
 	if _, err = db.Exec(shelfSchema + `WITH RECURSIVE nums(n) AS (
 		VALUES(1) UNION ALL SELECT n+1 FROM nums WHERE n<50000
-	) INSERT INTO shelf(id,library_id,series,title,search,pages,modified) SELECT CAST(n AS TEXT),1+n%2,'','','',1,'' FROM nums`); err != nil {
+	) INSERT INTO shelf(id,library_id,series,title,search,pages,modified) SELECT CAST(n AS TEXT),CASE n%2 WHEN 0 THEN 'A000000000001' ELSE 'B000000000002' END,'','','',1,'' FROM nums`); err != nil {
 		b.Fatal(err)
 	}
 	list := ReadList{Name: "Ordered"}
@@ -101,7 +101,7 @@ func BenchmarkReadListReading(b *testing.B) {
 	}
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		entry, err := lists.Reading(id, 7, []int64{1})
+		entry, err := lists.Reading(id, 7, []string{testLibrary})
 		if err != nil || entry.BookID != "126" || entry.Page != 2 {
 			b.Fatal(entry, err)
 		}
@@ -112,7 +112,7 @@ func BenchmarkReadListMemberPage(b *testing.B) {
 	lists, id := benchmarkMemberFixture(b)
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
-		ids, err := lists.MemberIDs(id, 24, false, []int64{1})
+		ids, err := lists.MemberIDs(id, 24, false, []string{testLibrary})
 		if err != nil || len(ids) != 24 {
 			b.Fatal(ids, err)
 		}

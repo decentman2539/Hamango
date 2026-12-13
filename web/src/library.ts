@@ -1,4 +1,4 @@
-import {computed, ref, watch} from 'vue'
+import {ref, watch} from 'vue'
 import {user} from './session'
 export const creatorFields = [
   {key: 'penciller', label: '铅笔稿'}, {key: 'inker', label: '描线'},
@@ -15,7 +15,7 @@ export interface Book extends VolumeMetadata {
   imported?: Partial<VolumeMetadata>
   edits: Partial<VolumeMetadata>
   id: string
-  libraryId: number
+  libraryId: string
   added: number
   updated?: string
   metadataUpdated?: string
@@ -26,18 +26,14 @@ export interface Book extends VolumeMetadata {
   bytes: number
   tags: string[]
 }
-export interface LibrarySource { id:number; publicId:string; name:string; scanHours:number }
+export interface LibrarySource { id:string; primary:boolean; name:string; scanHours:number }
 export const libraries=ref<LibrarySource[]>([])
-const byId = computed(() => new Map(libraries.value.map(source => [source.id, source.publicId])))
-export function libraryKey(id: number) {
-  return byId.value.get(id) ?? 'unavailable'
-}
-export function libraryPath(id: number) {
-  return '/library/' + libraryKey(id)
+export function libraryPath(id: string) {
+  return '/library/' + id
 }
 
 export function canOpenShelf(library: string | string[] | undefined) {
-  return library === undefined || libraries.value.some(source => source.publicId === library)
+  return library === undefined || libraries.value.some(source => source.id === library)
 }
 
 export function isStandalone(book: {source?:string}) {
@@ -52,12 +48,12 @@ export function seriesVolumeTitle(book: Pick<Book, 'series' | 'title'>) {
   if (!prefix || prefix[1].toLowerCase() !== series.toLowerCase()) return book.title
   return book.title.slice(prefix[0].length) || book.title
 }
-export function cardSubtitles<T extends {title:string; libraryId?:number; source?:string}>(
+export function cardSubtitles<T extends {title:string; libraryId?:string; source?:string}>(
   cards: T[], subtitle: (card:T) => string | undefined
 ) {
   const sameEdition = (card:T) => JSON.stringify([card.libraryId, card.title, subtitle(card)])
   const editions = new Map<string, {count:number; directory:string | null}>()
-  const firstLibrary = new Map<string,number>()
+  const firstLibrary = new Map<string,string>()
   const ambiguous = new Set<string>()
   for (const card of cards) {
     if (card.libraryId === undefined) continue
@@ -96,8 +92,8 @@ export const completedScan = ref(0)
 const coverScanRevision = ref(0)
 const coverRevisions = ref<Record<string, number>>({})
 const seriesCoverRevision = ref(0)
-export function seriesCoverURL(library: number | string, series: string) {
-  return '/api/series/cover?' + new URLSearchParams({library:typeof library==='number' ? libraryKey(library) : library,series,v:`${coverScanRevision.value}-${seriesCoverRevision.value}`})
+export function seriesCoverURL(library: string, series: string) {
+  return '/api/series/cover?' + new URLSearchParams({library,series,v:`${coverScanRevision.value}-${seriesCoverRevision.value}`})
 }
 export function refreshSeriesCover() { seriesCoverRevision.value++ }
 export function coverURL(book: Pick<Book,"id"|"modified">) {
@@ -128,7 +124,7 @@ export async function load(signal?: AbortSignal){
 export type MaintenanceKind = 'deep' | 'metadata' | 'analysis'
 export interface ScanJob {
  kind?:MaintenanceKind
- libraryId?:number
+ libraryId?:string
  libraryName?:string
  libraryRemoved?:boolean
  id:number
@@ -199,7 +195,7 @@ watch(user, () => {
  catalogVersion = undefined
 }, {flush:'sync'})
 
-export async function scan(retryFailed = false, libraryId?: number, kind?: MaintenanceKind){
+export async function scan(retryFailed = false, libraryId?: string, kind?: MaintenanceKind){
  const owner = user.value
  if(scanning.value)return
  scanning.value=true
@@ -208,7 +204,7 @@ export async function scan(retryFailed = false, libraryId?: number, kind?: Maint
   const query = new URLSearchParams()
   if (kind) query.set('kind', kind)
   if (retryFailed) query.set('retryFailed', 'true')
-  if (libraryId !== undefined) query.set('library', libraryKey(libraryId))
+  if (libraryId !== undefined) query.set('library', libraryId)
   const res = await fetch('/api/library/scan' + (query.size ? '?' + query : ''), {method:'POST'})
   if (res.status === 409) {
    if (owner === user.value) message.value = '已有扫描任务，请稍后重试'

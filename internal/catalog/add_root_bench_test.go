@@ -13,7 +13,7 @@ func BenchmarkCommitAddedLibrary50k(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		name := fmt.Sprint(i)
-		source := Source{ID: int64(i + 2), Name: name, Path: "/benchmark/" + name}
+		source := Source{ID: fmt.Sprintf("A%012d", i+2), Name: name, Path: "/benchmark/" + name}
 		if err := lib.recordDiscoveries(nil, lib.byID, &source); err != nil {
 			b.Fatal(err)
 		}
@@ -34,7 +34,7 @@ func libraryWith50kBooks(b *testing.B) *Library {
 	for i := range 50000 {
 		id := fmt.Sprint(i)
 		lib.byID[id] = i
-		lib.books = append(lib.books, Book{ID: id, Added: 1, LibraryID: 1})
+		lib.books = append(lib.books, Book{ID: id, Added: 1, LibraryID: lib.primaryID})
 	}
 	return lib
 }

@@ -48,10 +48,7 @@ func TestSeriesDownload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstKey, err := lib.LibraryPublicID(1)
-	if err != nil {
-		t.Fatal(err)
-	}
+	firstKey := primaryLibrary(t, lib)
 	other, err := lib.AddLibrary("Second", second)
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +62,7 @@ func TestSeriesDownload(t *testing.T) {
 	registerShelf(mux, lib, store)
 	request := func(query string, allowed bool) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", "/api/series/file?"+query, nil)
-		r = r.WithContext(context.WithValue(r.Context(), scopeKey{}, access.User{Download: allowed}))
+		r = r.WithContext(context.WithValue(r.Context(), scopeKey{}, access.User{Permissions: map[string]bool{firstKey: true}, Download: allowed}))
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, r)
 		return w
@@ -102,7 +99,7 @@ func TestSeriesDownload(t *testing.T) {
 		code    int
 	}{
 		{"library=1&series=Moon", true, 400},
-		{"library=" + other.PublicID + "&series=Moon", true, 404},
+		{"library=" + other.ID + "&series=Moon", true, 404},
 		{"library=" + firstKey + "&series=Moon", false, 403},
 		{"library=" + firstKey + "&series=Missing", true, 404},
 	} {

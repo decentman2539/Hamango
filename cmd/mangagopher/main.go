@@ -68,7 +68,7 @@ func main() {
 	if err := tags.EnableShelfRevisions(); err != nil {
 		log.Fatal(err)
 	}
-	jobs, err := scan.NewJobs(db, lib.ScanLibraryWithProgress, map[scan.Kind]func(int64) (scan.Report, error){scan.DeepScan: lib.DeepScanLibrary, scan.Metadata: lib.RefreshLibraryMetadata, scan.Analysis: lib.AnalyzeLibrary})
+	jobs, err := scan.NewJobs(db, lib.ScanLibraryWithProgress, map[scan.Kind]func(string) (scan.Report, error){scan.DeepScan: lib.DeepScanLibrary, scan.Metadata: lib.RefreshLibraryMetadata, scan.Analysis: lib.AnalyzeLibrary})
 	if err != nil {
 		log.Fatal(err)
 	}

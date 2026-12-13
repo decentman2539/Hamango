@@ -37,6 +37,7 @@ func TestKOReaderSyncWithCopiesAcrossLibraries(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	primary := primaryLibrary(t, lib)
 	other, err := lib.AddLibrary("Second", second)
 	if err != nil {
 		t.Fatal(err)
@@ -80,14 +81,14 @@ func TestKOReaderSyncWithCopiesAcrossLibraries(t *testing.T) {
 	for _, book := range lib.List() {
 		page, err := progress.RecordedPage(1, book.ID)
 		want := 0
-		if book.LibraryID == 1 {
+		if book.LibraryID == primary {
 			want = 1
 		}
 		if err != nil || page != want {
-			t.Fatalf("library %d: got page %d, want %d: %v", book.LibraryID, page, want, err)
+			t.Fatalf("library %s: got page %d, want %d: %v", book.LibraryID, page, want, err)
 		}
 	}
-	if err := accounts.SetPermission(1, 1, false); err != nil {
+	if err := accounts.SetPermission(1, primary, false); err != nil {
 		t.Fatal(err)
 	}
 	sync(2, 200)

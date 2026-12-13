@@ -24,7 +24,7 @@ const volumeOrder = `(` + volumeSortKey + `) IS NULL,` + volumeSortKey + `,title
 // Legacy series links can address root books. A directory takes precedence
 // only when both names exist, independently of the current shelf filters.
 const shelfSchema = identitySchema + sourceMetadataSchema + `CREATE TABLE IF NOT EXISTS shelf (
- id TEXT PRIMARY KEY, library_id INTEGER NOT NULL, series TEXT NOT NULL,
+ id TEXT PRIMARY KEY, library_id TEXT NOT NULL, series TEXT NOT NULL,
  title TEXT NOT NULL, search TEXT NOT NULL, pages INTEGER NOT NULL, modified TEXT NOT NULL, volume_key TEXT, writer_key TEXT NOT NULL DEFAULT '', release_date TEXT NOT NULL DEFAULT '', loose INTEGER NOT NULL DEFAULT 0
  ) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS book_creators (
@@ -188,7 +188,7 @@ type ShelfFilter struct {
 	ExcludeList      int64
 	CollectionID     int64
 	ReadListID       int64
-	Libraries        []int64
+	Libraries        []string
 	AnyTags          []string
 	Tags             []string
 	ExcludedTags     []string
@@ -199,7 +199,7 @@ type ShelfItem struct {
 	Completed bool   `json:"completed,omitempty"`
 	Source    string `json:"source,omitempty"`
 	ID        string `json:"id"`
-	LibraryID int64  `json:"libraryId"`
+	LibraryID string `json:"libraryId"`
 	Title     string `json:"title"`
 	Series    string `json:"series"`
 	Pages     int    `json:"pages"`
@@ -210,7 +210,7 @@ type ShelfPage struct {
 	Total int         `json:"total"`
 }
 
-func libraryFilter(libraries []int64) (string, []any) {
+func libraryFilter(libraries []string) (string, []any) {
 	if len(libraries) == 0 {
 		return "0", nil
 	}
@@ -575,7 +575,7 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (string, []a
 	return from + where, args, nil
 }
 
-func (s *Tags) ShelfCreators(ctx context.Context, libraries []int64, series string) ([]archive.Creator, error) {
+func (s *Tags) ShelfCreators(ctx context.Context, libraries []string, series string) ([]archive.Creator, error) {
 	scope, args := libraryFilter(libraries)
 	if series != "" {
 		scope += " AND series=?"
@@ -599,7 +599,7 @@ func (s *Tags) ShelfCreators(ctx context.Context, libraries []int64, series stri
 	return items, rows.Err()
 }
 
-func (s *Tags) WriterSuggestions(ctx context.Context, libraries []int64, series, term string) ([]string, error) {
+func (s *Tags) WriterSuggestions(ctx context.Context, libraries []string, series, term string) ([]string, error) {
 	items := []string{}
 	term = writerKey(term)
 	if term == "" {
@@ -625,19 +625,19 @@ func (s *Tags) WriterSuggestions(ctx context.Context, libraries []int64, series,
 	return items, rows.Err()
 }
 
-func (s *Tags) PublisherSuggestions(ctx context.Context, libraries []int64, series, term string) ([]string, error) {
+func (s *Tags) PublisherSuggestions(ctx context.Context, libraries []string, series, term string) ([]string, error) {
 	return s.seriesMetadataOptions(ctx, libraries, series, "publisher", term, " LIMIT 12")
 }
 
-func (s *Tags) ShelfPublishers(ctx context.Context, libraries []int64) ([]string, error) {
+func (s *Tags) ShelfPublishers(ctx context.Context, libraries []string) ([]string, error) {
 	return s.seriesMetadataOptions(ctx, libraries, "", "publisher", "", "")
 }
 
-func (s *Tags) ShelfLanguages(ctx context.Context, libraries []int64, series string) ([]string, error) {
+func (s *Tags) ShelfLanguages(ctx context.Context, libraries []string, series string) ([]string, error) {
 	return s.seriesMetadataOptions(ctx, libraries, series, "language", "", "")
 }
 
-func (s *Tags) seriesMetadataOptions(ctx context.Context, libraries []int64, series, column, term, limit string) ([]string, error) {
+func (s *Tags) seriesMetadataOptions(ctx context.Context, libraries []string, series, column, term, limit string) ([]string, error) {
 	items := []string{}
 	term = strings.ToLower(strings.TrimSpace(term))
 	scope, args := libraryFilter(libraries)
@@ -665,7 +665,7 @@ func (s *Tags) seriesMetadataOptions(ctx context.Context, libraries []int64, ser
 	return items, rows.Err()
 }
 
-func (s *Tags) ShelfGenres(ctx context.Context, libraries []int64, series string) ([]string, error) {
+func (s *Tags) ShelfGenres(ctx context.Context, libraries []string, series string) ([]string, error) {
 	items := []string{}
 	scope, args := libraryFilter(libraries)
 	if series != "" {
@@ -689,7 +689,7 @@ func (s *Tags) ShelfGenres(ctx context.Context, libraries []int64, series string
 	return items, rows.Err()
 }
 
-func (s *Tags) ShelfAgeRatings(ctx context.Context, libraries []int64, series string) ([]string, error) {
+func (s *Tags) ShelfAgeRatings(ctx context.Context, libraries []string, series string) ([]string, error) {
 	scope, args := libraryFilter(libraries)
 	if series != "" {
 		scope += " AND series=?"
@@ -724,7 +724,7 @@ type TagPage struct {
 	HasMore bool              `json:"hasMore"`
 }
 
-func tagScope(libraries []int64, series string) (string, []any) {
+func tagScope(libraries []string, series string) (string, []any) {
 	scope, libraryArgs := libraryFilter(libraries)
 	if series != "" {
 		scope += " AND series=?"
@@ -733,7 +733,7 @@ func tagScope(libraries []int64, series string) (string, []any) {
 	return scope, libraryArgs
 }
 
-func (s *Tags) PopularTags(ctx context.Context, libraries []int64, series, after string, limit int) (TagPage, error) {
+func (s *Tags) PopularTags(ctx context.Context, libraries []string, series, after string, limit int) (TagPage, error) {
 	scope, args := tagScope(libraries, series)
 	// Count visible memberships first. The cursor must use this same scope,
 	// even when a tag has a different rank in another library.
@@ -748,7 +748,7 @@ func (s *Tags) PopularTags(ctx context.Context, libraries []int64, series, after
 	return s.tagPage(ctx, query+" ORDER BY books DESC,tag", args, limit)
 }
 
-func (s *Tags) ShelfTags(ctx context.Context, libraries []int64, series, search, after string, limit int) (TagPage, error) {
+func (s *Tags) ShelfTags(ctx context.Context, libraries []string, series, search, after string, limit int) (TagPage, error) {
 	scope, libraryArgs := tagScope(libraries, series)
 	// Search each distinct name once, even when thousands of volumes share it.
 	query := "SELECT names.tag, (SELECT count(*) FROM book_tags member CROSS JOIN shelf ON id=member.book_id WHERE member.tag=names.tag AND " + scope + ") AS books FROM (SELECT DISTINCT tag FROM book_tags WHERE tag>? ORDER BY tag LIMIT -1) names WHERE "
@@ -800,7 +800,7 @@ func (s *Tags) tagPage(ctx context.Context, query string, args []any, limit int)
 	return page, rows.Err()
 }
 
-func (lib *Library) BookCards(ids []string, canRead func(int64) bool) []ShelfItem {
+func (lib *Library) BookCards(ids []string, canRead func(string) bool) []ShelfItem {
 	lib.mu.RLock()
 	defer lib.mu.RUnlock()
 	cards := make([]ShelfItem, 0, len(ids))
@@ -817,7 +817,7 @@ func IsReadTimeSort(sort string) bool {
 	return sort == "read-desc" || sort == "read-asc"
 }
 
-func (s *Tags) ShelfReleaseYears(ctx context.Context, libraries []int64, series string) ([]string, error) {
+func (s *Tags) ShelfReleaseYears(ctx context.Context, libraries []string, series string) ([]string, error) {
 	scope, args := libraryFilter(libraries)
 	if series != "" {
 		scope += " AND series=?"

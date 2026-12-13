@@ -98,8 +98,8 @@ func registerSeriesCover(mux *http.ServeMux, lib *catalog.Library, store *catalo
 	})
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
-		library, err := lib.ResolveLibraryID(query.Get("library"))
-		if err != nil || query.Get("series") == "" {
+		library := query.Get("library")
+		if !catalog.ValidLibraryID(library) || query.Get("series") == "" {
 			http.Error(w, "需要指定书库和系列", 400)
 			return
 		}

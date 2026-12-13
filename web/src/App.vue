@@ -208,7 +208,7 @@ function submit() {
 
           <!-- Individual libraries -->
           <div v-for="lib in libraries" :key="lib.id" class="nav-item-row nav-sub-row">
-            <RouterLink :to="'/library/' + lib.publicId" class="nav-item nav-sub-item nav-item-grow" @click="closeSidebarOnMobile">
+            <RouterLink :to="'/library/' + lib.id" class="nav-item nav-sub-item nav-item-grow" @click="closeSidebarOnMobile">
               <span class="nav-sub-dot" aria-hidden="true"></span>
               <span class="truncate">{{ lib.name }}</span>
             </RouterLink>

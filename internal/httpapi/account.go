@@ -189,9 +189,9 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 			http.Error(w, "请登录", 401)
 			return
 		}
-		library, err := lib.ResolveLibraryID(r.URL.Query().Get("library"))
+		library := r.URL.Query().Get("library")
 		series := r.URL.Query().Get("series")
-		if err != nil || library <= 0 || series == "" {
+		if !catalog.ValidLibraryID(library) || series == "" {
 			http.Error(w, "需要指定书库和系列", 400)
 			return
 		}

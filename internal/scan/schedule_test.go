@@ -8,11 +8,11 @@ import (
 func TestScheduleRetriesBusyScans(t *testing.T) {
 	var schedule Schedule
 	now := time.Unix(0, 0)
-	targets := []ScheduledLibrary{{Scope: Scope{LibraryID: 1}, Interval: time.Hour}, {Scope: Scope{LibraryID: 2}}}
+	targets := []ScheduledLibrary{{Scope: Scope{LibraryID: "A000000000001"}, Interval: time.Hour}, {Scope: Scope{LibraryID: "B000000000002"}}}
 	var attempts int
 	submit := func(scope Scope) bool {
-		if scope.LibraryID != 1 {
-			t.Fatalf("unexpected library %d", scope.LibraryID)
+		if scope.LibraryID != "A000000000001" {
+			t.Fatalf("unexpected library %s", scope.LibraryID)
 		}
 		attempts++
 		return attempts > 1
