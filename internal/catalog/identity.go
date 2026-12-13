@@ -8,10 +8,15 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"mangagopher/internal/archive"
+	obs "mangagopher/internal/observability"
+	"mangagopher/internal/scan"
 )
 
 const identitySchema = `CREATE TABLE IF NOT EXISTS volume_identity (
@@ -269,9 +274,36 @@ func (lib *Library) matchVolumeIdentities(books []Book, edits map[string]Metadat
 	return nil
 }
 
+// A move can only match another identity in this library. Keep synchronous
+// matching if any historical path is offline, replaced or needs reanalysis.
+func (lib *Library) canDeferDigests(source Source, files []scan.File, previous map[volumePath]int, count int) (bool, error) {
+	var addedBytes int64
+	for _, file := range files {
+		index, exists := previous[volumePath{source.ID, file.Relative}]
+		if !exists {
+			addedBytes += file.Size
+			continue
+		}
+		b := &lib.books[index]
+		file.Modified = file.Modified.UTC()
+		if b.version != file || b.Path != filepath.Join(source.Path, file.Relative) || b.analysisVersion != archive.AnalysisVersion(b.Path) {
+			return false, nil
+		}
+		count--
+	}
+	if count != 0 || addedBytes < 64<<20 {
+		return false, nil
+	}
+	var offline bool
+	err := lib.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM volume_identity v
+		WHERE v.library_id=? AND NOT EXISTS(SELECT 1 FROM shelf s WHERE s.id=v.id))`, source.ID).Scan(&offline)
+	return !offline, err
+}
+
 // BackfillDigests upgrades cached volumes individually. Hash outside the scan
 // lock so that a large file cannot stall a reader or a foreground scan.
-func (lib *Library) BackfillDigests(ctx context.Context) error {
+func (lib *Library) BackfillDigests(ctx context.Context) (result error) {
+	started := time.Now()
 	lib.mu.RLock()
 	var pending []string
 	for i := range lib.books {
@@ -280,6 +312,14 @@ func (lib *Library) BackfillDigests(ctx context.Context) error {
 		}
 	}
 	lib.mu.RUnlock()
+	var checked, failed int
+	var bytes int64
+	progress := func(event string, err error) {
+		obs.Event(ctx, event, started, err, slog.Int("total", len(pending)), slog.Int("checked", checked),
+			slog.Int("failed", failed), slog.Int64("bytes", bytes))
+	}
+	defer func() { progress("catalog.digests", result) }()
+	last := started
 	var firstErr error
 	var digester archiveDigester
 	for _, id := range pending {
@@ -290,18 +330,32 @@ func (lib *Library) BackfillDigests(ctx context.Context) error {
 		if !ok || b.digest != "" {
 			continue
 		}
+		fileStart := time.Now()
 		ids, err := digester.identify(ctx, b.Path)
 		if err == nil {
-			err = lib.saveBackfilledDigest(ctx, b, ids.digest)
+			bytes += b.Bytes
+			err = lib.saveBackfilledDigest(ctx, b, ids)
 		}
-		if err != nil && firstErr == nil {
-			firstErr = fmt.Errorf("%s: %w", b.Source, err)
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		checked++
+		if err != nil {
+			failed++
+			obs.Event(ctx, "catalog.digest_error", fileStart, err, slog.String("book_id", b.ID), slog.String("library_id", b.LibraryID))
+			if firstErr == nil {
+				firstErr = fmt.Errorf("%s: %w", b.Source, err)
+			}
+		}
+		if time.Since(last) >= time.Minute {
+			progress("catalog.digest_progress", nil)
+			last = time.Now()
 		}
 	}
 	return firstErr
 }
 
-func (lib *Library) saveBackfilledDigest(ctx context.Context, b Book, digest string) error {
+func (lib *Library) saveBackfilledDigest(ctx context.Context, b Book, ids archiveIDs) error {
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
 	current, ok := lib.Lookup(b.ID)
@@ -315,11 +369,30 @@ func (lib *Library) saveBackfilledDigest(ctx context.Context, b Book, digest str
 	if info.Size() != b.version.Size || !info.ModTime().Equal(b.version.Modified) || archive.FileVersion(info) != b.version.Stamp {
 		return fmt.Errorf("计算摘要期间文件发生变化")
 	}
-	if _, err := lib.db.ExecContext(ctx, identityInsert+identityRow, b.ID, b.LibraryID, b.Source, digest); err != nil {
+	tx, err := lib.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, identityInsert+identityRow, b.ID, b.LibraryID, b.Source, ids.digest); err != nil {
+		return err
+	}
+	if current.documentID == "" {
+		current.documentID = ids.documentID
+		if err := cacheAnalysis(tx, &scanWrite{query: analysisWriteSQL}, current); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
 		return err
 	}
 	lib.mu.Lock()
-	lib.books[lib.byID[b.ID]].digest = digest
+	book := &lib.books[lib.byID[b.ID]]
+	book.digest = ids.digest
+	if book.documentID == "" {
+		book.documentID = ids.documentID
+		lib.documents[ids.documentID] = append(lib.documents[ids.documentID], b.ID)
+	}
 	lib.duplicates = nil
 	lib.mu.Unlock()
 	return nil

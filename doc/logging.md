@@ -2,6 +2,16 @@
 
 服务把单行 JSON 写到标准错误。先按故障前后的时间范围查 `level`、`msg` 和 `result`，再沿 `request_id`、`job_id` 或 `run_id` 关联。服务启动时的 `service.start` 带版本和提交号。离线 Komga 导入工具将诊断写到标准错误，标准输出仍是导入报告。
 
+## 开发与评审约束
+
+每次改代码都核对相关打点。日志契约由 `internal/observability`（下称 `obs`）维护。服务端只通过该入口输出单行 JSON 到标准错误。命令行工具的业务输出与诊断分开，前端沿用同源诊断接口及其字段白名单。
+
+- 事件名写在 `msg`，采用固定小写 `域.动作`，例如 `scan.archive`。字段名用小写下划线，类型稳定。次数和字节数为整数，布尔值用布尔类型，时间单位显式标注 `_ms` 或 `_us`。用 `slog.Attr` 传值，不把动态值拼入事件名或输出整段对象。保留公共字段 `time`、`level`、`msg`、`result`、`duration_ms` 的唯一归属。
+- 任务边界用 `obs.Event(ctx, name, start, err, ...)`，在工作开始时取时间，在返回处记录最终结果。可恢复的警告用 `obs.Warn` 和固定结果码。高频读写、单文件和单页用 `obs.Measure`，默认走阶段汇总。汇总维度只用固定、有限的值，不按书名、ID 或错误文本分桶。后台批处理记录总数、成功或失败数及必要的进度，避免按条输出 info。
+- HTTP 走 `obs.NewMux` 的模板路由和统一中间件。沿用请求上下文，处理协程用 `obs.Note` 补阶段字段。内部失败将原始 error 交给 `obs.Fail` 或 `obs.Failed` 统一脱敏和记录栈，不另打同一错误，不覆盖已发出的响应。正常 4xx、取消、降级和 panic 按实际结果区分。异步任务传递适用的 `job_id`、`run_id`，浏览器关联服务端签发的请求号用 `source_request_id`。
+- 自定义字段同样遵循隐私限制。禁止打印凭据、Cookie、查询串、原始 URL、请求或响应内容、文件路径、书名和任意外部文本，禁止自行拼接错误或栈。需要追踪文件时沿用 `file_ref`。调试模式同样适用。
+- 增删或改变字段时同步检查调用方、汇总、测试与下方查询示例。用成功和异常样本验证结果、耗时、关联字段、脱敏和输出量。变更说明记录检查结果。
+
 ## 在哪查
 
 下面的命令在安装了 Docker 和 jq 的主机执行。Docker 读取标准错误需要合并两个输出流。使用 `fromjson?` 跳过旧版的普通文本行。查最近 30 分钟的失败、慢请求、浏览器异常和日志丢弃。
@@ -47,6 +57,7 @@ docker logs --since 1h MangaGopher 2>&1 |
 | --- | --- |
 | 启动或扫描变慢 | `catalog.restore` 看恢复规模和时间。`scan.start`、`scan.progress`、`scan.retry` 和 `scan.finish` 按任务号查。查看 `opened`、`open_reasons`、`warnings` 及 `state`。按运行号查看 `scan.walk`、`scan.archive`、`scan.file_error`、`index.shelf`。文件相对路径的 SHA-256 前 16 个十六进制字符用于比对 `file_ref`，管理员可在任务历史看具体失败文件。 |
 | 编辑后推荐没有更新 | `index.recommendations` 给出修订号、首次构建、是否重建、变更数、书目和倒排键数量。后台合并多次编辑，一次刷新可能对应多个请求。错误时查同名事件后续重试结果。 |
+| 新书已上架但还不能查重或同步 | `scan.deferred` 按书库记录本轮延后计算的卷数。后台按分钟输出 `catalog.digest_progress`，结束时输出 `catalog.digests`，查看本次启动的 `total`、`checked`、`failed` 和已完整读取的 `bytes`。被新扫描替换或移除的卷会跳过。失败按 `catalog.digest_error` 的卷册和书库 ID 定位。 |
 | 书架、详情慢 | `http.request` 看模板路由、`query_ms` 或 `detail_ms`、`json_ms`、`first_write_ms`、`duration_ms` 和 `encoding`。JSON 耗时包含写出，阶段可能重叠。 |
 | 翻页或预览慢 | 对照 `variant`、`archive_hit`、`cache`、`queue_ms`、`codec_ms` 和 `original_fallback`。用相同请求号找 `image.codec`、`image.pdf`、`image.card`、`page.fallback`、`cache.*`。查看格式、宽高、输入输出字节、`decode_us` 和 `encode_us`。原生合并转码的 `stage=transcode` 将整段工作计入 decode，无法拆分。解码可能含解压、读取和预算等待。 |
 | 服务端很快但浏览器很慢 | 服务端 `bytes` 是 ResponseWriter 接受的正文大小，`first_write_ms` 是首次提交响应的时间。浏览器 `browser.load` 中 `server_ms` 来自 Server-Timing，`wait_ms` 从资源请求开始到响应开始，`transfer_ms` 为接收正文时间，`ready_ms` 为资源总时间或单页 decode 完成时间。不能用相减结果当作精确网络延迟或纯解码耗时。 |

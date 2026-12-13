@@ -312,6 +312,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 	var previousPaths map[volumePath]int
 	const maxCachedDigests = 4096
 	var digester archiveDigester
+	startup := update != nil && !scoped && newSource == nil && !force && lib.restoredIndex != nil
 	digestsByVersion := make(map[string]archiveIDs)
 	for _, source := range sources {
 		if update != nil {
@@ -383,6 +384,14 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 			}
 		}
 		books = slices.Grow(books, len(files))
+		deferNew := false
+		if startup && len(files)-previousCounts[source.ID] >= 16 {
+			deferNew, err = lib.canDeferDigests(source, files, previousPaths, previousCounts[source.ID])
+			if err != nil {
+				return report, err
+			}
+		}
+		deferred := 0
 
 		var fileStart time.Time
 		fileRef := func(relative string) slog.Attr {
@@ -439,7 +448,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 				analysis, err := archive.Analyze(path)
 				analyze := obs.Elapsed("analyze_ms", openStart)
 				ids := digestsByVersion[file.Stamp]
-				if err == nil && ids.digest == "" {
+				if err == nil && ids.digest == "" && !(deferNew && !exists) {
 					ids, err = digester.identify(context.Background(), path)
 				}
 				infoAfter, statErr := os.Stat(path)
@@ -466,7 +475,9 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 				}
 
 				// Publish only after verifying this path still refers to the scanned file.
-				if file.Stamp != "" && len(digestsByVersion) < maxCachedDigests {
+				if ids.digest == "" {
+					deferred++
+				} else if file.Stamp != "" && len(digestsByVersion) < maxCachedDigests {
 					digestsByVersion[file.Stamp] = ids
 				}
 				name := filepath.Base(path)
@@ -485,7 +496,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 			if book.metadataWarning != "" {
 				reportFileError(file.Relative, errors.New(book.metadataWarning))
 			}
-			if reason == "" && book.documentID == "" {
+			if reason == "" && book.documentID == "" && book.digest != "" {
 				hash, err := archive.KOReaderDocumentID(path)
 				if err != nil {
 					reportFileError(file.Relative, err)
@@ -501,6 +512,10 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 				// Geometric checkpoints keep total index work linear.
 				checkpoint = max(64, checkpoint*2)
 			}
+		}
+		if deferred > 0 {
+			obs.Event(context.Background(), "scan.deferred", walkStart, nil, slog.String("run_id", report.RunID),
+				slog.String("library_id", source.ID), slog.Int("pending", deferred))
 		}
 	}
 	if primaryScanErr != nil && !readableSource && len(books) == 0 {
@@ -672,7 +687,7 @@ func (lib *Library) matchesScan(source Source, files []scan.File, edits map[stri
 		next++
 		file.Modified = file.Modified.UTC()
 		if book.version != file || book.Path != filepath.Join(source.Path, file.Relative) ||
-			book.metadataWarning != "" || book.documentID == "" ||
+			book.metadataWarning != "" || (book.documentID == "" && book.digest != "") ||
 			book.analysisVersion != archive.AnalysisVersion(book.Path) {
 			return false
 		}

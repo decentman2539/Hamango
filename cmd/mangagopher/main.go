@@ -145,9 +145,7 @@ func run() int {
 		defer close(backfilled)
 		jobs.Wait()
 		close(startupDone)
-		started := time.Now()
-		err := lib.BackfillDigests(stopping)
-		obs.Event(stopping, "catalog.digests", started, err)
+		lib.BackfillDigests(stopping)
 	}()
 	schedulerDone := make(chan struct{})
 	go func() {

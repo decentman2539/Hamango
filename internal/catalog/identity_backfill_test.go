@@ -3,10 +3,95 @@ package catalog
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"mangagopher/internal/scan"
 )
+
+func TestBulkStartupBackfillsDocumentAndDigest(t *testing.T) {
+	root := t.TempDir()
+	db, err := OpenDatabase(filepath.Join(t.TempDir(), "catalog.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	fixture(t, root, "known.cbz")
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	known := lib.List()[0]
+	fixture(t, root, "new.cbz")
+	data, err := os.ReadFile(known.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A ZIP with a prefix is still readable. Keep the test data sparse.
+	for i := range 16 {
+		f, err := os.Create(filepath.Join(root, fmt.Sprintf("%02d.cbz", i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.WriteAt(data, 4<<20)
+		f.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	startup := func() *Library {
+		l, err := Open(root, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		start := time.Now()
+		report, err := l.ScanLibraryWithProgress("", false, func(scan.Progress) {})
+		if err != nil || report.Books != 18 {
+			t.Fatal(report, err)
+		}
+		t.Log("publish", time.Since(start))
+		return l
+	}
+	lib = startup()
+	for _, b := range lib.List() {
+		if b.ID != known.ID && (b.digest != "" || b.documentID != "" || b.Pages != 1) {
+			t.Fatal("new volumes should be readable before hashing")
+		}
+	}
+	lib = startup()
+	if len(lib.DuplicateBooks()) != 0 {
+		t.Fatal("pending volumes matched as duplicates")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := lib.BackfillDigests(ctx); err != context.Canceled {
+		t.Fatal(err)
+	}
+	if err := lib.BackfillDigests(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	check := func(l *Library) {
+		t.Helper()
+		if _, err := l.DocumentBook(known.documentID, func(string) bool { return true }); err != ErrAmbiguousDocument {
+			t.Fatalf("document lookup did not include copy: %v", err)
+		}
+		if len(l.DuplicateBooks()) != 2 {
+			t.Fatal("missing duplicate groups")
+		}
+		if b, ok := l.Lookup(known.ID); !ok || b.Source != known.Source {
+			t.Fatal("old ID changed")
+		}
+	}
+	check(lib)
+	reopened, err := Open(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(reopened)
+}
 
 func TestLegacyDigestBackfillResumesAfterRestart(t *testing.T) {
 	root := t.TempDir()
@@ -41,7 +126,7 @@ func TestLegacyDigestBackfillResumesAfterRestart(t *testing.T) {
 	if err = os.WriteFile(missing.Path, append(data, 0), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err = upgraded.saveBackfilledDigest(context.Background(), missing, books[0].digest); err == nil {
+	if err = upgraded.saveBackfilledDigest(context.Background(), missing, archiveIDs{books[0].digest, books[0].documentID}); err == nil {
 		t.Fatal("accepted stale digest")
 	}
 	// Restore the content and refresh to register its new file version.
