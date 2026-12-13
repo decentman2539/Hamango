@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +18,29 @@ import (
 func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags) {
 	registerSeriesMetadata(mux, lib, store)
 	registerSeriesDownload(mux, lib, store)
+	mux.HandleFunc("GET /api/books/{id}/recommendations", func(w http.ResponseWriter, r *http.Request) {
+		limit := 8
+		if q := r.URL.Query(); q.Has("limit") {
+			n, err := strconv.Atoi(q.Get("limit"))
+			if err != nil || n < 1 || n > 24 {
+				http.Error(w, "推荐数量应为 1 到 24", http.StatusBadRequest)
+				return
+			}
+			limit = n
+		}
+		user := currentUser(r)
+		items, err := store.Recommendations(r.Context(), lib, r.PathValue("id"), user.ID, user.CanRead, limit)
+		if errors.Is(err, sql.ErrNoRows) {
+			http.NotFound(w, r)
+			return
+		}
+		if err != nil {
+			http.Error(w, "无法读取推荐漫画", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Cache-Control", "private, no-store")
+		writeJSON(w, r, items, true)
+	})
 	epoch := time.Now().UnixNano()
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()

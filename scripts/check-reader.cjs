@@ -1894,6 +1894,10 @@ with ZipFile('.local/library/Long Strip.cbz', 'w') as book:
             book.writestr(f'{page}.png', image.getvalue())
 `], {cwd:temp})
     }
+    if (detailPreviews) {
+      const library = path.join(temp, '.local/library')
+      fs.copyFileSync(path.join(library, 'Fern Valley.cbz'), path.join(library, '[Studio] Long Strip 2 [123456].cbz'))
+    }
     // A named pipe can have a book extension on a NAS. Opening it as a ZIP would stall startup.
     if (process.platform === 'linux') {
       execFileSync('mkfifo', [path.join(temp, '.local/library/Feed.cbz')])
@@ -2016,6 +2020,12 @@ with ZipFile(sys.argv[1], 'a') as book:
       assert(images.every(url => url.searchParams.get('v') && url.searchParams.get('thumbnail')==='1'))
       assert.deepEqual(images.map(url => Number(url.pathname.split('/').pop())).sort((a,b) => a-b),
         Array.from({length: count}, (_,i) => i+2))
+      const recommended = admin.locator('.recommendations-section .card')
+      await recommended.first().waitFor()
+      assert.equal(await recommended.count(), 1)
+      const sequel = books.find(b => b.title.includes('Long Strip 2'))
+      assert.equal(await recommended.locator('strong').innerText(), sequel.title)
+      assert((await recommended.getAttribute('href')).includes('/book/'+sequel.id+'?shelf='))
       assert((await preview.boundingBox()).y < (await admin.locator('.recommendations-section').boundingBox()).y)
       await preview.getByRole('button', {name:'下一组预览'}).click()
       await preview.getByRole('button', {name:'第 '+(count+2)+' 页', exact:true}).waitFor()

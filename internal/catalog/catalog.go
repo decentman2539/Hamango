@@ -63,6 +63,7 @@ type Library struct {
 	byID          map[string]int
 	fileChanges   chan map[string]struct{} // Single producer under scanMu.
 	version       string
+	bookRevision  uint64 // Published books and manual edits, independent of reading progress.
 }
 
 func Load(root string, db *sql.DB) (*Library, error) {
@@ -599,6 +600,7 @@ func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChang
 	lib.mu.Lock()
 	if changed {
 		lib.duplicates = nil
+		lib.bookRevision++
 		lib.version = strconv.FormatInt(time.Now().UnixNano(), 36)
 	}
 	lib.series = series

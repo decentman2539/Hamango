@@ -161,6 +161,7 @@ func (lib *Library) updateMetadata(id string, change func(MetadataEdit) (Metadat
 	defer lib.mu.Unlock()
 	lib.books[lib.byID[id]] = book
 	lib.duplicates = nil
+	lib.bookRevision++
 	return book, nil
 }
 

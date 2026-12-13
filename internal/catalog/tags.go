@@ -30,7 +30,10 @@ func init() {
 	}})
 }
 
-type Tags struct{ db *sql.DB }
+type Tags struct {
+	db              *sql.DB
+	recommendations recommendationIndex
+}
 
 // OpenDatabase opens SQLite with the Unicode functions used by catalog queries.
 func OpenDatabase(path string) (*sql.DB, error) {
@@ -82,7 +85,7 @@ func OpenTags(path string) (*Tags, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Tags{db}, nil
+	return &Tags{db: db}, nil
 }
 
 func (s *Tags) Close() error { return s.db.Close() }
@@ -140,7 +143,11 @@ func (s *Tags) writeTags(id string, add, remove []string, replace bool) error {
 	if _, err := addBookTags(tx, &writer, id, add); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	s.recommendations.invalidate(id)
+	return nil
 }
 
 const insertTag = "INSERT OR IGNORE INTO book_tags(book_id,tag) VALUES(?,?)"

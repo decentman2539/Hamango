@@ -3,7 +3,7 @@ import {vNearbyCover} from './nearbyCover'
 import {libraryPath, creatorFields, cardSeries, isStandalone, coverURL, seriesPath} from './library'
 import {ArrowLeft, BookOpen, ChevronLeft, ChevronRight, Download, EyeOff, Pencil, Play, X} from '@lucide/vue'
 import BookTagEditor from './BookTagEditor.vue'
-import {loadShelfPage, type ShelfCard} from './shelfPages'
+import type {ShelfCard} from './shelfPages'
 import ReadBadge from './ReadBadge.vue'
 import {useShelfReturn} from './shelfScroll'
 import SeriesCoverButton from "./SeriesCoverButton.vue"
@@ -93,8 +93,10 @@ watch(book, (current, previous, cleanup) => {
   const controller = new AbortController()
   const {signal} = controller
   cleanup(() => controller.abort())
-  loadShelfPage(user.value.id, 'library='+current.libraryId+'&page=1', signal).then(({items}) => {
-    if (!signal.aborted) recommendations.value = items.filter(b => b.id !== current.id).slice(0,8)
+  fetch('/api/books/'+encodeURIComponent(current.id)+'/recommendations', {signal}).then(async response => {
+    if (!response.ok) return
+    const items: ShelfCard[] = await response.json()
+    if (!signal.aborted) recommendations.value = items
   }).catch(() => {})
 }, {immediate:true})
 </script>

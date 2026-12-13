@@ -115,6 +115,9 @@ func main() {
 		defer close(backfilled)
 		jobs.Wait()
 		close(startupDone)
+		if err := tags.WarmRecommendations(stopping, lib); err != nil && stopping.Err() == nil {
+			log.Printf("推荐索引: %v", err)
+		}
 		if err := lib.BackfillDigests(stopping); err != nil && stopping.Err() == nil {
 			log.Printf("卷册摘要: %v", err)
 		}
