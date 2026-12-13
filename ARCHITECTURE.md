@@ -24,7 +24,7 @@ ZIP/CBZ 的原图、尺寸、在线封面、预览和 Mihon 页列表共用 arch
 | `web/src/ComicPage.vue` | 单页漫画的解码、换帧与单页预取 | Reader 提供版本化 URL 和目标页，显示成功后由 Reader 记录进度 |
 | `web/src/readingQuality.ts` | 设备画质偏好、同源传输测速和预取策略 | Reader 按页选择原图或省流图，单页、双页和连续滚动共用同一 URL 规则 |
 | `internal/archive/jpeg_encode.go` | 缩放后的封面、预览和阅读图 JPEG 编码，原生构建复用 libjpeg-turbo | reader 选择输出尺寸、方向和画质，archive 校验像素布局并编码 |
-| `internal/archive/thumbnail_native.c`、`jpeg_rows.h`、`jpeg_blocks.h` | 原生 JPEG 系数存储、逐行缩放和编码 | libjpeg 校验图像头后向 reader 申请预算。常见渐进图各轮扫描共用一行，其他布局复用原解码策略。 |
+| `internal/archive/thumbnail_native.c`、`jpeg_rows.h`、`jpeg_refine.h`、`jpeg_blocks.h` | 原生 JPEG 系数存储、逐行缩放和编码 | libjpeg 校验图像头后向 reader 申请预算。常见渐进图各轮扫描共用一行，按非零系数位置处理 AC 细化。其他布局复用原解码策略。 |
 | `internal/reader/render_budget.go` | 读图、预览和后台任务共用 CPU 与内存预算 | Covers 合并同页生成。四核及以上最多同时处理四个省流页或两个预览。连续分配三个阅读名额后让等待最久的预览或封面先执行 |
 | `internal/reader/reading_image.go` | 省流页尺寸、转换收益判断、内存缓存和 SQLite 的 reading_images | httpapi 对卷册鉴权后调用 Covers.ReadingImage，大图按页面版本复用转码结果。和预览共用渲染预算 |
 | `web/src/cancelImage.ts` | 移除未加载的图片时取消请求 | PageThumbnail、Webtoon、Reader 的双页视图共用，单页由 ComicPage 管理预取和取消 |

@@ -1,0 +1,168 @@
+// ITU T.81 Annex G. Only full-band, non-interleaved AC refinement
+// without restart markers reaches here. libjpeg reads and validates the
+// tables and handles the initial coefficients, DC refinement and IDCT.
+static const uint8_t zigzag[64] = {
+     0, 1, 8,16, 9, 2, 3,10,17,24,32,25,18,11, 4, 5,
+    12,19,26,33,40,48,41,34,27,20,13, 6, 7,14,21,28,
+    35,42,49,56,57,50,43,36,29,22,15,23,30,37,44,51,
+    58,59,52,45,38,31,39,46,53,60,61,54,47,55,62,63
+};
+
+enum { lookup_bits = 10 };
+typedef struct {
+    uint16_t codes[1 << lookup_bits];
+    unsigned first[17], base[17];
+    const JHUFF_TBL *table;
+    const JOCTET *data;
+    unsigned bit, limit, run;
+} refinement;
+
+static refinement *prepare_refinement(j_decompress_ptr d, JOCTET *p, JOCTET *end) {
+    int id = d->cur_comp_info[0]->ac_tbl_no;
+    if (id < 0 || id >= NUM_HUFF_TBLS || !d->ac_huff_tbl_ptrs[id])
+        jpeg_fail((j_common_ptr)d);
+    refinement *r = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, sizeof(*r));
+    memset(r, 0, sizeof(*r));
+    r->table = d->ac_huff_tbl_ptrs[id];
+    // Expand only short prefixes. Longer codes share the canonical ranges
+    // defined by the DHT instead of requiring a full 16-bit table per scan.
+    unsigned code = 0, symbol = 0;
+    for (unsigned len = 1; len <= 16; ++len) {
+        code *= 2;
+        r->first[len] = code;
+        r->base[len] = symbol;
+        unsigned count = r->table->bits[len];
+        if (code+count >= (1u << len) || symbol+count > 256) jpeg_fail((j_common_ptr)d);
+        if (len <= lookup_bits) {
+            unsigned repeat = 1u << (lookup_bits-len);
+            for (unsigned i = 0; i < count; ++i) {
+                uint16_t entry = (len << 8) | r->table->huffval[symbol+i];
+                for (unsigned j = 0; j < repeat; ++j)
+                    r->codes[(code+i)*repeat+j] = entry;
+            }
+        }
+        code += count;
+        symbol += count;
+    }
+
+    // index_scans has already checked that every FF is followed by 00.
+    // Compact in place now that no other decoder can need this scan.
+    r->data = p;
+    JOCTET *out = p;
+    while (p < end) {
+        JOCTET *ff = memchr(p, 0xff, end-p);
+        size_t n = ff ? ff-p+1 : end-p;
+        if (p != out) memmove(out, p, n);
+        out += n;
+        if (!ff) break;
+        p = ff+2;
+    }
+    r->limit = (out-r->data)*8;
+    return r;
+}
+
+static inline unsigned refinement_code(const refinement *r, uint64_t bits) {
+    unsigned entry = r->codes[bits >> (64-lookup_bits)];
+    if (entry) return entry;
+    for (unsigned len = lookup_bits+1; len <= 16; ++len) {
+        unsigned offset = (unsigned)(bits >> (64-len)) - r->first[len];
+        if (offset < r->table->bits[len])
+            return (len << 8) | r->table->huffval[r->base[len]+offset];
+    }
+    return 0;
+}
+
+// Up to 56 lookahead bits. The last load may include the next marker
+// or the padding on the shared buffer. Only consumed bits count.
+static inline uint64_t peek_bits(const refinement *r, unsigned bit) {
+    uint64_t word;
+    memcpy(&word, r->data + bit/8, sizeof(word));
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+    word = __builtin_bswap64(word);
+#endif
+    return word << (bit % 8);
+}
+
+// Map each byte of the natural-order nonzero mask into zigzag positions.
+typedef struct { uint64_t mask[8][256]; } scan_order;
+
+static scan_order *prepare_order(j_decompress_ptr d) {
+    scan_order *order = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, sizeof(*order));
+    memset(order, 0, sizeof(*order));
+    for (int k = 1; k < 64; ++k) {
+        unsigned i = zigzag[k];
+        order->mask[i/8][1 << (i%8)] = UINT64_C(1) << k;
+    }
+    for (int i = 0; i < 8; ++i)
+        for (int j = 1; j < 256; ++j)
+            order->mask[i][j] = order->mask[i][j & (j-1)] | order->mask[i][j & -j];
+    return order;
+}
+
+static inline uint64_t ordered(const scan_order *order, uint64_t mask) {
+    uint64_t bits = 0;
+    for (int i = 0; i < 8; ++i)
+        bits |= order->mask[i][(mask >> (i*8)) & 255];
+    return bits;
+}
+
+static int refine_row(const scan_order *order, refinement *r, JBLOCKROW blocks, unsigned width, int step) {
+    unsigned bit = r->bit, run = r->run;
+    for (unsigned x = 0; x < width; ++x) {
+        JCOEF *block = blocks[x];
+        uint64_t mask = nonzero_ac(block);
+        if (run && !mask) {
+            --run;
+            continue;
+        }
+        uint64_t old = ordered(order, mask);
+        unsigned k = 1;
+        while (k < 64) {
+            int zeros = 64, value = 0;
+            if (!run) {
+                if (bit >= r->limit) return 0;
+                uint64_t bits = peek_bits(r, bit);
+                unsigned entry = refinement_code(r, bits);
+                unsigned len = entry >> 8, size = entry & 15, n = (entry >> 4) & 15;
+                if (!len || size > 1) return 0;
+                bits <<= len;
+                bit += len;
+                if (size) {
+                    zeros = n;
+                    value = (bits >> 63) ? step : -step;
+                    ++bit;
+                } else if (n == 15) {
+                    zeros = 15; // ZRL leaves the sixteenth position zero too.
+                } else {
+                    // An EOB run includes this block and has n extra bits.
+                    run = (1u << n) + (n ? bits >> (64-n) : 0);
+                    bit += n;
+                }
+                if (bit > r->limit) return 0;
+            }
+            // Correction bits apply only to coefficients that were
+            // already present. Each occupied position before the target
+            // moves it one step further. An EOB corrects the whole tail.
+            unsigned target = k + zeros;
+            while (old) {
+                unsigned next = __builtin_ctzll(old);
+                if (next > target) break;
+                if (bit >= r->limit) return 0;
+                JCOEF *v = &block[zigzag[next]];
+                int up = (r->data[bit/8] >> (7-bit%8)) & 1;
+                *v += up * (*v < 0 ? -step : step);
+                ++bit;
+                ++target;
+                old &= old - 1;
+            }
+            if (run) break;
+            if (target >= 64) return 0;
+            block[zigzag[target]] = value;
+            k = target+1;
+        }
+        if (run) --run;
+    }
+    r->bit = bit;
+    r->run = run;
+    return bit <= r->limit;
+}

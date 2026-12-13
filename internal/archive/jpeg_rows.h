@@ -2,9 +2,12 @@
 // own buffered libjpeg input, sharing a single iMCU row across them.
 // The first scan drives output. Once it has written the DC coefficients,
 // consume the same row of every later scan before the first IDCT reads it.
+#include "jpeg_refine.h"
 enum { row_scan_count = 10 };
 typedef struct {
     struct jpeg_decompress_struct later[row_scan_count-1];
+    scan_order *order;
+    refinement *refine[row_scan_count-1];
     JBLOCKARRAY planes[3];
     uintptr_t input;
     JDIMENSION row;
@@ -39,8 +42,15 @@ static JBLOCKARRAY access_row(j_common_ptr common, jvirt_barray_ptr plane,
     } else if (!write && blocks == s->planes[0]) {
         if (row % 16 == 0 && !mgJPEGActive(s->input)) jpeg_fail(common);
         int expected = row+1 == d->total_iMCU_rows ? JPEG_SCAN_COMPLETED : JPEG_ROW_COMPLETED;
-        for (int i = 0; i < row_scan_count-1; ++i)
-            if (jpeg_consume_input(&s->later[i]) != expected) jpeg_fail(common);
+        for (int i = 0; i < row_scan_count-1; ++i) {
+            j_decompress_ptr scan = &s->later[i];
+            refinement *r = s->refine[i];
+            if (r) {
+                int plane = scan->cur_comp_info[0]->component_index;
+                if (!refine_row(s->order, r, s->planes[plane][0], scan->MCUs_per_row, 1 << scan->Al))
+                    jpeg_fail(common);
+            } else if (jpeg_consume_input(scan) != expected) jpeg_fail(common);
+        }
     }
     if (!write && blocks == s->planes[2]) ++s->row;
     return blocks;
@@ -119,7 +129,8 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
     s->input = stream->input;
     if (!mgReserveJPEG(s->input, work)) jpeg_fail((j_common_ptr)d);
     size_t length = size - offset, have = d->src->bytes_in_buffer;
-    JOCTET *data = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, length);
+    JOCTET *data = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, length+8);
+    memset(data+length, 0, 8);
     memcpy(data, d->src->next_input_byte, have);
     if (have < length && mgReadImage(s->input, data+have, length-have) != length-have)
         jpeg_fail((j_common_ptr)d);
@@ -163,8 +174,14 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
     // Terminate each independent scan at its original marker boundary.
     for (int i = 0; i < row_scan_count-1; ++i) ends[i][1] = JPEG_EOI;
     d->src->bytes_in_buffer = ends[0] - starts[0] + 2;
+    s->order = prepare_order(d);
     start_row_scan(d, s);
-    for (int i = 0; i < s->created; ++i) start_row_scan(&s->later[i], s);
+    for (int i = 0; i < s->created; ++i) {
+        j_decompress_ptr child = &s->later[i];
+        start_row_scan(child, s);
+        if (child->Ss && child->Ah)
+            s->refine[i] = prepare_refinement(child, starts[i+1], ends[i+1]);
+    }
     if (!jpeg_start_output(d, 1)) jpeg_fail((j_common_ptr)d);
     return 1;
 }
