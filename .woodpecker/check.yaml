@@ -8,7 +8,7 @@ clone:
 
 steps:
   - name: backend
-    image: golang:1.26-trixie
+    image: docker.m.daocloud.io/library/golang:1.26-trixie
     environment:
       GOPROXY: "https://goproxy.cn|https://proxy.golang.org"
     volumes:
@@ -99,5 +99,5 @@ steps:
       - /var/run/docker.sock:/var/run/docker.sock
       - mangagopher-promotion:/promotion
     commands:
-      - docker build --label "io.mangagopher.pipeline=$CI_PIPELINE_NUMBER" --target checked-application --build-arg "VERSION=$(cat VERSION)-dev.$CI_PIPELINE_NUMBER" --build-arg "REVISION=$CI_COMMIT_SHA" -t "mangagopher:sha-$CI_COMMIT_SHA" .
+      - docker build --label "io.mangagopher.pipeline=$CI_PIPELINE_NUMBER" --target checked-application --build-arg RUNTIME_IMAGE=docker.m.daocloud.io/library/debian:trixie-slim --build-arg "VERSION=$(cat VERSION)-dev.$CI_PIPELINE_NUMBER" --build-arg "REVISION=$CI_COMMIT_SHA" -t "mangagopher:sha-$CI_COMMIT_SHA" .
       - sh scripts/promote-local.sh

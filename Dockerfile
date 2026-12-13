@@ -1,3 +1,4 @@
+ARG RUNTIME_IMAGE=debian:trixie-slim
 FROM node:22-alpine AS frontend
 WORKDIR /src/web
 COPY web/package*.json ./
@@ -17,7 +18,7 @@ ARG VERSION
 ARG REVISION
 RUN test -n "$VERSION" && test -n "$REVISION" && CGO_ENABLED=1 go build -tags nativeimages -trimpath -ldflags "-X main.version=$VERSION -X main.revision=$REVISION" -o /out/mangagopher ./cmd/mangagopher
 
-FROM debian:trixie-slim AS runtime
+FROM ${RUNTIME_IMAGE} AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends curl poppler-utils libavif16 libwebp7 libjpeg62-turbo libpng16-16t64 zlib1g && rm -rf /var/lib/apt/lists/* && install -d -o 65532 -g 65532 /data /books
 WORKDIR /app
 
