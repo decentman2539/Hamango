@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"mangagopher/internal/catalog"
@@ -17,7 +16,7 @@ import (
 func registerSeriesDownload(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags) {
 	mux.HandleFunc("GET /api/series/file", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
-		library, err := strconv.ParseInt(query.Get("library"), 10, 64)
+		library, err := lib.ResolveLibraryID(query.Get("library"))
 		series := query.Get("series")
 		if err != nil || library <= 0 || series == "" {
 			http.Error(w, "需要指定书库和系列", 400)

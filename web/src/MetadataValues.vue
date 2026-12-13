@@ -1,15 +1,16 @@
 <script setup lang="ts">
-import {ref} from 'vue'
 import {X} from '@lucide/vue'
 
-defineProps<{label:string}>()
+const props=defineProps<{label:string; tags?:boolean}>()
 const values = defineModel<string[] | null>({required:true})
-const pending = ref('')
+const pending = defineModel<string>('pending', {default:''})
 function append() {
-  const value = pending.value.trim()
-  if (value && !values.value?.includes(value)) values.value = [...(values.value ?? []),value]
+  const input = props.tags ? pending.value.split(/[,，\n]/) : [pending.value]
+  const added = input.map(value => value.trim()).filter(Boolean)
+  if (added.length) values.value = [...new Set([...(values.value ?? []), ...added])]
   pending.value = ''
 }
+defineExpose({append})
 function confirm(event:KeyboardEvent) {
   if (event.isComposing) return
   event.preventDefault()
@@ -20,12 +21,12 @@ function confirm(event:KeyboardEvent) {
 <template>
   <div class="value-field">
     <span>{{label}}</span>
-    <div class="values">
+    <div class="values" :class="{tags}">
       <button v-for="(value,i) in values" :key="value" type="button" :title="'移除 '+value" :aria-label="'移除 '+value"
         @click="values=values?.filter((_,index)=>index!==i) ?? []">
         <span>{{value}}</span><X :size="14" aria-hidden="true"/>
       </button>
-      <input v-model="pending" :aria-label="label" @keydown.enter="confirm" @blur="append">
+      <input v-model="pending" :aria-label="label" @keydown.enter="confirm" @blur="!tags && append()">
     </div>
   </div>
 </template>
@@ -38,4 +39,8 @@ function confirm(event:KeyboardEvent) {
 .values button span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .values button svg {flex:none}
 .values input {flex:1;min-width:5em;width:0;padding-inline:4px;box-shadow:none;border:none}
+.values.tags {flex-wrap:wrap;overflow:visible;padding:6px}
+.tags button {max-width:100%;height:auto}
+.tags button span {white-space:normal;overflow-wrap:anywhere}
+.tags input {min-width:9em;padding-block:5px}
 </style>

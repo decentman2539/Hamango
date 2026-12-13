@@ -673,11 +673,24 @@ func requireMihonFields(t *testing.T, raw []byte, fields ...string) {
 }
 
 func TestMihonBrowserLinks(t *testing.T) {
-	mux := Handler(nil, nil, nil, nil, nil, nil, nil, nil)
+	db, err := catalog.OpenDatabase(filepath.Join(t.TempDir(), "library.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := catalog.Open(t.TempDir(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := lib.LibraryPublicID(1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := Handler(lib, nil, nil, nil, nil, nil, nil, nil)
 	for _, tc := range []struct{ path, location string }{
 		{"/books/book-id", "/#/book/book-id"},
 		{"/readlists/42", "/#/readlists/42"},
-		{"/series/" + mihonSeriesID(catalog.SeriesRef{LibraryID: 3, Series: "A/B #1"}), "/#/library/3/series/A%2FB%20%231"},
+		{"/series/" + mihonSeriesID(catalog.SeriesRef{LibraryID: 1, Series: "A/B #1"}), "/#/library/" + key + "/series/A%2FB%20%231"},
 		{"/series/not-an-id", ""},
 	} {
 		response := httptest.NewRecorder()

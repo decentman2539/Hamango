@@ -5,14 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 
 	"mangagopher/internal/catalog"
 )
 
-func registerSeriesMetadata(mux *http.ServeMux, store *catalog.Tags) {
+func registerSeriesMetadata(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags) {
 	handler := func(w http.ResponseWriter, r *http.Request) {
-		library, err := strconv.ParseInt(r.URL.Query().Get("library"), 10, 64)
+		library, err := lib.ResolveLibraryID(r.URL.Query().Get("library"))
 		ref := catalog.SeriesRef{LibraryID: library, Series: r.URL.Query().Get("series")}
 		if err != nil || library <= 0 || ref.Series == "" {
 			http.Error(w, "需要指定书库和系列", 400)

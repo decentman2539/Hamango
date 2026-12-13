@@ -1,14 +1,16 @@
+import type {LibrarySource} from './library'
 import {onMounted, onUnmounted, ref} from 'vue'
 
 export interface User { id:number; email:string; admin:boolean; download:boolean }
 export const user=ref<User>()
 export const claim=ref(false)
 export async function refreshSession(){
- const response=await fetch('/api/session')
+ const response=await fetch('/api/session?catalog=1')
  if(!response.ok)throw Error('无法读取登录状态')
- const state=await response.json()
+ const state: {user?:User; claim:boolean; libraries?:LibrarySource[]; version?:string}=await response.json()
  user.value=state.user
  claim.value=state.claim
+ return state
 }
 
 export async function refreshDownloadPermission(signal: AbortSignal) {
@@ -31,7 +33,6 @@ export function useDownloadPermission() {
  }
  onMounted(() => {
   window.addEventListener('focus', check)
-  check()
  })
  onUnmounted(() => {
   window.removeEventListener('focus', check)

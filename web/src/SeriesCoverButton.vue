@@ -3,7 +3,7 @@ import {Images, RotateCcw, Upload} from '@lucide/vue'
 import CoverCandidateList from './CoverCandidateList.vue'
 import {computed,ref} from 'vue'
 import {refreshSeriesCover} from './library'
-const props=defineProps<{library:number;series:string;bookId:string}>()
+const props=defineProps<{library:string;series:string;bookId:string}>()
 const busy=ref(false), status=ref('')
 const fileInput = ref<HTMLInputElement>()
 const managing = ref(false)

@@ -25,7 +25,7 @@ const volumeOrder = `(` + volumeSortKey + `) IS NULL,` + volumeSortKey + `,title
 // only when both names exist, independently of the current shelf filters.
 const shelfSchema = identitySchema + sourceMetadataSchema + `CREATE TABLE IF NOT EXISTS shelf (
  id TEXT PRIMARY KEY, library_id INTEGER NOT NULL, series TEXT NOT NULL,
- title TEXT NOT NULL, search TEXT NOT NULL, pages INTEGER NOT NULL, modified TEXT NOT NULL, volume_key TEXT, writer_key TEXT NOT NULL DEFAULT '', release_date TEXT NOT NULL DEFAULT ''
+ title TEXT NOT NULL, search TEXT NOT NULL, pages INTEGER NOT NULL, modified TEXT NOT NULL, volume_key TEXT, writer_key TEXT NOT NULL DEFAULT '', release_date TEXT NOT NULL DEFAULT '', loose INTEGER NOT NULL DEFAULT 0
  ) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS book_creators (
  book_id TEXT NOT NULL, role TEXT NOT NULL, name_key TEXT NOT NULL, name TEXT NOT NULL,
@@ -35,17 +35,48 @@ const shelfSchema = identitySchema + sourceMetadataSchema + `CREATE TABLE IF NOT
  CREATE TRIGGER IF NOT EXISTS shelf_delete_creators AFTER DELETE ON shelf
  BEGIN DELETE FROM book_creators WHERE book_id=OLD.id; END;
  CREATE INDEX IF NOT EXISTS shelf_by_library ON shelf(library_id,series,title,id);
- CREATE VIEW IF NOT EXISTS loose_books AS
- SELECT id FROM volume_identity WHERE source<>'' AND instr(source,'/')=0;
+ CREATE INDEX IF NOT EXISTS shelf_by_kind ON shelf(library_id,loose);
+ CREATE VIEW IF NOT EXISTS loose_books AS SELECT id FROM shelf WHERE loose=1;
  CREATE VIEW IF NOT EXISTS series_members AS
- SELECT * FROM shelf s WHERE NOT EXISTS (SELECT 1 FROM loose_books WHERE id=s.id) OR NOT EXISTS (
+ SELECT * FROM shelf s WHERE s.loose=0 OR NOT EXISTS (
  SELECT 1 FROM shelf other WHERE other.library_id=s.library_id AND other.series=s.series
- AND NOT EXISTS (SELECT 1 FROM loose_books WHERE id=other.id));
+ AND other.loose=0);
  CREATE INDEX IF NOT EXISTS shelf_by_writer ON shelf(library_id,writer_key);
  CREATE INDEX IF NOT EXISTS shelf_by_title ON shelf(library_id,title,id);
  DROP INDEX IF EXISTS shelf_by_volume;
  DROP INDEX IF EXISTS shelf_by_volume_number;
  CREATE INDEX IF NOT EXISTS shelf_by_effective_volume ON shelf(library_id,series,` + volumeOrder + `);`
+
+func initializeShelf(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := ensureShelfSchema(tx); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// The offline importer also writes the shelf. Keep migrations in its transaction
+// so a preview or a failed import leaves the original schema intact.
+func ensureShelfSchema(tx *sql.Tx) error {
+	var needsKind bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('shelf')) AND NOT EXISTS(SELECT 1 FROM pragma_table_info('shelf') WHERE name='loose')").Scan(&needsKind); err != nil {
+		return err
+	}
+	if needsKind {
+		if _, err := tx.Exec(identitySchema + `DROP VIEW IF EXISTS series_members;
+ DROP VIEW IF EXISTS loose_books;
+ ALTER TABLE shelf ADD COLUMN loose INTEGER NOT NULL DEFAULT 0;
+ UPDATE shelf SET loose=1 WHERE id IN (SELECT id FROM volume_identity WHERE source<>'' AND instr(source,'/')=0);`); err != nil {
+			return err
+		}
+	}
+	_, err := tx.Exec(shelfSchema)
+	return err
+}
 
 func writerKey(writer string) string { return strings.ToLower(strings.TrimSpace(writer)) }
 
@@ -70,7 +101,7 @@ func volumeKey(number string) sql.NullString {
 	return sql.NullString{String: fmt.Sprintf("%020d%s.%s", len(integer), integer, strings.TrimRight(fraction, "0")), Valid: true}
 }
 
-const indexBookSQL = "INSERT OR REPLACE INTO shelf(id,library_id,series,title,search,pages,modified,volume_key,writer_key,release_date) VALUES(?,?,?,?,?,?,?,?,?,?)"
+const indexBookSQL = "INSERT OR REPLACE INTO shelf(id,library_id,series,title,search,pages,modified,volume_key,writer_key,release_date,loose) VALUES(?,?,?,?,?,?,?,?,?,?,?)"
 
 type bookIndexWriter struct {
 	shelf, deleteCreators, insertCreator scanWrite
@@ -90,7 +121,7 @@ func indexBook(tx *sql.Tx, b Book) error {
 }
 
 func (w *bookIndexWriter) indexBook(tx *sql.Tx, b Book) error {
-	_, err := w.shelf.exec(tx, b.ID, b.LibraryID, b.Series, b.Title, searchText(b), b.Pages, b.Modified, volumeKey(b.Number), writerKey(b.Writer), b.ReleaseDate)
+	_, err := w.shelf.exec(tx, b.ID, b.LibraryID, b.Series, b.Title, searchText(b), b.Pages, b.Modified, volumeKey(b.Number), writerKey(b.Writer), b.ReleaseDate, b.Source != "" && !strings.Contains(b.Source, "/"))
 	if err != nil {
 		return err
 	}
@@ -241,6 +272,11 @@ func (s *Tags) Shelf(ctx context.Context, q ShelfFilter) (ShelfPage, error) {
 		return result, err
 	}
 	defer tx.Rollback()
+	return shelfPage(ctx, tx, q, order)
+}
+
+func shelfPage(ctx context.Context, tx *sql.Tx, q ShelfFilter, order string) (ShelfPage, error) {
+	result := ShelfPage{Items: []ShelfItem{}}
 	where, args, err := shelfSelection(ctx, tx, q)
 	if err != nil {
 		return result, err

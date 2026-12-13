@@ -157,6 +157,22 @@ func TestKomgaInvalidDateRollsBack(t *testing.T) {
 	if err = store.db.QueryRow("SELECT COUNT(*) FROM book_tags").Scan(&count); err != nil || count != 0 {
 		t.Fatal(count, err)
 	}
+	// The offline importer may be the first process to open a pre-upgrade catalog.
+	downgradeShelfKind(t, store.db)
+	valid := strings.ReplaceAll(input.String(), "2025-02-29", "2025-02-28")
+	for _, apply := range []bool{false, true} {
+		report, err := ImportKomga(store.db, strings.NewReader(valid), nil, apply)
+		if err != nil || report.Matched != 2 {
+			t.Fatal(report, err)
+		}
+		if err := store.db.QueryRow("SELECT count(*) FROM pragma_table_info('shelf') WHERE name='loose'").Scan(&count); err != nil || (count == 1) != apply {
+			t.Fatal("unexpected migration state", count, err)
+		}
+	}
+	page, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []int64{1}, Mixed: true, Limit: 24})
+	if err != nil || page.MixedTotals == nil || page.BookTotal != 2 || page.SeriesTotal != 0 {
+		t.Fatal(page, err)
+	}
 }
 
 func TestDictionaryInstalledAfterManualTags(t *testing.T) {

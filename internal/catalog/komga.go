@@ -126,7 +126,10 @@ func ImportKomga(db *sql.DB, input io.Reader, dictionary []byte, apply bool) (Ko
 		return report, err
 	}
 	defer tx.Rollback()
-	if _, err = tx.Exec(sourceMetadataSchema + tagDictionarySchema); err != nil {
+	if err := ensureShelfSchema(tx); err != nil {
+		return report, err
+	}
+	if _, err = tx.Exec(tagDictionarySchema); err != nil {
 		return report, err
 	}
 	targets, err := importTargets(tx)
@@ -215,11 +218,11 @@ func (report *KomgaReport) importBook(tx *sql.Tx, id string, row *KomgaBook, ind
 	var book Book
 	var archiveJSON, editJSON, oldTags []byte
 	var oldFields, updated, edited string
-	err = tx.QueryRow(`SELECT s.id,s.library_id,s.series,s.pages,s.modified,a.metadata,d.added,
+	err = tx.QueryRow(`SELECT s.id,s.library_id,s.series,s.pages,s.modified,a.relative,a.metadata,d.added,
  coalesce(e.fields,'{}'),coalesce(m.updated,''),coalesce(m.metadata_updated,''),coalesce(m.fields,''),coalesce(m.tags,'[]')
  FROM shelf s JOIN archive_analysis a ON s.id=a.book_id JOIN discovery d ON s.id=d.book_id
  LEFT JOIN metadata_edits e ON e.book_id=s.id LEFT JOIN source_metadata m ON m.book_id=s.id WHERE s.id=?`, id).
-		Scan(&book.ID, &book.LibraryID, &book.Series, &book.Pages, &book.Modified, &archiveJSON, &book.Added, &editJSON, &updated, &edited, &oldFields, &oldTags)
+		Scan(&book.ID, &book.LibraryID, &book.Series, &book.Pages, &book.Modified, &book.Source, &archiveJSON, &book.Added, &editJSON, &updated, &edited, &oldFields, &oldTags)
 	if err != nil {
 		return err
 	}

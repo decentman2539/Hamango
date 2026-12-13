@@ -23,7 +23,7 @@ type mihonPage struct {
 }
 
 // Mihon strips /api/v1 when it opens an item in the browser.
-func registerMihonBrowserLinks(mux *http.ServeMux) {
+func registerMihonBrowserLinks(mux *http.ServeMux, lib *catalog.Library) {
 	mux.HandleFunc("GET /books/{id}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/#/book/"+url.PathEscape(r.PathValue("id")), http.StatusTemporaryRedirect)
 	})
@@ -41,7 +41,12 @@ func registerMihonBrowserLinks(mux *http.ServeMux) {
 			http.NotFound(w, r)
 			return
 		}
-		target := "/#/library/" + strconv.FormatInt(ref.LibraryID, 10) + "/series/" + url.PathEscape(ref.Series)
+		key, err := lib.LibraryPublicID(ref.LibraryID)
+		if err != nil {
+			http.NotFound(w, r)
+			return
+		}
+		target := "/#/library/" + key + "/series/" + url.PathEscape(ref.Series)
 		http.Redirect(w, r, target, http.StatusTemporaryRedirect)
 	})
 }

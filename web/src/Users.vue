@@ -3,7 +3,7 @@ import AdminDialog from './AdminDialog.vue'
 import {onMounted, ref} from 'vue'
 import {Plus} from '@lucide/vue'
 import ChangePassword from './ChangePassword.vue'
-import {libraries, message} from './library'
+import {libraries, libraryKey, message} from './library'
 import {accountError, connectionError, user} from './session'
 
 type Reader = {
@@ -84,7 +84,7 @@ async function togglePermission(reader: Reader, target: 'download' | number, eve
   try {
     const url = target === 'download'
       ? `/api/readers/${reader.id}/download`
-      : `/api/readers/${reader.id}/libraries/${target}`
+      : `/api/readers/${reader.id}/libraries/${libraryKey(target)}`
     const res = await fetch(url, {
       method: 'PUT',
       headers: {'Content-Type': 'application/json'},

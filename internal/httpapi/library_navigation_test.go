@@ -1,0 +1,78 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"mangagopher/internal/access"
+	"mangagopher/internal/catalog"
+)
+
+func TestPublicLibraryScope(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "library.db")
+	db, err := catalog.OpenDatabase(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store, err := catalog.OpenTags(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	lib, err := catalog.Load(t.TempDir(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hidden, err := lib.AddLibrary("hidden", t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	accounts, err := access.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = accounts.Create("reader@example.test", "test password", false); err != nil {
+		t.Fatal(err)
+	}
+	app := Handler(lib, store, accounts, nil, nil, nil, nil, nil)
+	w := httptest.NewRecorder()
+	app.ServeHTTP(w, httptest.NewRequest("POST", "/api/login", strings.NewReader(`{"email":"reader@example.test","password":"test password"}`)))
+	cookie := w.Result().Cookies()[0]
+	request := func(path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.AddCookie(cookie)
+		result := httptest.NewRecorder()
+		app.ServeHTTP(result, r)
+		return result
+	}
+	initial := request("/api/session?catalog=1")
+	var state struct {
+		Libraries []catalog.Source
+		Version   string
+	}
+	if err = json.Unmarshal(initial.Body.Bytes(), &state); err != nil || len(state.Libraries) != 1 || state.Libraries[0].PublicID == "" || state.Version != lib.Version() || strings.Contains(initial.Body.String(), hidden.PublicID) {
+		t.Fatalf("scope: %+v, %v", state, err)
+	}
+	key := state.Libraries[0].PublicID
+	if _, err = db.Exec("INSERT INTO shelf(id,library_id,series,title,search,pages,modified,loose) VALUES('a',1,'X','A','',1,'',1),('b',2,'Y','B','',1,'',1); CREATE TABLE shelf_revisions(owner INTEGER PRIMARY KEY,revision INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS progress(user_id INTEGER,book_id TEXT,page INTEGER)"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		key   string
+		count int
+	}{{key, 1}, {hidden.PublicID, 0}, {"UNKNOWN", 0}, {"1", 1}} {
+		result := request("/api/series?mixed=true&library=" + tc.key)
+		var page catalog.SeriesPage
+		if err = json.Unmarshal(result.Body.Bytes(), &page); err != nil || page.Total != tc.count || len(page.Items) != tc.count {
+			t.Fatalf("%q status=%d response %s", tc.key, result.Code, result.Body.String())
+		}
+	}
+	if result := request("/api/series/metadata?library=" + hidden.PublicID + "&series=X"); result.Code != 404 {
+		t.Fatal(result.Code)
+	}
+}

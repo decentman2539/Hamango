@@ -15,6 +15,7 @@ const fields: {key:Field;label:string}[]=[
   {key:'writer',label:'作者'}, ...creatorFields, {key:'releaseDate',label:'发行日期'}, {key:'summary',label:'简介'}
 ]
 const editing=ref(false)
+defineExpose({editing})
 const editorButton = ref<HTMLButtonElement>()
 const form = ref<HTMLFormElement>()
 const saving=ref(false)
@@ -48,8 +49,8 @@ async function save(){
     }
     await updateBookMetadata(props.book.id, changes)
     original = submitted
-    emit('saved')
     if (!fields.some(({key}) => draft.value[key] !== submitted[key])) await closeEditor()
+    emit('saved')
   } catch(e){message.value=e instanceof Error?e.message:'无法保存元数据'}
   finally{saving.value=false}
 }

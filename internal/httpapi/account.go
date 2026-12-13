@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"strconv"
 	"strings"
 
 	"mangagopher/internal/access"
@@ -16,6 +15,20 @@ import (
 type scopeKey struct{}
 
 func currentUser(r *http.Request) access.User { return r.Context().Value(scopeKey{}).(access.User) }
+
+func readableSources(lib *catalog.Library, user access.User) ([]catalog.Source, error) {
+	sources, err := lib.Sources()
+	if err != nil {
+		return nil, err
+	}
+	visible := sources[:0]
+	for _, source := range sources {
+		if user.CanRead(source.ID) {
+			visible = append(visible, source)
+		}
+	}
+	return visible, nil
+}
 
 func sessionToken(r *http.Request) string {
 	cookie, err := r.Cookie("mg_session")
@@ -40,6 +53,15 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 		state := map[string]any{"claim": empty}
 		if u, err := requestUser(accounts, r); err == nil {
 			state["user"] = u
+			if r.URL.Query().Get("catalog") == "1" {
+				state["version"] = lib.Version()
+				sources, err := readableSources(lib, u)
+				if err != nil {
+					http.Error(w, "无法读取书库", 500)
+					return
+				}
+				state["libraries"] = sources
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(state)
@@ -167,7 +189,7 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 			http.Error(w, "请登录", 401)
 			return
 		}
-		library, err := strconv.ParseInt(r.URL.Query().Get("library"), 10, 64)
+		library, err := lib.ResolveLibraryID(r.URL.Query().Get("library"))
 		series := r.URL.Query().Get("series")
 		if err != nil || library <= 0 || series == "" {
 			http.Error(w, "需要指定书库和系列", 400)

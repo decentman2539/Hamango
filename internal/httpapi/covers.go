@@ -16,6 +16,16 @@ import (
 	"mangagopher/internal/reader"
 )
 
+func writeCover(w http.ResponseWriter, r *http.Request, covers *reader.Covers, data []byte) {
+	if r.URL.Query().Get("size") == "card" {
+		data = covers.CardImage(r.Context(), data)
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "private, no-cache")
+	w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(data)))
+	http.ServeContent(w, r, "cover.jpg", time.Time{}, bytes.NewReader(data))
+}
+
 func registerCovers(mux *http.ServeMux, lib *catalog.Library, covers *reader.Covers) {
 	candidates := func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))
@@ -95,13 +105,11 @@ func registerCovers(mux *http.ServeMux, lib *catalog.Library, covers *reader.Cov
 			http.Error(w, "无法生成封面", 500)
 			return
 		}
-		w.Header().Set("Content-Type", "image/jpeg")
 		if !r.URL.Query().Has("page") {
-			w.Header().Set("Cache-Control", "private, no-cache")
-			w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(data)))
-			http.ServeContent(w, r, "cover.jpg", time.Time{}, bytes.NewReader(data))
+			writeCover(w, r, covers, data)
 			return
 		}
+		w.Header().Set("Content-Type", "image/jpeg")
 		w.Write(data)
 	}
 	mux.HandleFunc("GET /api/books/{id}/cover", serveCover)

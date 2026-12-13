@@ -1006,17 +1006,13 @@ button.nav-item {
   }
 }
 
-/* Smooth page transitions */
-.page-fade-enter-active,
-.page-fade-leave-active {
-  transition: opacity 0.16s var(--ease-out), transform 0.16s var(--ease-out);
+/* Mount immediately so navigation and cover requests start together. */
+main > .wrap, main > .detail-root {
+  animation: reveal-content 110ms var(--ease-out);
 }
-.page-fade-enter-from {
-  opacity: 0;
-  transform: translateY(6px);
-}
-.page-fade-leave-to {
-  opacity: 0;
+@keyframes reveal-content {
+  from { opacity: .86 }
+  to { opacity: 1 }
 }
 
 @keyframes fadeInUp {

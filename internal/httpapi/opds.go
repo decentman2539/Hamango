@@ -56,8 +56,16 @@ func opdsPageLink(path, term string, number int, rel string) opdsLink {
 	return opdsLink{Href: path + "?" + params.Encode(), Type: opdsType, Rel: rel}
 }
 
-func opdsSeriesLink(series catalog.SeriesCard) opdsLink {
-	return opdsLink{Href: "/opds/v2/libraries/" + strconv.FormatInt(series.LibraryID, 10) + "/series/" + url.PathEscape(series.Series), Type: opdsType, Title: series.Series}
+func publicLibraryKeys(sources []catalog.Source) map[int64]string {
+	keys := make(map[int64]string, len(sources))
+	for _, source := range sources {
+		keys[source.ID] = source.PublicID
+	}
+	return keys
+}
+
+func opdsSeriesLink(key string, series catalog.SeriesRef) opdsLink {
+	return opdsLink{Href: "/opds/v2/libraries/" + key + "/series/" + url.PathEscape(series.Series), Type: opdsType, Title: series.Series}
 }
 
 const size = 24
@@ -88,7 +96,7 @@ func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags)
 		navigation := groupLinks()
 		for _, source := range sources {
 			if currentUser(r).CanRead(source.ID) {
-				navigation = append(navigation, opdsLink{Href: "/opds/v2/libraries/" + strconv.FormatInt(source.ID, 10), Title: source.Name, Type: opdsType})
+				navigation = append(navigation, opdsLink{Href: "/opds/v2/libraries/" + source.PublicID, Title: source.Name, Type: opdsType})
 			}
 		}
 		w.Header().Set("Content-Type", opdsType)
@@ -101,7 +109,8 @@ func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags)
 			if r.URL.Path == "/opds/v2/search" {
 				title = "搜索结果"
 			}
-			libraries, err := visibleLibraries(lib, r, r.PathValue("id"))
+			sources, err := readableSources(lib, currentUser(r))
+			libraries := libraryScope(sources, r.PathValue("id"))
 			if err != nil {
 				http.Error(w, "无法读取书库", 500)
 				return
@@ -125,9 +134,10 @@ func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags)
 					http.Error(w, "无法查询系列", 500)
 					return
 				}
+				keys := publicLibraryKeys(sources)
 				nav := make([]opdsLink, 0, len(series.Items))
 				for _, item := range series.Items {
-					nav = append(nav, opdsSeriesLink(item))
+					nav = append(nav, opdsSeriesLink(keys[item.LibraryID], item.SeriesRef))
 				}
 				title = "系列"
 				total = series.Total

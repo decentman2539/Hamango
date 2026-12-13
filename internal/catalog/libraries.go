@@ -1,15 +1,93 @@
 package catalog
 
 import (
+	"crypto/rand"
 	"database/sql"
+	"encoding/base32"
 	"errors"
-	"github.com/mattn/go-sqlite3"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+
+	"github.com/mattn/go-sqlite3"
 )
 
+// Keep public links independent of the local primary key and import order.
+const libraryDigits = "0123456789"
+const libraryLetters = "ABCDEFGHJKMNPQRSTVWXYZ"
+
+var libraryAlphabet = base32.NewEncoding(libraryDigits + libraryLetters).WithPadding(base32.NoPadding)
+
+func newLibraryPublicID() (string, error) {
+	var raw [8]byte
+	for {
+		if _, err := rand.Read(raw[:]); err != nil {
+			return "", err
+		}
+		id := libraryAlphabet.EncodeToString(raw[:])
+		if strings.ContainsAny(id, libraryDigits) && strings.ContainsAny(id, libraryLetters) {
+			return id, nil
+		}
+	}
+}
+
+func initializeLibraryIDs(db *sql.DB) error {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var exists bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('library_roots') WHERE name='public_id')").Scan(&exists); err != nil {
+		return err
+	}
+	if !exists {
+		if _, err := tx.Exec("ALTER TABLE library_roots ADD COLUMN public_id TEXT"); err != nil {
+			return err
+		}
+	}
+	for {
+		var id int64
+		err := tx.QueryRow("SELECT id FROM library_roots WHERE public_id IS NULL LIMIT 1").Scan(&id)
+		if errors.Is(err, sql.ErrNoRows) {
+			break
+		}
+		if err != nil {
+			return err
+		}
+		publicID, err := newLibraryPublicID()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec("UPDATE library_roots SET public_id=? WHERE id=?", publicID, id); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec("CREATE UNIQUE INDEX IF NOT EXISTS library_public_id ON library_roots(public_id)"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// ResolveLibraryID also accepts internal IDs from existing API clients.
+func (lib *Library) ResolveLibraryID(key string) (int64, error) {
+	if id, err := strconv.ParseInt(key, 10, 64); err == nil {
+		return id, nil
+	}
+	var id int64
+	err := lib.db.QueryRow("SELECT id FROM library_roots WHERE public_id=?", key).Scan(&id)
+	return id, err
+}
+
+func (lib *Library) LibraryPublicID(id int64) (string, error) {
+	var key string
+	err := lib.db.QueryRow("SELECT public_id FROM library_roots WHERE id=?", id).Scan(&key)
+	return key, err
+}
+
 type Source struct {
+	PublicID  string `json:"publicId"`
 	ID        int64  `json:"id"`
 	Name      string `json:"name"`
 	Path      string `json:"-"`
@@ -18,14 +96,14 @@ type Source struct {
 
 func (lib *Library) Sources() ([]Source, error) {
 	sources := []Source{}
-	rows, err := lib.db.Query("SELECT id,name,path,scan_hours FROM library_roots ORDER BY id")
+	rows, err := lib.db.Query("SELECT id,name,path,scan_hours,public_id FROM library_roots ORDER BY id")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var s Source
-		if err := rows.Scan(&s.ID, &s.Name, &s.Path, &s.ScanHours); err != nil {
+		if err := rows.Scan(&s.ID, &s.Name, &s.Path, &s.ScanHours, &s.PublicID); err != nil {
 			return nil, err
 		}
 		sources = append(sources, s)
@@ -114,7 +192,7 @@ func (lib *Library) RenameLibrary(id int64, name string) (Source, error) {
 		return Source{}, ErrLibraryName
 	}
 	var source Source
-	err := lib.db.QueryRow("UPDATE library_roots SET name=? WHERE id=? RETURNING id,name,path,scan_hours", name, id).Scan(&source.ID, &source.Name, &source.Path, &source.ScanHours)
+	err := lib.db.QueryRow("UPDATE library_roots SET name=? WHERE id=? RETURNING id,name,path,scan_hours,public_id", name, id).Scan(&source.ID, &source.Name, &source.Path, &source.ScanHours, &source.PublicID)
 	var constraint sqlite3.Error
 	if errors.As(err, &constraint) && constraint.ExtendedCode == sqlite3.ErrConstraintUnique {
 		return Source{}, ErrDuplicateLibraryName

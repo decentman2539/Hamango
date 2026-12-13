@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {onMounted,ref} from 'vue'
 import ChangePassword from "./ChangePassword.vue"
-import {libraries,message} from './library'
+import {libraries,libraryKey,message} from './library'
 interface Reader {id:number;email:string;download:boolean;permissions?:Record<number,boolean>}
 const readers=ref<Reader[]>([])
 const editing=ref<number>()
@@ -24,7 +24,7 @@ async function toggle(reader:Reader,id:number | 'download',event:Event){
  const allowed=input.checked
  busy.value=true
  try{
-  const res=await fetch('/api/readers/'+reader.id+'/'+(id==='download'?id:'libraries/'+id),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(allowed)})
+  const res=await fetch('/api/readers/'+reader.id+'/'+(id==='download'?id:'libraries/'+libraryKey(id)),{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(allowed)})
   if(!res.ok)throw Error()
   if(id==='download')reader.download=allowed
   else reader.permissions={...reader.permissions,[id]:allowed}

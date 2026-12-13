@@ -4,7 +4,9 @@ Go 服务通过 HTTP 提供书库 API 和构建后的 Vue 前端，SQLite 保存
 
 ## 代码从哪里找
 
-单库浏览：`web/src/SeriesBrowser.vue` → `internal/httpapi` 的 `/api/series?mixed=true` → `catalog.FilteredSeriesPage`。catalog 从卷册身份建立 loose_books 和 series_members 视图，前者决定根文件独立分组，后者供目录详情、封面、导航与 reader 批量进度共用。页面只根据 bookId 决定跳转。Shelf 与 SeriesBrowser 共用 ShelfFilters、ShelfMode、ShelfScan；Users 与 Libraries 共用 AdminDialog，合集和书单共用 directory.css。
+单库浏览由 `web/src/SeriesBrowser.vue` 经 `/api/series?mixed=true` 调用 `catalog.FilteredSeriesPage`。catalog 在写入书架索引时按相对路径维护 `shelf.loose`。纯散本库默认和书名排序复用卷册分页。混合库按目录和根文件分组，series_members 供目录详情、封面、导航与 reader 批量进度共用。页面根据 bookId 决定跳转。Shelf 与 SeriesBrowser 共用 ShelfFilters、ShelfMode、ShelfScan。Users 与 Libraries 共用 AdminDialog，合集和书单共用 directory.css。
+
+catalog 为每个书库分配稳定的 `library_roots.public_id`，整数键用于库内关联。httpapi 通过 readableSources 和 libraryScope 限定可读书库，单库操作先解析标识再检查权限。Vue 通过 library.ts 生成地址和转换旧书签。登录状态、可读书库和版本可由 `/api/session?catalog=1` 一次取得。
 
 本地阅读使用 Go、SQLite、从 SQLite 分析记录和扫描结果恢复的内存书目，以及 Vue 3、TypeScript 和 Vite 构建的前端。access 管理账号、角色和登录会话，reader 按用户和书籍保存页码。管理员维护书库目录和读者授权。access 按会话取得书库范围，HTTP 在书目、历史、页面和下载入口检查范围。目录和授权保存在 SQLite。scan 发现文件，catalog 按扫描到的文件版本判断是否需要重新分析，Linux 还核对设备、inode 和状态变更时间，HTTP 读取最新快照。按业务能力组织 Go 包，先从一个包内的函数和文件开始。
 
@@ -34,16 +36,16 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/reader/png_page.go`、`reading_image.go` | 兼容 PNG 转换、省流图和原图决定缓存 | HTTP 鉴权后调用 Covers。archive.LookupPage 延迟打开图片流。reader 统筹预算与输出体积，archive 负责图像头、原生转码和固实 RAR 顺读。 |
 | `internal/reader/reading_image.go` | 省流页尺寸、转换收益判断、内存缓存和 SQLite 的 reading_images | httpapi 对卷册鉴权后调用 Covers.ReadingImage，大图按页面版本复用转码结果。和预览共用渲染预算 |
 | `web/src/cancelImage.ts` | 移除未加载的图片时取消请求 | PageThumbnail、Webtoon、Reader 的双页视图共用，单页由 ComicPage 管理预取和取消 |
-| `internal/httpapi/transfer.go` | 协商 JS、CSS、页面尺寸表的传输编码 | Vite 构建预压缩资源，Go 发送静态文件并按需压缩动态尺寸表。 |
+| `internal/httpapi/transfer.go` | 协商 JS、CSS 和 JSON 的传输编码 | Vite 在 writeBundle 中预压缩最终资源，Go 按需压缩书架、详情、首页和页面尺寸表。 |
 | `web/src/PageExplorer.vue`、`PageThumbnail.vue` | PageExplorer 管理缩略图网格和分组，每张图由 PageThumbnail 管理重试和取消 | Reader 提供页数与 URL，只有选页才通知 Reader 跳转 |
 | `web/src/ShelfSort.vue`、`CatalogPagination.vue` | 系列与卷册排序、上下分页、跳页和键盘导航 | 排序值由页面写入路由，分页保留已有查询参数，历史记录用 hasNext |
-| `web/src/ReadBadge.vue`、`readStatus.ts` | 封面已读角标、读取进度、等待进度写入 | 书架和首页由 catalog 在列表中返回当前账号的完成状态，详情复用单卷进度接口 |
-| `web/src/MetadataValues.vue` | 系列多值字段的单行输入、逐项增删 | SeriesMetadata 保存题材和别名数组，沿用系列资料接口 |
+| `web/src/ReadBadge.vue`、`readStatus.ts` | 封面已读角标、读取进度、等待进度写入 | 书架和首页由 catalog 在列表中返回当前账号的完成状态，详情以 overview=1 一并获取当前用户进度和下载权限 |
+| `web/src/MetadataValues.vue`、`BookTagEditor.vue` | 系列多值字段与卷册标签输入、逐项增删 | SeriesMetadata 保存题材和别名。BookTags 展示全部筛选链接，BookTagEditor 通过 bookEdits 仅提交标签差量 |
 | `internal/access/` | 用户身份和可访问的书库范围 | 需要鉴权的入口从这里取得范围，再传给业务查询 |
 | `internal/httpapi/`、`cmd/<命令>/` | HTTP 参数、响应与错误映射，程序装配和命令行参数 | 把请求交给业务包。基准命令直接调用被测查询，另测 HTTP 开销 |
 | `web/` | 书架、筛选 URL、浏览器列表缓存与滚动恢复 | 页面共享筛选状态和 API 调用入口，按用户和书库隔离缓存 |
 | `web/src/bookEdits.ts` | 发送卷册标签、元数据修改，等待书目写入完成 | 详情按卷等待。首页和书单成员通过同一入口等待书目与阅读进度，进度写入由 readStatus.ts 管理 |
-| `web/src/nearbyCover.ts` | 长列表封面进入视口前加载 | 阅读历史、书单成员共用，同一观察器管理封面 |
+| `web/src/nearbyCover.ts`、`internal/reader/covers.go` | 邻近书卡的封面加载、按显示尺寸选图 | 书架、推荐、搜索、历史及书单共用。HTTP 在鉴权后通过 writeCover 交付系列和卷册封面，Covers.CardImage 从现有 JPEG 生成并缓存小图 |
 
 依赖从入口指向业务包。catalog 接收书库范围作为查询条件，不依赖 HTTP、扫描器或阅读器。一个包需要另一个包提供能力时，先尝试直接调用已有入口；出现具体替换需求时，再在调用方定义小接口。业务规则留在归属包，提取共享代码前列出实际调用者和需要共同保证的行为。
 

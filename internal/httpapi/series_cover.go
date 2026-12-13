@@ -2,11 +2,9 @@ package httpapi
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -20,7 +18,7 @@ import (
 func registerSeriesCover(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags, covers *reader.Covers) {
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
-		library, err := strconv.ParseInt(query.Get("library"), 10, 64)
+		library, err := lib.ResolveLibraryID(query.Get("library"))
 		ref := catalog.SeriesRef{LibraryID: library, Series: query.Get("series")}
 		if err != nil || library <= 0 || ref.Series == "" {
 			http.Error(w, "需要指定书库和系列", 400)
@@ -80,14 +78,23 @@ func registerSeriesCover(mux *http.ServeMux, lib *catalog.Library, store *catalo
 				http.Error(w, "无法读取封面", 500)
 				return
 			}
-			w.Header().Set("Cache-Control", "private, no-store")
-			http.Redirect(w, r, "/api/books/"+id+"/cover", http.StatusTemporaryRedirect)
-			return
+			if query.Get("size") != "card" {
+				w.Header().Set("Cache-Control", "private, no-store")
+				http.Redirect(w, r, "/api/books/"+id+"/cover", http.StatusTemporaryRedirect)
+				return
+			}
+			book, ok := lib.Lookup(id)
+			if !ok || book.LibraryID != library {
+				http.NotFound(w, r)
+				return
+			}
+			thumbnail, err = covers.Image(r.Context(), id, book.Path, book.FileVersion(), book.Pages)
+			if err != nil {
+				http.Error(w, "无法读取封面", 500)
+				return
+			}
 		}
-		w.Header().Set("Content-Type", "image/jpeg")
-		w.Header().Set("Cache-Control", "private, no-cache")
-		w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(thumbnail)))
-		http.ServeContent(w, r, "cover.jpg", time.Time{}, bytes.NewReader(thumbnail))
+		writeCover(w, r, covers, thumbnail)
 	}
 	mux.HandleFunc("GET /api/v1/series/{id}/thumbnail", func(w http.ResponseWriter, r *http.Request) {
 		ref, ok := mihonSeriesRef(r.PathValue("id"))

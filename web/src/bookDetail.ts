@@ -2,9 +2,13 @@ import {computed, ref, watch} from 'vue'
 import {useRoute} from 'vue-router'
 import {completedScan, type Book} from './library'
 
+import {waitForProgress} from './readStatus'
+import {user} from './session'
 import {waitForBookEdits} from './bookEdits'
 
 interface Detail {
+  recordedPage?: number
+  download?: boolean
   tagAliases?: Record<string, string>
   readingDirection: '' | 'ltr' | 'rtl' | 'vertical' | 'webtoon'
   format: string
@@ -15,7 +19,7 @@ interface Detail {
   position: number
 }
 
-export function useBookDetail() {
+export function useBookDetail(overview = false) {
   const route = useRoute()
   const detail = ref<Detail>()
   const error = ref('')
@@ -27,9 +31,9 @@ export function useBookDetail() {
     if (detail.value?.book.id !== id) detail.value = undefined
     error.value = ''
     try {
-      await waitForBookEdits(String(id))
+      await Promise.all([waitForBookEdits(String(id)), overview && waitForProgress(String(id))])
       if (request.signal.aborted) return
-      const response = await fetch('/api/books/' + encodeURIComponent(String(id)), {signal: request.signal})
+      const response = await fetch('/api/books/' + encodeURIComponent(String(id)) + (overview ? '?overview=1' : ''), {signal: request.signal})
       if (!response.ok) {
         if (!request.signal.aborted) {
           if (response.status < 500) detail.value = undefined
@@ -38,7 +42,10 @@ export function useBookDetail() {
         return
       }
       const result: Detail = await response.json()
-      if (!request.signal.aborted) detail.value = result
+      if (!request.signal.aborted) {
+        detail.value = result
+        if (user.value && typeof result.download === 'boolean') user.value.download = result.download
+      }
     } catch {
       if (!request.signal.aborted) {
         error.value = '无法加载卷册'

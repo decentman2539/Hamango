@@ -5,7 +5,7 @@ import {computed, nextTick, ref, watch} from 'vue'
 import {useRouter} from 'vue-router'
 import {useVolumeImport} from './volumeImport'
 import {user} from './session'
-import {completedScan, libraries, scan, scanning, type LibrarySource} from './library'
+import {completedScan, libraries, libraryKey, scan, scanning, type LibrarySource} from './library'
 
 const router = useRouter()
 
@@ -95,7 +95,7 @@ const offline = ref<{id: number; message: string; revision?: string}>()
 async function checkOffline(id: number) {
   offline.value = {id, message: '正在检查离线卷册…'}
   try {
-    const response = await fetch(`/api/libraries/${id}/offline`)
+    const response = await fetch(`/api/libraries/${libraryKey(id)}/offline`)
     if (offline.value?.id !== id) return
     if (!response.ok) throw Error((await response.text()).trim())
     const {count, revision} = await response.json()
@@ -110,7 +110,7 @@ async function checkOffline(id: number) {
 async function clearOffline(id: number, revision: string) {
   offline.value = {id, message: '正在清理离线卷册…'}
   try {
-    const response = await fetch(`/api/libraries/${id}/offline`, {
+    const response = await fetch(`/api/libraries/${libraryKey(id)}/offline`, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(revision),
@@ -144,7 +144,7 @@ async function saveName(id: number) {
   renaming.value = true
   renameError.value = ''
   try {
-    const response = await fetch('/api/libraries/' + id, {
+    const response = await fetch('/api/libraries/' + libraryKey(id), {
       method: 'PATCH',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({name: draft.value}),
@@ -181,7 +181,7 @@ async function saveSchedule(id: number) {
   savingSchedule.value = true
   scheduleError.value = ''
   try {
-    const response = await fetch(`/api/libraries/${id}/scan-schedule`, {
+    const response = await fetch(`/api/libraries/${libraryKey(id)}/scan-schedule`, {
       method: 'PUT',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({scanHours: hours}),
@@ -209,7 +209,7 @@ async function removeLibrary() {
   deleting.value = true
   removeError.value = ''
   try {
-    const response = await fetch('/api/libraries/' + library.id, {method: 'DELETE'})
+    const response = await fetch('/api/libraries/' + library.publicId, {method: 'DELETE'})
     if (!response.ok) throw Error(response.status === 404 ? '书库已移除' : '无法移除书库，请重试')
     if (user.value !== owner) return
     libraries.value = libraries.value.filter(source => source.id !== library.id)
@@ -242,7 +242,7 @@ async function addLibrary() {
     name.value = ''
     path.value = ''
     showAddModal.value = false
-    if (router.currentRoute.value === origin) await router.push('/library/' + library.id)
+    if (router.currentRoute.value === origin) await router.push('/library/' + library.publicId)
   } catch (e) {
     error.value = e instanceof Error ? e.message : '无法添加书库'
   } finally {
@@ -322,7 +322,7 @@ async function addLibrary() {
                 <Folder :size="18" aria-hidden="true"/>
               </span>
               <div class="lib-title-text">
-                <RouterLink :to="'/library/' + lib.id" class="lib-name" @click.stop>{{ lib.name }}</RouterLink>
+                <RouterLink :to="'/library/' + lib.publicId" class="lib-name" @click.stop>{{ lib.name }}</RouterLink>
                 <span class="lib-schedule-tag">定时扫描：{{ frequencies.get(lib.scanHours) || '关闭' }}</span>
               </div>
             </div>

@@ -42,7 +42,7 @@ func (s *Tags) RecentCards(user int64, libraries []int64, bySeries bool) ([]Shel
 	var query string
 	if bySeries {
 		query = `WITH visible AS (SELECT library_id,series,max(added) AS added` + source + `
- AND shelf.id NOT IN loose_books
+ AND shelf.loose=0
  GROUP BY library_id,series ORDER BY added DESC,library_id,series LIMIT 12)
  SELECT cover.id,cover.library_id,cover.title,cover.series,cover.pages,cover.modified,0
  FROM visible JOIN shelf cover ON cover.id=` + seriesCoverID + ` ORDER BY visible.added DESC,visible.library_id,visible.series`

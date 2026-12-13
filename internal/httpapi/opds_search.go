@@ -26,7 +26,8 @@ func registerOPDSSearch(mux *http.ServeMux, lib *catalog.Library, store *catalog
 		}
 		term := query.Get("query")
 		offset := (page - 1) * size
-		scope, err := visibleLibraries(lib, r, "")
+		sources, err := readableSources(lib, currentUser(r))
+		scope := libraryScope(sources, "")
 		if err != nil {
 			http.Error(w, "无法读取书库", 500)
 			return
@@ -45,8 +46,9 @@ func registerOPDSSearch(mux *http.ServeMux, lib *catalog.Library, store *catalog
 		groups := []searchGroup{}
 		if len(series.Items) > 0 {
 			group := searchGroup{Metadata: map[string]any{"title": "系列"}}
+			keys := publicLibraryKeys(sources)
 			for _, item := range series.Items {
-				group.Navigation = append(group.Navigation, opdsSeriesLink(item))
+				group.Navigation = append(group.Navigation, opdsSeriesLink(keys[item.LibraryID], item.SeriesRef))
 			}
 			groups = append(groups, group)
 		}

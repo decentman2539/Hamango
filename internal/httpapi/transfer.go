@@ -99,14 +99,18 @@ func staticFiles(root http.FileSystem) http.Handler {
 	})
 }
 
-var sizeEncoders = sync.Pool{New: func() any {
+var jsonEncoders = sync.Pool{New: func() any {
 	z, _ := gzip.NewWriterLevel(io.Discard, gzip.BestSpeed)
 	return z
 }}
 
 func writePageSizes(w http.ResponseWriter, r *http.Request, pages []archive.PageSize) {
-	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
+	writeJSON(w, r, pages, len(pages) >= 40)
+}
+
+func writeJSON(w http.ResponseWriter, r *http.Request, data any, compress bool) {
+	w.Header().Set("Content-Type", "application/json")
 	w.Header().Add("Vary", "Accept-Encoding")
 	accept := strings.Join(r.Header.Values("Accept-Encoding"), ",")
 	plain, gz := encodingWeight(accept, "identity"), encodingWeight(accept, "gzip")
@@ -114,15 +118,15 @@ func writePageSizes(w http.ResponseWriter, r *http.Request, pages []archive.Page
 		w.WriteHeader(http.StatusNotAcceptable)
 		return
 	}
-	if plain > gz || (plain == gz && len(pages) < 40) {
-		json.NewEncoder(w).Encode(pages)
+	if plain > gz || (plain == gz && !compress) {
+		json.NewEncoder(w).Encode(data)
 		return
 	}
 	w.Header().Set("Content-Encoding", "gzip")
-	z := sizeEncoders.Get().(*gzip.Writer)
+	z := jsonEncoders.Get().(*gzip.Writer)
 	z.Reset(w)
-	json.NewEncoder(z).Encode(pages)
+	json.NewEncoder(z).Encode(data)
 	z.Close()
 	z.Reset(io.Discard)
-	sizeEncoders.Put(z)
+	jsonEncoders.Put(z)
 }

@@ -7,7 +7,7 @@ import (
 	"strings"
 )
 
-const mixedName = "CASE WHEN shelf.id IN loose_books THEN shelf.title ELSE shelf.series END"
+const mixedName = "CASE WHEN shelf.loose=1 THEN shelf.title ELSE shelf.series END"
 
 type SeriesCard struct {
 	SeriesRef
@@ -114,6 +114,30 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 		return page, err
 	}
 	defer tx.Rollback()
+	// Root files are already individual cards. Use the title index and count
+	// instead of materializing, regrouping and sorting the entire library.
+	if filter.Mixed && len(filter.Libraries) == 1 && (filter.Sort == "" || filter.Sort == "name-asc" || filter.Sort == "name-desc") {
+		var hasSeries bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM shelf WHERE library_id=? AND loose=0)", filter.Libraries[0]).Scan(&hasSeries); err != nil {
+			return page, err
+		}
+		if !hasSeries {
+			order := "title,id"
+			if filter.Sort == "name-desc" {
+				order = "title DESC,id"
+			}
+			books, err := shelfPage(ctx, tx, filter, order)
+			if err != nil {
+				return page, err
+			}
+			page.Total = books.Total
+			page.MixedTotals = &MixedTotals{BookTotal: books.Total}
+			for _, b := range books.Items {
+				page.Items = append(page.Items, SeriesCard{SeriesRef: SeriesRef{LibraryID: b.LibraryID, Series: b.Series}, BookID: b.ID, CoverID: b.ID, Volumes: 1, Title: b.Title, Pages: b.Pages, Modified: b.Modified, Completed: b.Completed})
+			}
+			return page, nil
+		}
+	}
 	selection, args, err := shelfSelection(ctx, tx, filter)
 	if err != nil {
 		return page, err
@@ -122,7 +146,7 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 	groupBy := "library_id,series"
 	if filter.Mixed {
 		page.MixedTotals = &MixedTotals{}
-		groupColumns += ",CASE WHEN shelf.id IN loose_books THEN shelf.id END AS loose_id," + mixedName + " AS display_name"
+		groupColumns += ",CASE WHEN shelf.loose=1 THEN shelf.id END AS loose_id," + mixedName + " AS display_name"
 		groupBy += ",loose_id"
 		order = strings.ReplaceAll(order, "visible.series", "visible.display_name") + ",visible.loose_id"
 	} else {

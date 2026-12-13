@@ -1,5 +1,6 @@
-import {ref, watch} from 'vue'
+import {computed, ref, watch} from 'vue'
 import {user} from './session'
+import type {RouteLocationNormalized} from 'vue-router'
 export const creatorFields = [
   {key: 'penciller', label: '铅笔稿'}, {key: 'inker', label: '描线'},
   {key: 'colorist', label: '上色'}, {key: 'letterer', label: '文字'},
@@ -26,8 +27,31 @@ export interface Book extends VolumeMetadata {
   bytes: number
   tags: string[]
 }
-export interface LibrarySource { id:number; name:string; scanHours:number }
+export interface LibrarySource { id:number; publicId:string; name:string; scanHours:number }
 export const libraries=ref<LibrarySource[]>([])
+const byId = computed(() => new Map(libraries.value.map(source => [source.id, source.publicId])))
+export function libraryKey(id: number) {
+  return byId.value.get(id) ?? 'unavailable'
+}
+export function libraryPath(id: number) {
+  return '/library/' + libraryKey(id)
+}
+
+// Rewrite only the library segment, keeping escaped series names and filters intact.
+function canonicalLibraryPath(path: string) {
+  return path.replace(/^\/(library|browse-series)\/(\d+)(?=\/|\?|$)/, (match, prefix, id) => {
+    const key = byId.value.get(Number(id))
+    return key ? '/' + prefix + '/' + key : match
+  })
+}
+export function canonicalLibraryRoute(route: RouteLocationNormalized) {
+  const path = canonicalLibraryPath(route.path)
+  const shelf = typeof route.query.shelf === 'string' ? canonicalLibraryPath(route.query.shelf) : route.query.shelf
+  if (path !== route.path || shelf !== route.query.shelf) {
+    return {path, query:{...route.query,shelf}, hash:route.hash, replace:true}
+  }
+}
+
 export function isStandalone(book: {source?:string}) {
   return !!book.source && !book.source.includes('/')
 }
@@ -75,7 +99,7 @@ export function cardSubtitles<T extends {title:string; libraryId?:number; source
     return [card, [library, label].filter(Boolean).join(' · ')]
   }))
 }
-export const seriesPath=(book:Pick<Book,'libraryId'|'series'>)=>'/library/'+book.libraryId+'/series/'+encodeURIComponent(book.series)
+export const seriesPath=(book:Pick<Book,'libraryId'|'series'>)=>libraryPath(book.libraryId)+'/series/'+encodeURIComponent(book.series)
 export const message=ref('')
 export const loading=ref(true)
 export const libraryLoadFailed = ref(false)
@@ -85,7 +109,7 @@ const coverScanRevision = ref(0)
 const coverRevisions = ref<Record<string, number>>({})
 const seriesCoverRevision = ref(0)
 export function seriesCoverURL(library: number | string, series: string) {
-  return '/api/series/cover?' + new URLSearchParams({library:String(library),series,v:`${coverScanRevision.value}-${seriesCoverRevision.value}`})
+  return '/api/series/cover?' + new URLSearchParams({library:typeof library==='number' ? libraryKey(library) : library,series,v:`${coverScanRevision.value}-${seriesCoverRevision.value}`})
 }
 export function refreshSeriesCover() { seriesCoverRevision.value++ }
 export function coverURL(book: Pick<Book,"id"|"modified">) {
@@ -147,6 +171,13 @@ export async function recentTasks(retryTransient = false, signal?: AbortSignal):
 
 let catalogVersion: string | undefined
 
+export function initializeLibraries(sources: LibrarySource[], version: string) {
+ libraries.value=sources
+ catalogVersion=version
+ libraryLoadFailed.value=false
+ loading.value=false
+}
+
 async function readCatalogVersion(signal?: AbortSignal): Promise<string> {
  const response = await fetch('/api/library/version', {signal})
  if (!response.ok) throw Error('无法读取书目版本')
@@ -189,7 +220,7 @@ export async function scan(retryFailed = false, libraryId?: number, kind?: Maint
   const query = new URLSearchParams()
   if (kind) query.set('kind', kind)
   if (retryFailed) query.set('retryFailed', 'true')
-  if (libraryId !== undefined) query.set('library', String(libraryId))
+  if (libraryId !== undefined) query.set('library', libraryKey(libraryId))
   const res = await fetch('/api/library/scan' + (query.size ? '?' + query : ''), {method:'POST'})
   if (res.status === 409) {
    if (owner === user.value) message.value = '已有扫描任务，请稍后重试'

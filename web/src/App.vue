@@ -4,7 +4,7 @@ import {useRouter, useRoute} from 'vue-router'
 import AccountForm from "./AccountForm.vue"
 import {waitForLibraryWrites} from './bookEdits'
 import {user, refreshSession} from "./session"
-import {checkCatalogVersion, completedScan, initializeCatalogVersion, libraries, libraryLoadFailed, load, loading, message, scan, scanning} from './library'
+import {checkCatalogVersion, completedScan, canonicalLibraryRoute, initializeLibraries, libraries, libraryLoadFailed, load, loading, message, scan, scanning} from './library'
 
 const router = useRouter()
 const route = useRoute()
@@ -42,11 +42,13 @@ function onGlobalClick(e: MouseEvent) {
 async function init() {
   startup.value = 'loading'
   try {
-    await refreshSession()
-    await router.isReady()
+    const [state] = await Promise.all([refreshSession(), router.isReady()])
     if (user.value) {
       message.value = ''
-      await Promise.all([initializeCatalogVersion(), load()])
+      if (!state.libraries || !state.version) throw Error()
+      initializeLibraries(state.libraries, state.version)
+      const target = canonicalLibraryRoute(route)
+      if (target) await router.replace(target)
     }
     startup.value = 'ready'
   } catch {
@@ -147,7 +149,7 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
     document.removeEventListener('visibilitychange', visibilityChanged)
     window.removeEventListener('focus', check)
   })
-  void check()
+  timer = setTimeout(check, 2000)
 }, {flush: 'sync'})
 
 function submit() {
@@ -208,7 +210,7 @@ function submit() {
 
           <!-- Individual libraries -->
           <div v-for="lib in libraries" :key="lib.id" class="nav-item-row nav-sub-row">
-            <RouterLink :to="'/library/' + lib.id" class="nav-item nav-sub-item nav-item-grow" @click="closeSidebarOnMobile">
+            <RouterLink :to="'/library/' + lib.publicId" class="nav-item nav-sub-item nav-item-grow" @click="closeSidebarOnMobile">
               <span class="nav-sub-dot" aria-hidden="true"></span>
               <span class="truncate">{{ lib.name }}</span>
             </RouterLink>
@@ -307,10 +309,8 @@ function submit() {
       <AccountForm v-else-if="startup === 'ready' && !user" @done="init"/>
       <main v-else-if="startup === 'ready'">
         <RouterView :key="route.meta.keepMountedDuringLibraryRefresh ? 0 : completedScan" v-slot="{Component}">
-          <Transition name="page-fade" mode="out-in">
-            <component v-if="route.name==='change-password'" :is="Component" @cancel="closeAccountForm" @done="signedOut('密码已修改，请重新登录')"/>
-            <component v-else :is="Component"/>
-          </Transition>
+          <component v-if="route.name==='change-password'" :is="Component" @cancel="closeAccountForm" @done="signedOut('密码已修改，请重新登录')"/>
+          <component v-else :is="Component"/>
         </RouterView>
       </main>
       <p v-else class="wrap">正在加载书库…</p>

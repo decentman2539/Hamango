@@ -24,7 +24,7 @@ import (
 func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts, progress *reader.Progress, lists *catalog.ReadLists, collections *catalog.Collections, jobs *scan.Jobs, covers *reader.Covers) http.Handler {
 	mux := http.NewServeMux()
 	registerShelf(mux, lib, tags)
-	registerMihonBrowserLinks(mux)
+	registerMihonBrowserLinks(mux, lib)
 	registerMihonSeries(mux, lib, tags)
 	registerMihonReadLists(mux, lib, tags, lists)
 	registerOPDS(mux, lib, tags)
@@ -89,7 +89,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 	})
 	mux.HandleFunc("PUT /api/readers/{user}/libraries/{library}", func(w http.ResponseWriter, r *http.Request) {
 		uid, e1 := strconv.ParseInt(r.PathValue("user"), 10, 64)
-		id, e2 := strconv.ParseInt(r.PathValue("library"), 10, 64)
+		id, e2 := lib.ResolveLibraryID(r.PathValue("library"))
 		var allowed *bool
 		if e1 != nil || e2 != nil || json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&allowed) != nil || allowed == nil {
 			http.Error(w, "无效权限", 400)
@@ -159,18 +159,12 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		json.NewEncoder(w).Encode(dirs)
 	})
 	mux.HandleFunc("GET /api/libraries", func(w http.ResponseWriter, r *http.Request) {
-		sources, err := lib.Sources()
+		visible, err := readableSources(lib, currentUser(r))
 		if err != nil {
 			http.Error(w, "无法读取书库", 500)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		visible := sources[:0]
-		for _, source := range sources {
-			if currentUser(r).CanRead(source.ID) {
-				visible = append(visible, source)
-			}
-		}
 		json.NewEncoder(w).Encode(visible)
 	})
 	offline := func(w http.ResponseWriter, r *http.Request) {
@@ -178,7 +172,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			http.Error(w, "需要管理员权限", http.StatusForbidden)
 			return
 		}
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		id, err := lib.ResolveLibraryID(r.PathValue("id"))
 		if err != nil || id <= 0 {
 			http.Error(w, "无效书库", http.StatusBadRequest)
 			return
@@ -210,7 +204,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 	mux.HandleFunc("GET /api/libraries/{id}/offline", offline)
 	mux.HandleFunc("POST /api/libraries/{id}/offline", offline)
 	mux.HandleFunc("POST /api/libraries/{id}/import", func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		id, err := lib.ResolveLibraryID(r.PathValue("id"))
 		if err != nil || id <= 0 {
 			http.Error(w, "无效书库", 400)
 			return
@@ -268,7 +262,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			http.Error(w, "需要管理员权限", 403)
 			return
 		}
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		id, err := lib.ResolveLibraryID(r.PathValue("id"))
 		var input struct {
 			ScanHours *int `json:"scanHours"`
 		}
@@ -288,7 +282,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		}
 	})
 	mux.HandleFunc("PATCH /api/libraries/{id}", func(w http.ResponseWriter, r *http.Request) {
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		id, err := lib.ResolveLibraryID(r.PathValue("id"))
 		var input struct{ Name string }
 		if err != nil || json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil {
 			http.Error(w, "无效书库", 400)
@@ -314,7 +308,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			http.Error(w, "需要管理员权限", 403)
 			return
 		}
-		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+		id, err := lib.ResolveLibraryID(r.PathValue("id"))
 		if err != nil || id < 1 {
 			http.NotFound(w, r)
 			return
@@ -398,8 +392,21 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			http.Error(w, "无法读取卷册详情", 500)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(detail)
+		if r.URL.Query().Get("overview") == "1" {
+			user := currentUser(r)
+			page, err := progress.RecordedPage(user.ID, book.ID)
+			if err != nil {
+				http.Error(w, "无法读取进度", 500)
+				return
+			}
+			writeJSON(w, r, struct {
+				catalog.BookDetail
+				RecordedPage int  `json:"recordedPage"`
+				Download     bool `json:"download"`
+			}{detail, min(page, book.Pages), user.Download}, true)
+			return
+		}
+		writeJSON(w, r, detail, true)
 	})
 	mux.HandleFunc("GET /api/books", func(w http.ResponseWriter, r *http.Request) {
 		books, err := tags.Books(lib, r.URL.Query()["tag"])
@@ -487,7 +494,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		var scope scan.Scope
 		query := r.URL.Query()
 		if query.Has("library") {
-			id, err := strconv.ParseInt(query.Get("library"), 10, 64)
+			id, err := lib.ResolveLibraryID(query.Get("library"))
 			if err != nil || id < 1 {
 				http.Error(w, "书库编号无效", http.StatusBadRequest)
 				return

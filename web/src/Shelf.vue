@@ -21,7 +21,7 @@ import {appendShelfFilters, shelfFilters} from './shelfFilters'
 import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
 const route=useRoute()
 const router=useRouter()
-const current=computed(()=>libraries.value.find(lib=>lib.id===Number(route.params.library)))
+const current=computed(()=>libraries.value.find(lib=>lib.publicId===route.params.library))
 const series=computed(()=>String(route.params.series || ''))
 const library=computed(()=>String(route.params.library || ''))
 const seriesMetadata=ref<InstanceType<typeof SeriesMetadata>>()
@@ -129,7 +129,7 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
     <img class="series-cover" :src="seriesCoverURL(library, series)" alt="系列封面">
   </template>
   <template #heading>
-    <h1>{{series || current?.name || (route.query.q ? '搜索结果' : '全部书库')}}</h1>
+    <h1>{{series || current?.name || (library ? '书库不可用' : route.query.q ? '搜索结果' : '全部书库')}}</h1>
     <button v-if="series && user?.admin" class="edit-series" :disabled="!seriesMetadata?.ready"
       aria-label="编辑系列资料" title="编辑系列资料" @click="seriesMetadata?.edit()"><Pencil :size="17" aria-hidden="true"/></button>
     <span v-if="!error && (!loading || keepVisibleDuringRefresh)" class="shelf-count">{{total}} 本书</span>

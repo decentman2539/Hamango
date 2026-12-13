@@ -102,7 +102,10 @@ func Open(root string, db *sql.DB) (*Library, error) {
 			return nil, err
 		}
 	}
-	_, err = db.Exec(shelfSchema + analysisSchema + "CREATE TABLE IF NOT EXISTS discovery(book_id TEXT PRIMARY KEY, added INTEGER NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS library_roots(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,path TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS metadata_edits(book_id TEXT PRIMARY KEY,fields TEXT NOT NULL) WITHOUT ROWID")
+	if err := initializeShelf(db); err != nil {
+		return nil, err
+	}
+	_, err = db.Exec(analysisSchema + "CREATE TABLE IF NOT EXISTS discovery(book_id TEXT PRIMARY KEY, added INTEGER NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS library_roots(id INTEGER PRIMARY KEY,name TEXT NOT NULL UNIQUE,path TEXT NOT NULL UNIQUE); CREATE TABLE IF NOT EXISTS metadata_edits(book_id TEXT PRIMARY KEY,fields TEXT NOT NULL) WITHOUT ROWID")
 	if err != nil {
 		return nil, err
 	}
@@ -128,6 +131,9 @@ func Open(root string, db *sql.DB) (*Library, error) {
 
 	_, err = db.Exec("INSERT INTO library_roots(id,name,path) VALUES(1,'我的书库',?) ON CONFLICT(id) DO UPDATE SET path=excluded.path WHERE path<>excluded.path", root)
 	if err != nil {
+		return nil, err
+	}
+	if err := initializeLibraryIDs(db); err != nil {
 		return nil, err
 	}
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS library_id_sequence(singleton INTEGER PRIMARY KEY CHECK(singleton=1), last_id INTEGER NOT NULL);
@@ -739,7 +745,11 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 	defer tx.Rollback()
 	previousIDs := lib.byID
 	if newSource != nil {
-		if _, err := tx.Exec("INSERT INTO library_roots(id,name,path) VALUES(?,?,?)", newSource.ID, newSource.Name, newSource.Path); err != nil {
+		newSource.PublicID, err = newLibraryPublicID()
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec("INSERT INTO library_roots(id,name,path,public_id) VALUES(?,?,?,?)", newSource.ID, newSource.Name, newSource.Path, newSource.PublicID); err != nil {
 			return err
 		}
 		result, err := tx.Exec("UPDATE library_id_sequence SET last_id=? WHERE singleton=1 AND last_id=?", newSource.ID, newSource.ID-1)

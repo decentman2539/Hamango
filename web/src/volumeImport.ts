@@ -1,5 +1,5 @@
 import {onScopeDispose, ref} from 'vue'
-import {checkCatalogVersion} from './library'
+import {checkCatalogVersion, libraryKey} from './library'
 
 function uploadVolume(url: string, file: File, signal: AbortSignal, report: (percent: number | undefined) => void) {
   return new Promise<{id:string}>((resolve, reject) => {
@@ -74,7 +74,7 @@ export function useVolumeImport() {
           uploadPercent.value = undefined
           const query = new URLSearchParams({name:file.name})
           try {
-            return await uploadVolume(`/api/libraries/${library}/import?${query}`, file, controller.signal, percent => {
+            return await uploadVolume(`/api/libraries/${libraryKey(library)}/import?${query}`, file, controller.signal, percent => {
               uploadPercent.value = percent
             })
           } catch (error) {

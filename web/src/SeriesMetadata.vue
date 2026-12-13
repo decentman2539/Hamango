@@ -15,8 +15,6 @@ const readingDirections = {ltr:'从左到右', rtl:'从右到左', vertical:'竖
 const stored = ref<Metadata>()
 const draft = ref<Metadata>()
 const dialog = ref<HTMLDialogElement>()
-const expanded = ref(false)
-const longSummary = computed(() => (stored.value?.summary.length ?? 0) > 90 || /\n.*\n/.test(stored.value?.summary ?? ''))
 async function edit() {
   const metadata=stored.value
   if (!metadata) return
@@ -65,7 +63,7 @@ watch(()=>props.revision, () => { if (!draft.value) void load() }, {immediate:tr
     <div class="cover-tools">
       <img :src="seriesCoverURL(library,series)" alt="当前系列封面">
       <div><strong>系列封面</strong>
-        <SeriesCoverButton :library="Number(library)" :series="series" book-id=""/>
+        <SeriesCoverButton :library="library" :series="series" book-id=""/>
       </div>
     </div>
     <form @submit.prevent="save">
@@ -97,16 +95,15 @@ watch(()=>props.revision, () => { if (!draft.value) void load() }, {immediate:tr
 </dialog>
 <template v-if="stored">
     <div v-if="stored.summary" class="description">
-      <p class="series-summary" :class="{collapsed:longSummary && !expanded}">{{stored.summary}}</p>
-      <button v-if="longSummary" :aria-expanded="expanded" @click="expanded=!expanded">{{expanded ? '收起简介' : '展开简介'}}</button>
+      <p class="series-summary">{{stored.summary}}</p>
     </div>
-    <dl v-if="stored.alternateTitles?.length || stored.publisher || stored.genres?.length || stored.language || stored.ageRating != null || stored.totalBookCount != null || stored.readingDirection || stored.status"><template v-if="stored.alternateTitles?.length"><dt>别名</dt><dd v-for="title in stored.alternateTitles" :key="title" class="series-summary">{{title}}</dd></template><template v-if="stored.publisher"><dt>出版社</dt><dd><RouterLink :to="{path: '/browse-series/' + library, query: {publisher: stored.publisher, filters: 'open'}}">{{stored.publisher}}</RouterLink></dd></template>
-    <template v-if="stored.genres?.length"><dt>题材</dt><dd v-for="genre in stored.genres" :key="genre"><RouterLink :to="{path: '/browse-series/' + library, query: {genre, filters: 'open'}}">{{genre}}</RouterLink></dd></template>
-    <template v-if="stored.language"><dt>语言</dt><dd><RouterLink :to="{path: '/browse-series/' + library, query: {language: stored.language, filters: 'open'}}">{{languageLabel(stored.language)}}</RouterLink></dd></template>
+    <dl v-if="stored.alternateTitles?.length || stored.publisher || stored.genres?.length || stored.language || stored.ageRating != null || stored.totalBookCount != null || stored.readingDirection || stored.status"><template v-if="stored.alternateTitles?.length"><dt>别名</dt><dd v-for="title in stored.alternateTitles" :key="title" class="series-summary">{{title}}</dd></template><template v-if="stored.publisher"><dt>出版社</dt><dd><RouterLink :to="{path: '/library/' + library, query: {publisher: stored.publisher, filters: 'open'}}">{{stored.publisher}}</RouterLink></dd></template>
+    <template v-if="stored.genres?.length"><dt>题材</dt><dd v-for="genre in stored.genres" :key="genre"><RouterLink :to="{path: '/library/' + library, query: {genre, filters: 'open'}}">{{genre}}</RouterLink></dd></template>
+    <template v-if="stored.language"><dt>语言</dt><dd><RouterLink :to="{path: '/library/' + library, query: {language: stored.language, filters: 'open'}}">{{languageLabel(stored.language)}}</RouterLink></dd></template>
     <template v-if="stored.ageRating != null"><dt>年龄分级</dt><dd>{{stored.ageRating}}+</dd></template>
     <template v-if="stored.totalBookCount != null"><dt>预计总卷数</dt><dd>{{stored.totalBookCount}} 卷</dd></template>
     <template v-if="stored.readingDirection"><dt>默认阅读方向</dt><dd>{{readingDirections[stored.readingDirection]}}</dd></template>
-    <template v-if="stored.status"><dt>出版状态</dt><dd><RouterLink :to="{path: '/browse-series/' + library, query: {seriesStatus: stored.status, filters: 'open'}}">{{statuses[stored.status]}}</RouterLink></dd></template></dl>
+    <template v-if="stored.status"><dt>出版状态</dt><dd><RouterLink :to="{path: '/library/' + library, query: {seriesStatus: stored.status, filters: 'open'}}">{{statuses[stored.status]}}</RouterLink></dd></template></dl>
     <ul v-if="stored.links?.length" class="series-link-list">
       <li v-for="(link, index) in stored.links" :key="index"><a :href="link.url" target="_blank" rel="noopener noreferrer">{{link.label}}</a></li>
     </ul>
@@ -137,7 +134,6 @@ dt,.description { color:var(--text-secondary); }
 dt:not(:first-child) { margin-left:8px; }
 dd { overflow-wrap:anywhere; }
 .description { max-width:76ch; font-size:14px; }
-.collapsed { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; }
 .description button { color:var(--accent); background:none; border:0; padding:0; }
 @media (max-width:520px) {
   form { grid-template-columns:minmax(0,1fr); }

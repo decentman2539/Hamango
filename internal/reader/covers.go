@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"image"
@@ -18,6 +19,7 @@ import (
 	"strings"
 
 	"github.com/disintegration/imaging"
+	xdraw "golang.org/x/image/draw"
 
 	"mangagopher/internal/archive"
 )
@@ -26,6 +28,7 @@ type Covers struct {
 	db      *sql.DB
 	budget  *renderBudget
 	reading readingCache
+	cards   readingCache
 }
 
 func NewCovers(db *sql.DB) (*Covers, error) {
@@ -60,6 +63,61 @@ func coverVersion(path, version string) string {
 
 func (c *Covers) Image(ctx context.Context, id, path, version string, total int) ([]byte, error) {
 	return c.image(ctx, id, path, coverVersion(path, version), total, foreground)
+}
+
+// CardImage only receives already rendered JPEG covers. Key by their contents
+// so uploaded artwork and changes to the selected page invalidate the same way.
+func (c *Covers) CardImage(ctx context.Context, cover []byte) []byte {
+	if len(cover) < 8<<10 {
+		return cover
+	}
+	digest := sha256.Sum256(cover)
+	key := "card:" + string(digest[:])
+	if hit, ok := c.cards.get(key); ok {
+		if hit == nil {
+			return cover
+		}
+		return hit
+	}
+	data, err := c.budget.run(ctx, key, foreground, func() ([]byte, error) {
+		if hit, ok := c.cards.get(key); ok {
+			return hit, nil
+		}
+		cfg, err := jpeg.DecodeConfig(bytes.NewReader(cover))
+		if err != nil || cfg.Width > 320 || cfg.Height > 480 || cfg.Width <= 224 || cfg.Height <= 336 {
+			c.cards.put(key, nil)
+			return nil, nil
+		}
+		// Keep enough pixels for object-fit: cover, including wide artwork.
+		w, h := max(224, 336*cfg.Width/cfg.Height), max(336, 224*cfg.Height/cfg.Width)
+		const reserve = 2 << 20
+		if err := c.budget.acquireDecode(ctx, foreground, reserve); err != nil {
+			return nil, err
+		}
+		defer c.budget.releaseDecode(reserve)
+		data, err := archive.TranscodeJPEG(bytes.NewReader(cover), cfg, w, h, 82, archive.DecodeOptions{Size: uint64(len(cover))})
+		if err == nil && data == nil {
+			src, err := jpeg.Decode(bytes.NewReader(cover))
+			if err != nil {
+				return nil, err
+			}
+			target := image.NewRGBA(image.Rect(0, 0, w, h))
+			xdraw.ApproxBiLinear.Scale(target, target.Bounds(), src, src.Bounds(), draw.Src, nil)
+			data, err = archive.EncodeJPEG(target, 82)
+			if err != nil {
+				return nil, err
+			}
+		}
+		if err != nil || len(data) >= len(cover) {
+			data = nil
+		}
+		c.cards.put(key, data)
+		return data, nil
+	})
+	if err != nil || data == nil {
+		return cover
+	}
+	return data
 }
 
 // WarmCover checks only metadata during startup, without reading each stored JPEG.

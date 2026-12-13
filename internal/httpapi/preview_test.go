@@ -1,18 +1,74 @@
 package httpapi
 
 import (
+	"bytes"
 	"database/sql"
+	"image"
+	"image/jpeg"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"mangagopher/internal/access"
 	"mangagopher/internal/catalog"
 	"mangagopher/internal/reader"
 )
+
+func TestCardCoverVariant(t *testing.T) {
+	data, err := os.ReadFile("../reader/testdata/jpeg-orientation.cbz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, app, prefix, secret := pageFixture(t, data)
+	get := func(query, tag, key string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodGet, prefix+"/cover"+query, nil)
+		r.Header.Set("X-API-Key", key)
+		r.Header.Set("If-None-Match", tag)
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, r)
+		return w
+	}
+	set := func(seed int64, width, height int) []byte {
+		t.Helper()
+		img := image.NewGray(image.Rect(0, 0, width, height))
+		rand.New(rand.NewSource(seed)).Read(img.Pix)
+		var src bytes.Buffer
+		if err := jpeg.Encode(&src, img, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec("INSERT OR REPLACE INTO covers(book_id,version,thumbnail) VALUES(?,'uploaded',?)", strings.TrimPrefix(prefix, "/api/books/"), src.Bytes()); err != nil {
+			t.Fatal(err)
+		}
+		return src.Bytes()
+	}
+	full := set(1, 320, 480)
+	const query = "?size=card"
+	card := get(query, "", secret)
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(card.Body.Bytes()))
+	if card.Code != 200 || err != nil || cfg.Width != 224 || cfg.Height != 336 || card.Body.Len() >= len(full) {
+		t.Fatal(card.Code, cfg, err, card.Body.Len(), len(full))
+	}
+	tag := card.Header().Get("ETag")
+	if tag == "" || get(query, tag, secret).Code != 304 || get(query, tag, "").Code != 401 {
+		t.Fatal("card validation must follow authentication")
+	}
+	if !bytes.Equal(get("", tag, secret).Body.Bytes(), full) {
+		t.Fatal("detail cover was replaced")
+	}
+	set(2, 320, 480)
+	if changed := get(query, tag, secret); changed.Code != 200 || changed.Header().Get("ETag") == tag {
+		t.Fatal("stale card after cover replacement")
+	}
+	small := set(3, 150, 200)
+	if !bytes.Equal(get(query, "", secret).Body.Bytes(), small) {
+		t.Fatal("upscaled a small cover")
+	}
+}
 
 func pageFixture(t *testing.T, data []byte) (*sql.DB, http.Handler, string, string) {
 	return namedPageFixture(t, "book.cbz", data)

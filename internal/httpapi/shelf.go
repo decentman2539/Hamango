@@ -15,7 +15,7 @@ import (
 )
 
 func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags) {
-	registerSeriesMetadata(mux, store)
+	registerSeriesMetadata(mux, lib, store)
 	registerSeriesDownload(mux, lib, store)
 	epoch := time.Now().UnixNano()
 	handler := func(w http.ResponseWriter, r *http.Request) {
@@ -193,8 +193,7 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 			http.Error(w, "书架查询失败", 500)
 			return
 		}
-		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(response)
+		writeJSON(w, r, response, r.URL.Path == "/api/series" || r.URL.Path == "/api/shelf" || r.URL.Path == "/api/dashboard")
 	}
 	mux.HandleFunc("GET /api/shelf/cards", func(w http.ResponseWriter, r *http.Request) {
 		ids := r.URL.Query()["id"]
@@ -221,18 +220,21 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 }
 
 func visibleLibraries(lib *catalog.Library, r *http.Request, filter string) ([]int64, error) {
-	sources, err := lib.Sources()
+	sources, err := readableSources(lib, currentUser(r))
 	if err != nil {
 		return nil, err
 	}
+	return libraryScope(sources, filter), nil
+}
+
+func libraryScope(sources []catalog.Source, filter string) []int64 {
 	var allowed []int64
-	user := currentUser(r)
 	for _, source := range sources {
-		if user.CanRead(source.ID) && (filter == "" || filter == strconv.FormatInt(source.ID, 10)) {
+		if filter == "" || filter == source.PublicID || filter == strconv.FormatInt(source.ID, 10) {
 			allowed = append(allowed, source.ID)
 		}
 	}
-	return allowed, nil
+	return allowed
 }
 
 const (

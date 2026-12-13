@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import {creatorFields, cardSeries, isStandalone, coverURL, seriesPath} from './library'
+import {vNearbyCover} from './nearbyCover'
+import {libraryPath, libraryKey, creatorFields, cardSeries, isStandalone, coverURL, seriesPath} from './library'
 import {ArrowLeft, BookOpen, ChevronLeft, ChevronRight, Download, EyeOff, Pencil, Play, X} from '@lucide/vue'
-import {recordedPage} from './readStatus'
+import BookTagEditor from './BookTagEditor.vue'
 import {loadShelfPage, type ShelfCard} from './shelfPages'
 import ReadBadge from './ReadBadge.vue'
 import {useShelfReturn} from './shelfScroll'
@@ -15,7 +16,7 @@ import BookTags from './BookTags.vue'
 import BookLoadStatus from './BookLoadStatus.vue'
 import {useBookDetail} from './bookDetail'
 
-const {detail, book, error, refresh} = useBookDetail()
+const {detail, book, error, refresh} = useBookDetail(true)
 const route = useRoute()
 const router = useRouter()
 const returnShelf = useShelfReturn()
@@ -32,7 +33,7 @@ const duplicates = computed(() => {
 const backTarget = computed(() => {
   if (duplicates.value) return duplicates.value
   if (returnShelf.value) return returnShelf.value
-  if (book.value) return isStandalone(book.value) ? '/library/'+book.value.libraryId : seriesPath(book.value)
+  if (book.value) return isStandalone(book.value) ? libraryPath(book.value.libraryId) : seriesPath(book.value)
   return '/library'
 })
 const readTarget = computed(() => ({
@@ -46,11 +47,32 @@ const fileSize = computed(() => {
   const unit = bytes >= 2**30 ? 3 : bytes >= 2**20 ? 2 : 1
   return (bytes / 1024**unit).toFixed(1) + ' ' + ['B','KiB','MiB','GiB'][unit]
 })
-const titleElement = ref<HTMLHeadingElement>()
-const expandedTitle = ref(false)
-const titleOverflows = ref(false)
+const dates = computed(() => {
+  const b = book.value
+  if (!b) return []
+  const entries = [
+    {label:'入库', value:b.added},
+    {label:'书籍更新', value:b.updated},
+    {label:'资料更新', value:b.metadataUpdated},
+    {label:'文件修改', value:b.modified},
+  ]
+  return entries.flatMap(({label, value}) => {
+    if (!value) return []
+    const date = new Date(value)
+    if (!Number.isFinite(date.getTime())) return []
+    const pad = (n: number) => String(n).padStart(2,'0')
+    return [{label, iso:date.toISOString(), text:
+      `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`}]
+  })
+})
 const showManage = ref(false)
-const progress = ref(0)
+const metadataEditor = ref<InstanceType<typeof BookMetadata>>()
+const tagEditor = ref<InstanceType<typeof BookTagEditor>>()
+function afterEdit() {
+  refresh()
+  if (!metadataEditor.value?.editing && !tagEditor.value?.dirty) showManage.value = false
+}
+const progress = computed(() => detail.value?.recordedPage ?? 0)
 const inProgress = computed(() => !!book.value && progress.value > 0 && progress.value < book.value.pages)
 const recommendations = ref<ShelfCard[]>([])
 
@@ -60,31 +82,14 @@ function onKeydown(e: KeyboardEvent) {
 onMounted(() => document.addEventListener('keydown', onKeydown))
 onUnmounted(() => document.removeEventListener('keydown', onKeydown))
 
-watch([titleElement, () => book.value?.title], ([element], _, cleanup) => {
-  if (!element) return
-  const measure = () => {
-    const lineHeight = parseFloat(getComputedStyle(element).lineHeight)
-    titleOverflows.value = element.scrollHeight > 3 * lineHeight + 1
-  }
-  const observer = new ResizeObserver(measure)
-  observer.observe(element)
-  measure()
-  cleanup(() => observer.disconnect())
-}, {flush: 'post'})
-
 watch(book, (current, previous, cleanup) => {
-  expandedTitle.value = false
   if (current?.id !== previous?.id) showManage.value = false
-  progress.value = 0
   recommendations.value = []
   if (!current || !user.value) return
   const controller = new AbortController()
   const {signal} = controller
   cleanup(() => controller.abort())
-  recordedPage(current.id, signal).then(page => {
-    if (!signal.aborted) progress.value = page
-  }).catch(() => {})
-  loadShelfPage(user.value.id, 'library='+current.libraryId+'&page=1', signal).then(({items}) => {
+  loadShelfPage(user.value.id, 'library='+libraryKey(current.libraryId)+'&page=1', signal).then(({items}) => {
     if (!signal.aborted) recommendations.value = items.filter(b => b.id !== current.id).slice(0,8)
   }).catch(() => {})
 }, {immediate:true})
@@ -95,14 +100,12 @@ watch(book, (current, previous, cleanup) => {
   <template v-if="book">
     <BookLoadStatus v-if="error" :error="error" @retry="refresh"/>
     <article class="book-page">
-      <!-- Ambient blurred cover hero section -->
       <section class="book-hero">
         <div class="book-hero-backdrop" aria-hidden="true">
           <img :src="coverURL(book)" alt="" class="backdrop-img">
           <div class="backdrop-scrim"></div>
         </div>
 
-        <!-- Minimal Komga-style icon toolbar -->
         <div class="hero-toolbar">
           <div class="hero-toolbar-left">
             <RouterLink :to="backTarget" class="hero-icon-btn" aria-label="返回" title="返回">
@@ -111,6 +114,11 @@ watch(book, (current, previous, cleanup) => {
             <button v-if="user?.admin" type="button" class="hero-icon-btn" :class="{active: showManage}" aria-label="编辑元数据与封面" title="编辑元数据与封面" @click="showManage = true">
               <Pencil :size="18" aria-hidden="true"/>
             </button>
+            <RouterLink v-if="cardSeries(book)" class="series-name" :to="seriesPath(book)">{{book.series}}</RouterLink>
+            <template v-else-if="book.writer">
+              <RouterLink v-for="name in [...new Set(book.writer.split(',').map(v=>v.trim()).filter(Boolean))]" :key="name"
+                class="series-name" :to="{path:libraryPath(book.libraryId),query:{writer:name}}">{{name}}</RouterLink>
+            </template>
           </div>
           <div v-if="detail?.previous || detail?.next" class="hero-toolbar-right">
             <RouterLink v-if="detail?.previous" class="hero-icon-btn" aria-label="上一卷" title="上一卷" :to="{path:'/book/'+detail.previous, query:volumeQuery}"><ChevronLeft :size="18"/></RouterLink>
@@ -118,10 +126,9 @@ watch(book, (current, previous, cleanup) => {
           </div>
         </div>
 
-        <!-- Main hero content: Clickable Cover + Tightly Structured Right Column -->
         <div class="book-hero-grid">
           <RouterLink :to="readTarget" class="book-cover-frame" :title="inProgress ? '点击继续阅读' : '点击开始阅读'">
-            <img class="book-cover" :src="coverURL(book)" :alt="book.title">
+            <img class="book-cover" fetchpriority="high" :src="coverURL(book)" :alt="book.title">
             <ReadBadge v-if="progress>=book.pages"/>
             <span class="cover-read-overlay" aria-hidden="true">
               <Play :size="18" aria-hidden="true"/>
@@ -129,16 +136,8 @@ watch(book, (current, previous, cleanup) => {
           </RouterLink>
 
           <div class="book-meta-col">
-            <!-- Hierarchy 1: Clean series link -->
-            <div v-if="cardSeries(book)" class="book-eyebrow">
-              <RouterLink class="series-name" :to="seriesPath(book)">{{book.series}}</RouterLink>
-            </div>
-
-            <!-- Hierarchy 2: Main Title + Compact Submeta -->
             <div class="title-block">
-              <h1 ref="titleElement" id="volume-title" class="book-title" :class="{'long-title': !expandedTitle}">{{book.title}}</h1>
-              <button v-if="titleOverflows" class="title-toggle" aria-controls="volume-title"
-                :aria-expanded="expandedTitle" @click="expandedTitle = !expandedTitle">{{expandedTitle ? '收起书名' : '展开书名'}}</button>
+              <h1 id="volume-title" class="book-title">{{book.title}}</h1>
               <div class="book-submeta">
                 <template v-if="!isStandalone(book)">
                   <span>第 {{book.number || detail?.position}} 卷</span>
@@ -146,22 +145,23 @@ watch(book, (current, previous, cleanup) => {
                 </template>
                 <span>{{book.pages}} 页</span>
                 <span class="meta-dot">·</span>
-                <RouterLink v-if="detail?.format" class="format-pill" :to="{path:'/library/'+book.libraryId, query:{format:detail.format}}">
+                <RouterLink v-if="detail?.format" class="format-pill" :to="{path:libraryPath(book.libraryId), query:{format:detail.format}}">
                   {{book.source.split('.').pop()?.toUpperCase()}}
                 </RouterLink>
                 <span v-else class="format-pill">{{book.source.split('.').pop()?.toUpperCase()}}</span>
                 <span class="meta-dot">·</span>
                 <span>{{fileSize}}</span>
-                <template v-if="book.releaseDate">
-                  <span class="meta-dot">·</span>
-                  <RouterLink class="meta-inline-link" :to="{path:'/library/'+book.libraryId, query:{releaseYear:book.releaseDate.slice(0, 4)}}">
-                    <time :datetime="book.releaseDate">{{book.releaseDate}}</time>
-                  </RouterLink>
-                </template>
+              </div>
+              <div class="book-dates">
+                <RouterLink v-if="book.releaseDate" class="release-date" :to="{path:libraryPath(book.libraryId), query:{releaseYear:book.releaseDate.slice(0, 4)}}">
+                  <span>发行</span><time :datetime="book.releaseDate">{{book.releaseDate}}</time>
+                </RouterLink>
+                <span v-for="date in dates" :key="date.label">
+                  <span>{{date.label}}</span><time :datetime="date.iso">{{date.text}}</time>
+                </span>
               </div>
             </div>
 
-            <!-- Hierarchy 3: Primary Actions -->
             <div class="book-actions">
               <RouterLink class="primary action-btn" :to="readTarget">
                 <BookOpen :size="18" aria-hidden="true"/>
@@ -177,39 +177,29 @@ watch(book, (current, previous, cleanup) => {
               </a>
             </div>
 
-            <!-- Hierarchy 4: Summary & Creators (when present) -->
             <p v-if="book.summary" class="book-summary">{{book.summary}}</p>
 
-            <div v-if="book.writer || creatorFields.some(f => book?.[f.key])" class="compact-creators">
-              <span v-if="book.writer" class="creator-group">
+            <div v-if="(book.writer && cardSeries(book)) || creatorFields.some(f => book?.[f.key])" class="compact-creators">
+              <span v-if="book.writer && cardSeries(book)" class="creator-group">
                 <span class="meta-k">作者</span>
-                <RouterLink v-for="name in [...new Set(book.writer.split(',').map(v => v.trim()).filter(Boolean))]" :key="name" class="creator-link" :to="{path:'/library/'+book.libraryId, query:{writer:name}}">{{name}}</RouterLink>
+                <RouterLink v-for="name in [...new Set(book.writer.split(',').map(v => v.trim()).filter(Boolean))]" :key="name" class="creator-link" :to="{path:libraryPath(book.libraryId), query:{writer:name}}">{{name}}</RouterLink>
               </span>
               <template v-for="field in creatorFields" :key="field.key">
                 <span v-if="book[field.key]" class="creator-group">
                   <span class="meta-k">{{field.label}}</span>
-                  <RouterLink v-for="name in [...new Set(book[field.key]?.split(',').map(v => v.trim()).filter(Boolean))]" :key="name" class="creator-link" :to="{path:'/library/'+book.libraryId, query:{creator:(field.key === 'coverArtist' ? 'cover' : field.key)+':'+name, filters:'open'}}">{{name}}</RouterLink>
+                  <RouterLink v-for="name in [...new Set(book[field.key]?.split(',').map(v => v.trim()).filter(Boolean))]" :key="name" class="creator-link" :to="{path:libraryPath(book.libraryId), query:{creator:(field.key === 'coverArtist' ? 'cover' : field.key)+':'+name, filters:'open'}}">{{name}}</RouterLink>
                 </span>
               </template>
             </div>
 
-            <!-- Hierarchy 5: Compact Inline Tags + Compact File Details -->
             <div class="meta-footer">
-              <BookTags :key="book.id" :book="book" :aliases="detail?.tagAliases" @saved="refresh"/>
-              <details class="compact-file-meta" :key="book.id">
-                <summary>文件信息</summary>
-                <span><span class="meta-k">来源</span> <span class="mono-path">{{book.source}}</span></span>
-                <span v-if="book.added"><span class="meta-k">入库</span> {{new Date(book.added).toLocaleString()}}</span>
-                <span v-if="book.updated"><span class="meta-k">书籍更新</span> {{new Date(book.updated).toLocaleString()}}</span>
-                <span v-if="book.metadataUpdated"><span class="meta-k">资料更新</span> {{new Date(book.metadataUpdated).toLocaleString()}}</span>
-                <span><span class="meta-k">文件修改</span> {{new Date(book.modified).toLocaleString()}}</span>
-              </details>
+              <BookTags :book="book" :aliases="detail?.tagAliases"/>
+              <div class="file-source"><span>来源</span><span class="mono-path">{{book.source}}</span></div>
             </div>
           </div>
         </div>
       </section>
 
-      <!-- Recommended Manga Section -->
       <section v-if="recommendations.length" class="book-body recommendations-section">
         <div class="section-header">
           <h2>推荐漫画</h2>
@@ -221,7 +211,7 @@ watch(book, (current, previous, cleanup) => {
             class="card"
             :to="{path: '/book/' + rec.id, query: {shelf: returnShelf}}"
           >
-            <div class="card-cover"><img :src="coverURL(rec)" alt="" loading="lazy"><ReadBadge v-if="rec.completed"/></div>
+            <div class="card-cover"><img v-nearby-cover="coverURL(rec)" alt="" fetchpriority="low"><ReadBadge v-if="rec.completed"/></div>
             <strong class="card-title" :title="rec.title">{{rec.title}}</strong>
             <small><template v-if="cardSeries(rec)">{{rec.series}} · </template>{{rec.pages}} 页</small>
           </RouterLink>
@@ -229,7 +219,6 @@ watch(book, (current, previous, cleanup) => {
       </section>
     </article>
 
-    <!-- Admin Metadata & Cover Editor Modal Dialog -->
     <Teleport to="body">
       <Transition name="modal-fade">
         <div v-if="user?.admin && showManage" class="modal-backdrop" role="dialog" aria-modal="true" aria-label="编辑卷册" @click.self="showManage = false">
@@ -239,10 +228,11 @@ watch(book, (current, previous, cleanup) => {
               <button type="button" class="modal-close" aria-label="关闭" title="关闭" @click="showManage = false"><X :size="18"/></button>
             </div>
             <div class="modal-body">
-              <BookMetadata @saved="refresh(); showManage = false" :book="book"/>
+              <BookMetadata ref="metadataEditor" :book="book" @saved="afterEdit"/>
+              <BookTagEditor ref="tagEditor" :book="book" @saved="afterEdit"/>
               <div class="actions cover-actions">
                 <CoverPicker :book="book"/>
-                <SeriesCoverButton v-if="!isStandalone(book)" :library="book.libraryId" :series="book.series" :book-id="book.id"/>
+                <SeriesCoverButton v-if="!isStandalone(book)" :library="libraryKey(book.libraryId)" :series="book.series" :book-id="book.id"/>
               </div>
             </div>
           </div>
@@ -274,11 +264,14 @@ watch(book, (current, previous, cleanup) => {
 }
 
 .backdrop-img {
-  width: 100%;
-  height: 100%;
   object-fit: cover;
-  filter: blur(52px) saturate(1.45) brightness(0.42);
-  transform: scale(1.2);
+  filter: blur(13px) saturate(1.45) brightness(0.42);
+  transform: scale(4.8);
+  transform-origin: center;
+  position:absolute;
+  inset:37.5%;
+  width:25%;
+  height:25%;
   opacity: 0.78;
 }
 
@@ -383,15 +376,14 @@ watch(book, (current, previous, cleanup) => {
   padding-top: 2px;
 }
 
-.book-eyebrow {
-  display: flex;
-  align-items: center;
-  font-size: 13.5px;
-}
-
+.hero-toolbar-left {min-width:0;flex-wrap:wrap}
+.hero-toolbar-right, .hero-icon-btn {flex:none}
+.hero-toolbar {gap:12px}
 .series-name {
-  font-weight: 600;
-  color: var(--accent-hover);
+  margin-left:4px;
+  font-size:15px;
+  font-weight:600;
+  color:var(--text-primary);
 }
 .series-name:hover {
   text-decoration: underline;
@@ -513,13 +505,19 @@ watch(book, (current, previous, cleanup) => {
   border-top: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.compact-file-meta summary { cursor:pointer; width:fit-content; }
-.compact-file-meta summary:hover { color:var(--accent); }
-.compact-file-meta > span { display:block; margin-top:4px; }
-.compact-file-meta {
-  font-size: 12px;
-  color: var(--text-muted);
+.book-dates {
+  display:flex;
+  flex-wrap:wrap;
+  gap:6px 18px;
+  font-size:12px;
+  font-variant-numeric:tabular-nums;
+  color:var(--text-secondary);
 }
+.book-dates > * {display:inline-flex;align-items:baseline;gap:6px;white-space:nowrap}
+.book-dates span > span, .book-dates a > span, .file-source > :first-child {color:var(--text-muted)}
+.release-date time {color:var(--accent-hover)}
+.release-date:hover time {text-decoration:underline}
+.file-source {display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;font-size:12px;align-items:baseline}
 
 .meta-k {
   color: var(--text-muted);
@@ -633,10 +631,6 @@ watch(book, (current, previous, cleanup) => {
   opacity: 0;
 }
 
-.title-toggle {
-  display: none;
-}
-
 @media (max-width: 720px) {
   .book-title {font-size:21px; overflow-wrap:anywhere}
   .book-meta-col { gap:10px; }
@@ -652,20 +646,16 @@ watch(book, (current, previous, cleanup) => {
   .book-body {
     padding: 8px 16px 36px;
   }
-  .long-title {
-    display: -webkit-box;
-    -webkit-line-clamp: 3;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-  }
-  .title-toggle {
-    display: inline-block;
-    align-self: flex-start;
-    color: var(--accent-hover);
-    background: transparent;
-    border: 0;
-    padding: 2px 0;
-    font-size: 12.5px;
-  }
+}
+@media (max-width: 600px) {
+  .book-hero-grid {grid-template-columns:96px minmax(0,1fr);gap:12px}
+  .book-meta-col, .title-block {display:contents}
+  .book-cover-frame {grid-column:1;grid-row:1 / 3}
+  .book-title {grid-column:2;font-size:18px}
+  .book-submeta {grid-column:2;gap:4px;font-size:12px}
+  .book-dates, .book-actions, .book-summary, .compact-creators, .meta-footer {grid-column:1 / -1}
+  .book-dates {gap:5px 12px}
+  .book-dates > * {flex-direction:column;gap:1px}
+  .hero-toolbar {margin-bottom:12px}
 }
 </style>
