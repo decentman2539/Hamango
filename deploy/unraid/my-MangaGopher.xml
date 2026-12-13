@@ -5,6 +5,8 @@
   <Network>bridge</Network>
   <Shell>sh</Shell>
   <Privileged>false</Privileged>
+  <ExtraParams>--log-opt max-size=20m --log-opt max-file=5</ExtraParams>
+  <Config Name="Log level" Target="MG_LOG_LEVEL" Default="info|debug" Mode="" Type="Variable" Display="advanced" Required="false" Mask="false">info</Config>
   <Overview>漫画书库与阅读器</Overview>
   <WebUI>http://[IP]:[PORT:8080]/</WebUI>
   <Config Name="Web UI" Target="8080" Default="18082" Mode="tcp" Type="Port" Display="always" Required="true" Mask="false">18082</Config>

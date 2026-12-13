@@ -14,6 +14,7 @@ import (
 
 	"mangagopher/internal/archive"
 	"mangagopher/internal/catalog"
+	obs "mangagopher/internal/observability"
 )
 
 type mihonPage struct {
@@ -23,7 +24,7 @@ type mihonPage struct {
 }
 
 // Mihon strips /api/v1 when it opens an item in the browser.
-func registerMihonBrowserLinks(mux *http.ServeMux) {
+func registerMihonBrowserLinks(mux routes) {
 	mux.HandleFunc("GET /books/{id}", func(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/#/book/"+url.PathEscape(r.PathValue("id")), http.StatusTemporaryRedirect)
 	})
@@ -46,7 +47,7 @@ func registerMihonBrowserLinks(mux *http.ServeMux) {
 	})
 }
 
-func registerMihonPages(mux *http.ServeMux, lib *catalog.Library, servePage http.HandlerFunc) {
+func registerMihonPages(mux routes, lib *catalog.Library, servePage http.HandlerFunc) {
 	mux.HandleFunc("GET /api/v1/books/{id}/pages", func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))
 		if !ok || !currentUser(r).CanRead(book.LibraryID) || strings.EqualFold(filepath.Ext(book.Path), ".epub") {
@@ -61,7 +62,7 @@ func registerMihonPages(mux *http.ServeMux, lib *catalog.Library, servePage http
 		} else {
 			volume, err := archive.OpenForReading(r.Context(), book.Path)
 			if err != nil {
-				http.Error(w, "无法读取卷册页列表", http.StatusInternalServerError)
+				obs.Fail(w, err, "无法读取卷册页列表", http.StatusInternalServerError)
 				return
 			}
 			defer volume.Close()
@@ -70,7 +71,7 @@ func registerMihonPages(mux *http.ServeMux, lib *catalog.Library, servePage http
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(pages)
+		encodeJSON(w, pages)
 	})
 	mux.HandleFunc("GET /api/v1/books/{id}/pages/{page}", func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))
@@ -88,14 +89,14 @@ const (
 	mihonPageSize       = 24
 )
 
-func registerMihonSeries(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags) {
+func registerMihonSeries(mux routes, lib *catalog.Library, store *catalog.Tags) {
 	if store != nil {
 		registerMihonOptions(mux, lib, store)
 	}
 	mux.HandleFunc("GET /api/v1/libraries", func(w http.ResponseWriter, r *http.Request) {
 		sources, err := lib.Sources()
 		if err != nil {
-			http.Error(w, "无法读取书库", 500)
+			obs.Fail(w, err, "无法读取书库", 500)
 			return
 		}
 		type library struct {
@@ -109,7 +110,7 @@ func registerMihonSeries(mux *http.ServeMux, lib *catalog.Library, store *catalo
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(result)
+		encodeJSON(w, result)
 	})
 
 	mux.HandleFunc("GET /api/v1/books/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -125,11 +126,11 @@ func registerMihonSeries(mux *http.ServeMux, lib *catalog.Library, store *catalo
 			return
 		}
 		if err != nil {
-			http.Error(w, "无法读取卷册详情", http.StatusInternalServerError)
+			obs.Fail(w, err, "无法读取卷册详情", http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(mihonBookDTO(detail.Book, mihonSeriesID(ref), detail.Position))
+		encodeJSON(w, mihonBookDTO(detail.Book, mihonSeriesID(ref), detail.Position))
 	})
 
 	mux.HandleFunc("POST "+mihonBooksListPath, func(w http.ResponseWriter, r *http.Request) {
@@ -139,7 +140,7 @@ func registerMihonSeries(mux *http.ServeMux, lib *catalog.Library, store *catalo
 		}
 		result, err := store.Shelf(r.Context(), filter)
 		if err != nil {
-			http.Error(w, "无法读取卷册", 500)
+			obs.Fail(w, err, "无法读取卷册", 500)
 			return
 		}
 		ids := make([]string, 0, len(result.Items))
@@ -148,12 +149,12 @@ func registerMihonSeries(mux *http.ServeMux, lib *catalog.Library, store *catalo
 		}
 		content, err := mihonBooksByID(r, lib, store, ids)
 		if err != nil {
-			http.Error(w, "无法读取分卷顺序", 500)
+			obs.Fail(w, err, "无法读取分卷顺序", 500)
 			return
 		}
 
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(mihonPagination(content, result.Total, filter.Offset, filter.Limit))
+		encodeJSON(w, mihonPagination(content, result.Total, filter.Offset, filter.Limit))
 	})
 	mux.HandleFunc("POST "+mihonSeriesListPath, func(w http.ResponseWriter, r *http.Request) {
 		filter, ok := mihonListFilter(w, r, lib, false)
@@ -163,7 +164,7 @@ func registerMihonSeries(mux *http.ServeMux, lib *catalog.Library, store *catalo
 
 		result, err := store.FilteredSeriesPage(r.Context(), filter)
 		if err != nil {
-			http.Error(w, "无法读取系列", 500)
+			obs.Fail(w, err, "无法读取系列", 500)
 			return
 		}
 		content := make([]map[string]any, 0, len(result.Items))
@@ -173,13 +174,13 @@ func registerMihonSeries(mux *http.ServeMux, lib *catalog.Library, store *catalo
 				continue
 			}
 			if err != nil {
-				http.Error(w, "无法读取系列元数据", http.StatusInternalServerError)
+				obs.Fail(w, err, "无法读取系列元数据", http.StatusInternalServerError)
 				return
 			}
 			content = append(content, itemDTO)
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(mihonPagination(content, result.Total, filter.Offset, filter.Limit))
+		encodeJSON(w, mihonPagination(content, result.Total, filter.Offset, filter.Limit))
 	})
 	for _, endpoint := range []string{"GET /api/v1/series/{id}", "GET /api/v1/series/{id}/books"} {
 		mux.HandleFunc(endpoint, func(w http.ResponseWriter, r *http.Request) {
@@ -195,16 +196,16 @@ func registerMihonSeries(mux *http.ServeMux, lib *catalog.Library, store *catalo
 					return
 				}
 				if err != nil {
-					http.Error(w, "无法读取系列元数据", http.StatusInternalServerError)
+					obs.Fail(w, err, "无法读取系列元数据", http.StatusInternalServerError)
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
-				json.NewEncoder(w).Encode(item)
+				encodeJSON(w, item)
 				return
 			}
 			ids, err := store.SeriesVolumeIDs(r.Context(), ref)
 			if err != nil {
-				http.Error(w, "无法读取系列", http.StatusInternalServerError)
+				obs.Fail(w, err, "无法读取系列", http.StatusInternalServerError)
 				return
 			}
 			if len(ids) == 0 {
@@ -214,10 +215,10 @@ func registerMihonSeries(mux *http.ServeMux, lib *catalog.Library, store *catalo
 			w.Header().Set("Content-Type", "application/json")
 			books, err := mihonBooksByID(r, lib, store, ids)
 			if err != nil {
-				http.Error(w, "无法读取分卷", http.StatusInternalServerError)
+				obs.Fail(w, err, "无法读取分卷", http.StatusInternalServerError)
 				return
 			}
-			json.NewEncoder(w).Encode(mihonPagination(books, len(books), 0, len(books)))
+			encodeJSON(w, mihonPagination(books, len(books), 0, len(books)))
 		})
 	}
 
@@ -337,7 +338,7 @@ func mihonListFilter(w http.ResponseWriter, r *http.Request, lib *catalog.Librar
 	}
 	allowed, err := visibleLibraries(lib, r, "")
 	if err != nil {
-		http.Error(w, "无法读取书库", 500)
+		obs.Fail(w, err, "无法读取书库", 500)
 		return catalog.ShelfFilter{}, false
 	}
 	var collectionID int64

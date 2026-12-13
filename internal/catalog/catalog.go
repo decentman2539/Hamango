@@ -5,10 +5,12 @@ import (
 	"archive/zip"
 	"cmp"
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"os"
 	"os/exec"
@@ -22,6 +24,7 @@ import (
 	"time"
 
 	"mangagopher/internal/archive"
+	obs "mangagopher/internal/observability"
 	"mangagopher/internal/scan"
 )
 
@@ -130,7 +133,10 @@ func Open(root string, db *sql.DB) (*Library, error) {
 	if lib.imported, err = readSourceMetadata(db); err != nil {
 		return nil, err
 	}
-	if err := lib.restoreAnalysis(); err != nil {
+	restoreStart := time.Now()
+	err = lib.restoreAnalysis()
+	obs.Event(context.Background(), "catalog.restore", restoreStart, err, slog.Int("books", len(lib.books)))
+	if err != nil {
 		return nil, err
 	}
 	edits, err := lib.readEdits()
@@ -246,8 +252,12 @@ func inScanDirectories(path string, directories []string) bool {
 	return false
 }
 
-func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource *Source, scoped bool, validate func([]Book) error, update func(scan.Progress), directories ...string) (scan.Report, error) {
-	report := scan.Report{Errors: []string{}, OpenReasons: make(map[string]int)}
+func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource *Source, scoped bool, validate func([]Book) error, update func(scan.Progress), directories ...string) (report scan.Report, resultErr error) {
+	started := time.Now()
+	report = scan.Report{RunID: strconv.FormatInt(started.UnixNano(), 36), Errors: []string{}, OpenReasons: make(map[string]int)}
+	defer func() {
+		obs.Event(context.Background(), "scan.catalog", started, resultErr, slog.String("run_id", report.RunID), slog.Int("libraries", len(sources)), slog.Int("books", report.Books), slog.Int("opened", report.Opened), slog.Int("warnings", len(report.Errors)))
+	}()
 	var edits map[string]MetadataEdit
 	if newSource == nil {
 		var err error
@@ -307,6 +317,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 		if update != nil {
 			update(scan.Progress{Phase: "directories", LibraryName: source.Name})
 		}
+		walkStart := time.Now()
 		var files []scan.File
 		var count int
 		var err error
@@ -330,6 +341,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 				count += n
 			}
 		}
+		obs.Event(context.Background(), "scan.walk", walkStart, err, slog.String("run_id", report.RunID), slog.String("library_id", source.ID), slog.Int("directories", count), slog.Int("files", len(files)))
 		report.Directories += count
 		if err != nil {
 			if newSource != nil {
@@ -372,10 +384,21 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 		}
 		books = slices.Grow(books, len(files))
 
-		reportFileError := func(relative string, err error) {
+		var fileStart time.Time
+		fileRef := func(relative string) slog.Attr {
+			hash := sha256.Sum256([]byte(relative))
+			return slog.String("file_ref", fmt.Sprintf("%x", hash[:8]))
+		}
+		addWarning := func(relative string, err error) {
 			report.Errors = append(report.Errors, fmt.Sprintf("[%s] %s: %v", source.Name, relative, err))
 		}
+		reportFileError := func(relative string, err error) {
+			obs.Event(context.Background(), "scan.file_error", fileStart, err,
+				slog.String("run_id", report.RunID), slog.String("library_id", source.ID), fileRef(relative))
+			addWarning(relative, err)
+		}
 		for i, file := range files {
+			fileStart = time.Now()
 			if update != nil {
 				update(scan.Progress{Phase: "archives", LibraryName: source.Name, Processed: i, Total: len(files)})
 			}
@@ -412,7 +435,9 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 			if reason != "" {
 				report.OpenReasons[reason]++
 				report.Opened++
+				openStart := time.Now()
 				analysis, err := archive.Analyze(path)
+				analyze := obs.Elapsed("analyze_ms", openStart)
 				ids := digestsByVersion[file.Stamp]
 				if err == nil && ids.digest == "" {
 					ids, err = digester.identify(context.Background(), path)
@@ -425,17 +450,21 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 						err = statErr
 					}
 				}
+				obs.Measure(context.Background(), "scan.archive", openStart, err,
+					slog.String("run_id", report.RunID), slog.String("library_id", source.ID), fileRef(file.Relative),
+					slog.String("reason", reason), slog.Int("pages", analysis.Pages), slog.Int64("bytes", file.Size), analyze)
 				if err != nil {
 					if errors.Is(err, zip.ErrFormat) {
 						invalidZIP[path] = file
 					}
-					reportFileError(file.Relative, err)
+					addWarning(file.Relative, err)
 					if exists && (unstable || errors.Is(err, fs.ErrPermission) || errors.Is(err, exec.ErrNotFound)) {
 						// Retain the last readable version so the next scan retries analysis.
 						books = append(books, book)
 					}
 					continue
 				}
+
 				// Publish only after verifying this path still refers to the scanned file.
 				if file.Stamp != "" && len(digestsByVersion) < maxCachedDigests {
 					digestsByVersion[file.Stamp] = ids
@@ -466,7 +495,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 			}
 			books = append(books, book)
 			if len(books) == checkpoint && i+1 < len(files) {
-				if err := lib.publishInitialCheckpoint(books, edits); err != nil {
+				if err := lib.publishInitialCheckpoint(books, edits, report.RunID); err != nil {
 					return report, err
 				}
 				// Geometric checkpoints keep total index work linear.
@@ -481,7 +510,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 		update(scan.Progress{Phase: "commit"})
 	}
 	if checkpoint != 0 {
-		if err := lib.publishInitialCheckpoint(books, edits); err != nil {
+		if err := lib.publishInitialCheckpoint(books, edits, report.RunID); err != nil {
 			return report, err
 		}
 		lib.invalidZIP = invalidZIP
@@ -527,7 +556,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 			return report, err
 		}
 	}
-	if err := lib.recordDiscoveries(books, byID, newSource); err != nil {
+	if err := lib.recordDiscoveries(books, byID, newSource, report.RunID); err != nil {
 		return report, err
 	}
 	if newSource != nil {
@@ -542,7 +571,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 	return report, nil
 }
 
-func (lib *Library) publishInitialCheckpoint(books []Book, edits map[string]MetadataEdit) error {
+func (lib *Library) publishInitialCheckpoint(books []Book, edits map[string]MetadataEdit, runID string) error {
 	// There was no identity history before this scan. Earlier checkpoints
 	// are still present in the prefix, so even identical copies need new IDs.
 	added := books[len(lib.books):]
@@ -558,7 +587,7 @@ func (lib *Library) publishInitialCheckpoint(books []Book, edits map[string]Meta
 	for i := range books {
 		byID[books[i].ID] = i
 	}
-	if err := lib.recordDiscoveries(added, byID, nil); err != nil {
+	if err := lib.recordDiscoveries(added, byID, nil, runID); err != nil {
 		return err
 	}
 	// Only the unpublished suffix is ever written by this scan.
@@ -723,7 +752,12 @@ func (w *scanWrite) exec(tx *sql.Tx, args ...any) (sql.Result, error) {
 	return w.stmt.Exec(args...)
 }
 
-func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSource *Source) error {
+func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSource *Source, runID string) (resultErr error) {
+	started := time.Now()
+	indexed, removed := 0, 0
+	defer func() {
+		obs.Event(context.Background(), "index.shelf", started, resultErr, slog.String("run_id", runID), slog.Int("books", len(books)), slog.Int("indexed", indexed), slog.Int("removed", removed))
+	}()
 	tx, err := lib.db.Begin()
 	if err != nil {
 		return err
@@ -742,6 +776,7 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 	added := time.Now().UnixMilli()
 	for id := range previousIDs {
 		if _, exists := byID[id]; !exists {
+			removed++
 			if _, err := tx.Exec("DELETE FROM shelf WHERE id=?", id); err != nil {
 				return err
 			}
@@ -764,6 +799,7 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 			if err := cacheAnalysis(tx, &analysisWrite, *book); err != nil {
 				return err
 			}
+			indexed++
 			if err := indexWriter.queueBook(tx, *book); err != nil {
 				return err
 			}

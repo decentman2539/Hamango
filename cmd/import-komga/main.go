@@ -2,17 +2,34 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"io"
-	"log"
+	"log/slog"
 	"os"
 	"strings"
+	"time"
 
 	"mangagopher/internal/catalog"
+	obs "mangagopher/internal/observability"
 )
 
 func main() {
+	stop := obs.Start(os.Stderr, os.Getenv("MG_LOG_LEVEL"))
+	code := run()
+	stop()
+	if code != 0 {
+		os.Exit(code)
+	}
+}
+func run() int {
+	start := time.Now()
+	failed := func(stage string, err error) int {
+		obs.Event(context.Background(), "komga.import", start, err, slog.String("stage", stage))
+		return 1
+	}
 	dbPath := flag.String("database", "", "existing MangaGopher SQLite database (stop the service before applying)")
 	source := flag.String("input", "", "JSON Lines from scripts/export_komga.py")
 	dict := flag.String("dictionary", "", "install a compact v1 dictionary and translate matching tags across the catalog")
@@ -20,16 +37,16 @@ func main() {
 	flag.Parse()
 	if *dbPath == "" || (*source == "" && *dict == "") || flag.NArg() != 0 {
 		flag.Usage()
-		os.Exit(2)
+		return 2
 	}
 	if _, err := os.Stat(*dbPath); err != nil {
-		log.Fatal(err)
+		return failed("database_stat", err)
 	}
 	var input io.Reader = strings.NewReader("")
 	if *source != "" {
 		file, err := os.Open(*source)
 		if err != nil {
-			log.Fatal(err)
+			return failed("input", err)
 		}
 		defer file.Close()
 		input = file
@@ -39,25 +56,27 @@ func main() {
 		var err error
 		data, err = os.ReadFile(*dict)
 		if err != nil {
-			log.Fatal(err)
+			return failed("dictionary", err)
 		}
 		if len(data) == 0 {
-			log.Fatal("empty tag dictionary")
+			return failed("empty_dictionary", errors.New("empty tag dictionary"))
 		}
 	}
 	db, err := catalog.OpenDatabase(*dbPath)
 	if err != nil {
-		log.Fatal(err)
+		return failed("database_open", err)
 	}
 	defer db.Close()
 	report, err := catalog.ImportKomga(db, input, data, *apply)
 	if err != nil {
-		log.Fatal(err)
+		return failed("import", err)
 	}
 	if err = json.NewEncoder(os.Stdout).Encode(struct {
 		Applied bool
 		catalog.KomgaReport
 	}{*apply, report}); err != nil {
-		log.Fatal(err)
+		return failed("output", err)
 	}
+	obs.Event(context.Background(), "komga.import", start, nil, slog.Bool("apply", *apply), slog.Int("matched", report.Matched), slog.Int("records", report.Records))
+	return 0
 }

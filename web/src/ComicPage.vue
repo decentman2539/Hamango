@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {pageReady} from './diagnostics'
 import {onBeforeUnmount, onMounted, ref, watch} from 'vue'
 
 const props = defineProps<{page:number; count:number; url:(page:number)=>string; prefetch:boolean}>()
@@ -12,8 +13,10 @@ function request(page:number, priority:'low'|'high') {
   image.alt = '第 '+page+' 页'
   image.fetchPriority = priority
   const url = props.url(page)
+  const started = performance.now()
   image.src = url
-  return {page, url, image, ready:image.decode().then(() => true, () => false)}
+  return {page, url, image, started, ready:image.decode().then(() => true, () => false)
+    .then(ok => ({ok, elapsed:performance.now()-started}))}
 }
 
 // One pending image: promote the speculative request in place on a sequential turn.
@@ -32,8 +35,9 @@ async function show(page:number, previous:number) {
   const current = pending
   current.image.fetchPriority = 'high'
   timer = window.setTimeout(() => { slow.value = true }, 400)
-  const decoded = await current.ready
+  const {ok:decoded,elapsed} = await current.ready
   if (pending !== current || props.url(props.page) !== current.url || !frame.value) return
+  pageReady(current.image.src,current.started,elapsed,!decoded)
   pending = undefined
   window.clearTimeout(timer)
   slow.value = false

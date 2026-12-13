@@ -12,6 +12,7 @@ import (
 	"mangagopher/internal/access"
 	"mangagopher/internal/archive"
 	"mangagopher/internal/catalog"
+	obs "mangagopher/internal/observability"
 	"mangagopher/internal/reader"
 )
 
@@ -24,7 +25,7 @@ type syncDocument struct {
 	DeviceID   string  `json:"device_id"`
 }
 
-func registerKOReader(mux *http.ServeMux, accounts *access.Accounts, lib *catalog.Library, progress *reader.Progress) {
+func registerKOReader(mux routes, accounts *access.Accounts, lib *catalog.Library, progress *reader.Progress) {
 	mux.HandleFunc("POST /koreader/users/create", func(w http.ResponseWriter, r *http.Request) { http.Error(w, "请使用个人 API 密钥", 403) })
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		user, err := accounts.ResolveKey(r.Header.Get("X-Auth-User"))
@@ -35,7 +36,7 @@ func registerKOReader(mux *http.ServeMux, accounts *access.Accounts, lib *catalo
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/koreader/users/auth" {
-			json.NewEncoder(w).Encode(map[string]string{"authorized": "OK"})
+			encodeJSON(w, map[string]string{"authorized": "OK"})
 			return
 		}
 		doc := syncDocument{Document: r.PathValue("hash")}
@@ -55,7 +56,7 @@ func registerKOReader(mux *http.ServeMux, accounts *access.Accounts, lib *catalo
 			return
 		}
 		if err != nil {
-			http.Error(w, "无法查找卷册", 500)
+			obs.Fail(w, err, "无法查找卷册", 500)
 			return
 		}
 		epub := strings.EqualFold(filepath.Ext(book.Source), ".epub")
@@ -74,17 +75,17 @@ func registerKOReader(mux *http.ServeMux, accounts *access.Accounts, lib *catalo
 				return
 			}
 			if err = progress.SaveDeviceLocation(user.ID, book.ID, pos, device); err != nil {
-				http.Error(w, "无法保存进度", 500)
+				obs.Fail(w, err, "无法保存进度", 500)
 				return
 			}
 		}
 		pos, device, readAt, err := progress.DeviceLocation(user.ID, book.ID)
 		if errors.Is(err, sql.ErrNoRows) {
-			json.NewEncoder(w).Encode(map[string]string{})
+			encodeJSON(w, map[string]string{})
 			return
 		}
 		if err != nil {
-			http.Error(w, "无法读取进度", 500)
+			obs.Fail(w, err, "无法读取进度", 500)
 			return
 		}
 		doc.Timestamp = readAt.Unix()
@@ -114,7 +115,7 @@ func registerKOReader(mux *http.ServeMux, accounts *access.Accounts, lib *catalo
 		if doc.Device == "" {
 			doc.Device = "MangaGopher"
 		}
-		json.NewEncoder(w).Encode(doc)
+		encodeJSON(w, doc)
 	}
 	mux.HandleFunc("GET /koreader/users/auth", handler)
 	mux.HandleFunc("GET /koreader/syncs/progress/{hash}", handler)

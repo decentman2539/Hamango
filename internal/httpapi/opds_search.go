@@ -2,11 +2,11 @@ package httpapi
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"strconv"
 
 	"mangagopher/internal/catalog"
+	obs "mangagopher/internal/observability"
 )
 
 type searchGroup struct {
@@ -16,7 +16,7 @@ type searchGroup struct {
 	Publications []publication  `json:"publications,omitempty"`
 }
 
-func registerOPDSSearch(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags, lists *catalog.ReadLists, collections *catalog.Collections) {
+func registerOPDSSearch(mux routes, lib *catalog.Library, store *catalog.Tags, lists *catalog.ReadLists, collections *catalog.Collections) {
 	mux.HandleFunc("GET /opds/v2/search/groups", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		page, valid := catalogPage(query)
@@ -29,18 +29,18 @@ func registerOPDSSearch(mux *http.ServeMux, lib *catalog.Library, store *catalog
 		sources, err := readableSources(lib, currentUser(r))
 		scope := libraryScope(sources, "")
 		if err != nil {
-			http.Error(w, "无法读取书库", 500)
+			obs.Fail(w, err, "无法读取书库", 500)
 			return
 		}
 		user := currentUser(r)
 		series, err := store.SeriesPage(r.Context(), scope, term, size, offset)
 		if err != nil {
-			http.Error(w, "无法搜索系列", 500)
+			obs.Fail(w, err, "无法搜索系列", 500)
 			return
 		}
 		shelf, err := store.Shelf(r.Context(), catalog.ShelfFilter{Libraries: scope, UserID: user.ID, Search: term, Limit: size, Offset: offset})
 		if err != nil {
-			http.Error(w, "无法搜索卷册", 500)
+			obs.Fail(w, err, "无法搜索卷册", 500)
 			return
 		}
 		groups := []searchGroup{}
@@ -66,7 +66,7 @@ func registerOPDSSearch(mux *http.ServeMux, lib *catalog.Library, store *catalog
 		}{{"系列合集", "/opds/v2/collections/", collections.SearchNames}, {"阅读列表", "/opds/v2/readlists/", lists.SearchNames}} {
 			matches, err := category.search(r.Context(), term, scope, false, offset)
 			if err != nil {
-				http.Error(w, "无法搜索"+category.title, 500)
+				obs.Fail(w, err, "无法搜索"+category.title, 500)
 				return
 			}
 			if len(matches) == 0 {
@@ -88,6 +88,6 @@ func registerOPDSSearch(mux *http.ServeMux, lib *catalog.Library, store *catalog
 			links = append(links, opdsPageLink(path, term, page+1, "next"))
 		}
 		w.Header().Set("Content-Type", opdsType)
-		json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]string{"title": "搜索结果"}, "links": links, "groups": groups})
+		encodeJSON(w, map[string]any{"metadata": map[string]string{"title": "搜索结果"}, "links": links, "groups": groups})
 	})
 }

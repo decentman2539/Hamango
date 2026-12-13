@@ -1,9 +1,11 @@
 package httpapi
 
 import (
-	"mangagopher/internal/catalog"
 	"net/http"
 	"strconv"
+
+	"mangagopher/internal/catalog"
+	obs "mangagopher/internal/observability"
 )
 
 func groupLinks() []opdsLink {
@@ -13,7 +15,7 @@ func groupLinks() []opdsLink {
 	}
 }
 
-func registerOPDSGroups(mux *http.ServeMux, lib *catalog.Library, lists *catalog.ReadLists, collections *catalog.Collections) {
+func registerOPDSGroups(mux routes, lib *catalog.Library, lists *catalog.ReadLists, collections *catalog.Collections) {
 	for _, category := range groupLinks() {
 		kind := category.Href[len("/opds/v2/libraries/"):]
 		handler := func(w http.ResponseWriter, r *http.Request) {
@@ -44,7 +46,7 @@ func registerOPDSGroups(mux *http.ServeMux, lib *catalog.Library, lists *catalog
 			if kind == "collections" {
 				rows, err := visibleCollections(collections, lib, user.CanRead, groupID)
 				if err != nil {
-					http.Error(w, "无法读取合集", 500)
+					obs.Fail(w, err, "无法读取合集", 500)
 					return
 				}
 				for _, row := range rows {
@@ -61,12 +63,12 @@ func registerOPDSGroups(mux *http.ServeMux, lib *catalog.Library, lists *catalog
 			} else {
 				scope, err := visibleLibraries(lib, r, "")
 				if err != nil {
-					http.Error(w, "无法读取书库", 500)
+					obs.Fail(w, err, "无法读取书库", 500)
 					return
 				}
 				rows, err := lists.Summaries(groupID, false, scope)
 				if err != nil {
-					http.Error(w, "无法读取书单", 500)
+					obs.Fail(w, err, "无法读取书单", 500)
 					return
 				}
 				for _, row := range rows {
@@ -78,7 +80,7 @@ func registerOPDSGroups(mux *http.ServeMux, lib *catalog.Library, lists *catalog
 					title, total = row.Name, row.Count
 					ids, err := lists.MemberIDs(groupID, offset, false, scope)
 					if err != nil {
-						http.Error(w, "无法读取书单成员", 500)
+						obs.Fail(w, err, "无法读取书单成员", 500)
 						return
 					}
 					books := make([]publication, 0, len(ids))

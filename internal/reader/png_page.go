@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"time"
 
 	"mangagopher/internal/archive"
 )
@@ -54,6 +55,13 @@ func (w *pngOutput) Write(p []byte) (int, error) {
 
 func convertPNG(open func() (io.ReadCloser, error), opts archive.DecodeOptions) (data []byte, err error) {
 	ctx := opts.Context
+	started := time.Now()
+	var format string
+	var cfg image.Config
+	var decode, encode time.Duration
+	defer func() {
+		codecResult(ctx, started, err, format, "convert_png", cfg, opts.Size, len(data), decode, encode)
+	}()
 	// A canceled PDF renderer can report a process exit error. Other readers
 	// sharing this job must retry with their own live context.
 	defer func() {
@@ -101,7 +109,9 @@ func convertPNG(open func() (io.ReadCloser, error), opts archive.DecodeOptions) 
 		input.R, input.N = pageInput{ctx, stream}, archive.MaxEncodedImageBytes+1
 		reader.Reset(input)
 	}
+	decodeStart := time.Now()
 	bitmap, _, err := image.Decode(reader)
+	decode = time.Since(decodeStart)
 	if err == nil {
 		// Validate trailing data, ZIP CRC and unknown-length entries.
 		_, err = io.Copy(io.Discard, reader)
@@ -114,7 +124,10 @@ func convertPNG(open func() (io.ReadCloser, error), opts archive.DecodeOptions) 
 		return nil, ErrPageConversion
 	}
 	out := pngOutput{ctx: ctx}
-	if err := png.Encode(&out, bitmap); err != nil {
+	encodeStart := time.Now()
+	err = png.Encode(&out, bitmap)
+	encode = time.Since(encodeStart)
+	if err != nil {
 		return nil, err
 	}
 	return out.buf.Bytes(), ctx.Err()

@@ -2,10 +2,10 @@ package main
 
 import (
 	"context"
-	"log"
 	"time"
 
 	"mangagopher/internal/catalog"
+	obs "mangagopher/internal/observability"
 )
 
 func watchSources(ctx context.Context, ticks <-chan time.Time, sources func() ([]catalog.Source, error), watch func(context.Context, catalog.Source, bool)) {
@@ -25,7 +25,7 @@ func watchSources(ctx context.Context, ticks <-chan time.Time, sources func() ([
 	for ctx.Err() == nil {
 		current, err := sources()
 		if err != nil {
-			log.Printf("读取监视书库: %v", err)
+			obs.Event(ctx, "scan.watch_sources", time.Now(), err)
 		} else {
 			wanted := make(map[string]catalog.Source, len(current))
 			for _, source := range current {

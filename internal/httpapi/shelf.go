@@ -3,19 +3,21 @@ package httpapi
 import (
 	"crypto/sha256"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"mangagopher/internal/archive"
-	"mangagopher/internal/catalog"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"time"
+
+	"mangagopher/internal/archive"
+	"mangagopher/internal/catalog"
+	obs "mangagopher/internal/observability"
 )
 
-func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags) {
+func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags) {
 	registerSeriesMetadata(mux, lib, store)
 	registerSeriesDownload(mux, lib, store)
 	mux.HandleFunc("GET /api/books/{id}/recommendations", func(w http.ResponseWriter, r *http.Request) {
@@ -29,13 +31,15 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 			limit = n
 		}
 		user := currentUser(r)
+		started := time.Now()
 		items, err := store.Recommendations(r.Context(), lib, r.PathValue("id"), user.ID, user.CanRead, limit)
+		obs.Note(r.Context(), obs.Elapsed("query_ms", started), slog.Int("items", len(items)))
 		if errors.Is(err, sql.ErrNoRows) {
 			http.NotFound(w, r)
 			return
 		}
 		if err != nil {
-			http.Error(w, "无法读取推荐漫画", http.StatusInternalServerError)
+			obs.Fail(w, err, "无法读取推荐漫画", http.StatusInternalServerError)
 			return
 		}
 		w.Header().Set("Cache-Control", "private, no-store")
@@ -43,17 +47,18 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 	})
 	epoch := time.Now().UnixNano()
 	handler := func(w http.ResponseWriter, r *http.Request) {
+		started := time.Now()
 		query := r.URL.Query()
 		allowed, err := visibleLibraries(lib, r, query.Get("library"))
 		if err != nil {
-			http.Error(w, "无法读取书库", 500)
+			obs.Fail(w, err, "无法读取书库", 500)
 			return
 		}
 		if r.URL.Path == "/api/series" || r.URL.Path == "/api/shelf/revision" || (r.URL.Path == "/api/shelf" && !query.Has("excludeList")) {
 			user := currentUser(r).ID
 			revision, e := store.ShelfRevision(user, true)
 			if e != nil {
-				http.Error(w, "无法读取书架版本", 500)
+				obs.Fail(w, e, "无法读取书架版本", 500)
 				return
 			}
 			// Include the authenticated scope even if the catalogue itself is unchanged.
@@ -64,6 +69,9 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 				w.WriteHeader(204)
 				return
 			}
+		}
+		if len(allowed) == 1 {
+			obs.Note(r.Context(), slog.String("library_id", allowed[0]))
 		}
 		var response any
 		switch r.URL.Path {
@@ -209,12 +217,13 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 				response = shelf
 			}
 		}
+		obs.Note(r.Context(), obs.Elapsed("query_ms", started))
 		if errors.Is(err, catalog.ErrReadState) || errors.Is(err, catalog.ErrShelfSort) || errors.Is(err, catalog.ErrShelfFormat) || errors.Is(err, catalog.ErrSeriesStatus) || errors.Is(err, catalog.ErrSeriesAgeRating) || errors.Is(err, catalog.ErrReleaseYear) {
 			http.Error(w, err.Error(), 400)
 			return
 		}
 		if err != nil {
-			http.Error(w, "书架查询失败", 500)
+			obs.Fail(w, err, "书架查询失败", 500)
 			return
 		}
 		writeJSON(w, r, response, r.URL.Path == "/api/series" || r.URL.Path == "/api/shelf" || r.URL.Path == "/api/dashboard")
@@ -226,7 +235,7 @@ func registerShelf(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(lib.BookCards(ids, currentUser(r).CanRead))
+		encodeJSON(w, lib.BookCards(ids, currentUser(r).CanRead))
 	})
 	mux.HandleFunc("GET /api/dashboard", handler)
 	mux.HandleFunc("GET /api/history", handler)

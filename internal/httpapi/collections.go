@@ -3,9 +3,11 @@ package httpapi
 import (
 	"encoding/json"
 	"errors"
-	"mangagopher/internal/catalog"
 	"net/http"
 	"strconv"
+
+	"mangagopher/internal/catalog"
+	obs "mangagopher/internal/observability"
 )
 
 func visibleCollections(store *catalog.Collections, lib *catalog.Library, canRead func(string) bool, id int64) ([]catalog.Collection, error) {
@@ -37,13 +39,13 @@ func scopedCollections(store *catalog.Collections, lib *catalog.Library, canRead
 	return visible, nil
 }
 
-func registerCollections(mux *http.ServeMux, store *catalog.Collections, lib *catalog.Library) {
+func registerCollections(mux routes, store *catalog.Collections, lib *catalog.Library) {
 	if store != nil {
 		mux.HandleFunc("GET /api/v1/collections", func(w http.ResponseWriter, r *http.Request) {
 			filtered := make(map[int64]bool)
 			rows, err := scopedCollections(store, lib, currentUser(r).CanRead, 0, filtered)
 			if err != nil {
-				http.Error(w, "无法读取合集", 500)
+				obs.Fail(w, err, "无法读取合集", 500)
 				return
 			}
 			type collection struct {
@@ -64,7 +66,7 @@ func registerCollections(mux *http.ServeMux, store *catalog.Collections, lib *ca
 				content = append(content, item)
 			}
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(mihonPagination(content, len(content), 0, len(content)))
+			encodeJSON(w, mihonPagination(content, len(content), 0, len(content)))
 		})
 	}
 
@@ -85,28 +87,28 @@ func registerCollections(mux *http.ServeMux, store *catalog.Collections, lib *ca
 		}
 		rows, err := visibleCollections(store, lib, canRead, id)
 		if err != nil {
-			http.Error(w, "无法读取合集", 500)
+			obs.Fail(w, err, "无法读取合集", 500)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(rows)
+		encodeJSON(w, rows)
 	})
 	mux.HandleFunc("GET /api/collections/summaries", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		library, series := query.Get("library"), query.Get("series")
 		libraries, err := visibleLibraries(lib, r, library)
 		if err != nil {
-			http.Error(w, "无法读取书库", 500)
+			obs.Fail(w, err, "无法读取书库", 500)
 			return
 		}
 		result, err := store.ScopedSummaries(r.Context(), libraries, series)
 		if err != nil {
-			http.Error(w, "无法读取合集", 500)
+			obs.Fail(w, err, "无法读取合集", 500)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Cache-Control", "private, no-store")
-		json.NewEncoder(w).Encode(result)
+		encodeJSON(w, result)
 	})
 	writeError := func(w http.ResponseWriter, err error) {
 		switch {
@@ -115,7 +117,7 @@ func registerCollections(mux *http.ServeMux, store *catalog.Collections, lib *ca
 		case errors.Is(err, catalog.ErrStaleList):
 			http.Error(w, err.Error(), 409)
 		default:
-			http.Error(w, "无法保存合集", 500)
+			obs.Fail(w, err, "无法保存合集", 500)
 		}
 	}
 	mux.HandleFunc("POST /api/collections", func(w http.ResponseWriter, r *http.Request) {
@@ -136,7 +138,7 @@ func registerCollections(mux *http.ServeMux, store *catalog.Collections, lib *ca
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(c)
+		encodeJSON(w, c)
 	})
 	mux.HandleFunc("DELETE /api/collections/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id, e1 := strconv.ParseInt(r.PathValue("id"), 10, 64)

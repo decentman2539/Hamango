@@ -9,6 +9,7 @@ import (
 
 	"mangagopher/internal/access"
 	"mangagopher/internal/catalog"
+	obs "mangagopher/internal/observability"
 	"mangagopher/internal/reader"
 )
 
@@ -39,15 +40,16 @@ func sessionToken(r *http.Request) string {
 }
 
 func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.Progress, lib *catalog.Library) http.Handler {
-	mux := http.NewServeMux()
+	mux := obs.NewMux()
 	registerAPIKeys(mux, accounts)
+	mux.HandleFunc("POST /api/me/diagnostics", browserDiagnostic(accounts))
 	registerKOReader(mux, accounts, lib, progress)
 	registerMihonProgress(mux, accounts, lib, progress)
 	mux.HandleFunc("/api/me/reader-preferences", readerPreferences(accounts, progress))
 	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
 		empty, err := accounts.Unclaimed()
 		if err != nil {
-			http.Error(w, "cannot read accounts", 500)
+			obs.Fail(w, err, "cannot read accounts", 500)
 			return
 		}
 		state := map[string]any{"claim": empty}
@@ -57,14 +59,14 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 				state["version"] = lib.Version()
 				sources, err := readableSources(lib, u)
 				if err != nil {
-					http.Error(w, "无法读取书库", 500)
+					obs.Fail(w, err, "无法读取书库", 500)
 					return
 				}
 				state["libraries"] = sources
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(state)
+		encodeJSON(w, state)
 	})
 	for _, action := range []string{"claim", "login", "users"} {
 		mux.HandleFunc("POST /api/"+action, func(w http.ResponseWriter, r *http.Request) {
@@ -130,7 +132,7 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 			return
 		}
 		if err != nil {
-			http.Error(w, "无法修改密码", 500)
+			obs.Fail(w, err, "无法修改密码", 500)
 			return
 		}
 		http.SetCookie(w, &http.Cookie{Name: "mg_session", Path: "/", MaxAge: -1, HttpOnly: true})
@@ -138,7 +140,7 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 	})
 	mux.HandleFunc("POST /api/logout", func(w http.ResponseWriter, r *http.Request) {
 		if err := accounts.Logout(sessionToken(r)); err != nil {
-			http.Error(w, "退出失败", 500)
+			obs.Fail(w, err, "退出失败", 500)
 			return
 		}
 		http.SetCookie(w, &http.Cookie{Name: "mg_session", Path: "/", MaxAge: -1, HttpOnly: true})
@@ -170,7 +172,7 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 		}
 		history, err := progress.History(user.ID)
 		if err != nil {
-			http.Error(w, "无法读取历史记录", 500)
+			obs.Fail(w, err, "无法读取历史记录", 500)
 			return
 		}
 		visible := history[:0]
@@ -181,7 +183,7 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(visible)
+		encodeJSON(w, visible)
 	})
 	mux.HandleFunc("PUT /api/series/reading", func(w http.ResponseWriter, r *http.Request) {
 		account, err := requestUser(accounts, r)
@@ -205,7 +207,7 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 			return
 		}
 		if err := progress.MarkSeries(account.ID, library, series, *completed); err != nil {
-			http.Error(w, "无法保存系列进度", 500)
+			obs.Fail(w, err, "无法保存系列进度", 500)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -226,12 +228,12 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 			if r.URL.Query().Get("location") == "true" {
 				pos, err := progress.Location(u.ID, b.ID)
 				if err != nil {
-					http.Error(w, "无法读取进度", 500)
+					obs.Fail(w, err, "无法读取进度", 500)
 					return
 				}
 				pos = pos.WithinPages(b.Pages)
 				w.Header().Set("Content-Type", "application/json")
-				json.NewEncoder(w).Encode(pos)
+				encodeJSON(w, pos)
 				return
 			}
 			readPage := progress.Page
@@ -240,11 +242,11 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 			}
 			page, err := readPage(u.ID, b.ID)
 			if err != nil {
-				http.Error(w, "无法读取进度", 500)
+				obs.Fail(w, err, "无法读取进度", 500)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(min(page, b.Pages))
+			encodeJSON(w, min(page, b.Pages))
 		case "PUT":
 			var pos reader.Location
 			var payload any = &pos.Page
@@ -256,13 +258,13 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 				return
 			}
 			if err := progress.SaveLocation(u.ID, b.ID, pos); err != nil {
-				http.Error(w, "无法保存进度", 500)
+				obs.Fail(w, err, "无法保存进度", 500)
 				return
 			}
 			w.WriteHeader(204)
 		case "DELETE":
 			if err := progress.Reset(u.ID, b.ID); err != nil {
-				http.Error(w, "无法清除进度", 500)
+				obs.Fail(w, err, "无法清除进度", 500)
 				return
 			}
 			w.WriteHeader(http.StatusNoContent)

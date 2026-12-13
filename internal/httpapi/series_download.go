@@ -11,9 +11,10 @@ import (
 	"strings"
 
 	"mangagopher/internal/catalog"
+	obs "mangagopher/internal/observability"
 )
 
-func registerSeriesDownload(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags) {
+func registerSeriesDownload(mux routes, lib *catalog.Library, store *catalog.Tags) {
 	mux.HandleFunc("GET /api/series/file", func(w http.ResponseWriter, r *http.Request) {
 		query := r.URL.Query()
 		library := query.Get("library")
@@ -33,7 +34,7 @@ func registerSeriesDownload(mux *http.ServeMux, lib *catalog.Library, store *cat
 		}
 		ids, err := store.SeriesVolumeIDs(r.Context(), catalog.SeriesRef{LibraryID: library, Series: series})
 		if err != nil {
-			http.Error(w, "无法读取系列卷册", 500)
+			obs.Fail(w, err, "无法读取系列卷册", 500)
 			return
 		}
 		if len(ids) == 0 {
@@ -63,6 +64,7 @@ func registerSeriesDownload(mux *http.ServeMux, lib *catalog.Library, store *cat
 		}
 		w.WriteHeader(http.StatusOK)
 		if err := writeSeriesZIP(w, paths); err != nil {
+			obs.Failed(w, err, "series.stream")
 			panic(http.ErrAbortHandler)
 		}
 	})

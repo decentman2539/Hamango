@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"cmp"
-	"encoding/json"
 	"net/http"
 	"path/filepath"
 	"slices"
@@ -11,6 +10,7 @@ import (
 	"time"
 
 	"mangagopher/internal/catalog"
+	obs "mangagopher/internal/observability"
 )
 
 const mihonReadListsPath = "/api/v1/readlists"
@@ -32,7 +32,7 @@ func mihonReadListDate(timestamp int64) string {
 	return time.Unix(0, timestamp).UTC().Format(time.RFC3339Nano)
 }
 
-func registerMihonReadLists(mux *http.ServeMux, lib *catalog.Library, tags *catalog.Tags, lists *catalog.ReadLists) {
+func registerMihonReadLists(mux routes, lib *catalog.Library, tags *catalog.Tags, lists *catalog.ReadLists) {
 	if lists == nil {
 		return
 	}
@@ -71,7 +71,7 @@ func registerMihonReadLists(mux *http.ServeMux, lib *catalog.Library, tags *cata
 		}
 		scope, err := visibleLibraries(lib, r, "")
 		if err != nil {
-			http.Error(w, "无法读取书库", 500)
+			obs.Fail(w, err, "无法读取书库", 500)
 			return
 		}
 		if values := query["library_id"]; len(values) > 0 {
@@ -80,7 +80,7 @@ func registerMihonReadLists(mux *http.ServeMux, lib *catalog.Library, tags *cata
 		}
 		rows, err := lists.All()
 		if err != nil {
-			http.Error(w, "无法读取书单", 500)
+			obs.Fail(w, err, "无法读取书单", 500)
 			return
 		}
 		term := strings.ToLower(mihonSearchEscapes.Replace(strings.TrimSpace(query.Get("search"))))
@@ -129,7 +129,7 @@ func registerMihonReadLists(mux *http.ServeMux, lib *catalog.Library, tags *cata
 		if unpaged {
 			size = total
 		}
-		json.NewEncoder(w).Encode(mihonPagination(content, total, offset, size))
+		encodeJSON(w, mihonPagination(content, total, offset, size))
 	})
 	for _, suffix := range []string{"", "/books", "/thumbnail"} {
 		mux.HandleFunc("GET "+mihonReadListsPath+"/{id}"+suffix, func(w http.ResponseWriter, r *http.Request) {
@@ -140,7 +140,7 @@ func registerMihonReadLists(mux *http.ServeMux, lib *catalog.Library, tags *cata
 			}
 			row, found, err := lists.Find(id)
 			if err != nil {
-				http.Error(w, "无法读取书单", 500)
+				obs.Fail(w, err, "无法读取书单", 500)
 				return
 			}
 			if !found {
@@ -149,7 +149,7 @@ func registerMihonReadLists(mux *http.ServeMux, lib *catalog.Library, tags *cata
 			}
 			scope, err := visibleLibraries(lib, r, "")
 			if err != nil {
-				http.Error(w, "无法读取书库", 500)
+				obs.Fail(w, err, "无法读取书库", 500)
 				return
 			}
 			dto := visible(row, scope)
@@ -163,14 +163,14 @@ func registerMihonReadLists(mux *http.ServeMux, lib *catalog.Library, tags *cata
 			case "/books":
 				books, err := mihonBooksByID(r, lib, tags, dto.BookIDs)
 				if err != nil {
-					http.Error(w, "无法读取分卷顺序", 500)
+					obs.Fail(w, err, "无法读取分卷顺序", 500)
 					return
 				}
 				w.Header().Set("Content-Type", "application/json")
-				json.NewEncoder(w).Encode(mihonPagination(books, len(books), 0, len(books)))
+				encodeJSON(w, mihonPagination(books, len(books), 0, len(books)))
 			default:
 				w.Header().Set("Content-Type", "application/json")
-				json.NewEncoder(w).Encode(dto)
+				encodeJSON(w, dto)
 			}
 		})
 	}

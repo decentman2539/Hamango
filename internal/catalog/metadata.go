@@ -6,13 +6,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"mangagopher/internal/archive"
+	obs "mangagopher/internal/observability"
 	"mangagopher/internal/scan"
 )
 
@@ -209,7 +212,7 @@ func (lib *Library) AnalyzeLibrary(id string) (scan.Report, error) {
 func (lib *Library) refreshIndexedBooks(id string, analyze bool) (scan.Report, error) {
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
-	report := scan.Report{Errors: []string{}, OpenReasons: map[string]int{}}
+	report := scan.Report{RunID: strconv.FormatInt(time.Now().UnixNano(), 36), Errors: []string{}, OpenReasons: map[string]int{}}
 	var sourceID string
 	if err := lib.db.QueryRow("SELECT id FROM library_roots WHERE id=?", id).Scan(&sourceID); err != nil {
 		return report, err
@@ -226,6 +229,7 @@ func (lib *Library) refreshIndexedBooks(id string, analyze bool) (scan.Report, e
 			continue
 		}
 		report.Books++
+		started := time.Now()
 		before, err := os.Stat(book.Path)
 		if err == nil {
 			report.Opened++
@@ -268,10 +272,11 @@ func (lib *Library) refreshIndexedBooks(id string, analyze bool) (scan.Report, e
 			}
 		}
 		if err != nil {
+			obs.Event(context.Background(), "scan.file_error", started, err, slog.String("run_id", report.RunID), slog.String("library_id", id), slog.String("book_id", book.ID))
 			report.Errors = append(report.Errors, fmt.Sprintf("%s: %v", book.Source, err))
 		}
 	}
-	if err := lib.recordDiscoveries(books, lib.byID, nil); err != nil {
+	if err := lib.recordDiscoveries(books, lib.byID, nil, report.RunID); err != nil {
 		return report, err
 	}
 	lib.publishBooks(books, lib.byID, false)

@@ -2,10 +2,14 @@ package catalog
 
 import (
 	"context"
+	"log/slog"
 	"maps"
 	"slices"
 	"strings"
 	"sync"
+	"time"
+
+	obs "mangagopher/internal/observability"
 )
 
 type recommendationInput struct {
@@ -231,9 +235,13 @@ func (idx *recommendationIndex) publish(ctx context.Context, updates, retained [
 	return nil
 }
 
-func (s *Tags) buildRecommendations(ctx context.Context, lib *Library, reset bool, dirty map[string]bool) (uint64, error) {
+func (s *Tags) buildRecommendations(ctx context.Context, lib *Library, reset bool, dirty map[string]bool) (rev uint64, resultErr error) {
+	started := time.Now()
 	idx := &s.recommendations
 	revision, changed, retained, rebuild := idx.changes(lib, reset, dirty)
+	defer func() {
+		obs.Event(ctx, "index.recommendations", started, resultErr, slog.Uint64("revision", revision), slog.Bool("initial", reset), slog.Bool("rebuild", rebuild), slog.Int("changed", len(changed)), slog.Int("books", len(idx.books)), slog.Int("postings", len(idx.postings)))
+	}()
 	const batch = 1024
 	updates := make([]*indexedBook, len(changed))
 	for offset := 0; offset < len(changed); offset += batch {

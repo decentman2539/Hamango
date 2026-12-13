@@ -3,7 +3,6 @@ package httpapi
 import (
 	"bytes"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -11,10 +10,11 @@ import (
 	"time"
 
 	"mangagopher/internal/catalog"
+	obs "mangagopher/internal/observability"
 	"mangagopher/internal/reader"
 )
 
-func registerSeriesCover(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags, covers *reader.Covers) {
+func registerSeriesCover(mux routes, lib *catalog.Library, store *catalog.Tags, covers *reader.Covers) {
 	serve := func(w http.ResponseWriter, r *http.Request, ref catalog.SeriesRef, candidates bool) {
 		if !currentUser(r).CanRead(ref.LibraryID) || !lib.SeriesLookup()(ref) {
 			http.NotFound(w, r)
@@ -49,7 +49,7 @@ func registerSeriesCover(mux *http.ServeMux, lib *catalog.Library, store *catalo
 			case errors.Is(err, sql.ErrNoRows):
 				http.NotFound(w, r)
 			case err != nil:
-				http.Error(w, "无法保存封面", 500)
+				obs.Fail(w, err, "无法保存封面", 500)
 			default:
 				w.WriteHeader(204)
 			}
@@ -57,7 +57,7 @@ func registerSeriesCover(mux *http.ServeMux, lib *catalog.Library, store *catalo
 		}
 		thumbnail, err := store.SeriesArtwork(r.Context(), ref)
 		if err != nil {
-			http.Error(w, "无法读取封面", 500)
+			obs.Fail(w, err, "无法读取封面", 500)
 			return
 		}
 		if len(thumbnail) == 0 {
@@ -67,7 +67,7 @@ func registerSeriesCover(mux *http.ServeMux, lib *catalog.Library, store *catalo
 				return
 			}
 			if err != nil {
-				http.Error(w, "无法读取封面", 500)
+				obs.Fail(w, err, "无法读取封面", 500)
 				return
 			}
 			if r.URL.Query().Get("size") != "card" {
@@ -82,7 +82,7 @@ func registerSeriesCover(mux *http.ServeMux, lib *catalog.Library, store *catalo
 			}
 			thumbnail, err = covers.Image(r.Context(), id, book.Path, book.FileVersion(), book.Pages)
 			if err != nil {
-				http.Error(w, "无法读取封面", 500)
+				obs.Fail(w, err, "无法读取封面", 500)
 				return
 			}
 		}
@@ -123,11 +123,11 @@ func serveSeriesArtworkCandidate(w http.ResponseWriter, r *http.Request, store *
 	if r.PathValue("candidate") == "" {
 		items, err := store.SeriesArtworkCandidates(r.Context(), ref)
 		if err != nil {
-			http.Error(w, "无法读取封面", 500)
+			obs.Fail(w, err, "无法读取封面", 500)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(items)
+		encodeJSON(w, items)
 		return
 	}
 	id, err := strconv.ParseInt(r.PathValue("candidate"), 10, 64)
@@ -146,7 +146,7 @@ func serveSeriesArtworkCandidate(w http.ResponseWriter, r *http.Request, store *
 	case errors.Is(err, sql.ErrNoRows):
 		http.NotFound(w, r)
 	case err != nil:
-		http.Error(w, "无法访问封面", 500)
+		obs.Fail(w, err, "无法访问封面", 500)
 	case image != nil:
 		w.Header().Set("Content-Type", "image/jpeg")
 		http.ServeContent(w, r, "cover.jpg", time.Time{}, bytes.NewReader(image))

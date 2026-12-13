@@ -14,14 +14,17 @@ import (
 	"image/jpeg"
 	_ "image/png"
 	"io"
+	"log/slog"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/disintegration/imaging"
 	xdraw "golang.org/x/image/draw"
 
 	"mangagopher/internal/archive"
+	obs "mangagopher/internal/observability"
 )
 
 type Covers struct {
@@ -74,11 +77,14 @@ func (c *Covers) CardImage(ctx context.Context, cover []byte) []byte {
 	digest := sha256.Sum256(cover)
 	key := "card:" + string(digest[:])
 	if hit, ok := c.cards.get(key); ok {
+		obs.Note(ctx, slog.String("card_cache", "hit"))
 		if hit == nil {
 			return cover
 		}
 		return hit
 	}
+	obs.Note(ctx, slog.String("card_cache", "miss"))
+	started := time.Now()
 	data, err := c.budget.run(ctx, key, foreground, func() ([]byte, error) {
 		if hit, ok := c.cards.get(key); ok {
 			return hit, nil
@@ -108,12 +114,16 @@ func (c *Covers) CardImage(ctx context.Context, cover []byte) []byte {
 				return nil, err
 			}
 		}
+		if err != nil {
+			obs.Event(ctx, "image.card_fallback", started, err)
+		}
 		if err != nil || len(data) >= len(cover) {
 			data = nil
 		}
 		c.cards.put(key, data)
 		return data, nil
 	})
+	obs.Measure(ctx, "image.card", started, err, slog.Int("input_bytes", len(cover)), slog.Int("output_bytes", len(data)))
 	if err != nil || data == nil {
 		return cover
 	}
@@ -134,6 +144,9 @@ func (c *Covers) WarmCover(ctx context.Context, id, path, version string, total 
 
 func (c *Covers) image(ctx context.Context, id, path, version string, total int, priority renderPriority) ([]byte, error) {
 	selected, thumbnail, err := c.cached(ctx, id, version)
+	if err == nil {
+		noteCache(ctx, len(thumbnail) > 0)
+	}
 	if err != nil || len(thumbnail) > 0 {
 		return thumbnail, err
 	}
@@ -160,6 +173,14 @@ func (c *Covers) image(ctx context.Context, id, path, version string, total int,
  ON CONFLICT(book_id) DO UPDATE SET version=excluded.version,thumbnail=excluded.thumbnail WHERE covers.page=excluded.page AND covers.version<>'uploaded'`, id, selected, version, data)
 		return data, err
 	})
+}
+
+func noteCache(ctx context.Context, hit bool) {
+	state := "miss"
+	if hit {
+		state = "hit"
+	}
+	obs.Note(ctx, slog.String("cache", state))
 }
 
 func (c *Covers) cached(ctx context.Context, id, version string) (int, []byte, error) {
@@ -204,7 +225,11 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 		return data, err
 	}
 	if priority == foreground {
-		if hit, err := cached(); err != nil || hit != nil {
+		hit, err := cached()
+		if err == nil {
+			noteCache(ctx, hit != nil)
+		}
+		if err != nil || hit != nil {
 			return hit, err
 		}
 	}
@@ -215,8 +240,12 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 		data, err := c.budget.renderCover(ctx, path, page, priority)
 		if err == nil && version != "" {
 			// A failed cache write need not fail an online image.
-			_, _ = c.db.ExecContext(ctx, `INSERT OR IGNORE INTO page_previews VALUES(?,?);
+			saved := time.Now()
+			_, writeErr := c.db.ExecContext(ctx, `INSERT OR IGNORE INTO page_previews VALUES(?,?);
  DELETE FROM page_previews WHERE rowid <= (SELECT max(rowid)-2048 FROM page_previews)`, version, data)
+			if writeErr != nil {
+				obs.Event(ctx, "cache.preview_write", saved, writeErr)
+			}
 		}
 		return data, err
 	})
@@ -368,14 +397,21 @@ func (b *renderBudget) withDecode(ctx context.Context, priority renderPriority, 
 	}
 }
 
-func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), jpegLimit int, priority renderPriority, opts archive.DecodeOptions) ([]byte, error) {
+func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), jpegLimit int, priority renderPriority, opts archive.DecodeOptions) (data []byte, err error) {
 	ctx, size := opts.Context, opts.Size
+	started := time.Now()
+	var config image.Config
+	var format string
+	var decode, encode time.Duration
+	stage := "open"
+	defer func() { codecResult(ctx, started, err, format, stage, config, size, len(data), decode, encode) }()
 	reading := priority == readingPage
 	stream, err := open()
 	if err != nil {
 		return nil, err
 	}
 	buffered := bufio.NewReader(pageInput{ctx, stream})
+	stage = "header"
 	config, format, orientation, reopen, err := opts.ImageHeader(buffered)
 	if err != nil {
 		stream.Close()
@@ -443,6 +479,8 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), jpegLimit
 		}
 		quality = 80
 	}
+	stage = "decode"
+	decodeStart := time.Now()
 	switch format {
 	case "avif":
 		source, err = archive.DecodeAVIF(pixels, w, h, size, b.avifThreads(priority, config.Width*config.Height))
@@ -453,13 +491,17 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), jpegLimit
 			if size >= minReadingBytes {
 				opts.MaxJPEGBytes = readingByteLimit(size)
 			}
+			stage = "transcode"
 			encoded, err = archive.TranscodeJPEG(pixels, config, w, h, quality, opts)
 			if errors.Is(err, archive.ErrJPEGOutputLimit) {
+				decode = time.Since(decodeStart)
+				stage = "transcode_limit"
 				stream.Close()
 				return nil, ctx.Err()
 			}
 		}
 		if err == nil && encoded == nil {
+			stage = "decode"
 			source, err = archive.DecodeThumbnail(pixels, format, config, w, h, opts)
 		}
 	default:
@@ -469,6 +511,7 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), jpegLimit
 			w, h = coverSize(source.Bounds().Dx(), source.Bounds().Dy(), orientation)
 		}
 	}
+	decode = time.Since(decodeStart)
 	stream.Close()
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -479,6 +522,7 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), jpegLimit
 	if encoded != nil {
 		return encoded, nil
 	}
+	stage = "resize"
 	bounds := source.Bounds()
 	target := source
 	if w != bounds.Dx() || h != bounds.Dy() {
@@ -495,13 +539,32 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), jpegLimit
 			if !ok {
 				img = imaging.Clone(target)
 			}
-			return archive.EncodeWebP(img)
+			stage = "encode_webp"
+			start := time.Now()
+			data, err = archive.EncodeWebP(img)
+			encode = time.Since(start)
+			return data, err
 		}
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	return archive.EncodeJPEG(target, quality)
+	stage = "encode_jpeg"
+	start := time.Now()
+	data, err = archive.EncodeJPEG(target, quality)
+	encode = time.Since(start)
+	return data, err
+}
+
+func codecResult(ctx context.Context, started time.Time, err error, format, stage string, cfg image.Config, size uint64, output int, decode, encode time.Duration) {
+	if errors.Is(err, errDecodeGrowth) {
+		return
+	}
+	obs.Note(ctx, obs.Elapsed("codec_ms", started), slog.String("format", format))
+	obs.Measure(ctx, "image.codec", started, err,
+		slog.String("stage", stage), slog.String("format", format), slog.Int("width", cfg.Width), slog.Int("height", cfg.Height),
+		slog.Uint64("input_bytes", size), slog.Int("output_bytes", output),
+		slog.Int64("decode_us", decode.Microseconds()), slog.Int64("encode_us", encode.Microseconds()))
 }
 
 func coverSize(w, h, orientation int) (int, int) {

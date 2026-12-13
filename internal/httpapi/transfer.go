@@ -11,8 +11,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"mangagopher/internal/archive"
+	obs "mangagopher/internal/observability"
 )
 
 // An explicit preference overrides a wildcard, including q=0.
@@ -109,7 +111,15 @@ func writePageSizes(w http.ResponseWriter, r *http.Request, pages []archive.Page
 	writeJSON(w, r, pages, len(pages) >= 40)
 }
 
+func encodeJSON(w http.ResponseWriter, data any) {
+	if err := json.NewEncoder(w).Encode(data); err != nil {
+		obs.Failed(w, err, "json.encode")
+	}
+}
+
 func writeJSON(w http.ResponseWriter, r *http.Request, data any, compress bool) {
+	started := time.Now()
+	defer func() { obs.Note(r.Context(), obs.Elapsed("json_ms", started)) }()
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Add("Vary", "Accept-Encoding")
 	accept := strings.Join(r.Header.Values("Accept-Encoding"), ",")
@@ -119,14 +129,19 @@ func writeJSON(w http.ResponseWriter, r *http.Request, data any, compress bool) 
 		return
 	}
 	if plain > gz || (plain == gz && !compress) {
-		json.NewEncoder(w).Encode(data)
+		encodeJSON(w, data)
 		return
 	}
 	w.Header().Set("Content-Encoding", "gzip")
 	z := jsonEncoders.Get().(*gzip.Writer)
 	z.Reset(w)
-	json.NewEncoder(z).Encode(data)
-	z.Close()
+	err := json.NewEncoder(z).Encode(data)
+	closeErr := z.Close()
+	if err != nil {
+		obs.Failed(w, err, "json.encode")
+	} else if closeErr != nil {
+		obs.Failed(w, closeErr, "gzip.close")
+	}
 	z.Reset(io.Discard)
 	jsonEncoders.Put(z)
 }

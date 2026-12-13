@@ -1,17 +1,24 @@
 package scan
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
-	_ "github.com/mattn/go-sqlite3"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
+
+	_ "github.com/mattn/go-sqlite3"
+
+	obs "mangagopher/internal/observability"
 )
 
 func TestConcurrentRequestsShareScan(t *testing.T) {
+	var events bytes.Buffer
+	stop := obs.Start(&events, "info")
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -36,6 +43,10 @@ func TestConcurrentRequestsShareScan(t *testing.T) {
 	}
 	close(release)
 	jobs.Wait()
+	stop()
+	if strings.Contains(events.String(), "damaged.cbz") || !strings.Contains(events.String(), `"msg":"scan.finish"`) || !strings.Contains(events.String(), `"state":"warning"`) || !strings.Contains(events.String(), `"job_id":1`) {
+		t.Fatal(events.String())
+	}
 	reopened, err := NewJobs(db, nil)
 	if err != nil {
 		t.Fatal(err)

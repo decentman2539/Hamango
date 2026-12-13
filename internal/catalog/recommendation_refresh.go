@@ -43,7 +43,9 @@ func (s *Tags) RunRecommendations(ctx context.Context, lib *Library, report func
 			return
 		}
 		if err != nil {
-			report(err)
+			if report != nil {
+				report(err)
+			}
 			select {
 			case <-ctx.Done():
 				return

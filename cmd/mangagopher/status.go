@@ -6,19 +6,21 @@ import (
 	"encoding/json"
 	"net/http"
 	"time"
+
+	obs "mangagopher/internal/observability"
 )
 
 var version = "dev"
 var revision = "unknown"
 
 func withStatus(app http.Handler, db *sql.DB) http.Handler {
-	mux := http.NewServeMux()
+	mux := obs.NewMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
 		defer cancel()
 		var row int
 		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM shelf LIMIT 1)").Scan(&row); err != nil {
-			http.Error(w, "catalog unavailable", http.StatusServiceUnavailable)
+			obs.Fail(w, err, "catalog unavailable", http.StatusServiceUnavailable)
 			return
 		}
 		w.WriteHeader(http.StatusOK)

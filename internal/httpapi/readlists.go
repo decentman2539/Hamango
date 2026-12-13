@@ -11,11 +11,12 @@ import (
 	"strconv"
 
 	"mangagopher/internal/catalog"
+	obs "mangagopher/internal/observability"
 )
 
 const maxMemberPage = 10_000_000
 
-func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalog.Library) {
+func registerReadLists(mux routes, store *catalog.ReadLists, lib *catalog.Library) {
 	edit := func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
 		if err != nil || id < 1 {
@@ -43,7 +44,7 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 		case errors.Is(err, catalog.ErrInvalidList):
 			http.Error(w, "请填写书单名称", 400)
 		case err != nil:
-			http.Error(w, "无法修改书单", 500)
+			obs.Fail(w, err, "无法修改书单", 500)
 		default:
 			w.WriteHeader(204)
 		}
@@ -55,7 +56,7 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 		library, series := query.Get("library"), query.Get("series")
 		libraries, err := visibleLibraries(lib, r, library)
 		if err != nil {
-			http.Error(w, "无法读取书库", 500)
+			obs.Fail(w, err, "无法读取书库", 500)
 			return
 		}
 		var id int64
@@ -73,11 +74,11 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 			lists, err = store.Summaries(id, currentUser(r).Admin, libraries)
 		}
 		if err != nil {
-			http.Error(w, "无法读取书单", 500)
+			obs.Fail(w, err, "无法读取书单", 500)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(lists)
+		encodeJSON(w, lists)
 	})
 	mux.HandleFunc("GET /api/readlists/{id}/members", func(w http.ResponseWriter, r *http.Request) {
 		id, e1 := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -88,21 +89,21 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 		}
 		libraries, err := visibleLibraries(lib, r, "")
 		if err != nil {
-			http.Error(w, "无法读取书库", 500)
+			obs.Fail(w, err, "无法读取书库", 500)
 			return
 		}
 		ids, err := store.MemberIDs(id, (page-1)*24, currentUser(r).Admin, libraries)
 		if err != nil {
-			http.Error(w, "无法读取书单", 500)
+			obs.Fail(w, err, "无法读取书单", 500)
 			return
 		}
 		reading, err := store.Reading(id, currentUser(r).ID, libraries)
 		if err != nil {
-			http.Error(w, "无法读取书单进度", 500)
+			obs.Fail(w, err, "无法读取书单进度", 500)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"reading": reading, "ids": ids, "cards": lib.BookCards(ids, currentUser(r).CanRead)})
+		encodeJSON(w, map[string]any{"reading": reading, "ids": ids, "cards": lib.BookCards(ids, currentUser(r).CanRead)})
 	})
 	mux.HandleFunc("PATCH /api/readlists/{id}/members", func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -145,10 +146,10 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 		case errors.Is(err, sql.ErrNoRows):
 			http.NotFound(w, r)
 		case err != nil:
-			http.Error(w, "无法保存书单", 500)
+			obs.Fail(w, err, "无法保存书单", 500)
 		case change.Action == "append":
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(map[string]int{"added": added})
+			encodeJSON(w, map[string]int{"added": added})
 		default:
 			w.WriteHeader(204)
 		}
@@ -161,7 +162,7 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 		}
 		libraries, err := visibleLibraries(lib, r, "")
 		if err != nil {
-			http.Error(w, "无法读取书库", 500)
+			obs.Fail(w, err, "无法读取书库", 500)
 			return
 		}
 		navigation, err := store.Navigation(id, r.PathValue("book"), libraries)
@@ -170,16 +171,16 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 			return
 		}
 		if err != nil {
-			http.Error(w, "无法读取书单", 500)
+			obs.Fail(w, err, "无法读取书单", 500)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(navigation)
+		encodeJSON(w, navigation)
 	})
 	mux.HandleFunc("GET /api/readlists", func(w http.ResponseWriter, r *http.Request) {
 		lists, err := store.All()
 		if err != nil {
-			http.Error(w, "无法读取阅读列表", 500)
+			obs.Fail(w, err, "无法读取阅读列表", 500)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -199,7 +200,7 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 			}
 			lists = visible
 		}
-		json.NewEncoder(w).Encode(lists)
+		encodeJSON(w, lists)
 	})
 	mux.HandleFunc("GET /api/readlists/{id}/cbl", func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
@@ -209,7 +210,7 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 		}
 		libraries, err := visibleLibraries(lib, r, "")
 		if err != nil {
-			http.Error(w, "无法读取书库", 500)
+			obs.Fail(w, err, "无法读取书库", 500)
 			return
 		}
 		data, err := store.ExportCBL(lib, id, libraries)
@@ -218,7 +219,7 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 			return
 		}
 		if err != nil {
-			http.Error(w, "无法导出书单", 500)
+			obs.Fail(w, err, "无法导出书单", 500)
 			return
 		}
 		w.Header().Set("Content-Type", "application/xml; charset=utf-8")
@@ -238,7 +239,7 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 		}
 		libraries, err := visibleLibraries(lib, r, "")
 		if err != nil {
-			http.Error(w, "无法读取书库", 500)
+			obs.Fail(w, err, "无法读取书库", 500)
 			return
 		}
 		preview, err := lib.PreviewCBL(bytes.NewReader(data), libraries)
@@ -247,7 +248,7 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(preview)
+		encodeJSON(w, preview)
 	})
 	mux.HandleFunc("POST /api/readlists", func(w http.ResponseWriter, r *http.Request) {
 		var list catalog.ReadList
@@ -268,10 +269,10 @@ func registerReadLists(mux *http.ServeMux, store *catalog.ReadLists, lib *catalo
 		case errors.Is(err, catalog.ErrStaleList):
 			http.Error(w, err.Error(), 409)
 		case err != nil:
-			http.Error(w, "无法保存阅读列表", 500)
+			obs.Fail(w, err, "无法保存阅读列表", 500)
 		default:
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(list)
+			encodeJSON(w, list)
 		}
 	})
 }

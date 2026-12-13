@@ -3,102 +3,122 @@ package main
 import (
 	"context"
 	"flag"
-	"log"
-	"mangagopher/internal/catalog"
-	"mangagopher/internal/httpapi"
-	"mangagopher/internal/reader"
-	"mangagopher/internal/scan"
+	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"mangagopher/internal/catalog"
+	"mangagopher/internal/httpapi"
+	obs "mangagopher/internal/observability"
+	"mangagopher/internal/reader"
+	"mangagopher/internal/scan"
 )
 
 func main() {
+	stopLogs := obs.Start(os.Stderr, os.Getenv("MG_LOG_LEVEL"))
+	code := run()
+	stopLogs()
+	if code != 0 {
+		os.Exit(code)
+	}
+}
+
+func run() int {
+	boot := time.Now()
+	failed := func(stage string, err error) int {
+		obs.Event(context.Background(), "service.startup", boot, err, slog.String("stage", stage), slog.String("version", version))
+		return 1
+	}
 	dir := flag.String("library", ".local/library", "local CBZ directory")
 	addr := flag.String("listen", "127.0.0.1:18082", "HTTP listen address")
 	state := flag.String("database", ".local/catalog.sqlite", "SQLite application database")
 	watch := flag.Bool("watch-library", false, "scan library directories after filesystem changes")
 	flag.Parse()
 	if _, err := os.Stat("web/dist/index.html"); err != nil {
-		log.Printf("无法读取前端首页：%v。从仓库根目录运行 npm --prefix web run build，再启动服务。", err)
+		obs.Event(context.Background(), "service.web_assets", boot, err)
 	}
 	if err := os.MkdirAll(filepath.Dir(*state), 0700); err != nil {
-		log.Fatal(err)
+		return failed("state_directory", err)
 	}
 	tags, err := catalog.OpenTags(*state)
 	if err != nil {
-		log.Fatal(err)
+		return failed("tags", err)
 	}
 	defer tags.Close()
 	db, err := catalog.OpenDatabase(*state)
 	if err != nil {
-		log.Fatal(err)
+		return failed("database", err)
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	accounts, closeCredentialReads, err := openAccounts(db, *state)
 	if err != nil {
-		log.Fatal(err)
+		return failed("accounts", err)
 	}
 	defer closeCredentialReads()
 	progress, err := reader.New(db)
 	if err != nil {
-		log.Fatal(err)
+		return failed("progress", err)
 	}
 	covers, err := reader.NewCovers(db)
 	if err != nil {
-		log.Fatal(err)
+		return failed("covers", err)
 	}
 	lists, err := catalog.NewReadLists(db)
 	if err != nil {
-		log.Fatal(err)
+		return failed("read_lists", err)
 	}
 	collections, err := catalog.NewCollections(db)
 	if err != nil {
-		log.Fatal(err)
+		return failed("collections", err)
 	}
 	started := time.Now()
 	lib, err := catalog.Open(*dir, db)
 	if err != nil {
-		log.Fatal(err)
+		return failed("catalog", err)
 	}
 	if err := tags.EnableShelfRevisions(); err != nil {
-		log.Fatal(err)
+		return failed("revisions", err)
 	}
 	jobs, err := scan.NewJobs(db, lib.ScanLibraryWithProgress, map[scan.Kind]func(string) (scan.Report, error){scan.DeepScan: lib.DeepScanLibrary, scan.Metadata: lib.RefreshLibraryMetadata, scan.Analysis: lib.AnalyzeLibrary})
 	if err != nil {
-		log.Fatal(err)
+		return failed("scan_jobs", err)
 	}
 	snapshotReady, err := lib.StartupSnapshotReady()
 	if err != nil {
-		log.Fatal(err)
+		return failed("snapshot", err)
 	}
 	if snapshotReady {
 		if _, err := jobs.Start(scan.Scope{}, false); err != nil {
-			log.Fatal(err)
+			return failed("scan_start", err)
 		}
 	} else {
 		report, err := lib.Refresh()
 		if err != nil {
-			log.Fatal(err)
+			return failed("scan_refresh", err)
 		}
 		if err := jobs.RecordStartup(started, report); err != nil {
-			log.Fatal(err)
-		}
-		for _, warning := range report.Errors {
-			log.Printf("scan: %s", warning)
+			return failed("scan_record", err)
 		}
 	}
-	log.Printf("http://%s", *addr)
 	app := httpapi.Handler(lib, tags, accounts, progress, lists, collections, jobs, covers)
-	server := &http.Server{Addr: *addr, Handler: withStatus(app, db)}
+	server := &http.Server{Addr: *addr, Handler: obs.HTTP(withStatus(app, db)), ErrorLog: obs.ServerLog()}
+	listener, err := net.Listen("tcp", server.Addr)
+	if err != nil {
+		return failed("listen", err)
+	}
 	stopping, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	served := make(chan error, 1)
-	go func() { served <- server.ListenAndServe() }()
+	go func() { served <- server.Serve(listener) }()
+	obs.Event(context.Background(), "service.start", boot, nil,
+		slog.String("version", version), slog.String("revision", revision), slog.Bool("snapshot", snapshotReady),
+		slog.Bool("watch", *watch), slog.Bool("debug", obs.Debug()))
 	startupDone := make(chan struct{})
 	coversDone := make(chan struct{})
 	go func() {
@@ -118,18 +138,16 @@ func main() {
 		case <-stopping.Done():
 			return
 		}
-		tags.RunRecommendations(stopping, lib, func(err error) {
-			log.Printf("推荐索引: %v", err)
-		})
+		tags.RunRecommendations(stopping, lib, nil)
 	}()
 	backfilled := make(chan struct{})
 	go func() {
 		defer close(backfilled)
 		jobs.Wait()
 		close(startupDone)
-		if err := lib.BackfillDigests(stopping); err != nil && stopping.Err() == nil {
-			log.Printf("卷册摘要: %v", err)
-		}
+		started := time.Now()
+		err := lib.BackfillDigests(stopping)
+		obs.Event(stopping, "catalog.digests", started, err)
 	}()
 	schedulerDone := make(chan struct{})
 	go func() {
@@ -158,6 +176,7 @@ func main() {
 		defer ticker.Stop()
 		watchSources(stopping, ticker.C, lib.Sources, func(ctx context.Context, source catalog.Source, reconcile bool) {
 			scope := scan.Scope{LibraryID: source.ID, LibraryName: source.Name}
+			watchStart := time.Now()
 			err := scan.WatchDirectory(ctx, source.Path, reconcile, func(dirs []string) error {
 				if err := ctx.Err(); err != nil {
 					return err
@@ -170,18 +189,18 @@ func main() {
 				return err
 			})
 			if err != nil {
-				log.Printf("监视书库 %s: %v", source.Name, err)
+				obs.Event(ctx, "scan.watch", watchStart, err, slog.String("library_id", source.ID))
 			}
 		})
 	}()
 
 	select {
 	case err := <-served:
-		log.Fatal(err)
+		return failed("serve", err)
 	case <-stopping.Done():
 		stop()
 		if err := server.Shutdown(context.Background()); err != nil {
-			log.Printf("HTTP shutdown: %v", err)
+			obs.Event(stopping, "service.shutdown", time.Now(), err)
 		}
 		<-schedulerDone
 		<-watcherDone
@@ -190,6 +209,8 @@ func main() {
 		<-coversDone
 		<-recommendationsDone
 	}
+	obs.Event(stopping, "service.stop", boot, nil)
+	return 0
 }
 
 func warmCovers(ctx context.Context, lib *catalog.Library, covers *reader.Covers) {
@@ -199,8 +220,10 @@ func warmCovers(ctx context.Context, lib *catalog.Library, covers *reader.Covers
 		case <-ctx.Done():
 			return
 		case ids := <-changes:
-			var failed int
+			warmStart := time.Now()
+			var failed, checked int
 			var firstErr error
+			var firstBook string
 			for id := range ids {
 				if ctx.Err() != nil {
 					return
@@ -209,16 +232,16 @@ func warmCovers(ctx context.Context, lib *catalog.Library, covers *reader.Covers
 				if !ok || b.Pages == 0 {
 					continue
 				}
+				checked++
 				if err := covers.WarmCover(ctx, b.ID, b.Path, b.FileVersion(), b.Pages); err != nil {
 					if failed == 0 {
 						firstErr = err
+						firstBook = b.ID
 					}
 					failed++
 				}
 			}
-			if failed > 0 && ctx.Err() == nil {
-				log.Printf("未能生成 %d 张封面，首个错误为 %v", failed, firstErr)
-			}
+			obs.Event(ctx, "covers.warm", warmStart, firstErr, slog.String("first_failed_book", firstBook), slog.Int("queued", len(ids)), slog.Int("checked", checked), slog.Int("failed", failed))
 		}
 	}
 }
@@ -238,7 +261,7 @@ func runScanSchedule(ctx context.Context, lib *catalog.Library, jobs *scan.Jobs,
 		}
 		sources, err := lib.Sources()
 		if err != nil {
-			log.Printf("读取扫描计划: %v", err)
+			obs.Event(ctx, "scan.schedule_read", time.Now(), err)
 		} else {
 			targets := make([]scan.ScheduledLibrary, 0, len(sources))
 			for _, source := range sources {
@@ -250,7 +273,7 @@ func runScanSchedule(ctx context.Context, lib *catalog.Library, jobs *scan.Jobs,
 				}
 				_, err := jobs.Start(scope, false)
 				if err != nil && err != scan.ErrBusy {
-					log.Printf("提交定时扫描: %v", err)
+					obs.Event(ctx, "scan.schedule_start", time.Now(), err, slog.String("library_id", scope.LibraryID))
 				}
 				return err == nil
 			})

@@ -7,12 +7,15 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+
+	obs "mangagopher/internal/observability"
 )
 
 func IsPDF(path string) bool { return strings.EqualFold(filepath.Ext(path), ".pdf") }
@@ -139,7 +142,11 @@ func analyzePDF(path string) (Analysis, error) {
 	return result, nil
 }
 
-func RenderPDF(ctx context.Context, path string, page, maxDimension int) ([]byte, error) {
+func RenderPDF(ctx context.Context, path string, page, maxDimension int) (data []byte, err error) {
+	start := time.Now()
+	defer func() {
+		obs.Measure(ctx, "image.pdf", start, err, slog.Int("page", page), slog.Int("max_dimension", maxDimension), slog.Int("output_bytes", len(data)))
+	}()
 	if page < 1 || maxDimension < 1 || maxDimension > 2048 {
 		return nil, errors.New("无效 PDF 页面参数")
 	}

@@ -24,6 +24,8 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 
 | 位置 | 负责的规则与数据 | 谁来调用 |
 | --- | --- | --- |
+| `internal/observability/` | 结构化日志、请求号、静态路由、响应计量、错误分类与栈、限流和汇总 | cmd 启停日志并包住 HTTP 服务。httpapi、scan、catalog、archive、reader 在已有处理入口报告结果和计时。该包不调用业务模块，不写业务数据库 |
+| `web/src/diagnostics.ts`、`internal/httpapi/diagnostics.go` | 同源资源加载和单页解码的异常、慢样本 | main 和 ComicPage 采样，已登录接口校验类别、时间和请求号，再写入诊断日志。 |
 | `scripts/export_komga.py`、`cmd/import-komga/` | 从 Komga 只读导出 JSON Lines，提供离线预览、导入和词典安装参数 | 管理员在数据库所在主机导出，在本地调用 catalog 导入 |
 | `scripts/samples.py` | 用固定标题和页数绘制 PNG，打包为本地 CBZ | 开发者在启动前运行 |
 | `internal/catalog/` | 书库、系列、稳定的书籍 ID、按书库和完整 SHA-256 唯一匹配移动文件，持久化卷册最后路径与摘要、按完整摘要分组重复卷册、手工标签、有序阅读列表、按书库区分系列的合集。缓存文档标识并按书库权限匹配设备文件。维护书目写入、标签补全、筛选、排序、分页、计数及相应的存储查询 | 基准命令和 HTTP 查询书目，扫描模块调用其写入入口 |

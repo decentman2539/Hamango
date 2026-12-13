@@ -7,11 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mangagopher/internal/access"
-	"mangagopher/internal/archive"
-	"mangagopher/internal/catalog"
-	"mangagopher/internal/reader"
-	"mangagopher/internal/scan"
+	"log/slog"
 	"mime"
 	"net/http"
 	"os"
@@ -19,10 +15,21 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"mangagopher/internal/access"
+	"mangagopher/internal/archive"
+	"mangagopher/internal/catalog"
+	obs "mangagopher/internal/observability"
+	"mangagopher/internal/reader"
+	"mangagopher/internal/scan"
 )
 
+type routes interface {
+	HandleFunc(string, func(http.ResponseWriter, *http.Request))
+}
+
 func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts, progress *reader.Progress, lists *catalog.ReadLists, collections *catalog.Collections, jobs *scan.Jobs, covers *reader.Covers) http.Handler {
-	mux := http.NewServeMux()
+	mux := obs.NewMux()
 	registerShelf(mux, lib, tags)
 	registerMihonBrowserLinks(mux)
 	registerMihonSeries(mux, lib, tags)
@@ -42,11 +49,11 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		}
 		users, err := accounts.Readers()
 		if err != nil {
-			http.Error(w, "无法读取账号", 500)
+			obs.Fail(w, err, "无法读取账号", 500)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(users)
+		encodeJSON(w, users)
 	})
 	mux.HandleFunc("PUT /api/readers/{user}/download", func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("user"), 10, 64)
@@ -61,7 +68,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			return
 		}
 		if err != nil {
-			http.Error(w, "无法保存下载权限", 500)
+			obs.Fail(w, err, "无法保存下载权限", 500)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -82,7 +89,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		case errors.Is(err, access.ErrPasswordChange):
 			http.Error(w, "密码已更改，请重试", 409)
 		case err != nil:
-			http.Error(w, "无法重置密码", 500)
+			obs.Fail(w, err, "无法重置密码", 500)
 		default:
 			w.WriteHeader(204)
 		}
@@ -97,7 +104,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		}
 		sources, err := lib.Sources()
 		if err != nil {
-			http.Error(w, "无法读取书库", 500)
+			obs.Fail(w, err, "无法读取书库", 500)
 			return
 		}
 		for _, source := range sources {
@@ -114,7 +121,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 	})
 	mux.HandleFunc("GET /api/library/version", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(struct {
+		encodeJSON(w, struct {
 			Version string `json:"version"`
 		}{lib.Version()})
 	})
@@ -156,16 +163,16 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(dirs)
+		encodeJSON(w, dirs)
 	})
 	mux.HandleFunc("GET /api/libraries", func(w http.ResponseWriter, r *http.Request) {
 		visible, err := readableSources(lib, currentUser(r))
 		if err != nil {
-			http.Error(w, "无法读取书库", 500)
+			obs.Fail(w, err, "无法读取书库", 500)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(visible)
+		encodeJSON(w, visible)
 	})
 	offline := func(w http.ResponseWriter, r *http.Request) {
 		if !currentUser(r).Admin {
@@ -195,11 +202,11 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		case errors.Is(err, catalog.ErrOfflineLibrary), errors.Is(err, catalog.ErrOfflineCandidatesChanged):
 			http.Error(w, err.Error(), http.StatusConflict)
 		case err != nil:
-			http.Error(w, "无法检查离线卷册", http.StatusInternalServerError)
+			obs.Fail(w, err, "无法检查离线卷册", http.StatusInternalServerError)
 		default:
 			w.Header().Set("Cache-Control", "private, no-store")
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(preview)
+			encodeJSON(w, preview)
 		}
 	}
 	mux.HandleFunc("GET /api/libraries/{id}/offline", offline)
@@ -252,11 +259,11 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		case errors.As(err, &limit):
 			http.Error(w, "文件不能超过 2 GiB", 413)
 		case err != nil:
-			http.Error(w, "无法导入卷册", 500)
+			obs.Fail(w, err, "无法导入卷册", 500)
 		default:
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(201)
-			json.NewEncoder(w).Encode(book)
+			encodeJSON(w, book)
 		}
 	})
 	mux.HandleFunc("PUT /api/libraries/{id}/scan-schedule", func(w http.ResponseWriter, r *http.Request) {
@@ -278,7 +285,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		case errors.Is(err, catalog.ErrScanHours):
 			http.Error(w, err.Error(), 400)
 		case err != nil:
-			http.Error(w, "无法保存扫描频率", 500)
+			obs.Fail(w, err, "无法保存扫描频率", 500)
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
@@ -299,10 +306,10 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		case errors.Is(err, catalog.ErrDuplicateLibraryName):
 			http.Error(w, err.Error(), 409)
 		case err != nil:
-			http.Error(w, "无法保存书库名称", 500)
+			obs.Fail(w, err, "无法保存书库名称", 500)
 		default:
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(source)
+			encodeJSON(w, source)
 		}
 	})
 	mux.HandleFunc("DELETE /api/libraries/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -323,7 +330,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		case errors.Is(err, catalog.ErrPrimaryLibrary):
 			http.Error(w, err.Error(), 409)
 		case err != nil:
-			http.Error(w, "无法移除书库", 500)
+			obs.Fail(w, err, "无法移除书库", 500)
 		default:
 			w.WriteHeader(http.StatusNoContent)
 		}
@@ -341,7 +348,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(201)
-		json.NewEncoder(w).Encode(source)
+		encodeJSON(w, source)
 	})
 	mux.HandleFunc("GET /api/duplicates", func(w http.ResponseWriter, r *http.Request) {
 		if !currentUser(r).Admin {
@@ -381,7 +388,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]any{"groups": items, "sizes": sizes, "keys": keys, "pages": pages})
+		encodeJSON(w, map[string]any{"groups": items, "sizes": sizes, "keys": keys, "pages": pages})
 	})
 	mux.HandleFunc("GET /api/books/{id}", func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))
@@ -389,16 +396,19 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			http.NotFound(w, r)
 			return
 		}
+		obs.Note(r.Context(), slog.String("book_id", book.ID), slog.String("library_id", book.LibraryID))
+		started := time.Now()
 		detail, err := tags.Detail(book)
+		obs.Note(r.Context(), obs.Elapsed("detail_ms", started))
 		if err != nil {
-			http.Error(w, "无法读取卷册详情", 500)
+			obs.Fail(w, err, "无法读取卷册详情", 500)
 			return
 		}
 		if r.URL.Query().Get("overview") == "1" {
 			user := currentUser(r)
 			page, err := progress.RecordedPage(user.ID, book.ID)
 			if err != nil {
-				http.Error(w, "无法读取进度", 500)
+				obs.Fail(w, err, "无法读取进度", 500)
 				return
 			}
 			writeJSON(w, r, struct {
@@ -413,7 +423,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 	mux.HandleFunc("GET /api/books", func(w http.ResponseWriter, r *http.Request) {
 		books, err := tags.Books(lib, r.URL.Query()["tag"])
 		if err != nil {
-			http.Error(w, "cannot load book tags", 500)
+			obs.Fail(w, err, "cannot load book tags", 500)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -423,7 +433,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 				visible = append(visible, book)
 			}
 		}
-		json.NewEncoder(w).Encode(visible)
+		encodeJSON(w, visible)
 	})
 	saveMetadata := func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
@@ -454,7 +464,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(book)
+		encodeJSON(w, book)
 	}
 	mux.HandleFunc("PUT /api/books/{id}/metadata", saveMetadata)
 	mux.HandleFunc("PATCH /api/books/{id}/metadata", saveMetadata)
@@ -470,7 +480,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			return
 		}
 		if err := tags.ApplyChanges(id, changes); err != nil {
-			http.Error(w, "无法保存标签", 500)
+			obs.Fail(w, err, "无法保存标签", 500)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -487,7 +497,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			return
 		}
 		if err := tags.Replace(id, values); err != nil {
-			http.Error(w, "cannot save tags", 500)
+			obs.Fail(w, err, "cannot save tags", 500)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -503,7 +513,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			}
 			sources, err := lib.Sources()
 			if err != nil {
-				http.Error(w, "无法读取书库", http.StatusInternalServerError)
+				obs.Fail(w, err, "无法读取书库", http.StatusInternalServerError)
 				return
 			}
 			for _, source := range sources {
@@ -534,12 +544,13 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			return
 		}
 		if err != nil {
-			http.Error(w, "cannot read library", 500)
+			obs.Fail(w, err, "cannot read library", 500)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		obs.Note(r.Context(), slog.Int64("job_id", id), slog.String("library_id", scope.LibraryID))
 		w.WriteHeader(http.StatusAccepted)
-		json.NewEncoder(w).Encode(map[string]int64{"id": id})
+		encodeJSON(w, map[string]int64{"id": id})
 	})
 	mux.HandleFunc("GET /api/tasks", func(w http.ResponseWriter, r *http.Request) {
 		if !currentUser(r).Admin {
@@ -548,12 +559,12 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		}
 		history, err := jobs.Recent(r.Context())
 		if err != nil {
-			http.Error(w, "无法读取任务记录", 500)
+			obs.Fail(w, err, "无法读取任务记录", 500)
 			return
 		}
 		sources, err := lib.Sources()
 		if err != nil {
-			http.Error(w, "无法读取书库", 500)
+			obs.Fail(w, err, "无法读取书库", 500)
 			return
 		}
 		active := make(map[string]bool, len(sources))
@@ -569,7 +580,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			tasks = append(tasks, taskStatus{Job: task, LibraryRemoved: task.LibraryID != "" && !active[task.LibraryID]})
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(tasks)
+		encodeJSON(w, tasks)
 	})
 	mux.HandleFunc("GET /api/books/{id}/contents", func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))
@@ -579,11 +590,11 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		}
 		contents, err := archive.EPUBContents(book.Path)
 		if err != nil {
-			http.Error(w, "无法读取章节目录", 500)
+			obs.Fail(w, err, "无法读取章节目录", 500)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(contents)
+		encodeJSON(w, contents)
 	})
 	mux.HandleFunc("GET /api/books/{id}/page-sizes", func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))
@@ -593,7 +604,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		}
 		pages, err := archive.PageSizes(r.Context(), book.Path, book.Pages)
 		if err != nil {
-			http.Error(w, "无法读取页面尺寸", http.StatusInternalServerError)
+			obs.Fail(w, err, "无法读取页面尺寸", http.StatusInternalServerError)
 			return
 		}
 		writePageSizes(w, r, pages)
@@ -609,6 +620,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		warm := query.Get("warm") == "1"
 		thumbnail := warm || query.Get("thumbnail") == "1"
 		convertPNG := !thumbnail && query.Get("convert") == "png"
+		obs.Note(r.Context(), slog.String("book_id", book.ID), slog.String("library_id", book.LibraryID), slog.Int("page", n))
 		ext := strings.ToLower(filepath.Ext(book.Path))
 		if thumbnail && ext == ".epub" {
 			http.NotFound(w, r)
@@ -620,6 +632,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			stamp = pageStamp(book.Path)
 		}
 		if warm {
+			obs.Note(r.Context(), slog.String("variant", "warm"))
 			w.Header().Set("Cache-Control", "private, no-store")
 			if stamp != "" {
 				for _, page := range []int{n, n + 1, n - 1, n + 2} {
@@ -628,6 +641,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 					}
 					key := pageValidator(book, page, stamp, thumbnailVariant)
 					if err := covers.WarmPreview(r.Context(), book.Path, page, key); err != nil {
+						obs.Note(r.Context(), slog.Bool("warm_incomplete", true))
 						break
 					}
 				}
@@ -636,18 +650,24 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			return
 		}
 		variant := ""
+		mode := "original"
 		switch {
 		case thumbnail:
 			variant = thumbnailVariant
+			mode = "thumbnail"
 		case convertPNG:
 			variant = "-png-v1"
+			mode = "png"
 		case (ext == ".cbz" || ext == ".zip") && query.Get("quality") == "save" && !strings.HasPrefix(r.URL.Path, "/api/v1/"):
 			variant = readingVariant
+			mode = "save"
 		}
+		obs.Note(r.Context(), slog.String("variant", mode))
 		validator := pageValidator(book, n, stamp, variant)
 		if validator != "" && r.Header.Get("If-None-Match") == validator {
 			w.Header().Set("ETag", validator)
 			w.Header().Set("Cache-Control", "private, no-cache")
+			obs.Note(r.Context(), slog.String("cache", "validated"))
 			w.WriteHeader(http.StatusNotModified)
 			return
 		}
@@ -656,11 +676,13 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			if r.Context().Err() != nil {
 				return
 			}
+			obs.Note(r.Context(), slog.Bool("original_fallback", err != nil || data == nil))
 			if err == nil && data != nil {
 				serveImage(w, r, data, validator)
 				return
 			}
 			if err != nil {
+				obs.Event(r.Context(), "page.fallback", time.Now(), err, slog.Int("page", n), slog.String("book_id", book.ID))
 				// A transient decode failure should not pin the fallback in a client cache.
 				validator = ""
 				w.Header().Set("Cache-Control", "private, no-store")
@@ -669,7 +691,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		if thumbnail {
 			data, err := covers.Preview(r.Context(), book.Path, n, validator)
 			if err != nil {
-				http.Error(w, "cannot render page thumbnail", http.StatusInternalServerError)
+				obs.Fail(w, err, "cannot render page thumbnail", http.StatusInternalServerError)
 				return
 			}
 			serveImage(w, r, data, validator)
@@ -692,7 +714,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			return
 		}
 		if err != nil {
-			http.Error(w, "cannot open page", 500)
+			obs.Fail(w, err, "cannot open page", 500)
 			return
 		}
 		defer stream.Close()
@@ -701,7 +723,10 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			w.Header().Set("Cache-Control", "private, no-cache")
 		}
 		w.Header().Set("Content-Type", kind)
-		io.Copy(w, stream)
+		if _, err := io.Copy(w, stream); err != nil {
+			obs.Failed(w, err, "page.stream")
+			panic(http.ErrAbortHandler)
+		}
 	}
 	mux.HandleFunc("GET /api/books/{id}/pages/{page}", servePage)
 	registerMihonPages(mux, lib, servePage)

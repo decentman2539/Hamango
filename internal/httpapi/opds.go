@@ -1,14 +1,14 @@
 package httpapi
 
 import (
-	"encoding/json"
-	"mangagopher/internal/archive"
 	"net/http"
 	"net/url"
 	"strconv"
 
 	"mangagopher/internal/access"
+	"mangagopher/internal/archive"
 	"mangagopher/internal/catalog"
+	obs "mangagopher/internal/observability"
 )
 
 const opdsType = "application/opds+json"
@@ -75,14 +75,14 @@ func writeOPDSPage(w http.ResponseWriter, r *http.Request, title, term string, p
 	feed["links"] = links
 	feed["metadata"] = map[string]any{"title": title, "numberOfItems": total, "itemsPerPage": size, "currentPage": page}
 	w.Header().Set("Content-Type", opdsType)
-	json.NewEncoder(w).Encode(feed)
+	encodeJSON(w, feed)
 }
 
-func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags) {
+func registerOPDS(mux routes, lib *catalog.Library, store *catalog.Tags) {
 	mux.HandleFunc("GET "+opdsRoot, func(w http.ResponseWriter, r *http.Request) {
 		sources, err := lib.Sources()
 		if err != nil {
-			http.Error(w, "无法读取书库", 500)
+			obs.Fail(w, err, "无法读取书库", 500)
 			return
 		}
 		navigation := groupLinks()
@@ -92,7 +92,7 @@ func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags)
 			}
 		}
 		w.Header().Set("Content-Type", opdsType)
-		json.NewEncoder(w).Encode(map[string]any{"metadata": map[string]string{"title": "MangaGopher"}, "links": []opdsLink{{Href: opdsRoot, Rel: "self", Type: opdsType}, opdsSearchLink}, "navigation": navigation})
+		encodeJSON(w, map[string]any{"metadata": map[string]string{"title": "MangaGopher"}, "links": []opdsLink{{Href: opdsRoot, Rel: "self", Type: opdsType}, opdsSearchLink}, "navigation": navigation})
 	})
 	feedHandler := func(browse bool) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -104,7 +104,7 @@ func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags)
 			sources, err := readableSources(lib, currentUser(r))
 			libraries := libraryScope(sources, r.PathValue("id"))
 			if err != nil {
-				http.Error(w, "无法读取书库", 500)
+				obs.Fail(w, err, "无法读取书库", 500)
 				return
 			}
 			if r.PathValue("id") != "" && len(libraries) != 1 {
@@ -123,7 +123,7 @@ func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags)
 			if browse {
 				series, err := store.SeriesPage(r.Context(), libraries, term, size, (page-1)*size)
 				if err != nil {
-					http.Error(w, "无法查询系列", 500)
+					obs.Fail(w, err, "无法查询系列", 500)
 					return
 				}
 
@@ -141,7 +141,7 @@ func registerOPDS(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags)
 				}
 				shelf, err := store.Shelf(r.Context(), catalog.ShelfFilter{Series: series, Search: term, Libraries: libraries, UserID: user.ID, Limit: size, Offset: (page - 1) * size})
 				if err != nil {
-					http.Error(w, "无法查询书目", 500)
+					obs.Fail(w, err, "无法查询书目", 500)
 					return
 				}
 				total = shelf.Total

@@ -7,9 +7,10 @@ import (
 	"net/http"
 
 	"mangagopher/internal/catalog"
+	obs "mangagopher/internal/observability"
 )
 
-func registerSeriesMetadata(mux *http.ServeMux, lib *catalog.Library, store *catalog.Tags) {
+func registerSeriesMetadata(mux routes, lib *catalog.Library, store *catalog.Tags) {
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		library := r.URL.Query().Get("library")
 		ref := catalog.SeriesRef{LibraryID: library, Series: r.URL.Query().Get("series")}
@@ -64,10 +65,10 @@ func registerSeriesMetadata(mux *http.ServeMux, lib *catalog.Library, store *cat
 		case errors.Is(err, catalog.ErrSeriesLink), errors.Is(err, catalog.ErrSeriesDirection), errors.Is(err, catalog.ErrSeriesStatus), errors.Is(err, catalog.ErrSeriesAgeRating), errors.Is(err, catalog.ErrSeriesTotalBookCount):
 			http.Error(w, err.Error(), 400)
 		case err != nil:
-			http.Error(w, "无法访问系列资料", 500)
+			obs.Fail(w, err, "无法访问系列资料", 500)
 		default:
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(response)
+			encodeJSON(w, response)
 		}
 	}
 	mux.HandleFunc("GET /api/series/metadata", handler)

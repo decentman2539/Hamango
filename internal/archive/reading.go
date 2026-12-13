@@ -3,10 +3,14 @@ package archive
 import (
 	"archive/zip"
 	"context"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
+
+	obs "mangagopher/internal/observability"
 )
 
 // Only readers populate this cache. A library scan should not evict a book in use.
@@ -60,6 +64,7 @@ func OpenForReading(ctx context.Context, path string) (*Volume, error) {
 }
 
 func (c *readingCache) open(ctx context.Context, path string) (*Volume, error) {
+	start := time.Now()
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, err
@@ -117,6 +122,7 @@ func (c *readingCache) open(ctx context.Context, path string) (*Volume, error) {
 			return nil, ctx.Err()
 		}
 	}
+	obs.Note(ctx, slog.Bool("archive_hit", hit), obs.Elapsed("archive_ms", start))
 	if e.err != nil || ctx.Err() != nil {
 		release()
 		if e.err != nil {

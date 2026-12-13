@@ -5,13 +5,16 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"log"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
+
+	obs "mangagopher/internal/observability"
 )
 
 type Report struct {
+	RunID       string         `json:"-"`
 	OpenReasons map[string]int `json:"openReasons,omitempty"`
 	Directories int            `json:"directories,omitempty"`
 	Books       int            `json:"books"`
@@ -100,7 +103,12 @@ func NewJobs(db *sql.DB, refresh func(libraryID string, retryFailed bool, update
 			}
 		}
 	}
-	_, err = db.Exec("UPDATE scan_jobs SET state='interrupted',finished=? WHERE state='running'", time.Now().UnixMilli())
+	result, err := db.Exec("UPDATE scan_jobs SET state='interrupted',finished=? WHERE state='running'", time.Now().UnixMilli())
+	if err == nil {
+		if count, _ := result.RowsAffected(); count > 0 {
+			obs.Warn(context.Background(), "scan.interrupted", "interrupted", slog.Int64("count", count))
+		}
+	}
 	jobs := &Jobs{db: db, refresh: refresh}
 	if len(maintenance) > 0 {
 		jobs.maintenance = maintenance[0]
@@ -141,6 +149,7 @@ func (j *Jobs) start(scope Scope, retryFailed, exclusive bool, scanBatch func() 
 		if retryFailed {
 			j.retryRequested = true
 		}
+		obs.Event(context.Background(), "scan.coalesced", time.Now(), nil, slog.Int64("job_id", j.active), slog.Bool("retry_failed", retryFailed))
 		return j.active, nil
 	}
 	result, err := j.db.Exec("INSERT INTO scan_jobs(state,started,library_id,library_name,kind) VALUES('running',?,?,?,?)", time.Now().UnixMilli(), scope.LibraryID, scope.LibraryName, scope.Kind)
@@ -162,12 +171,22 @@ func (j *Jobs) start(scope Scope, retryFailed, exclusive bool, scanBatch func() 
 
 func (j *Jobs) run(id int64, scope Scope, retryFailed bool, scanBatch func() (Report, error)) {
 	defer j.workers.Done()
-	update := func(progress Progress) { j.live.Store(&liveProgress{id, progress}) }
+	started := time.Now()
+	obs.Event(context.Background(), "scan.start", started, nil, slog.Int64("job_id", id), slog.String("library_id", scope.LibraryID), slog.String("kind", scope.kindName()), slog.Bool("retry_failed", retryFailed), slog.Bool("directory_batch", scanBatch != nil))
+	last := started
+	update := func(progress Progress) {
+		j.live.Store(&liveProgress{id, progress})
+		if time.Since(last) >= 30*time.Second {
+			last = time.Now()
+			obs.Event(context.Background(), "scan.progress", started, nil, slog.Int64("job_id", id), slog.String("phase", progress.Phase), slog.Int("processed", progress.Processed), slog.Int("total", progress.Total))
+		}
+	}
 	var report Report
 	var err error
 	if scanBatch != nil {
 		report, err = scanBatch()
 		if err != nil {
+			obs.Event(context.Background(), "scan.reconcile", started, err, slog.Int64("job_id", id))
 			report, err = j.refresh(scope.LibraryID, false, update)
 		}
 	} else if scope.Kind == Scan {
@@ -179,6 +198,7 @@ func (j *Jobs) run(id int64, scope Scope, retryFailed bool, scanBatch func() (Re
 	if scope.Kind == Scan && j.retryRequested && !retryFailed {
 		j.mu.Unlock()
 		first := report
+		obs.Event(context.Background(), "scan.retry", started, err, slog.Int64("job_id", id), slog.String("run_id", report.RunID))
 		report, err = j.refresh(scope.LibraryID, true, update)
 		report.Opened += first.Opened
 		report.Directories += first.Directories
@@ -192,11 +212,22 @@ func (j *Jobs) run(id int64, scope Scope, retryFailed bool, scanBatch func() (Re
 	}
 	defer j.mu.Unlock()
 	state, encoded := scanResult(report, err)
+	reportJob(id, scope, started, state, report, err)
 	if _, err = j.db.Exec("UPDATE scan_jobs SET state=?,finished=?,report=? WHERE id=?", state, time.Now().UnixMilli(), string(encoded), id); err != nil {
-		log.Printf("cannot save scan job %d: %v", id, err)
+		obs.Event(context.Background(), "scan.persist", started, err, slog.Int64("job_id", id))
 	}
 	j.live.Store(nil)
 	j.active = 0
+}
+
+func (scope Scope) kindName() string {
+	if scope.Kind == Scan {
+		return "scan"
+	}
+	return string(scope.Kind)
+}
+func reportJob(id int64, scope Scope, started time.Time, state string, report Report, err error) {
+	obs.Event(context.Background(), "scan.finish", started, err, slog.Int64("job_id", id), slog.String("run_id", report.RunID), slog.String("kind", scope.kindName()), slog.String("library_id", scope.LibraryID), slog.String("state", state), slog.Int("books", report.Books), slog.Int("opened", report.Opened), slog.Any("open_reasons", report.OpenReasons), slog.Int("directories", report.Directories), slog.Int("warnings", len(report.Errors)))
 }
 
 func scanResult(report Report, err error) (string, []byte) {
@@ -213,7 +244,11 @@ func scanResult(report Report, err error) (string, []byte) {
 
 func (j *Jobs) RecordStartup(started time.Time, report Report) error {
 	state, encoded := scanResult(report, nil)
-	_, err := j.db.Exec("INSERT INTO scan_jobs(state,started,finished,report) VALUES(?,?,?,?)", state, started.UnixMilli(), time.Now().UnixMilli(), string(encoded))
+	res, err := j.db.Exec("INSERT INTO scan_jobs(state,started,finished,report) VALUES(?,?,?,?)", state, started.UnixMilli(), time.Now().UnixMilli(), string(encoded))
+	if err == nil {
+		id, _ := res.LastInsertId()
+		reportJob(id, Scope{}, started, state, report, nil)
+	}
 	return err
 }
 

@@ -8,11 +8,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"time"
 
 	"mangagopher/internal/catalog"
+	obs "mangagopher/internal/observability"
 	"mangagopher/internal/reader"
 )
 
@@ -26,7 +28,7 @@ func writeCover(w http.ResponseWriter, r *http.Request, covers *reader.Covers, d
 	http.ServeContent(w, r, "cover.jpg", time.Time{}, bytes.NewReader(data))
 }
 
-func registerCovers(mux *http.ServeMux, lib *catalog.Library, covers *reader.Covers) {
+func registerCovers(mux routes, lib *catalog.Library, covers *reader.Covers) {
 	candidates := func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))
 		if !ok || !currentUser(r).CanRead(book.LibraryID) {
@@ -41,11 +43,11 @@ func registerCovers(mux *http.ServeMux, lib *catalog.Library, covers *reader.Cov
 		if r.PathValue("candidate") == "" {
 			items, err := covers.Candidates(r.Context(), book.ID)
 			if err != nil {
-				http.Error(w, "无法读取封面", 500)
+				obs.Fail(w, err, "无法读取封面", 500)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(items)
+			encodeJSON(w, items)
 			return
 		}
 		id, err := strconv.ParseInt(r.PathValue("candidate"), 10, 64)
@@ -66,7 +68,7 @@ func registerCovers(mux *http.ServeMux, lib *catalog.Library, covers *reader.Cov
 		case errors.Is(err, sql.ErrNoRows):
 			http.NotFound(w, r)
 		case err != nil:
-			http.Error(w, "无法访问封面", 500)
+			obs.Fail(w, err, "无法访问封面", 500)
 		case image != nil:
 			w.Header().Set("Content-Type", "image/jpeg")
 			http.ServeContent(w, r, "cover.jpg", time.Time{}, bytes.NewReader(image))
@@ -85,6 +87,7 @@ func registerCovers(mux *http.ServeMux, lib *catalog.Library, covers *reader.Cov
 			http.NotFound(w, r)
 			return
 		}
+		obs.Note(r.Context(), slog.String("book_id", book.ID), slog.String("library_id", book.LibraryID))
 		var data []byte
 		var err error
 		if r.URL.Query().Has("page") {
@@ -102,7 +105,7 @@ func registerCovers(mux *http.ServeMux, lib *catalog.Library, covers *reader.Cov
 			data, err = covers.Image(r.Context(), book.ID, book.Path, book.FileVersion(), book.Pages)
 		}
 		if err != nil {
-			http.Error(w, "无法生成封面", 500)
+			obs.Fail(w, err, "无法生成封面", 500)
 			return
 		}
 		if !r.URL.Query().Has("page") {
@@ -139,7 +142,7 @@ func registerCovers(mux *http.ServeMux, lib *catalog.Library, covers *reader.Cov
 		case errors.Is(err, reader.ErrInvalidCover):
 			http.Error(w, err.Error(), 400)
 		case err != nil:
-			http.Error(w, "无法保存封面", 500)
+			obs.Fail(w, err, "无法保存封面", 500)
 		default:
 			w.WriteHeader(204)
 		}
@@ -156,7 +159,7 @@ func registerCovers(mux *http.ServeMux, lib *catalog.Library, covers *reader.Cov
 			return
 		}
 		if err := covers.Select(book.ID, page, book.Pages); err != nil {
-			http.Error(w, "无法保存封面", 500)
+			obs.Fail(w, err, "无法保存封面", 500)
 			return
 		}
 		w.WriteHeader(204)

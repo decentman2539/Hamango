@@ -5,13 +5,14 @@ import (
 	"database/sql"
 	"errors"
 	"io"
-	"log"
 	"os"
 	"path/filepath"
 	"strings"
 	"syscall"
+	"time"
 
 	"mangagopher/internal/archive"
+	obs "mangagopher/internal/observability"
 )
 
 var ErrInvalidImport = errors.New("无法读取卷册文件")
@@ -266,7 +267,7 @@ func (lib *Library) finishCrossFilesystemMove(sources []Source, path, target, st
 		return Book{}, errors.Join(err, os.Remove(backupPath), os.Remove(target))
 	}
 	if err := os.Remove(backupPath); err != nil {
-		log.Printf("clean up moved volume backup %q: %v", backupPath, err)
+		obs.Event(context.Background(), "import.cleanup", time.Now(), err)
 	}
 	return book, nil
 }

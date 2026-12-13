@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"mangagopher/internal/access"
+	obs "mangagopher/internal/observability"
 	"mangagopher/internal/reader"
 )
 
@@ -20,11 +21,11 @@ func readerPreferences(accounts *access.Accounts, progress *reader.Progress) htt
 		case http.MethodGet:
 			preferences, err := progress.Preferences(user.ID)
 			if err != nil {
-				http.Error(w, "无法加载阅读设置", 500)
+				obs.Fail(w, err, "无法加载阅读设置", 500)
 				return
 			}
 			w.Header().Set("Content-Type", "application/json")
-			json.NewEncoder(w).Encode(preferences)
+			encodeJSON(w, preferences)
 		case http.MethodPut:
 			var preferences reader.Preferences
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&preferences); err != nil {
@@ -37,7 +38,7 @@ func readerPreferences(accounts *access.Accounts, progress *reader.Progress) htt
 				return
 			}
 			if err != nil {
-				http.Error(w, "无法保存设置", 500)
+				obs.Fail(w, err, "无法保存设置", 500)
 				return
 			}
 			w.WriteHeader(204)

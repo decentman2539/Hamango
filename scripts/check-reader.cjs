@@ -2265,9 +2265,14 @@ with ZipFile(sys.argv[1], 'a') as book:
         if (n === 3 && attempts.get(n) <= 3) return route.fulfill({status:503})
         return route.continue()
       })
+      const diagnostic = admin.waitForResponse(r => r.url()===base+'/api/me/diagnostics' && r.request().postDataJSON().kind==='thumbnail')
       await admin.keyboard.press('t')
       const grid = admin.locator('.preview-grid button')
       await grid.nth(2).locator('.retry').waitFor()
+      const sample = await diagnostic
+      assert.equal(sample.status(),204)
+      assert.equal(sample.request().postDataJSON().failed,true)
+      assert(!sample.request().postData().includes(book.id))
       assert.equal(attempts.get(1), 2)
       assert.equal(attempts.get(3), 3)
       await grid.first().locator('img').evaluate(img => img.decode())
@@ -2296,6 +2301,24 @@ with ZipFile(sys.argv[1], 'a') as book:
         release()
         await admin.unrouteAll({behavior:'ignoreErrors'})
       }
+      // Delay decode without slowing the network. The browser must report the
+      // response ID of this page, not a prefetched image or the diagnostic POST.
+      await admin.addInitScript(() => {
+        const decode = HTMLImageElement.prototype.decode
+        HTMLImageElement.prototype.decode = async function () {
+          await decode.call(this)
+          if (this.src.includes('/pages/1?')) await new Promise(resolve => setTimeout(resolve, 1550))
+        }
+      })
+      await admin.route('**/pages/1?*', route => route.continue())
+      const original = admin.waitForResponse(r => r.url().includes('/pages/1?') && !r.url().includes('warm=1'))
+      const slowPage = admin.waitForResponse(r => r.url()===base+'/api/me/diagnostics' && r.request().postDataJSON().kind==='page')
+      await open('ltr')
+      const response = await slowPage
+      const data = response.request().postDataJSON()
+      assert.equal(response.status(), 204)
+      assert(!data.failed && data.ready >= 1500)
+      assert(data.requestId && data.requestId === (await original).headers()['x-request-id'])
       return
     }
     if (process.argv.includes('--comic-buffer')) {

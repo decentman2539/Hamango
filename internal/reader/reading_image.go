@@ -3,10 +3,15 @@ package reader
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/binary"
+	"errors"
+	"log/slog"
 	"sync"
+	"time"
 
 	"mangagopher/internal/archive"
+	obs "mangagopher/internal/observability"
 )
 
 // ReadingImage returns a smaller JPEG or WebP, or nil to stream the original.
@@ -16,8 +21,10 @@ func (c *Covers) ReadingImage(ctx context.Context, path string, page int, versio
 		return nil, err
 	}
 	if data, ok := c.reading.get(version); ok {
+		obs.Note(ctx, slog.String("cache", "memory"))
 		return data, nil
 	}
+	obs.Note(ctx, slog.String("cache", "bypass"))
 	// Only work that might decode pixels needs to queue behind a renderer.
 	volume, err := archive.OpenForReading(ctx, path)
 	if err != nil {
@@ -37,12 +44,17 @@ func (c *Covers) ReadingImage(ctx context.Context, path string, page int, versio
 	// spend a database lookup and write on expensive, versioned pages.
 	persist := version != "" && size >= 1<<20
 	if persist {
+		start := time.Now()
 		var hit []byte
 		if err := c.db.QueryRowContext(ctx, "SELECT image FROM reading_images WHERE version=?", version).Scan(&hit); err == nil {
+			obs.Note(ctx, slog.String("cache", "disk"))
 			c.reading.put(version, hit)
 			return hit, nil
+		} else if !errors.Is(err, sql.ErrNoRows) {
+			obs.Event(ctx, "cache.reading_read", start, err)
 		}
 	}
+	noteCache(ctx, false)
 	return c.budget.run(ctx, version, readingPage, func() ([]byte, error) {
 		if data, ok := c.reading.get(version); ok {
 			return data, nil
@@ -61,7 +73,10 @@ func (c *Covers) ReadingImage(ctx context.Context, path string, page int, versio
 		if persist && len(data) > 0 && len(data) <= 1<<20 {
 			// Cache failures must not turn a successful conversion into an
 			// original download. The insert trigger bounds the FIFO atomically.
-			_, _ = c.db.ExecContext(ctx, "INSERT OR IGNORE INTO reading_images VALUES(?,?)", version, data)
+			start := time.Now()
+			if _, err := c.db.ExecContext(ctx, "INSERT OR IGNORE INTO reading_images VALUES(?,?)", version, data); err != nil {
+				obs.Event(ctx, "cache.reading_write", start, err)
+			}
 		}
 		return data, nil
 	})

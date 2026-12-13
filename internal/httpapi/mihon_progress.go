@@ -8,10 +8,11 @@ import (
 
 	"mangagopher/internal/access"
 	"mangagopher/internal/catalog"
+	obs "mangagopher/internal/observability"
 	"mangagopher/internal/reader"
 )
 
-func registerMihonProgress(mux *http.ServeMux, accounts *access.Accounts, lib *catalog.Library, progress *reader.Progress) {
+func registerMihonProgress(mux routes, accounts *access.Accounts, lib *catalog.Library, progress *reader.Progress) {
 	if progress == nil {
 		return
 	}
@@ -48,7 +49,7 @@ func registerMihonProgress(mux *http.ServeMux, accounts *access.Accounts, lib *c
 			err = progress.Save(user.ID, book.ID, payload.Page)
 		}
 		if err != nil {
-			http.Error(w, "无法更新进度", 500)
+			obs.Fail(w, err, "无法更新进度", 500)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)

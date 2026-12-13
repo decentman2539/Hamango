@@ -1,3 +1,4 @@
+import {observeLoads} from './diagnostics'
 import {createApp} from 'vue'
 import {createRouter,createWebHashHistory,type RouteLocationNormalized} from 'vue-router'
 import Search from './Search.vue'
@@ -64,4 +65,5 @@ router.beforeEach((to,from)=>{
   readingShelfPosition = {path: from.fullPath, left: window.scrollX, top: window.scrollY, focus: history.state?.shelfFocus, entry: history.state?.position}
  }
 })
+observeLoads()
 createApp(App).use(router).mount('#app')

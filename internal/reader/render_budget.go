@@ -4,11 +4,15 @@ import (
 	"container/list"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
+
+	obs "mangagopher/internal/observability"
 )
 
 type renderPriority int
@@ -235,6 +239,7 @@ func (q *renderQueue) acquire(ctx context.Context, mu *sync.Mutex, priority rend
 // Only online work queues for slots. Background work starts when idle,
 // one image at a time. Empty keys are unversioned and cannot share results.
 func (b *renderBudget) run(ctx context.Context, key string, priority renderPriority, generate func() ([]byte, error)) ([]byte, error) {
+	started := time.Now()
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -263,6 +268,7 @@ func (b *renderBudget) run(ctx context.Context, key string, priority renderPrior
 				if errors.Is(j.err, context.Canceled) || errors.Is(j.err, context.DeadlineExceeded) {
 					continue
 				}
+				obs.Note(ctx, obs.Elapsed("queue_ms", started), slog.String("cache", "shared"))
 				return j.data, j.err
 			}
 		}
@@ -290,6 +296,7 @@ func (b *renderBudget) run(ctx context.Context, key string, priority renderPrior
 			}
 			b.mu.Unlock()
 		}()
+		obs.Note(ctx, obs.Elapsed("queue_ms", started))
 		if acquired {
 			job.data, job.err = generate()
 		}

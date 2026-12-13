@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"mangagopher/internal/access"
+	obs "mangagopher/internal/observability"
 )
 
 func requestUser(accounts *access.Accounts, r *http.Request) (access.User, error) {
@@ -40,7 +41,7 @@ func opdsCredentialRequest(r *http.Request) bool {
 	return ok && found && id != "" && (resource == "cover" || resource == "file")
 }
 
-func registerAPIKeys(mux *http.ServeMux, accounts *access.Accounts) {
+func registerAPIKeys(mux routes, accounts *access.Accounts) {
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		user, err := accounts.Resolve(sessionToken(r))
 		if err != nil {
@@ -75,12 +76,12 @@ func registerAPIKeys(mux *http.ServeMux, accounts *access.Accounts) {
 		case errors.Is(err, access.ErrKeyLabel):
 			http.Error(w, err.Error(), 400)
 		case err != nil:
-			http.Error(w, "密钥操作失败", 500)
+			obs.Fail(w, err, "密钥操作失败", 500)
 		default:
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(status)
 			if status != http.StatusNoContent {
-				json.NewEncoder(w).Encode(data)
+				encodeJSON(w, data)
 			}
 		}
 	}
