@@ -159,9 +159,13 @@ func (lib *Library) updateMetadata(id string, change func(MetadataEdit) (Metadat
 	}
 	lib.mu.Lock()
 	defer lib.mu.Unlock()
-	lib.books[lib.byID[id]] = book
+	old := &lib.books[lib.byID[id]]
+	changed := recommendationFields(old) != recommendationFields(&book)
+	*old = book
 	lib.duplicates = nil
-	lib.bookRevision++
+	if changed {
+		lib.booksChanged(id)
+	}
 	return book, nil
 }
 

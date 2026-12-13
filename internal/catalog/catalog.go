@@ -49,21 +49,22 @@ type Book struct {
 }
 
 type Library struct {
-	primaryID     string
-	imported      map[string]*SourceMetadata    // Loaded once, keyed by stable volume identity.
-	invalidZIP    map[string]scan.File          // Previous scan, guarded by scanMu.
-	restoredIndex map[string]restoredShelfEntry // Released after the startup scan reconciles the on-disk index.
-	db            *sql.DB
-	scanMu        sync.Mutex
-	mu            sync.RWMutex
-	books         []Book
-	duplicates    []DuplicateGroup
-	documents     map[string][]string
-	series        map[SeriesRef]bool
-	byID          map[string]int
-	fileChanges   chan map[string]struct{} // Single producer under scanMu.
-	version       string
-	bookRevision  uint64 // Published books and manual edits, independent of reading progress.
+	primaryID      string
+	imported       map[string]*SourceMetadata    // Loaded once, keyed by stable volume identity.
+	invalidZIP     map[string]scan.File          // Previous scan, guarded by scanMu.
+	restoredIndex  map[string]restoredShelfEntry // Released after the startup scan reconciles the on-disk index.
+	db             *sql.DB
+	scanMu         sync.Mutex
+	mu             sync.RWMutex
+	books          []Book
+	duplicates     []DuplicateGroup
+	documents      map[string][]string
+	series         map[SeriesRef]bool
+	byID           map[string]int
+	fileChanges    chan map[string]struct{} // Single producer under scanMu.
+	version        string
+	bookRevision   uint64       // Changes requiring full snapshot comparison.
+	onBooksChanged func(string) // Called under mu with an edited ID or "" for a scan.
 }
 
 func Load(root string, db *sql.DB) (*Library, error) {
@@ -600,7 +601,7 @@ func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChang
 	lib.mu.Lock()
 	if changed {
 		lib.duplicates = nil
-		lib.bookRevision++
+		lib.booksChanged("")
 		lib.version = strconv.FormatInt(time.Now().UnixNano(), 36)
 	}
 	lib.series = series

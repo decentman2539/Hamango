@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -19,10 +20,15 @@ type indexedBook struct {
 	pairs, creators, tags []string
 }
 
-func indexRecommendation(input recommendationInput, tags []string) *indexedBook {
-	b := &indexedBook{recommendationInput: input, key: recommendationTitle(input.title)}
+func (b *indexedBook) indexTitle() {
+	b.key = recommendationTitle(b.title)
 	b.stem, b.volume = titleStem(b.key)
 	b.pairs = titlePairs(b.key)
+}
+
+func indexRecommendation(input recommendationInput, tags []string) *indexedBook {
+	b := &indexedBook{recommendationInput: input}
+	b.indexTitle()
 	for _, field := range []string{input.writer, input.penciller} {
 		for _, name := range strings.Split(field, ",") {
 			if name = writerKey(name); name != "" {
@@ -57,149 +63,214 @@ func indexRecommendation(input recommendationInput, tags []string) *indexedBook 
 	return b
 }
 
-// Pairs contain only title characters. Creator and tag keys always include
-// their namespace, so all three can share the same postings.
+// One builder prepares a batch from the published maps. Readers keep using
+// those maps until the short publication step. Edits only touch the queue.
 type recommendationIndex struct {
 	mu       sync.RWMutex
-	library  *Library
-	revision uint64
 	books    map[string]*indexedBook
 	postings map[string][]*indexedBook
-	dirty    map[string]bool
+
+	work           sync.Mutex
+	library        *Library
+	revision       uint64
+	dirty, loading map[string]bool // present = edited, true = tags must be reloaded
+	building       chan struct{}
+	wake           chan struct{}
 }
 
 func (idx *recommendationIndex) invalidate(id string) {
-	idx.mu.Lock()
-	defer idx.mu.Unlock()
-	if idx.books[id] != nil {
-		idx.dirty[id] = true
+	idx.enqueue(id, true)
+}
+
+func (idx *recommendationIndex) enqueue(id string, reloadTags bool) {
+	idx.work.Lock()
+	defer idx.work.Unlock()
+	if id != "" && (idx.library != nil || idx.building != nil) {
+		if idx.dirty == nil {
+			idx.dirty = make(map[string]bool)
+		}
+		idx.dirty[id] = idx.dirty[id] || reloadTags
+	}
+	select {
+	case idx.wake <- struct{}{}:
+	default:
 	}
 }
 
-func (idx *recommendationIndex) replace(next *indexedBook) {
-	id := next.id
-	next.slot = len(idx.books)
-	if old := idx.books[id]; old != nil {
-		next.slot = old.slot
-		for _, keys := range [][]string{old.pairs, old.creators, old.tags} {
-			for _, k := range keys {
-				list := idx.postings[k]
-				if len(list) == 1 {
-					delete(idx.postings, k)
-					continue
-				}
-				i := slices.Index(list, old)
-				list[i] = list[len(list)-1]
-				list[len(list)-1] = nil
-				idx.postings[k] = list[:len(list)-1]
-			}
-		}
-	}
-	idx.books[id] = next
-	for _, keys := range [][]string{next.pairs, next.creators, next.tags} {
-		for _, k := range keys {
-			idx.postings[k] = append(idx.postings[k], next)
-		}
-	}
+func recommendationFields(b *Book) recommendationInput {
+	return recommendationInput{b.ID, b.LibraryID, b.Title, b.Writer, b.Penciller, b.Number}
 }
 
-// While publishing a scan, compare just the fields used by the index. Copy
-// changed inputs under the catalog lock, then release it before reading tags.
-func (idx *recommendationIndex) changes(lib *Library) (uint64, []recommendationInput, []string) {
+// Compare only inputs used for ranking. The builder owns the maps for
+// writing, so reading them needs no additional lock during preparation.
+func (idx *recommendationIndex) changes(lib *Library, reset bool, dirty map[string]bool) (uint64, []recommendationInput, []*indexedBook, bool) {
 	lib.mu.RLock()
 	defer lib.mu.RUnlock()
 	var changed []recommendationInput
-	if len(idx.books) == 0 {
+	bulk := reset || len(dirty)*4 >= len(lib.books)
+	if bulk {
 		changed = make([]recommendationInput, 0, len(lib.books))
 	}
-	var removed []string
 	add := func(b *Book) {
-		in := recommendationInput{b.ID, b.LibraryID, b.Title, b.Writer, b.Penciller, b.Number}
-		if old := idx.books[b.ID]; old == nil || old.recommendationInput != in || idx.dirty[b.ID] {
+		in := recommendationFields(b)
+		if old := idx.books[b.ID]; reset || old == nil || old.recommendationInput != in || dirty[b.ID] {
 			changed = append(changed, in)
 		}
 	}
-	if idx.revision != lib.bookRevision {
-		for id := range idx.books {
-			if _, ok := lib.byID[id]; !ok {
-				removed = append(removed, id)
-			}
-		}
+	if bulk || idx.revision != lib.bookRevision {
 		for i := range lib.books {
 			add(&lib.books[i])
 		}
 	} else {
-		for id := range idx.dirty {
+		for id := range dirty {
 			if i, ok := lib.byID[id]; ok {
 				add(&lib.books[i])
 			}
 		}
 	}
-	return lib.bookRevision, changed, removed
+	// Any removal requires dense slots again. For a large replacement it is
+	// cheaper to build new lists than to copy and patch the old ones.
+	rebuild := reset || len(changed)*4 >= len(lib.books)
+	if !rebuild && idx.revision != lib.bookRevision {
+		for id := range idx.books {
+			if _, ok := lib.byID[id]; !ok {
+				rebuild = true
+				break
+			}
+		}
+	}
+	var retained []*indexedBook
+	if rebuild && !reset && len(changed) < len(lib.books) {
+		retained = make([]*indexedBook, 0, len(lib.books)-len(changed))
+		for i := range lib.books {
+			b := &lib.books[i]
+			if old := idx.books[b.ID]; old != nil && old.recommendationInput == recommendationFields(b) && !dirty[b.ID] {
+				retained = append(retained, old)
+			}
+		}
+	}
+	return lib.bookRevision, changed, retained, rebuild
 }
 
-// WarmRecommendations is also the lazy path when a request arrives during
-// startup. Only one builder runs, and warm lookups share a read lock.
-func (s *Tags) WarmRecommendations(ctx context.Context, lib *Library) error {
-	idx := &s.recommendations
-	idx.mu.RLock()
-	lib.mu.RLock()
-	ready := idx.library == lib && idx.revision == lib.bookRevision && len(idx.dirty) == 0
-	lib.mu.RUnlock()
-	idx.mu.RUnlock()
-	if ready {
-		return ctx.Err()
+// Postings have separate namespaces for title pairs, creators, and tags.
+func addPostings(lists map[string][]*indexedBook, b *indexedBook) {
+	for _, keys := range [][]string{b.pairs, b.creators, b.tags} {
+		for _, k := range keys {
+			lists[k] = append(lists[k], b)
+		}
 	}
-	idx.mu.Lock()
-	defer idx.mu.Unlock()
+}
+
+// Prepare replacement lists outside the publication lock. Each affected
+// list is visited once, including tags shared by the entire catalog.
+func (idx *recommendationIndex) publish(ctx context.Context, updates, retained []*indexedBook, rebuild bool) error {
+	books := make(map[string]*indexedBook, len(updates)+len(retained))
+	lists := make(map[string][]*indexedBook)
+	if rebuild {
+		// Keep consecutive records together in hot posting lists.
+		add := func(b *indexedBook) {
+			b.slot = len(books)
+			books[b.id] = b
+			addPostings(lists, b)
+		}
+		for _, b := range updates {
+			add(b)
+		}
+		for _, b := range retained {
+			// The old slot is still in use by concurrent readers.
+			copy := *b
+			add(&copy)
+		}
+	} else {
+		slot := len(idx.books)
+		for _, b := range updates {
+			books[b.id] = b
+			if old := idx.books[b.id]; old != nil {
+				b.slot = old.slot
+				for _, keys := range [][]string{old.pairs, old.creators, old.tags} {
+					for _, k := range keys {
+						lists[k] = nil
+					}
+				}
+			} else {
+				b.slot = slot
+				slot++
+			}
+		}
+		for k := range lists {
+			old := idx.postings[k]
+			kept := make([]*indexedBook, 0, len(old))
+			for _, b := range old {
+				if books[b.id] == nil {
+					kept = append(kept, b)
+				}
+			}
+			lists[k] = kept
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if idx.library != lib {
-		idx.library = lib
-		idx.revision = 0
-		idx.books = make(map[string]*indexedBook)
-		idx.postings = make(map[string][]*indexedBook)
-		idx.dirty = make(map[string]bool)
-	}
-	revision, changed, removed := idx.changes(lib)
-	// Bound the temporary strings and release the SQLite connection between batches.
-	const batch = 1024
-	for offset := 0; offset < len(changed); offset += batch {
-		group := changed[offset:min(offset+batch, len(changed))]
-		ids := make([]string, len(group))
-		for i, in := range group {
-			ids[i] = in.id
-		}
-		tags, err := s.VolumeTags(ctx, ids)
-		if err != nil {
-			return err
-		}
-		for _, in := range group {
-			idx.replace(indexRecommendation(in, tags[in.id]))
-		}
-	}
-	if len(removed) > 0 {
-		// A library removal can drop thousands of entries from a popular
-		// posting. Compact each list once instead of searching it per book.
-		for _, id := range removed {
-			delete(idx.books, id)
-		}
-		for k, list := range idx.postings {
-			list = slices.DeleteFunc(list, func(b *indexedBook) bool { return idx.books[b.id] == nil })
+	idx.mu.Lock()
+	defer idx.mu.Unlock()
+	if rebuild {
+		idx.books, idx.postings = books, lists
+	} else {
+		maps.Copy(idx.books, books)
+		for k, list := range lists {
 			if len(list) == 0 {
 				delete(idx.postings, k)
 			} else {
 				idx.postings[k] = list
 			}
 		}
-		slot := 0
-		for _, b := range idx.books {
-			b.slot = slot
-			slot++
+		for _, b := range updates {
+			addPostings(idx.postings, b)
 		}
 	}
-	idx.revision = revision
-	clear(idx.dirty)
 	return nil
+}
+
+func (s *Tags) buildRecommendations(ctx context.Context, lib *Library, reset bool, dirty map[string]bool) (uint64, error) {
+	idx := &s.recommendations
+	revision, changed, retained, rebuild := idx.changes(lib, reset, dirty)
+	const batch = 1024
+	updates := make([]*indexedBook, len(changed))
+	for offset := 0; offset < len(changed); offset += batch {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		group := changed[offset:min(offset+batch, len(changed))]
+		var ids []string
+		for i, in := range group {
+			old := idx.books[in.id]
+			if reset || old == nil || dirty[in.id] || old.writer != in.writer || old.penciller != in.penciller {
+				if ids == nil {
+					ids = make([]string, 0, len(group))
+				}
+				ids = append(ids, in.id)
+				continue
+			}
+			// A volume or title edit doesn't change normalized creators and tags.
+			b := *old
+			b.recommendationInput = in
+			if old.title != in.title {
+				b.indexTitle()
+			}
+			updates[offset+i] = &b
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		tags, err := s.VolumeTags(ctx, ids)
+		if err != nil {
+			return 0, err
+		}
+		for i, in := range group {
+			if updates[offset+i] == nil {
+				updates[offset+i] = indexRecommendation(in, tags[in.id])
+			}
+		}
+	}
+	return revision, idx.publish(ctx, updates, retained, rebuild)
 }

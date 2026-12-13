@@ -110,14 +110,23 @@ func main() {
 		}
 		warmCovers(stopping, lib, covers)
 	}()
+	recommendationsDone := make(chan struct{})
+	go func() {
+		defer close(recommendationsDone)
+		select {
+		case <-startupDone:
+		case <-stopping.Done():
+			return
+		}
+		tags.RunRecommendations(stopping, lib, func(err error) {
+			log.Printf("推荐索引: %v", err)
+		})
+	}()
 	backfilled := make(chan struct{})
 	go func() {
 		defer close(backfilled)
 		jobs.Wait()
 		close(startupDone)
-		if err := tags.WarmRecommendations(stopping, lib); err != nil && stopping.Err() == nil {
-			log.Printf("推荐索引: %v", err)
-		}
 		if err := lib.BackfillDigests(stopping); err != nil && stopping.Err() == nil {
 			log.Printf("卷册摘要: %v", err)
 		}
@@ -179,6 +188,7 @@ func main() {
 		jobs.Wait()
 		<-backfilled
 		<-coversDone
+		<-recommendationsDone
 	}
 }
 

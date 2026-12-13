@@ -176,7 +176,7 @@ func (s *Tags) Recommendations(ctx context.Context, lib *Library, id string, use
 	if !ok || !canRead(book.LibraryID) {
 		return nil, sql.ErrNoRows
 	}
-	if err := s.WarmRecommendations(ctx, lib); err != nil {
+	if err := s.ensureRecommendations(ctx, lib, recommendationFields(&book)); err != nil {
 		return nil, err
 	}
 	ranked, err := s.recommendations.rank(ctx, id, canRead, limit)

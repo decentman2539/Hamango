@@ -11,24 +11,25 @@ import (
 
 // Each volume has two very popular tags plus two more selective ones. Use
 // full-length IDs and include the final progress lookup in both warm cases.
-func BenchmarkRecommendations50k(b *testing.B) {
+func recommendationSamples(b *testing.B, count int) (*Tags, *Library) {
+	b.Helper()
 	store, err := OpenTags(filepath.Join(b.TempDir(), "catalog.db"))
 	if err != nil {
 		b.Fatal(err)
 	}
-	defer store.Close()
+	b.Cleanup(func() { store.Close() })
 	if _, err := reader.New(store.db); err != nil {
 		b.Fatal(err)
 	}
-	if _, err := store.db.Exec(shelfSchema + `
- WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<49999)
+	if _, err := store.db.Exec(shelfSchema+`
+ WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i+1<?)
  INSERT INTO shelf(id,library_id,series,title,search,pages,modified)
  SELECT printf('%064x',i),'A0000001','',CASE WHEN i<10 THEN '星の航海'||i
  WHEN i=10 THEN '独立短篇' ELSE printf('南方物语%05d',i) END,'',100,'' FROM n;
  INSERT INTO book_tags SELECT id,'女性:星' FROM shelf;
  INSERT INTO book_tags SELECT id,'男性:月' FROM shelf;
  INSERT INTO book_tags SELECT id,'女性:'||substr(id,-2) FROM shelf;
- INSERT INTO book_tags SELECT id,'男性:'||substr(id,-3) FROM shelf;`); err != nil {
+ INSERT INTO book_tags SELECT id,'男性:'||substr(id,-3) FROM shelf;`, count); err != nil {
 		b.Fatal(err)
 	}
 	lib := &Library{byID: make(map[string]int), bookRevision: 1}
@@ -47,6 +48,14 @@ func BenchmarkRecommendations50k(b *testing.B) {
 	if err := rows.Err(); err != nil {
 		b.Fatal(err)
 	}
+	if len(lib.books) != count {
+		b.Fatalf("got %d books, want %d", len(lib.books), count)
+	}
+	return store, lib
+}
+
+func BenchmarkRecommendations50k(b *testing.B) {
+	store, lib := recommendationSamples(b, 50000)
 	ctx := context.Background()
 	b.Run("build", func(b *testing.B) {
 		for i := 0; i < b.N; i++ {
@@ -71,6 +80,41 @@ func BenchmarkRecommendations50k(b *testing.B) {
 					b.Fatalf("got %v, %v", result, err)
 				}
 			}
+		})
+	}
+}
+
+func BenchmarkRecommendationRefresh(b *testing.B) {
+	for _, n := range []int{10000, 25000, 50000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			s, lib := recommendationSamples(b, n)
+			ctx := context.Background()
+			if err := s.WarmRecommendations(ctx, lib); err != nil {
+				b.Fatal(err)
+			}
+			b.Run("number", func(b *testing.B) {
+				for range b.N {
+					// Sub-benchmarks can reuse the same store across calibration runs.
+					number := fmt.Sprint(lib.bookRevision)
+					for i := range lib.books {
+						lib.books[i].Number = number
+					}
+					lib.bookRevision++
+					if err := s.WarmRecommendations(ctx, lib); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
+			b.Run("reloadTags", func(b *testing.B) {
+				for range b.N {
+					for i := range lib.books {
+						s.recommendations.invalidate(lib.books[i].ID)
+					}
+					if err := s.WarmRecommendations(ctx, lib); err != nil {
+						b.Fatal(err)
+					}
+				}
+			})
 		})
 	}
 }

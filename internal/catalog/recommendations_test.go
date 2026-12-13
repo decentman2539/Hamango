@@ -161,7 +161,9 @@ func TestRecommendationEditions(t *testing.T) {
 		{id: "fourth", title: "星の航海 4", writer: "Aya"},
 		{id: "novel", title: "月面旅行", writer: "Aya"},
 	} {
-		idx.replace(indexRecommendation(in, nil))
+		if err := idx.publish(context.Background(), []*indexedBook{indexRecommendation(in, nil)}, nil, false); err != nil {
+			t.Fatal(err)
+		}
 	}
 	rank := func(limit int) []string {
 		t.Helper()
@@ -181,7 +183,9 @@ func TestRecommendationEditions(t *testing.T) {
 	if got := rank(2); !slices.Equal(got, []string{"edition", "third"}) {
 		t.Fatalf("best two works: %v", got)
 	}
-	idx.replace(indexRecommendation(recommendationInput{id: "novel", title: "星の航海", number: "8", writer: "Aya"}, nil))
+	if err := idx.publish(context.Background(), []*indexedBook{indexRecommendation(recommendationInput{id: "novel", title: "星の航海", number: "8", writer: "Aya"}, nil)}, nil, false); err != nil {
+		t.Fatal(err)
+	}
 	if got := rank(8); !slices.Contains(got, "novel") {
 		t.Fatal("different metadata volume suppressed", got)
 	}
