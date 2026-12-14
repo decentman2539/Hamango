@@ -36,6 +36,10 @@ export function useReadingQuality(pageURL: Ref<string>) {
   watch(quality, value => {
     try { localStorage.setItem('reader.quality', value) } catch { /* Session only. */ }
   })
+  // Measured throughput and latency must both suggest a costly download.
+  // Never reduce a page solely because the browser reports a slow connection.
+  const largeOnly = ref(false)
+  let measuredLarge = false
   const connection = (navigator as Navigator & {connection?: Connection}).connection
   const saveData = ref(!!connection?.saveData)
   function estimatedSlow() {
@@ -45,9 +49,12 @@ export function useReadingQuality(pageURL: Ref<string>) {
   const slow = ref(estimatedSlow())
   let since = performance.now() - sampleLifetime
   let confirmed = -Infinity
-  let pending: {slow:boolean; end:number} | undefined
+  let pending: {slow:boolean; large:boolean; end:number} | undefined
   function expire(now: number) {
-    if (now - confirmed > sampleLifetime) slow.value = estimatedSlow()
+    if (now - confirmed > sampleLifetime) {
+      slow.value = estimatedSlow()
+      measuredLarge = false
+    }
   }
   function observe(entries: PerformanceEntry[], initial = false) {
     const now = performance.now()
@@ -58,17 +65,21 @@ export function useReadingQuality(pageURL: Ref<string>) {
       const speed = transferSpeed(entry, initial)
       if (!speed) continue
       const next = speed <= 3 ? true : speed >= 5 ? false : undefined
+      const timing = entry as PerformanceResourceTiming
+      const large = next === false && speed <= 32 && timing.requestStart > 0 &&
+        timing.responseStart - timing.requestStart >= 40
       // Establish the first measurement immediately. Changing an established
       // decision needs two consecutive, non-overlapping transfers.
       const first = initial && confirmed === -Infinity
-      const repeated = pending && next === pending.slow &&
+      const repeated = pending && next === pending.slow && large === pending.large &&
         now - pending.end <= sampleLifetime && entry.startTime >= pending.end
-      if (next !== undefined && next !== slow.value && !first && !repeated) {
-        pending = {slow:next, end}
+      if (next !== undefined && (next !== slow.value || large !== measuredLarge) && !first && !repeated) {
+        pending = {slow:next, large, end}
         continue
       }
       pending = undefined
       if (next !== undefined) {
+        measuredLarge = large
         slow.value = next
         confirmed = end
       }
@@ -78,6 +89,7 @@ export function useReadingQuality(pageURL: Ref<string>) {
   function changed() {
     since = performance.now()
     confirmed = -Infinity
+    measuredLarge = false
     pending = undefined
     saveData.value = !!connection?.saveData
     slow.value = estimatedSlow()
@@ -98,8 +110,9 @@ export function useReadingQuality(pageURL: Ref<string>) {
   watch([pageURL, quality], () => {
     expire(performance.now())
     autoSave.value = saveData.value || slow.value
+    largeOnly.value = measuredLarge && quality.value === 'auto'
   }, {flush:'sync'})
   const save = computed(() => quality.value === 'save' || (quality.value === 'auto' && autoSave.value))
   const prefetch = computed(() => !saveData.value && quality.value !== 'save' && (!slow.value || save.value))
-  return {quality, save, limited, prefetch}
+  return {quality, save, largeOnly, limited, prefetch}
 }

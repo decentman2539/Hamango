@@ -23,7 +23,10 @@ async function load() {
     const result = await response.json()
     if (!controller.signal.aborted) reading.value=result
   } catch {
-    if (!controller.signal.aborted) failed.value=true
+    if (!controller.signal.aborted) {
+      reading.value=undefined
+      failed.value=true
+    }
   }
 }
 async function mark(completed:boolean) {

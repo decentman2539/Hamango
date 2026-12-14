@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {vImagePlaceholder, vNearbyCover} from './nearbyCover'
-import {libraryPath, creatorFields, cardSeries, isStandalone, coverURL, seriesPath} from './library'
+import {libraryPath, creatorFields, cardSeries, isStandalone, coverURL, seriesPath, formatBytes} from './library'
 import {ArrowLeft, BookOpen, ChevronLeft, ChevronRight, Download, EyeOff, Pencil, Play, X} from '@lucide/vue'
 import BookTagEditor from './BookTagEditor.vue'
 import type {ShelfCard} from './shelfPages'
@@ -46,11 +46,6 @@ function readPage(page:number) {
 }
 
 useDownloadPermission()
-const fileSize = computed(() => {
-  const bytes = book.value?.bytes ?? 0
-  const unit = bytes >= 2**30 ? 3 : bytes >= 2**20 ? 2 : 1
-  return (bytes / 1024**unit).toFixed(1) + ' ' + ['B','KiB','MiB','GiB'][unit]
-})
 const dates = computed(() => {
   const b = book.value
   if (!b) return []
@@ -83,7 +78,9 @@ const recommendations = ref<ShelfCard[]>([])
 function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape' && showManage.value) showManage.value = false
 }
-onMounted(() => document.addEventListener('keydown', onKeydown))
+onMounted(() => {
+  document.addEventListener('keydown', onKeydown)
+})
 onUnmounted(() => document.removeEventListener('keydown', onKeydown))
 
 watch(error, failure => {
@@ -95,6 +92,10 @@ watch(book, (current, previous, cleanup) => {
     recommendations.value = []
   }
   if (!current || !user.value) return
+  // Let the detail request finish before competing for connections with the reader chunk.
+  if (!(navigator as Navigator & {connection?: {saveData?: boolean}}).connection?.saveData) {
+    void import('./Reader.vue').catch(() => {}) // Router retries on actual navigation.
+  }
   const controller = new AbortController()
   const {signal} = controller
   cleanup(() => controller.abort())
@@ -159,10 +160,11 @@ watch(book, (current, previous, cleanup) => {
                 </template>
                 <span>{{book.pages}} 页</span>
                 <span class="meta-dot">·</span>
-                <span>{{fileSize}}</span>
+                <span>{{formatBytes(book.bytes)}}</span>
               </div>
               <div class="book-dates">
-                <RouterLink v-if="book.releaseDate" class="release-date" :to="{path:libraryPath(book.libraryId), query:{releaseYear:book.releaseDate.slice(0, 4)}}">
+                <RouterLink v-if="book.releaseDate" class="release-date" :aria-label="'按发行年份浏览 ' + book.releaseDate.slice(0, 4)"
+                  :to="{path:libraryPath(book.libraryId)+'/volumes', query:{releaseYear:book.releaseDate.slice(0, 4)}}">
                   <span>发行</span><time :datetime="book.releaseDate">{{book.releaseDate}}</time>
                 </RouterLink>
                 <span v-for="date in dates" :key="date.label">

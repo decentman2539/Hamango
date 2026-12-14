@@ -121,6 +121,7 @@ func downgradeShelfKind(t *testing.T, db *sql.DB) {
 	t.Helper()
 	if _, err := db.Exec(`DROP VIEW series_members;
  DROP VIEW IF EXISTS loose_books;
+ DROP TRIGGER tag_filter_loose;
  DROP INDEX shelf_by_kind;
  ALTER TABLE shelf DROP COLUMN loose;
  CREATE VIEW loose_books AS SELECT id FROM volume_identity WHERE source<>'' AND instr(source,'/')=0;

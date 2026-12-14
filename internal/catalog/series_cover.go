@@ -73,7 +73,7 @@ func selectSeriesArtwork(ctx context.Context, tx *sql.Tx, ref SeriesRef, thumbna
 
 func (s *Tags) SeriesArtwork(ctx context.Context, ref SeriesRef) ([]byte, error) {
 	var thumbnail []byte
-	err := s.db.QueryRowContext(ctx, "SELECT thumbnail FROM series_artwork WHERE library_id=? AND series=?", ref.LibraryID, ref.Series).Scan(&thumbnail)
+	err := s.reads.QueryRowContext(ctx, "SELECT thumbnail FROM series_artwork WHERE library_id=? AND series=?", ref.LibraryID, ref.Series).Scan(&thumbnail)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -82,7 +82,7 @@ func (s *Tags) SeriesArtwork(ctx context.Context, ref SeriesRef) ([]byte, error)
 
 func (s *Tags) SeriesCoverID(ctx context.Context, ref SeriesRef) (string, error) {
 	var id sql.NullString
-	err := s.db.QueryRowContext(ctx, "SELECT "+seriesCoverID+" FROM (SELECT ? AS library_id, ? AS series) visible", ref.LibraryID, ref.Series).Scan(&id)
+	err := s.reads.QueryRowContext(ctx, "SELECT "+seriesCoverID+" FROM (SELECT ? AS library_id, ? AS series) visible", ref.LibraryID, ref.Series).Scan(&id)
 	if err == nil && !id.Valid {
 		err = sql.ErrNoRows
 	}

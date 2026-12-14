@@ -86,6 +86,7 @@ steps:
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --empty-shelf-scan
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-spreads
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-switch-pending-resume
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-bandwidth
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --restore-volume-pages
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-webtoon
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --series-metadata

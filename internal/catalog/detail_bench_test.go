@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"context"
 	"path/filepath"
 	"strconv"
 	"testing"
@@ -42,6 +43,9 @@ func BenchmarkLongSeriesReading(b *testing.B) {
 
 func BenchmarkLongSeriesDetail(b *testing.B) {
 	store := longSeriesStore(b)
+	if err := store.WarmTagIndex(context.Background()); err != nil {
+		b.Fatal(err)
+	}
 	for _, position := range []int{1, 5000, 10000} {
 		b.Run(strconv.Itoa(position), func(b *testing.B) {
 			book := Book{ID: strconv.Itoa(position), LibraryID: testLibrary, Series: "Moon"}

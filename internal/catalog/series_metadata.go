@@ -68,7 +68,7 @@ func validSeriesStatus(status string) bool {
 func (s *Tags) SeriesMetadata(ref SeriesRef) (SeriesMetadata, error) {
 	var m SeriesMetadata
 	var titles, links, genres string
-	err := s.db.QueryRow(`SELECT coalesce(m.summary,''),coalesce(m.publisher,''),coalesce(m.language,''),coalesce(m.status,''),m.age_rating,m.total_book_count,coalesce(m.reading_direction,''),coalesce(m.alternate_titles,'[]'),coalesce(m.links,'[]'),
+	err := s.reads.QueryRow(`SELECT coalesce(m.summary,''),coalesce(m.publisher,''),coalesce(m.language,''),coalesce(m.status,''),m.age_rating,m.total_book_count,coalesce(m.reading_direction,''),coalesce(m.alternate_titles,'[]'),coalesce(m.links,'[]'),
  (SELECT json_group_array(name) FROM (SELECT name FROM series_genres g
  WHERE g.library_id=s.library_id AND g.series=s.series ORDER BY position))
  FROM shelf s LEFT JOIN series_metadata m USING(library_id,series)

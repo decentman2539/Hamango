@@ -77,17 +77,17 @@ async function verifySkippedPage(page, base) {
   const detail = page.url()
   const progress = base + '/api/books/' + new URL(detail).hash.split('?')[0].split('/').pop() + '/progress'
   assert((await page.request.delete(progress)).ok())
-  await page.getByRole('link', {name:/^(继续)?阅读$/}).click()
-  await page.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
   let release
   const gate = new Promise(resolve => { release = resolve })
-  const pattern = '**/pages/2?*'
+  const pattern = url => url.pathname.endsWith('/pages/2') && !url.searchParams.has('thumbnail') && !url.searchParams.has('warm')
   await page.route(pattern, async route => {
     await gate
     await route.continue()
   })
   try {
-    const requested = page.waitForRequest(r => new URL(r.url()).pathname.endsWith('/pages/2'))
+    const requested = page.waitForRequest(r => pattern(new URL(r.url())))
+    await page.getByRole('link', {name:/^(继续)?阅读$/}).click()
+    await page.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
     await page.keyboard.press('ArrowRight')
     await requested
     await page.getByRole('status', {name:'正在加载第 2 页'}).waitFor({timeout:2000})
@@ -114,7 +114,7 @@ async function verifySkippedPage(page, base) {
   await page.route(resumeURL, failResume)
   const prematureRequests = []
   const observeResume = request => {
-    if (request.url().startsWith(progress.replace(/progress$/, 'pages/')) ||
+    if ((request.url().startsWith(progress.replace(/progress$/, 'pages/')) && !new URL(request.url()).searchParams.has('thumbnail')) ||
         (request.url() === resumeURL && request.method() === 'PUT')) {
       prematureRequests.push(request.url())
     }
@@ -225,7 +225,7 @@ async function verifyBatchFilters(page, base) {
 async function verifySeriesMark(page, base) {
   await page.goto(base + '/#/library')
   await page.locator('.volume-card .card').filter({hasText:'Moon Atlas'}).click()
-  await page.locator('.book-heading .series-name').click()
+  await page.locator('.hero-toolbar .series-name').click()
   await page.getByRole('button', {name:'编辑系列资料'}).click()
   const summary = page.getByLabel('简介')
   const save = page.getByRole('button', {name:'保存系列资料'})
@@ -255,23 +255,28 @@ async function verifySeriesMark(page, base) {
     await route.continue()
   })
   try {
+    const menu = page.getByRole('button', {name:'系列阅读操作'})
+    await page.locator('.series-controls').waitFor()
+    if (await menu.isVisible()) await menu.click()
     const started = page.waitForRequest(r => r.method() === 'PUT' && r.url().includes('/api/series/reading?'))
     await page.getByRole('button', {name:'全系列标记已读'}).click()
     await started
     await page.locator('.volume-card .card').first().click()
-    await page.locator('.book-detail h1').waitFor()
-    const stale = page.getByRole('button', {name:'标记已读', exact:true})
-    assert.equal(await stale.waitFor({timeout:300}).then(() => true, () => false), false)
+    await page.waitForURL(url => url.hash.startsWith('#/book/'))
+    // The overview includes progress. It must wait until the series write completes.
+    assert.equal(await page.locator('#volume-title').waitFor({timeout:300}).then(() => true, () => false), false)
     release()
-    await page.getByRole('button', {name:'标记未读', exact:true}).waitFor()
+    await page.locator('.book-cover-frame').getByRole('img', {name:'已读', exact:true}).waitFor()
   } finally {
     release()
     await page.unroute(pattern)
   }
-  await page.locator('.book-heading .series-name').click()
+  await page.locator('.hero-toolbar .series-name').click()
   await page.getByText('全系列已读完', {exact:true}).waitFor()
   await page.route(pattern, route => route.request().method() === 'GET'
     ? route.fulfill({status:503}) : route.continue())
+  const menu = page.getByRole('button', {name:'系列阅读操作'})
+  if (await menu.isVisible()) await menu.click()
   await page.getByRole('button', {name:'全系列标记未读'}).click()
   const error = page.getByRole('alert').filter({hasText:'无法加载系列进度'})
   await error.waitFor()
@@ -279,6 +284,17 @@ async function verifySeriesMark(page, base) {
   await page.unroute(pattern)
   await error.getByRole('button', {name:'重试'}).click()
   await page.getByRole('link', {name:'开始阅读', exact:true}).waitFor()
+}
+
+async function openSidebar(page) {
+  const toggle = page.getByRole('button', {name:'切换侧边栏'})
+  if (await toggle.getAttribute('aria-expanded') === 'false') await toggle.click()
+}
+
+async function scanAll(page) {
+  await openSidebar(page)
+  await page.getByRole('button', {name:'全部书库操作'}).click()
+  await page.getByRole('menuitem', {name:'扫描全部书库'}).click()
 }
 
 async function startDelayedScan(page) {
@@ -290,14 +306,13 @@ async function startDelayedScan(page) {
       return fetch(...args)
     }
   })
-  await page.getByRole('button', {name:'导航菜单'}).click()
-  await page.getByLabel('主导航').getByRole('button', {name:'扫描全部书库'}).click()
+  await scanAll(page)
   return () => page.evaluate(() => window.releaseBookScan())
 }
 
 async function verifyPdf(page, base, env, temp) {
   await page.goto(base + '/#/library')
-  await page.locator('.volume-card .card').filter({hasText: 'Colors'}).click()
+  await page.locator('.volume-card .card').filter({hasText: 'Color Study'}).click()
   const detail = page.url()
   const bookID = new URL(detail).hash.split('?')[0].split('/').pop()
   const progressURL = base + '/api/books/' + bookID + '/progress?location=true'
@@ -317,7 +332,8 @@ async function verifyPdf(page, base, env, temp) {
     await first.evaluate(img => img.decode())
     assert.equal(await loading.count(), 0)
   })
-  await page.route(url => url.pathname === '/api/books/' + bookID + '/pages/2',
+  await page.route(url => url.pathname === '/api/books/' + bookID + '/pages/2' &&
+    !url.searchParams.has('thumbnail') && !url.searchParams.has('warm'),
     route => route.fulfill({status: 503}), {times: 1})
   await page.keyboard.press('ArrowRight')
   const retryPage = page.getByRole('button', {name: '重新加载本页'})
@@ -330,7 +346,7 @@ async function verifyPdf(page, base, env, temp) {
   assert((await saved).ok())
   assert.equal(await savedPage(), 2)
   await page.goto(detail)
-  await page.getByText('管理卷册', {exact: true}).click()
+  await page.getByRole('button', {name:'编辑元数据与封面'}).click()
   const choose = page.getByRole('button', {name: '选择封面'})
   const preview = page.getByAltText('所选页面预览')
   const number = page.getByLabel('封面页码')
@@ -338,6 +354,9 @@ async function verifyPdf(page, base, env, temp) {
   await choose.press('Enter')
   assert(await number.evaluate(input => input === document.activeElement), '打开封面编辑器后焦点应在页码输入框')
   await preview.evaluate(img => img.decode())
+  // Detail previews and the cover picker share the same thumbnail.
+  await page.locator('.preview-strip img').last().evaluate(img => img.decode())
+  assert((await page.request.post(base+'/api/admin/image-cache/clear',{data:{kind:'previews'}})).ok())
   await checkCancellation(env, () => number.fill('2'),
     () => page.getByRole('button', {name: '取消', exact: true}).click())
   assert(await choose.evaluate(button => button === document.activeElement), '取消编辑后应回到选择封面按钮')
@@ -359,6 +378,7 @@ async function verifyPdf(page, base, env, temp) {
   assert(cover.ok())
   assert.deepEqual(await cover.body(), Buffer.from(bytes))
   console.log('通过：PDF 离页和关闭预览均终止渲染，重试后保存的封面与预览一致。')
+  await page.getByRole('dialog',{name:'编辑卷册'}).getByRole('button',{name:'关闭',exact:true}).click()
   const releaseScan = await startDelayedScan(page)
   await page.getByRole('link', {name:/^(继续)?阅读$/}).click()
   await page.getByAltText('第 2 页', {exact:true}).evaluate(img => img.decode())
@@ -637,7 +657,7 @@ async function verifyListNavigation(page, base) {
   assert((await page.request.put(positions[0], {data:{page:4,block:0}})).ok())
   await page.keyboard.press('Escape')
   const back = page.getByRole('link', {name: '← ' + listName})
-  const settings = page.getByRole('button', {name:'阅读设置'})
+  const settings = page.getByRole('button', {name:'阅读设置',exact:true})
   for (const control of [back, settings]) {
     const box = await control.boundingBox()
     assert(box.width > 0 && box.x >= 0 && box.x + box.width <= 320)
@@ -693,7 +713,7 @@ async function verifyListNavigation(page, base) {
   assert(await page.locator('.reader-stage.scale-screen').isVisible())
   for (const [key, field, value] of [
     ['r','direction','rtl'], ['l','direction','ltr'], ['r','direction','rtl'],
-    ['c','scale','width'], ['c','scale','original']
+    ['c','scale','width'], ['c','scale','height'], ['c','scale','original']
   ]) {
     const saved = page.waitForResponse(r => r.url().endsWith('/api/me/reader-preferences') &&
       r.request().method() === 'PUT', {timeout:2000})
@@ -734,17 +754,20 @@ async function verifyListNavigation(page, base) {
     await gate
     await route.fulfill({status:503})
   }, {times:1})
+  const restoreProgress = page.waitForResponse(r => r.url().includes('/progress?location=true') && r.request().method()==='GET')
   await page.reload()
   const resumed = page.getByAltText('第 2 页', {exact:true})
-  await resumed.evaluate(image => image.decode())
   try {
+    assert.equal((await (await restoreProgress).json()).page,2)
+    await page.locator('.reader-stage').waitFor()
     await page.keyboard.press('ArrowRight')
-    assert(await resumed.isVisible(), '读取方向设置期间页码发生变化')
+    assert.equal(await page.locator('.reader-stage img').count(),0,'设置未就绪时不能按默认方向加载正文')
   } finally {
     const preferences = page.waitForResponse(r => r.url().endsWith('/api/me/reader-preferences'))
     releasePreferences()
     await preferences
   }
+  await resumed.evaluate(image => image.decode())
   await page.keyboard.press('ArrowRight')
   assert(await resumed.isVisible(), '方向设置读取失败后页码发生变化')
   await page.getByRole('button', {name:'重新读取设置'}).click()
@@ -793,7 +816,7 @@ async function verifyListNavigation(page, base) {
   }
   await back.click()
   await page.setViewportSize({width:1280, height:720})
-  assert(page.url().endsWith('/readlists/' + list.id))
+  await page.waitForURL(url => url.hash.split('?')[0] === '#/readlists/' + list.id)
   console.log('通过：书单导航失败后可原位重试，按书单顺序跨卷并返回。')
 }
 
@@ -803,7 +826,7 @@ async function verifyDashboardRename(page, base) {
   await recent.getByRole('link', {name:'Fern Valley', exact:true}).click()
   await saveTitleWhileLeaving(page, '林谷手记', async () => {
     await page.goBack()
-    await page.getByRole('heading', {name:'主页', exact:true}).waitFor()
+    await page.locator('main .sr-only').filter({hasText:/^主页$/}).waitFor({state:'attached'})
   })
   await recent.getByRole('link', {name:/林谷手记/}).waitFor({timeout:2500})
 
@@ -823,8 +846,8 @@ async function verifyDashboardRename(page, base) {
 }
 
 async function saveTitleWhileLeaving(page, newTitle, leave) {
-  await page.getByText('管理卷册', {exact:true}).click()
-  const editor = page.getByRole('button', {name:'编辑元数据'})
+  await page.getByRole('button', {name:'编辑元数据与封面'}).click()
+  const editor = page.getByRole('button', {name:'编辑元数据',exact:true})
   const titleOverride = page.getByLabel('手工设置书名')
   await editor.press('Enter')
   assert(await titleOverride.evaluate(input => input === document.activeElement), '打开元数据编辑器后应聚焦首个字段')
@@ -874,18 +897,17 @@ async function verifyFinishFromDashboard(page, base) {
   await page.getByRole('link', {name:'返回主页', exact:true}).click({timeout:3000})
   await page.waitForURL(url => url.hash === '#/')
   const recent = page.locator('[data-home-row="recently-read"]').getByRole('link', {name:/Moon Atlas/})
-  await recent.getByText('已读完', {exact:true}).waitFor()
+  await recent.getByRole('img', {name:'已读', exact:true}).waitFor()
   assert.equal(await ongoing.count(), 0)
 }
 
 async function verifyReaderConnection(page, base, email, temp) {
   await page.setViewportSize({width:320, height:568})
   await page.goto(base + '/#/library')
-  const menuButton = page.getByRole('button', {name:'导航菜单'})
+  const menuButton = page.getByRole('button', {name:'切换侧边栏'})
   const menu = page.getByRole('navigation', {name:'主导航'})
   await menuButton.press('Enter')
   await menu.waitFor()
-  await page.keyboard.press('Tab')
   assert(await menu.getByRole('link', {name:'主页', exact:true}).evaluate(link => link === document.activeElement))
   await page.keyboard.press('Escape')
   await menu.waitFor({state:'hidden'})
@@ -916,7 +938,7 @@ async function verifyReaderConnection(page, base, email, temp) {
   await menu.waitFor({state:'hidden', timeout:2000})
   await page.goForward()
   await page.getByRole('heading', {name:'API 密钥'}).waitFor()
-  await page.getByText('连接阅读器', {exact:true}).click()
+  await page.getByRole('heading', {name:'连接阅读器'}).waitFor()
   const feed = await page.locator('.connection a').getAttribute('href')
   assert.equal(feed, base + '/opds/v2/catalog')
   assert.equal(await page.locator('.connection dt').filter({hasText:'Mihon'}).locator('+ dd code').textContent(), base)
@@ -1052,21 +1074,22 @@ async function verifyScanWarning(page, base, temp) {
   await page.setViewportSize({width:320, height:568})
   await page.goto(base + '/#/tasks')
   await page.getByRole('button', {name:'扫描全部书库', exact:true}).click()
-  const warning = page.locator('.scan-job').filter({hasText:name}).first()
+  const warning = page.locator('.task-row').filter({hasText:name}).first()
   await warning.getByText('部分文件失败', {exact:true}).waitFor()
-  await warning.getByText(/检查 2 个目录/).waitFor({timeout:2000})
-  await warning.getByText('（尚无索引 1）', {exact:true}).waitFor()
+  await warning.getByText(/2 目录/).waitFor({timeout:2000})
+  await warning.getByText('新增索引 1', {exact:true}).waitFor()
+  await page.getByRole('status').filter({hasText:'部分文件失败'}).getByRole('button', {name:'关闭'}).click()
   assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
   await page.getByRole('button', {name:'扫描全部书库', exact:true}).click()
-  const latest = page.locator('.scan-job').first()
-  await latest.getByText(/打开 0 个归档/).waitFor()
+  const latest = page.locator('.task-row').first()
+  await latest.getByText(/解析 0 归档/).waitFor()
   await latest.getByText('部分文件失败', {exact:true}).waitFor()
   assert((await latest.innerText()).includes(name))
-  await warning.getByRole('button', {name:'重新扫描全部书库'}).click()
-  await page.locator('.scan-job').first().getByText('（重试解析 1）', {exact:true}).waitFor()
+  await warning.getByRole('button', {name:'重试'}).click()
+  await page.locator('.task-row').first().getByText('重试解析 1', {exact:true}).waitFor()
   fs.copyFileSync(path.join(temp, '.local/library/Fern Valley.cbz'), file)
-  await warning.getByRole('button', {name:'重新扫描全部书库'}).click()
-  await page.locator('.scan-job').first().getByText('已完成', {exact:true}).waitFor()
+  await warning.getByRole('button', {name:'重试'}).click()
+  await page.locator('.task-row').first().getByText('已完成', {exact:true}).waitFor()
   const books = await (await page.request.get(base + '/api/books')).json()
   const repaired = books.find(book => book.source === name)
   assert.equal(repaired?.pages, 4)
@@ -1075,7 +1098,7 @@ async function verifyScanWarning(page, base, temp) {
   await page.goto(base + '/#/tasks')
   fs.copyFileSync(path.join(temp, '.local/library/Amber Coast.cbz'), file)
   await page.getByRole('button', {name:'扫描全部书库', exact:true}).click()
-  await page.locator('.scan-job').first().getByText('（文件变化 1）', {exact:true}).waitFor()
+  await page.locator('.task-row').first().getByText('文件变化 1', {exact:true}).waitFor()
   const updated = await (await page.request.get(base + '/api/books')).json()
   const replacement = updated.find(book => book.source === name)
   assert.equal(replacement?.id, repaired.id)
@@ -1087,7 +1110,8 @@ async function verifyScanWarning(page, base, temp) {
     const range = document.createRange()
     range.selectNodeContents(el)
     const bounds = el.getBoundingClientRect()
-    const visible = [...range.getClientRects()].filter(r => r.top >= bounds.top - 1 && r.top < bounds.bottom)
+    // Glyph bounds can overlap the next line by a pixel even when clamped.
+    const visible = [...range.getClientRects()].filter(r => r.top + r.height/2 >= bounds.top && r.top + r.height/2 < bounds.bottom)
     return new Set(visible.map(rect => rect.top)).size
   })
   assert.equal(lines, 2, '手机书卡长标题占用 ' + lines + ' 行')
@@ -1147,11 +1171,12 @@ async function verifyScanWarning(page, base, temp) {
     response.url().endsWith('/api/library/scan'))
   await page.getByRole('button', {name:'扫描全部书库', exact:true}).click()
   const job = await (await nextJob).json()
-  const finished = page.locator('.scan-job').filter({has:page.getByRole('heading', {name:'书库扫描 #' + job.id, exact:true})})
+  const finished = page.locator('.task-row').filter({has:page.getByText('#' + job.id, {exact:true})})
   await finished.getByText('已完成', {exact:true}).waitFor()
   await page.goto(base + '/#/history')
   const historyEntry = page.getByRole('link').filter({hasText:replacement.title})
-  await historyEntry.getByText('已读完 · 4 页', {exact:true}).waitFor()
+  await historyEntry.getByRole('img', {name:'已读'}).waitFor()
+  await historyEntry.getByText('4/4 页', {exact:true}).waitFor()
   const historyTitle = historyEntry.locator('strong')
   const titleBounds = await historyTitle.boundingBox()
   const coverBounds = await historyEntry.locator('img').boundingBox()
@@ -1310,6 +1335,7 @@ updated.replace(volume)
   }
   await checkCachedViews(1)
   await page.goto(base + '/#/manage/libraries')
+  await page.locator('main').getByRole('button', {name:'添加书库'}).click()
   await page.getByLabel('书库名称', {exact:true}).fill('第二书库')
   await page.getByLabel('服务器上的绝对目录').fill(directory)
   await page.route('**/api/libraries', route => route.fulfill({status:503, body:''}), {times:1})
@@ -1319,6 +1345,7 @@ updated.replace(volume)
   assert.equal(await page.getByLabel('服务器上的绝对目录').inputValue(), directory)
   await page.getByRole('button', {name:'添加并扫描'}).click()
   await page.getByRole('heading', {name:'第二书库', exact:true}).waitFor()
+  await page.getByRole('link', {name:'按卷册浏览'}).click()
   const card = page.locator('.volume-card .card')
   await card.first().waitFor()
   const count = await card.count()
@@ -1357,7 +1384,7 @@ updated.replace(volume)
   await page.getByRole('button', {name:'保存合集'}).click()
   await page.getByRole('heading', {name:'跨库验收'}).waitFor()
   const collectionPath = new URL(page.url()).hash
-  const links = page.getByRole('link', {name:new RegExp(primary.series)})
+  const links = page.locator('main .directory').getByRole('link', {name:new RegExp(primary.series)})
   assert.equal(new Set(await links.evaluateAll(nodes => nodes.map(a => a.hash))).size, 2)
   await page.getByRole('button', {name:'编辑合集'}).click()
   await page.getByLabel('合集名称').fill('跨库新版')
@@ -1383,7 +1410,7 @@ updated.replace(volume)
   await page.goto(base + '/' + collectionPath)
   await page.getByRole('heading', {name:'跨库新版'}).waitFor()
   await reader.goto(base + '/' + collectionPath)
-  const readerLinks = reader.getByRole('link', {name:new RegExp(primary.series)})
+  const readerLinks = reader.locator('main .directory').getByRole('link', {name:new RegExp(primary.series)})
   await readerLinks.first().waitFor()
   assert.equal(await readerLinks.count(), 1)
   const {user} = await (await reader.request.get(base + '/api/session')).json()
@@ -1415,7 +1442,7 @@ updated.replace(volume)
   try {
     await page.goto(base + '/#/tasks')
     await page.getByRole('button', {name:'扫描全部书库', exact:true}).click()
-    const warning = page.locator('.scan-job').filter({hasText:'第二书库：扫描失败，保留 1 卷已有书目'})
+    const warning = page.locator('.task-row').filter({hasText:'第二书库：扫描失败，保留 1 卷已有书目'})
     await warning.getByText('部分文件失败', {exact:true}).waitFor()
     await restart()
     const restoredBooks = await reader.request.get(base + '/api/books')
@@ -1429,7 +1456,7 @@ updated.replace(volume)
   } finally {
     fs.renameSync(offlineDirectory, directory)
   }
-  const retry = page.locator('.scan-job').filter({hasText:'第二书库：扫描失败'}).first().getByRole('button', {name:'重新扫描全部书库'})
+  const retry = page.locator('.task-row').filter({hasText:'第二书库：扫描失败'}).first().getByRole('button', {name:'重试'})
   await retry.click()
   await page.getByRole('status').filter({hasText:'扫描完成，书库中有 ' + countBefore + ' 本书'}).waitFor()
   await checkListOrder()
@@ -1447,7 +1474,7 @@ updated.replace(volume)
   fs.renameSync(directory, offlineDirectory)
   fs.mkdirSync(directory)
   await page.goto(base + '/#/library')
-  await page.getByRole('button', {name:'扫描全部书库', exact:true}).click()
+  await scanAll(page)
   await page.getByRole('status').filter({hasText:'扫描完成，书库中有 ' + (countBefore - 1) + ' 本书'}).waitFor()
   await reader.reload()
   await readerLinks.first().waitFor()
@@ -1455,9 +1482,8 @@ updated.replace(volume)
   assert((await readerLinks.first().getAttribute('href')).includes('/library/' + primaryKey + '/series/'))
   await page.goto(base + '/' + collectionPath)
   await page.getByRole('button', {name:'编辑合集'}).click()
-  await page.getByText('已选系列', {exact:true}).click()
-  const removedMember = page.locator('details p').filter({hasText:'第二书库'})
-  await removedMember.getByRole('button', {name:'移出'}).click()
+  const removedMember = page.locator('.list-editor .chip').filter({hasText:'第二书库'})
+  await removedMember.getByRole('button', {name:'×'}).click()
   await page.getByRole('button', {name:'保存合集'}).click()
   await page.getByRole('heading', {name:'跨库新版'}).waitFor()
   assert.equal(await links.count(), 1)
@@ -1467,7 +1493,7 @@ updated.replace(volume)
   fs.rmdirSync(directory)
   fs.renameSync(offlineDirectory, directory)
   await page.goto(base + '/#/library')
-  await page.getByRole('button', {name:'扫描全部书库', exact:true}).click()
+  await scanAll(page)
   await page.getByRole('status').filter({hasText:'扫描完成，书库中有 ' + countBefore + ' 本书'}).waitFor()
   await checkListOrder()
   await reader.goto(listURL)
@@ -1485,7 +1511,7 @@ async function verifyPagedShelfReturn(page, base, temp) {
   }
   const previousBooks = await (await page.request.get(base + '/api/books')).json()
   await page.goto(base + '/#/library')
-  await page.getByRole('button', {name:'扫描全部书库', exact:true}).click()
+  await scanAll(page)
   await page.getByRole('status').filter({hasText:'扫描完成，书库中有 ' + (previousBooks.length + 80) + ' 本书'}).waitFor()
   await page.setViewportSize({width:375, height:640})
   const books = await (await page.request.get(base + '/api/books')).json()
@@ -1568,7 +1594,9 @@ async function verifyPagedShelfReturn(page, base, temp) {
   }
   const last = page.locator('.card').filter({hasText:'分页样书01'})
   await last.scrollIntoViewIfNeeded()
-  const position = await last.boundingBox()
+  // Measure the grid cell. Hover translates the link by two pixels.
+  const lastCell = page.locator('.volume-card').filter({has:last})
+  const position = await lastCell.boundingBox()
   const scroll = await page.evaluate(() => window.scrollY)
   assert(scroll > 640)
   await last.focus()
@@ -1576,33 +1604,49 @@ async function verifyPagedShelfReturn(page, base, temp) {
   await page.getByRole('heading', {name:'分页样书01', exact:true}).waitFor()
   const detailURL = page.url()
   const pageRequests = []
-  const observe = request => {
-    if (new URL(request.url()).pathname === '/api/shelf') pageRequests.push(request.url())
+  const observe = response => {
+    if (new URL(response.url()).pathname === '/api/shelf') pageRequests.push(response.status())
   }
-  page.on('request', observe)
+  page.on('response', observe)
   await page.goBack()
   await page.locator('.shelf-ready').waitFor({state:'attached'})
   assert(await expandedTag.isVisible(), '分页后返回书架应恢复展开的标签')
   await page.waitForFunction(y => Math.abs(window.scrollY - y) <= 1, scroll, {timeout:3000})
-  assert(Math.abs((await last.boundingBox()).y - position.y) <= 1)
+  assert(Math.abs((await lastCell.boundingBox()).y - position.y) <= 1)
   assert(await last.evaluate(link => link === document.activeElement), '返回后应从刚打开的书卡继续键盘浏览')
   assert(await page.getByLabel('未读', {exact:true}).isChecked())
   assert.equal(await page.getByLabel('排序', {exact:true}).getAttribute('value'), 'title-desc')
-  page.off('request', observe)
-  assert.deepEqual(pageRequests, [])
+  page.off('response', observe)
+  assert.deepEqual(pageRequests, [304])
   await page.goForward()
   await page.getByRole('heading', {name:'分页样书01', exact:true}).waitFor()
   assert.equal(page.url(), detailURL)
-  await page.route('**/api/books/' + sample.id + '/progress', route => route.fulfill({status:503}), {times:1})
-  await page.getByRole('button', {name:'标记已读', exact:true}).click()
-  await page.getByRole('alert').getByRole('button', {name:'重试保存'}).click({timeout:2500})
-  await page.getByRole('button', {name:'标记未读', exact:true}).waitFor()
-  await page.goBack()
-  await page.getByText('79 本书', {exact:true}).waitFor()
-  assert.equal(await last.count(), 0)
-  await page.goForward()
-  await page.getByRole('button', {name:'标记未读', exact:true}).click()
-  await page.getByRole('button', {name:'标记已读', exact:true}).waitFor()
+  // Progress is edited from the shelf. Keep the filtered result in history
+  // while changing this book from another tab, including a failed first save.
+  const editor = await page.context().browser().newPage({storageState:await page.context().storageState()})
+  try {
+    await editor.goto(base + '/#/library?q=分页样书01')
+    const selected = editor.getByLabel('选择 分页样书01', {exact:true})
+    await selected.check()
+    await editor.route('**/api/books/' + sample.id + '/progress', route => route.fulfill({status:503}), {times:1})
+    const mark = editor.getByRole('button', {name:'标记已读', exact:true})
+    await mark.click()
+    await editor.getByRole('status').filter({hasText:'剩余 1 卷可重试'}).waitFor()
+    assert(await selected.isChecked())
+    await mark.click()
+    const badge = editor.locator('.volume-card .read-badge')
+    await badge.waitFor()
+    await page.goBack()
+    await page.getByText('79 本书', {exact:true}).waitFor()
+    assert.equal(await last.count(), 0)
+    await page.goForward()
+    await page.locator('.book-cover-frame .read-badge').waitFor()
+    await selected.check()
+    await editor.getByRole('button', {name:'标记未读',exact:true}).click()
+    await badge.waitFor({state:'detached'})
+  } finally {
+    await editor.close()
+  }
   await page.goBack()
   await page.getByText('80 本书', {exact:true}).waitFor()
   await last.click()
@@ -1635,14 +1679,14 @@ async function verifyPagedShelfReturn(page, base, temp) {
     return route.continue()
   })
   await page.goto(base + '/#/history')
-  const covers = page.locator('.history img')
-  await page.locator('.history li:first-child img[src]').evaluate(image => image.decode())
+  const covers = page.locator('.history-grid img')
+  await page.locator('.history-grid a:first-child img[src]').evaluate(image => image.decode())
   await page.waitForLoadState('networkidle')
   assert.equal(await covers.count(), 24)
   console.log('阅读历史首屏封面请求数：' + coverRequests)
   assert(coverRequests > 0 && coverRequests <= 12, '阅读历史首屏请求了整页的 ' + coverRequests + ' 张封面')
   await covers.last().scrollIntoViewIfNeeded()
-  await page.locator('.history li:last-child img[src]').evaluate(image => image.decode())
+  await page.locator('.history-grid a:last-child img[src]').evaluate(image => image.decode())
   const lastMember = books.find(book => book.title.startsWith('分页样书') && !historyBooks.includes(book))
   assert((await page.request.put(base + '/api/books/' + books.filter(book => book.title.startsWith('分页样书'))[25].id + '/progress', {data:2})).ok())
   await page.reload()
@@ -1650,20 +1694,18 @@ async function verifyPagedShelfReturn(page, base, temp) {
   await page.route('**/api/history?page=2', route => route.fulfill({status:503}), {times:1})
   await historyPagination.getByRole('link', {name:'下一页', exact:true}).click()
   await page.waitForURL(url => url.hash === '#/history?page=2')
-  const oldestReading = page.locator('.history').getByRole('link', {name:new RegExp(historyBooks[0].title)})
+  const oldestReading = page.locator('.history-grid').getByRole('link', {name:new RegExp(historyBooks[0].title)})
   const historyError = page.getByRole('alert').filter({hasText:'无法读取阅读记录'})
   await historyError.getByRole('button', {name:'重试', exact:true}).press('Enter')
-  const historyHeading = page.getByRole('heading', {name:'历史记录', exact:true})
   await page.waitForFunction(() => document.activeElement?.textContent === '历史记录' &&
-    document.activeElement?.tagName === 'H1', null, {timeout:3000})
-  assert(await historyHeading.isVisible())
+    document.activeElement?.matches('main .sr-only'), null, {timeout:3000})
   await oldestReading.press('Enter')
   await page.getByAltText('第 2 页', {exact:true}).evaluate(image => image.decode())
   await page.keyboard.press('Escape')
   await page.getByRole('link', {name:'返回历史记录', exact:true}).click()
   await page.waitForURL(url => url.hash === '#/history?page=2')
   await historyPagination.getByText('2', {exact:true}).waitFor()
-  await page.locator('.history a').first().waitFor()
+  await page.locator('.history-grid a').first().waitFor()
   const response = await page.request.post(base + '/api/readlists', {
     data:{name:'手机封面验收', books:[...historyBooks, lastMember].map(book => book.id)}
   })
@@ -1722,20 +1764,18 @@ async function verifyPagedShelfReturn(page, base, temp) {
   assert.equal(await page.locator('ol.lists li').count(), 1)
 
   await page.goto(detailURL)
-  await page.getByRole('button', {name:'选择卷册'}).click()
-  const picker = page.getByRole('region', {name:'系列卷册'})
-  const range = picker.getByLabel('卷册范围')
-  await range.focus()
-  await page.keyboard.press('ArrowDown')
-  const volume25 = picker.getByRole('link', {name:'分页样书25', exact:true})
+  // Series selection moved from the detail picker to the paginated series shelf.
+  await page.locator('.hero-toolbar .series-name').click()
+  const topPages = page.locator('.catalog-pagination.top')
+  const range = topPages.getByRole('spinbutton')
+  await range.fill('2')
+  await range.press('Enter')
+  const volume25 = page.locator('.volume-card .card').filter({hasText:'分页样书25'})
   await volume25.waitFor()
-  assert(await range.evaluate(select => document.activeElement === select), '切换卷册范围后应保留键盘焦点')
-  const previousRange = picker.getByRole('button', {name:'上一页', exact:true})
-  await previousRange.focus()
-  await page.keyboard.press('Enter')
-  await picker.getByRole('link', {name:'分页样书01', exact:true}).waitFor()
-  assert(await range.evaluate(select => document.activeElement === select), '到达首个卷册范围后应能继续用键盘翻页')
-  await page.keyboard.press('ArrowDown')
+  assert(await range.evaluate(input => document.activeElement === input), '切换卷册范围后应保留键盘焦点')
+  await topPages.getByRole('link', {name:'上一页', exact:true}).press('Enter')
+  await page.locator('.volume-card .card').filter({hasText:'分页样书01'}).waitFor()
+  await topPages.getByRole('link', {name:'下一页', exact:true}).press('Enter')
   await volume25.waitFor()
   await volume25.click()
   await page.getByRole('link', {name:/^(继续)?阅读$/}).click()
@@ -1764,8 +1804,7 @@ async function verifyPagedShelfReturn(page, base, temp) {
   assert.equal(new Set(targets).size, 48)
   assert(await selected.isChecked())
   fs.copyFileSync(path.join(folder,'分页样书01.cbz'), path.join(folder,'分页样书00.cbz'))
-  await page.getByRole('button', {name:'导航菜单'}).click()
-  await page.getByRole('button', {name:'扫描全部书库', exact:true}).click()
+  await scanAll(page)
   await matches.getByRole('link', {name:/分页样书00/}).waitFor({timeout:5000})
   await cards.nth(47).waitFor({timeout:3000})
   assert(await matches.getByLabel('选择 分页样书01', {exact:true}).isChecked())
@@ -1796,7 +1835,7 @@ async function verifyPagedShelfReturn(page, base, temp) {
   await retained.check()
   await page.getByLabel('选择 分页样书00', {exact:true}).check()
   fs.unlinkSync(path.join(folder,'分页样书00.cbz'))
-  await page.getByRole('button', {name:'扫描全部书库', exact:true}).click()
+  await scanAll(page)
   await page.getByText('80 本书', {exact:true}).waitFor({timeout:5000})
   assert(await retained.isChecked(), '扫描后应保留当前页仍存在卷册的勾选')
   assert(await page.getByText('已选择 1 卷', {exact:true}).isVisible())
@@ -2140,7 +2179,7 @@ with ZipFile(sys.argv[1], 'a') as book:
       await admin.locator('.reader-stage img').first().waitFor()
       await admin.keyboard.press('m')
       await admin.emulateMedia({reducedMotion:'reduce'})
-      await delayed(/\/api\/shelf(?:\/revision)?\?/, () => admin.getByText('返回书架').click(), async () => {
+      await delayed(/\/api\/shelf\?/, () => admin.getByText('返回书架').click(), async () => {
         const loader = admin.getByRole('status',{name:'正在加载书架'})
         await loader.waitFor()
         assert.equal(await loader.innerText(),'')
@@ -2305,7 +2344,10 @@ with ZipFile(sys.argv[1], 'a') as book:
         })
         let now = 50000
         performance.now = () => now
-        performance.getEntriesByType = () => [{
+        performance.getEntriesByType = () => sessionStorage.getItem('bundle') ? [{
+          name:location.origin+'/assets/main.js', startTime:49000, requestStart:49001,
+          responseStart:49071, responseEnd:49121, encodedBodySize:100000, transferSize:100300
+        }] : [{
           name:location.origin+'/api/me', startTime:49000, requestStart:49001,
           responseStart:49006, responseEnd:49020, encodedBodySize:1000, transferSize:1300
         }]
@@ -2345,6 +2387,14 @@ with ZipFile(sys.argv[1], 'a') as book:
       await checkAuto(2, false, 'ArrowLeft')
       await test.evaluate(() => sample(0))
       await checkAuto(1, true, 'ArrowLeft')
+      await test.evaluate(() => sessionStorage.setItem('bundle','1'))
+      await test.reload()
+      await test.locator('.comic-frame img[src*="quality=large"]').waitFor()
+      // A single fast transfer must not flip an established decision.
+      await test.evaluate(() => sample(80))
+      await checkAuto(2, true, 'ArrowRight')
+      await test.evaluate(() => sample(80))
+      await checkAuto(3, false, 'ArrowRight')
       await test.close()
       await admin.addInitScript(() => Object.defineProperty(navigator, 'connection', {
         value: Object.assign(new EventTarget(), {effectiveType:'4g', downlink:16, saveData:false})
@@ -2980,12 +3030,19 @@ with ZipFile(sys.argv[1], 'a') as book:
       const gate = new Promise(resolve => { release = resolve })
       await admin.route(resumeURL, async route => {
         await gate
-        await route.fulfill({json:{page:3, block:0}})
+        if (!route.request().failure()) await route.fulfill({json:{page:3, block:0}})
       }, {times:1})
       try {
-        const requested = admin.waitForRequest(request => request.url() === resumeURL)
+        // Hold metadata: an independent resume must already be in flight.
+        let allowDetail
+        const held = new Promise(resolve => { allowDetail = resolve })
+        await admin.route(base+'/api/books/'+first.id, async route => {
+          await held
+          await route.continue()
+        }, {times:1})
+        const requested = admin.waitForRequest(request => request.url() === resumeURL,{timeout:3000})
         await admin.evaluate(id => { location.hash = '/book/' + id + '/read' }, first.id)
-        await requested
+        try { await requested } finally { allowDetail() }
         const aborted = admin.waitForEvent('requestfailed', {predicate:request => request.url() === resumeURL})
         await admin.evaluate(id => { location.hash = '/book/' + id + '/read' }, next.id)
         await aborted
@@ -3673,7 +3730,7 @@ with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
       const releaseScan = await startDelayedScan(admin)
       fs.renameSync(backup, source)
       await releaseScan()
-      await admin.getByText('第 7.5 卷 · 10 页', {exact:true}).waitFor()
+      await admin.locator('.book-submeta').filter({hasText:/第 7.5 卷.*10 页/}).waitFor()
       await admin.getByText('已读至第 7 页', {exact:true}).waitFor({timeout:2500})
       await admin.getByRole('link', {name:'继续阅读', exact:true}).click()
       await admin.getByAltText('第 7 页', {exact:true}).evaluate(image => image.decode())
@@ -4638,7 +4695,7 @@ for i in range(24):
         let releaseRefresh
         const held = new Promise(resolve => { releaseRefresh = resolve })
         const started = new Promise(resolve => {
-          reader.route('**/api/shelf/revision?*', async route => {
+          reader.route('**/api/series?*', async route => {
             resolve()
             await held
             await route.continue()
@@ -4843,14 +4900,14 @@ for i in range(24):
         }
         await reader.goto(base + '/#/book/' + newestRead.id)
         await reader.getByRole('link', {name:'按发行年份浏览 2025'}).click({timeout:3000})
-        await reader.waitForURL(url => url.hash.includes('/library/' + visibleKey + '?releaseYear=2025'))
+        await reader.waitForURL(url => url.hash.includes('/library/' + visibleKey + '/volumes?releaseYear=2025'))
         await firstVolume.and(reader.locator(`a[href^="#/book/${newestRead.id}?"]`)).waitFor()
         await reader.waitForFunction(() => document.querySelectorAll('.shelf-ready .volume-card').length === 1)
-        const yearShelf = '/library/' + visibleKey + '?releaseYear=2025&filters=open'
+        const yearShelf = '/library/' + visibleKey + '/volumes?releaseYear=2025&filters=open'
         await admin.goto(base + '/#' + yearShelf)
         await admin.locator('.shelf-ready .volume-card a.card').click()
-        await admin.getByText('管理卷册', {exact:true}).click()
-        await admin.getByRole('button', {name:'编辑元数据'}).click()
+        await admin.getByRole('button', {name:'编辑元数据与封面'}).click()
+        await admin.getByRole('button', {name:'编辑元数据', exact:true}).click()
         const yearInput = admin.getByLabel('发行日期', {exact:true})
         await yearInput.fill('2026-08-01')
         let releaseYearSave
@@ -4864,7 +4921,8 @@ for i in range(24):
         try {
           await admin.getByRole('button', {name:'保存元数据'}).click()
           await yearSaveStarted
-          await admin.getByRole('link', {name:'返回书架', exact:true}).click()
+          await admin.getByRole('dialog', {name:'编辑卷册'}).getByRole('button', {name:'关闭', exact:true}).click()
+          await admin.getByRole('link', {name:'返回', exact:true}).click()
           assert.equal(new URL(admin.url()).hash, '#' + yearShelf)
         } finally {
           releaseYearSave()
@@ -5006,7 +5064,7 @@ for i in range(24):
         const paginationResponses = []
         const recordPaginationResponse = response => {
           const {pathname, search} = new URL(response.url())
-          if (['/api/series', '/api/shelf/revision', '/api/library/version'].includes(pathname)) {
+          if (['/api/series', '/api/library/version'].includes(pathname)) {
             paginationResponses.push(`${response.status()} ${pathname}${search}`)
           }
         }
@@ -5232,7 +5290,7 @@ for i in range(24):
         const ordinaryShelfTop = await reader.evaluate(() => window.scrollY)
         assert(ordinaryShelfTop > 0)
         await firstListedVolume.press('Enter')
-        await reader.getByRole('navigation', {name:'卷册导航'}).getByRole('link', {name:'返回书架', exact:true}).click({timeout:3000})
+        await reader.getByRole('link', {name:'返回', exact:true}).click({timeout:3000})
         assert.equal(reader.url(), ordinaryShelf)
         await firstListedVolume.waitFor()
         await reader.waitForFunction(top => Math.abs(window.scrollY - top) <= 1, ordinaryShelfTop, {timeout:3000})
@@ -5250,10 +5308,9 @@ for i in range(24):
         await collectionVolumes.filter({hasText:'01'}).click()
         await reader.getByRole('link', {name:'下一卷', exact:true}).click()
         await reader.getByRole('heading', {name:'搜索唯一卷', exact:true}).waitFor()
-        await reader.getByRole('button', {name:'选择卷册', exact:true}).click()
-        await reader.getByRole('link', {name:'01', exact:true}).click()
+        await reader.getByRole('link', {name:'上一卷', exact:true}).click()
         await reader.getByRole('heading', {name:'01', exact:true}).waitFor()
-        await reader.getByRole('link', {name:'返回书架', exact:true}).click({timeout:3000})
+        await reader.getByRole('link', {name:'返回', exact:true}).click({timeout:3000})
         assert.equal(new URL(reader.url()).hash, seriesShelf)
         await reader.goto(base + '/#/library?readList=' + list.id)
         const alternateList = await admin.request.post(base + '/api/readlists', {data:{name:'第二个书架书单'.repeat(8), books:[oldestRead.id]}})
@@ -5301,7 +5358,7 @@ for i in range(24):
           ...list, books:[oldestRead.id, ...otherListedVolumes.slice(0, 23).map(book => book.id)],
         }})
         assert(shortenedList.ok(), await shortenedList.text())
-        await reader.getByRole('link', {name:'返回书架', exact:true}).click()
+        await reader.getByRole('link', {name:'返回', exact:true}).click()
         const expectedShelf = new URL(returnShelf)
         expectedShelf.hash = expectedShelf.hash.replace(/([?&]page=)2(?:&|$)/, (_, prefix) => prefix + '1')
         await reader.waitForURL(expectedShelf.href, {timeout:5000})
@@ -5354,7 +5411,7 @@ for i in range(24):
         const refreshHeld = new Promise(resolve => { releaseRefresh = resolve })
         let refreshStarted
         const refreshing = new Promise(resolve => { refreshStarted = resolve })
-        await reader.route('**/api/shelf/revision?*', async route => {
+        await reader.route('**/api/shelf?*', async route => {
           refreshStarted()
           await refreshHeld
           await route.continue()
@@ -5992,26 +6049,26 @@ with sqlite3.connect(sys.argv[1]) as db:
     assert.equal(await admin.getByLabel('排序', {exact:true}).getAttribute('value'), 'title-desc')
     assert((await admin.request.patch(tagApi, {data:{remove:[longTag]}})).ok())
     await admin.goto(base + '/#/manage/libraries')
-    const originalName = await admin.locator('.lists li a').first().innerText()
+    const managed = admin.locator('.lib-card').first()
+    const originalName = await managed.locator('.lib-name').innerText()
     const longName = 'CollectedVolumes'.repeat(8)
-    const rename = admin.locator('.lists button[popovertarget]').first()
-    await rename.click()
-    await admin.getByRole('button', {name:'重命名', exact:true}).focus()
-    await admin.keyboard.press('Enter')
-    await admin.getByLabel('新书库名称').press('Escape')
+    const rename = managed.getByRole('button',{name:'重命名书库'})
+    const nameInput = managed.getByLabel('书库名称', {exact:true})
+    await rename.press('Enter')
+    await nameInput.press('Escape')
+    await nameInput.waitFor({state:'detached'})
     assert(await rename.evaluate(button => button === document.activeElement), '取消重命名后焦点丢失')
     for (const name of [longName, originalName]) {
       await rename.click()
-      await admin.getByRole('button', {name:'重命名', exact:true}).click()
-      await admin.getByLabel('新书库名称').fill(name)
-      await admin.getByRole('button', {name:'保存', exact:true}).click()
-      const libraryLink = admin.locator('.lists').getByRole('link', {name, exact:true})
+      await nameInput.fill(name)
+      await managed.getByRole('button', {name:'保存', exact:true}).click()
+      const libraryLink = managed.getByRole('link', {name, exact:true})
       await libraryLink.waitFor()
       assert(await rename.evaluate(button => button === document.activeElement), '保存书库名称后焦点丢失')
       assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '手机书库管理页超宽')
       if (name === longName) {
         await libraryLink.click()
-        await admin.locator('.volume-card .card').first().waitFor()
+        await admin.locator('.shelf-ready .card').first().waitFor()
         assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth), '手机书架超宽')
         await admin.goto(base + '/#/manage/libraries')
       }
@@ -6020,10 +6077,11 @@ with sqlite3.connect(sys.argv[1]) as db:
     await checkCatalogRetry(admin, base)
     await admin.locator('.volume-card .card').filter({hasText: 'Moon Atlas'}).click()
     await admin.getByRole('heading', {name:'Moon Atlas', exact:true}).waitFor()
-    await admin.getByText('第 7.5 卷 · 10 页', {exact:true}).waitFor()
+    await admin.locator('.book-submeta').filter({hasText:/第 7.5 卷.*10 页/}).waitFor()
     await admin.getByRole('link', {name:'星图选集', exact:true}).waitFor()
     await admin.getByRole('link', {name:'林星', exact:true}).click()
     await admin.getByRole('button', {name:'移除作者 林星'}).waitFor()
+    await admin.getByRole('link', {name:'按卷册浏览'}).click()
     await admin.locator('.volume-card').getByRole('link', {name:/Moon Atlas/}).waitFor()
     await admin.goto(base + '/#/search?q=' + encodeURIComponent('林星'))
     const authored = admin.getByRole('region', {name:'卷册'}).locator('.search-card')
@@ -6031,7 +6089,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     const repeatedPages = []
     const countListRequests = req => {
       const url = new URL(req.url())
-      if (['/api/shelf','/api/series'].includes(url.pathname) && url.searchParams.get('q') === '林星') repeatedPages.push(url.pathname)
+      if (['/api/shelf','/api/series'].includes(url.pathname) && url.searchParams.get('q') === '林星' && !req.headers()['if-none-match']) repeatedPages.push(url.pathname)
     }
     await admin.getByLabel('搜索书库').fill('尚未提交')
     admin.on('request', countListRequests)
@@ -6041,29 +6099,30 @@ with sqlite3.connect(sys.argv[1]) as db:
     await authored.getByRole('link', {name:/Moon Atlas/}).click()
     admin.off('request', countListRequests)
     assert.deepEqual(repeatedPages, [], '返回搜索时应复用已验证的书目页')
-    await admin.getByRole('button', {name:'编辑标签'}).click()
-    assert(await admin.getByLabel('每行一个标签').evaluate(el => el === document.activeElement), '打开标签编辑器后应可直接输入')
+    const editBook = admin.getByRole('button', {name:'编辑元数据与封面'})
+    const bookDialog = admin.getByRole('dialog', {name:'编辑卷册'})
+    const editMetadata = bookDialog.getByRole('button', {name:'编辑元数据', exact:true})
+    const tagDraft = bookDialog.getByLabel('标签', {exact:true})
+    const saveTags = bookDialog.getByRole('button', {name:'保存标签'})
+    const closeEditor = bookDialog.getByRole('button', {name:'关闭',exact:true})
+    await editBook.click()
+    await tagDraft.waitFor()
     const unchangedWrites = []
     const countPatch = req => { if (req.method() === 'PATCH') unchangedWrites.push(req.url()) }
     admin.on('request', countPatch)
-    await admin.getByRole('button', {name:'保存', exact:true}).click()
-    await admin.getByRole('button', {name:'编辑标签'}).waitFor()
-    assert(await admin.getByRole('button', {name:'编辑标签'}).evaluate(el => el === document.activeElement), '保存后焦点应回到编辑标签')
+    assert.equal(await saveTags.count(),0)
+    await closeEditor.click()
     admin.off('request', countPatch)
     assert.deepEqual(unchangedWrites, [], '未改动标签时不应提交写请求')
-    await admin.getByRole('button', {name:'编辑标签'}).click()
-    await admin.getByLabel('每行一个标签').fill('我添加的')
-    assert((await admin.request.patch(tagApi, {data:{add:['另一人添加的']}})).ok())
     const runVolumeScan = await startDelayedScan(admin)
-    await admin.getByRole('button', {name:'选择卷册'}).click()
-    const picker = admin.getByRole('region', {name:'系列卷册'})
-    await picker.getByRole('link', {name:'Moon Atlas'}).waitFor()
+    await editBook.click()
+    await tagDraft.fill('我添加的')
+    assert((await admin.request.patch(tagApi, {data:{add:['另一人添加的']}})).ok())
     const extraVolume = path.join(temp, '.local/library/星图选集/New Arrival.cbz')
     fs.copyFileSync(path.join(temp, '.local/library/Fern Valley.cbz'), extraVolume)
     await runVolumeScan()
-    await picker.getByRole('link', {name:'New Arrival'}).waitFor({timeout:3000})
-    await admin.keyboard.press('Escape')
-    const saveTags = admin.locator('.metadata form').getByRole('button', {name:'保存', exact:true})
+    await admin.locator('.hero-toolbar-right a').first().waitFor()
+    assert.equal(await tagDraft.inputValue(),'我添加的')
     let releaseTags
     const tagGate = new Promise(resolve => { releaseTags = resolve })
     await admin.route(tagApi, async route => {
@@ -6074,20 +6133,24 @@ with sqlite3.connect(sys.argv[1]) as db:
     const tagsSent = admin.waitForRequest(r => r.url() === tagApi && r.method() === 'PATCH')
     await saveTags.click()
     await tagsSent
-    const tagDraft = admin.getByLabel('每行一个标签')
     try {
-      assert(await tagDraft.isEditable(), '标签保存期间应可继续编辑草稿')
-      await tagDraft.fill('补充的标签')
+      assert(await tagDraft.isDisabled(), '保存标签时应阻止重复提交')
     } finally {
       releaseTags()
     }
+    const displayedTags = admin.locator('.inline-tags')
+    await displayedTags.getByText('我添加的', {exact:true}).waitFor()
+    await editBook.click()
+    await bookDialog.getByRole('button',{name:'移除 我添加的'}).click()
+    await tagDraft.fill('补充的标签')
     await saveTags.click()
-    await admin.getByText('补充的标签', {exact:true}).waitFor()
-    assert.equal(await admin.getByText('我添加的', {exact:true}).count(), 0)
-    assert(await admin.getByText('另一人添加的', {exact:true}).isVisible(), '保存草稿应保留同期新增的标签')
+    await displayedTags.getByText('补充的标签', {exact:true}).waitFor()
+    assert.equal(await displayedTags.getByText('我添加的', {exact:true}).count(), 0)
+    assert(await displayedTags.getByText('另一人添加的', {exact:true}).isVisible(), '保存草稿应保留同期新增的标签')
     fs.unlinkSync(extraVolume)
-    await admin.getByText('管理卷册', {exact:true}).click()
-    await admin.getByRole('button', {name:'编辑元数据'}).click()
+    const rescan = await startDelayedScan(admin)
+    await editBook.click()
+    await editMetadata.click()
     await admin.getByLabel('手工设置简介').check()
     const summary = admin.getByRole('textbox', {name:'简介', exact:true})
     await summary.fill('扫描期间填写的简介')
@@ -6098,14 +6161,13 @@ with sqlite3.connect(sys.argv[1]) as db:
     const versionBeforeScan = await (await admin.request.get(versionEndpoint)).json()
     const holdVersion = route => route.fulfill({json:versionBeforeScan})
     await admin.route(versionEndpoint, holdVersion)
-    await admin.route(detailEndpoint, route => route.fulfill({status:503}), {times:1})
-    await admin.getByRole('button', {name:'导航菜单'}).click()
-    await admin.getByRole('button', {name:'扫描全部书库'}).click()
+    await admin.route(detailEndpoint+'?overview=1', route => route.fulfill({status:503}), {times:1})
+    await rescan()
     await admin.getByRole('status').filter({hasText:'扫描完成'}).waitFor()
     const refreshError = admin.getByRole('alert').filter({hasText:'无法加载卷册'})
     await refreshError.waitFor({timeout:2000})
     assert.equal(await summary.inputValue({timeout:2000}), '扫描期间填写的简介')
-    await refreshError.getByRole('button', {name:'重试'}).click()
+    await refreshError.getByRole('button', {name:'重试'}).press('Enter')
     await refreshError.waitFor({state:'hidden'})
     await admin.unroute(versionEndpoint, holdVersion)
     assert.equal(await summary.inputValue({timeout:2000}), '扫描期间填写的简介')
@@ -6125,18 +6187,19 @@ with sqlite3.connect(sys.argv[1]) as db:
     await sentMetadata
     await manualNumber.uncheck()
     releaseMetadata()
-    await admin.locator('.summary').filter({hasText:'扫描期间填写的简介'}).waitFor()
+    await admin.locator('.book-summary').filter({hasText:'扫描期间填写的简介'}).waitFor()
     assert(await manualNumber.isVisible(), '保存期间恢复归档卷号后应保留编辑框')
     await saveMetadata.click()
-    await admin.getByRole('button', {name:'编辑元数据'}).waitFor()
+    await bookDialog.waitFor({state:'hidden'})
     assert.equal((await (await admin.request.get(detailEndpoint)).json()).book.edits.number, undefined)
     assert.equal((await (await admin.request.get(detailEndpoint)).json()).book.writer, '同期编辑的作者')
-    await admin.getByRole('button', {name:'编辑元数据'}).click()
+    await editBook.click()
+    await editMetadata.click()
     const authorOverride = admin.getByLabel('手工设置作者')
     assert(await authorOverride.isChecked())
     await authorOverride.uncheck()
     await admin.getByRole('button', {name:'保存元数据'}).click()
-    await admin.getByRole('button', {name:'编辑元数据'}).waitFor()
+    await bookDialog.waitFor({state:'hidden'})
     const restoredBook = (await (await admin.request.get(detailEndpoint)).json()).book
     assert.equal(restoredBook.writer, '林星')
     assert.equal(restoredBook.summary, '扫描期间填写的简介')
@@ -6146,22 +6209,22 @@ with sqlite3.connect(sys.argv[1]) as db:
       const shelf = await response.json()
       assert.equal(shelf.items.some(item => item.id === restoredBook.id), expected)
     }
-    await admin.getByRole('button', {name:'编辑元数据'}).click()
+    const removeScan = await startDelayedScan(admin)
+    await editBook.click()
+    await editMetadata.click()
     assert.equal(await authorOverride.isChecked(), false)
     await summary.fill('即将移出书库的卷册')
     const moonFile = path.join(temp, '.local/library/星图选集/007.cbz')
     const outsideLibrary = path.join(temp, 'removed.cbz')
     fs.renameSync(moonFile, outsideLibrary)
-    const removedResponse = admin.waitForResponse(r => r.url() === detailEndpoint && r.status() === 404)
-    await admin.getByRole('button', {name:'导航菜单'}).click()
-    await admin.getByRole('button', {name:'扫描全部书库'}).click()
+    const removedResponse = admin.waitForResponse(r => r.url() === detailEndpoint+'?overview=1' && r.status() === 404)
+    await removeScan()
     await removedResponse
     await admin.getByRole('alert').filter({hasText:'书籍不存在'}).waitFor()
     assert.equal(await summary.count(), 0)
     assert.equal(await admin.getByRole('link', {name:/^(继续)?阅读$/}).count(), 0)
     fs.renameSync(outsideLibrary, moonFile)
-    await admin.getByRole('button', {name:'导航菜单'}).click()
-    await admin.getByRole('button', {name:'扫描全部书库'}).click()
+    await scanAll(admin)
     const read = admin.getByRole('link', {name:/^(继续)?阅读$/})
     await read.waitFor()
     const regularPosition = detailEndpoint + '/progress?location=true'
@@ -6181,8 +6244,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       await holdStatus
       await route.continue()
     }, {times:1})
-    await admin.getByRole('button', {name:'导航菜单'}).click()
-    await admin.getByRole('button', {name:'扫描全部书库'}).click()
+    await scanAll(admin)
     await admin.getByRole('link', {name:'无痕阅读'}).click()
     await admin.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
     await admin.keyboard.press('ArrowRight')
@@ -6215,8 +6277,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       await pendingScan
       await route.continue()
     }, {times:1})
-    await admin.getByRole('button', {name:'导航菜单'}).click()
-    await admin.getByRole('button', {name:'扫描全部书库'}).click()
+    await scanAll(admin)
     await admin.getByRole('link', {name:'无痕阅读'}).click()
     await admin.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
     fs.renameSync(moonFile, outsideLibrary)
@@ -6224,8 +6285,8 @@ with sqlite3.connect(sys.argv[1]) as db:
     await admin.getByRole('alert').filter({hasText:'书籍不存在'}).waitFor({timeout:4000})
     assert.equal(await admin.locator('.reader-view').count(), 0)
     fs.renameSync(outsideLibrary, moonFile)
-    await admin.getByRole('button', {name:'导航菜单'}).click()
-    await admin.getByRole('button', {name:'扫描全部书库'}).click()
+    // The immersive reader has no sidebar. Simulate a scan in another session.
+    assert((await admin.request.post(base + '/api/library/scan')).ok())
     await admin.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
     await admin.keyboard.press('Escape')
     await admin.goBack()
@@ -6293,14 +6354,14 @@ with sqlite3.connect(sys.argv[1]) as db:
     const taskTab = await browser.newPage()
     await taskTab.context().addCookies(await admin.context().cookies())
     await taskTab.goto(base + '/#/tasks')
-    const interrupted = taskTab.locator('.scan-job').filter({hasText:'服务重启时中断'})
+    const interrupted = taskTab.locator('.task-row.state-interrupted')
     await interrupted.waitFor()
     const taskURL = base + '/api/tasks'
     const beforeRetry = await (await taskTab.request.get(taskURL)).json()
     const stoppedJob = beforeRetry.find(task => task.state === 'interrupted')
     assert(stoppedJob?.finished >= stoppedJob?.started)
-    assert(!((await interrupted.innerText()).includes('耗时')), '中断任务不能把停机时间计入扫描耗时')
-    await interrupted.getByRole('button', {name:'重新扫描全部书库'}).click()
+    assert.equal(await interrupted.locator('.duration-badge').count(),0, '中断任务不能把停机时间计入扫描耗时')
+    await interrupted.getByRole('button', {name:'重试'}).click()
     await taskTab.getByRole('status').filter({hasText:'扫描完成'}).waitFor()
     const afterRetry = await (await taskTab.request.get(taskURL)).json()
     assert.deepEqual(afterRetry.find(task => task.id === stoppedJob.id), stoppedJob)
@@ -6342,7 +6403,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     const accountShelfRoutes = [['/library', '/api/shelf'], ['/browse-series', '/api/series']]
     async function visitAccountShelves() {
       for (const [route, endpoint] of accountShelfRoutes) {
-        const loaded = reader.waitForResponse(response => new URL(response.url()).pathname === endpoint && response.ok())
+        const loaded = reader.waitForResponse(response => new URL(response.url()).pathname === endpoint && (response.ok() || response.status() === 304))
         await reader.goto(base + '/#' + route + '?state=unread')
         await loaded
         await reader.locator('.shelf-ready .card').first().waitFor()
@@ -6365,7 +6426,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     assert(previousLeft > 0)
     assert(previousTop > 0)
     await card.click()
-    await admin.locator('.book-detail h1').waitFor()
+    await admin.locator('#volume-title').waitFor()
     let resumeDashboard
     const dashboardGate = new Promise(resolve => {resumeDashboard = resolve})
     await admin.route('**/api/dashboard', async route => {
@@ -6450,9 +6511,9 @@ assert os.stat(sys.argv[1]).st_size != old.st_size
     assert(!(await first.body()).equals(await changed.body()))
     await admin.goto(base + '/#/library?q=分页样书01')
     const replacedCard = admin.locator('.volume-card .card').filter({hasText:sample.title})
-    await replacedCard.getByText('· 4 页', {exact:true}).waitFor()
-    await admin.getByRole('button', {name:'扫描全部书库', exact:true}).click()
-    await replacedCard.getByText('· 6 页', {exact:true}).waitFor()
+    await replacedCard.locator('.card-meta').filter({hasText:/\b4 页$/}).waitFor()
+    await scanAll(admin)
+    await replacedCard.locator('.card-meta').filter({hasText:/\b6 页$/}).waitFor()
     await replacedCard.scrollIntoViewIfNeeded()
     await replacedCard.locator('img[src]').evaluate(image => image.decode())
     const freshCover = await admin.request.get(coverURL, {headers:{'If-None-Match':replacement.headers().etag}})
@@ -6473,7 +6534,7 @@ assert os.stat(sys.argv[1]).st_size != old.st_size
     await saving
     await reader.keyboard.press('Escape')
     await reader.getByRole('link', {name:'← 分页样书01'}).click()
-    await reader.getByRole('button', {name:'导航菜单'}).click()
+    await openSidebar(reader)
     await reader.getByLabel('搜索书库').fill('上一位读者的搜索')
     const logout = reader.getByRole('button', {name:'退出登录'})
     await reader.route('**/api/logout', route => route.abort('internetdisconnected'), {times:1})
@@ -6489,7 +6550,7 @@ assert os.stat(sys.argv[1]).st_size != old.st_size
     assert.deepEqual(order, ['saved', 'logout'])
     assert.equal((await (await reader.request.get(positionURL)).json()).page, 2)
     await logout.click()
-    await reader.getByRole('heading', {name:'登录'}).waitFor()
+    await reader.getByRole('button', {name:'登录',exact:true}).waitFor()
     assert.equal((await reader.request.get(base + '/api/books')).status(), 401)
     await reader.getByLabel('邮箱').fill('admin@example.test')
     await reader.getByLabel('密码', {exact:true}).fill('test-reader')
@@ -6509,8 +6570,7 @@ assert os.stat(sys.argv[1]).st_size != old.st_size
       await holdTask
       await route.fulfill({status:503, body:''})
     }, {times:1})
-    await reader.getByRole('button', {name:'导航菜单'}).click()
-    await reader.getByRole('button', {name:'扫描全部书库', exact:true}).click()
+    await scanAll(reader)
     await fetchedTask
     let releaseRename, savedRename
     const delayedRename = new Promise(resolve => { releaseRename = resolve })
@@ -6527,14 +6587,14 @@ assert os.stat(sys.argv[1]).st_size != old.st_size
     await reader.getByRole('button', {name:'保存', exact:true}).click()
     await serverSaved
     try {
-      await reader.getByRole('button', {name:'导航菜单'}).click()
+      await openSidebar(reader)
       await logout.click()
-      await reader.getByRole('heading', {name:'登录'}).waitFor()
+      await reader.getByRole('button', {name:'登录',exact:true}).waitFor()
       assert((await admin.request.patch(libraryURL, {data:{name:'当前库名'}})).ok())
       await reader.getByLabel('邮箱').fill(credentials.email)
       await reader.getByLabel('密码', {exact:true}).fill(credentials.password)
       await reader.getByRole('button', {name:'登录', exact:true}).click()
-      await reader.getByRole('button', {name:'导航菜单'}).click()
+      await openSidebar(reader)
       await reader.getByRole('link', {name:'当前库名', exact:true}).waitFor()
     } finally {
       const finished = reader.waitForEvent('requestfinished', {predicate:r => r.url() === libraryURL && r.method() === 'PATCH'})

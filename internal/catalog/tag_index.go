@@ -29,6 +29,8 @@ const tagChanges = tagChangesSchema + `
  CREATE TRIGGER IF NOT EXISTS tag_filter_edit AFTER UPDATE ON book_tags BEGIN
  INSERT INTO tag_filter_changes(book_id) VALUES(OLD.book_id),(NEW.book_id)` + markChange + ` END;`
 const shelfChanges = tagChangesSchema + `
+ CREATE TRIGGER IF NOT EXISTS tag_filter_loose AFTER UPDATE OF loose ON shelf WHEN OLD.loose<>NEW.loose
+ BEGIN INSERT INTO tag_filter_changes(book_id) VALUES(NEW.id)` + markChange + ` END;
  CREATE TRIGGER IF NOT EXISTS tag_filter_online AFTER INSERT ON shelf BEGIN
  INSERT INTO tag_filter_changes(book_id) VALUES(NEW.id)` + markChange + ` END;
  CREATE TRIGGER IF NOT EXISTS tag_filter_offline AFTER DELETE ON shelf BEGIN
@@ -41,6 +43,7 @@ type tagBook struct {
 	id, library, series, title string
 	volume                     sql.NullString
 	tags                       []string
+	loose                      bool
 }
 
 // Match library_id,series,volumeOrder. SQLite still computes volumeSortKey.
@@ -99,7 +102,7 @@ func (s *Tags) filterIndex(ctx context.Context, tx *sql.Tx) (*tagIndex, error) {
 // Read only changed rows on refresh. The immutable snapshot is published
 // after all rows have been read, never after a cancellation or partial query.
 func (idx *tagIndex) load(ctx context.Context, tx *sql.Tx, old *tagIndex) (int, error) {
-	const columns = `library_id,series,title,` + volumeSortKey + `,
+	const columns = `library_id,series,title,` + volumeSortKey + `,coalesce(loose,0),
  (SELECT json_group_array(tag) FROM book_tags WHERE book_id=shelf.id)`
 	query := "SELECT id," + columns + " FROM shelf"
 	var args []any
@@ -120,7 +123,7 @@ func (idx *tagIndex) load(ctx context.Context, tx *sql.Tx, old *tagIndex) (int, 
 		b := new(tagBook)
 		var library, series, title sql.NullString
 		var encoded []byte
-		if err := rows.Scan(&b.id, &library, &series, &title, &b.volume, &encoded); err != nil {
+		if err := rows.Scan(&b.id, &library, &series, &title, &b.volume, &b.loose, &encoded); err != nil {
 			return changed, err
 		}
 		changed++

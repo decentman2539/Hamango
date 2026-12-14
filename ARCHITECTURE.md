@@ -16,7 +16,13 @@ catalog 在创建书库时分配 8 位字母数字 ID。添加书库时在扫描
 
 Komga 的只读导出由 `scripts/export_komga.py` 处理。`cmd/import-komga` 调用 `catalog.ImportKomga`，通过在线卷册的库名、相对路径和字节数确认身份。catalog 在启动时按稳定 ID 恢复 source_metadata。资料优先级依次为手工设置、导入值、归档值。book_tags 存储可筛选的标签，tag_aliases 提供中英文双向查询。转译、筛选和计数均在 catalog，HTTP 限定可见库，ShelfFilters 和 BookTags 沿用书架 URL。
 
-catalog.FileChanges 合并启动、添加书库和扫描发布的文件 ID。cmd/mangagopher 启动单个后台消费者，按最新快照调用 reader.Covers。Reader.vue 在页面显示并停留后请求附近预览，HTTP 检查权限和文件版本。封面选页与内页预览共用缓存键。reader 统一分配渲染名额，按容器内存和预计的 JPEG、AVIF 解码开销限制并发。archive 在 nativeimages 构建中调用 libavif、libwebp、libjpeg-turbo 和 libpng。
+catalog.FileChanges 合并启动、添加书库、扫描发布和管理员请求预热的卷册 ID。cmd/mangagopher 的单个消费者调用 reader.Covers.WarmBatch，按最新书目核对手动选择与图片清单，释放查询连接后仅补缺图。Reader.vue 在页面显示并停留后请求附近预览，HTTP 检查权限和文件版本。封面选页与内页预览共用缓存键。reader 统一分配渲染名额，按容器内存和预计的 JPEG、AVIF 解码开销限制并发。archive 在 nativeimages 构建中调用 libavif、libwebp、libjpeg-turbo 和 libpng。
+
+服务入口将 SQLite WAL 只读池注入 catalog 和 reader，详情、首页、版本、阅读进度和偏好等短查询共用。重查询与索引构建保留独立连接。卷序复用 catalog 的只读标签索引，版本与详情事务匹配时按库和系列定位，否则读原事务内的 series_members。详情不触发全库建索引。
+
+书架与系列列表由 httpapi 在鉴权和范围计算后验证 ETag。web/src/shelfPages.ts 按用户与查询缓存页面，等候本地写入后发一次条件请求。阅读器由 readingQuality.ts 选取画质，reader.ReadingPage 复用一次归档访问进行判断、转码或回退原图。scripts/benchmark_journey.cjs 在主库及图片库的副本上测浏览器整条路径。
+
+主库保存书目、用户上传的图片、候选图和手动选择。reader.NewCoversWithReader 使用主库读池核对选择，并为可重建图片管理独立 SQLite 文件和连接。服务关闭时由 Covers.Close 释放图片连接。图片清单与实体在同一缓存事务中发布。跨库只通过卷册 ID 和版本核对，原图始终从归档读取。
 
 ZIP/CBZ 的原图、尺寸、在线封面、预览和 Mihon 页列表共用 archive.OpenForReading。Linux 下按 archive.FileVersion 复用只读目录和完整尺寸，最后一个读者关闭文件，空闲索引按最近使用顺序淘汰。后台补封面走 archive.Open，不占阅读缓存。nativeimages 使用 zlib 流式解压 Deflate 条目，archive/zip 继续负责条目边界、长度与 CRC。
 
@@ -32,6 +38,10 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/scan/` | 目录变化、后台扫描调度、任务合并、重试和 SQLite 任务记录 | 扫描入口或后台任务调用，文件变化通过 catalog 登记 |
 | `internal/archive/` | 文件版本、阅读目录与尺寸缓存，分析 ZIP、CBZ、RAR、CBR、PDF 和含图像或正文章节的 EPUB，确定页序和页面方向、计算 KOReader 文档标识、读取原图或渲染 PDF 页面 | scan、catalog、HTTP 和阅读流程共用文件版本规则，扫描分析与阅读共用归档读取行为 |
 | `internal/reader/` | 页面与封面交付、缩略图缓存失效、按用户和书籍保存进度、按用户保存阅读设置 | 阅读接口调用，书籍身份取自 catalog，页面取自 archive |
+| `internal/reader/image_cache.go`、`cache_migrate.go` | 图片库生命周期、旧图迁移、统计、清理和回收 | cmd 创建 Covers。管理操作按主库 volume_identity 限定卷册。书库和离线卷册删除沿用原清理入口 |
+| `internal/reader/cover_store.go`、`cover_warm.go` | 核对 cover_state，按需读取 cover_images 中的封面、书卡或完整首页 | cmd 注入当前书目查询。前台请求与预热共用渲染预算和发布逻辑，发布前核对版本、选页及清理代次 |
+| `internal/reader/page_cache.go`、`reading_image.go` | 内页预览和省流图按版本复用，按数量和总字节数淘汰 | httpapi 鉴权后用 WithCacheBook 标明卷册，reader 在缓存库内同步维护统计 |
+| `web/src/ImageCacheDialog.vue`、`internal/httpapi/image_cache.go` | 书库管理中的图片统计、按库清理与预热 | Libraries 打开管理弹窗。管理员接口调用 Covers.CacheStats、ClearCache 和 catalog.QueueCoverWarm，预热与扫描共用队列 |
 | `web/src/ComicPage.vue` | 漫画与 PDF 分页解码、整组换帧、滑动动画和漫画单页预取 | Reader 提供版本化 URL、页组与方向，整组显示后记录进度。连续阅读和 EPUB 使用各自的视图 |
 | `web/src/renderedImage.ts`、`RenderedImage.vue` | 可取消的渲染图请求及临时图片地址 | ComicPage 与 RenderedImage 共用请求，各自负责释放地址。Webtoon 的 PDF 和 CoverPicker 使用 RenderedImage |
 | `web/src/main.ts`、`shelfScroll.ts` | 管理返回书架和详情的位置、键盘焦点及加载时的临时高度 | 路由提供历史位置，页面成功或失败后释放占位。Dashboard、Search 与 BookPreviews 按历史记录保存局部滚动位置。 |
@@ -41,7 +51,6 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/archive/thumbnail_native.c`、`jpeg_rows.h`、`jpeg_refine.h`、`jpeg_blocks.h` | 原生 JPEG 系数存储、逐行缩放和编码 | libjpeg 校验图像头后向 reader 申请预算。按分量、频段和精度核对渐进扫描，各轮共用一个 iMCU 行。完整频段的 AC 细化按非零位置处理。 |
 | `internal/reader/render_budget.go` | 读图、预览和后台任务共用 CPU 与内存预算 | Covers 合并同页生成。正文按可用逻辑 CPU 数扩展，预览在容量充足时给正文留出名额。CPU 和解码内存用同一排队规则，正文优先，连续三次后轮到等待最久的预览。 |
 | `internal/reader/png_page.go`、`reading_image.go` | 兼容 PNG 转换、省流图和原图决定缓存 | HTTP 鉴权后调用 Covers。archive.LookupPage 延迟打开图片流。reader 统筹预算与输出体积，archive 负责图像头、原生转码和固实 RAR 顺读。 |
-| `internal/reader/reading_image.go` | 省流页尺寸、转换收益判断、内存缓存和 SQLite 的 reading_images | httpapi 对卷册鉴权后调用 Covers.ReadingImage，大图按页面版本复用转码结果。和预览共用渲染预算 |
 | `web/src/cancelImage.ts` | 移除未加载的图片时取消请求 | PageThumbnail 和 Webtoon 共用。分页阅读由 ComicPage 管理预取和取消 |
 | `internal/httpapi/transfer.go` | 协商 JS、CSS 和 JSON 的传输编码 | Vite 在 writeBundle 中预压缩最终资源，Go 按需压缩书架、详情、首页和页面尺寸表。 |
 | `web/src/bookDetail.ts`、`BookPreviews.vue` | 详情和阅读器共用卷册格式和带版本的页面地址。BookPreviews 从完整第 1 页开始，最多展示三行，只渲染可见行和相邻行 | Detail 通过路由状态把选中页交给 Reader，Reader 初始化后消费一次，后续照常续读。 |

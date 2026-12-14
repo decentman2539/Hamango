@@ -198,7 +198,7 @@ func (s *Tags) Recommendations(ctx context.Context, lib *Library, id string, use
 	if err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT id FROM shelf WHERE "+completedVolume+" AND id IN (SELECT value FROM json_each(?))", user, string(encoded))
+	rows, err := s.reads.QueryContext(ctx, "SELECT id FROM shelf WHERE "+completedVolume+" AND id IN (SELECT value FROM json_each(?))", user, string(encoded))
 	if err != nil {
 		return nil, err
 	}

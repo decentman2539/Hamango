@@ -16,21 +16,20 @@ function pageLoader<T>(endpoint:string) {
     signal.throwIfAborted()
     const key = user + ':' + query
     const cached = pages.get(key)
-    if (cached) {
-      const check = await fetch('/api/shelf/revision?' + query, {signal})
-      if (!check.ok) throw Error('无法验证书架')
+    const response = await fetch(endpoint + '?' + query, {
+      signal, headers: cached ? {'If-None-Match': cached.revision} : undefined
+    })
+    if (cached && response.status === 304) {
       pages.delete(key)
-      if (cached.revision === check.headers.get('X-Shelf-Revision')) {
-        pages.set(key,cached)
-        return cached.page
-      }
+      pages.set(key,cached)
+      return cached.page
     }
-    const response = await fetch(endpoint + '?' + query, {signal})
     if (response.status === 400) throw new ShelfFilterError((await response.text()).trim())
     if (!response.ok) throw Error('无法加载书架')
     const page: Page<T> = await response.json()
-    const revision = response.headers.get('X-Shelf-Revision')
+    const revision = response.headers.get('ETag')
     if (revision && !signal.aborted) {
+      pages.delete(key)
       pages.set(key,{revision,page})
       if (pages.size > 16) pages.delete(pages.keys().next().value!)
     }

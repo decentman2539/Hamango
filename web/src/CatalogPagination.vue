@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import {ChevronLeft, ChevronRight} from '@lucide/vue'
-import {computed, ref, watch} from 'vue'
+import {computed, onMounted, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 
 const props = defineProps<{page:number; pages?:number; hasNext?:boolean; label:string; top?:boolean}>()
 const route = useRoute()
 const router = useRouter()
 const target = ref(String(props.page))
+const pager = ref<HTMLElement>()
 const more = computed(() => props.pages == null ? props.hasNext : props.page < props.pages)
 const numbers = computed(() => {
   const {page, pages} = props
@@ -26,14 +27,23 @@ function link(page:number) {
 function jump() {
   const page = Number(target.value)
   if (Number.isSafeInteger(page) && page >= 1 && page <= (props.pages ?? props.page)) {
-    router.push(link(page))
+    router.push({...link(page), state:{jumpFocus:focusKey()}})
   }
   reset()
 }
+// The loading indicator can unmount both pagers between two pages.
+function focusKey() { return props.label + (props.top ? ':top' : ':bottom') }
+function restoreJumpFocus() {
+  if (history.state?.jumpFocus !== focusKey()) return
+  history.replaceState({...history.state, jumpFocus:null}, '')
+  if (document.activeElement === document.body) pager.value?.querySelector('input')?.focus({preventScroll:true})
+}
+onMounted(restoreJumpFocus)
+watch(() => props.page, restoreJumpFocus, {flush:'post'})
 </script>
 
 <template>
-  <nav v-if="page > 1 || more" :aria-label="label + (top ? '（顶部）' : '')" class="catalog-pagination" :class="{top}">
+  <nav v-if="page > 1 || more" ref="pager" :aria-label="label + (top ? '（顶部）' : '')" class="catalog-pagination" :class="{top}">
     <RouterLink v-if="page > 1" :to="link(page-1)" aria-label="上一页" title="上一页" data-page-step><ChevronLeft :size="19"/></RouterLink>
     <button v-else disabled aria-label="上一页" data-page-step><ChevronLeft :size="19"/></button>
     <template v-for="(n,i) in numbers" :key="n">

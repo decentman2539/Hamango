@@ -15,17 +15,22 @@ type BookDetail struct {
 
 func (s *Tags) Detail(book Book) (BookDetail, error) {
 	detail := BookDetail{Book: book, Format: shelfFormat(book.Source), FileVersion: book.FileVersion()}
-	tx, err := s.db.Begin()
+	tx, err := s.reads.Begin()
 	if err != nil {
 		return detail, err
 	}
 	defer tx.Rollback()
 	var loose bool
-	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM loose_books WHERE id=?)", book.ID).Scan(&loose); err != nil {
+	var revision int64
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM loose_books WHERE id=?),coalesce(max(revision),0) FROM tag_filter_changes", book.ID).Scan(&loose, &revision); err != nil {
 		return detail, err
 	}
 	if loose {
 		detail.Position = 1
+	} else if idx := s.filter.Load(); idx != nil && idx.revision == revision && book.Series != "" {
+		if err := detail.indexedPosition(idx); err != nil {
+			return detail, err
+		}
 	} else if err := detail.readSeriesPosition(tx); err != nil {
 		return detail, err
 	}
@@ -50,6 +55,33 @@ func (s *Tags) Detail(book Book) (BookDetail, error) {
 		detail.Book.Tags = append(detail.Book.Tags, tag)
 	}
 	return detail, rows.Err()
+}
+
+// Reuse the same immutable volume order as tag filtering. A real series
+// excludes loose books with the same name. Never build the index on this path.
+func (detail *BookDetail) indexedPosition(idx *tagIndex) error {
+	book := detail.Book
+	for _, r := range idx.scope([]string{book.LibraryID}, book.Series) {
+		found := false
+		for _, b := range idx.books[r.start:r.end] {
+			if b.loose {
+				continue
+			}
+			if found {
+				detail.Next = b.id
+				return nil
+			}
+			detail.Position++
+			found = b.id == book.ID
+			if !found {
+				detail.Previous = b.id
+			}
+		}
+		if found {
+			return nil
+		}
+	}
+	return sql.ErrNoRows
 }
 
 func (detail *BookDetail) readSeriesPosition(tx *sql.Tx) error {

@@ -37,11 +37,8 @@ func (s *Tags) EnableShelfRevisions() error {
 	return tx.Commit()
 }
 
-func (s *Tags) ShelfRevision(user int64, withProgress bool) (int64, error) {
+func (s *Tags) ShelfRevision(user int64) (int64, error) {
 	var revision int64
-	if !withProgress {
-		user = 0
-	}
-	err := s.db.QueryRow("SELECT COALESCE(SUM(revision),0) FROM shelf_revisions WHERE owner IN (0,?)", user).Scan(&revision)
+	err := s.reads.QueryRow("SELECT COALESCE(SUM(revision),0) FROM shelf_revisions WHERE owner IN (0,?)", user).Scan(&revision)
 	return revision, err
 }

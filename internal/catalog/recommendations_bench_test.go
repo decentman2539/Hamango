@@ -59,7 +59,7 @@ func BenchmarkRecommendations50k(b *testing.B) {
 	ctx := context.Background()
 	b.Run("build", func(b *testing.B) {
 		for i := 0; i < b.N; i++ {
-			cold := Tags{db: store.db}
+			cold := Tags{db: store.db, reads: store.reads}
 			if err := cold.WarmRecommendations(ctx, lib); err != nil {
 				b.Fatal(err)
 			}

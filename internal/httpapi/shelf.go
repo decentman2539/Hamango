@@ -54,19 +54,21 @@ func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags) {
 			obs.Fail(w, err, "无法读取书库", 500)
 			return
 		}
-		if r.URL.Path == "/api/series" || r.URL.Path == "/api/shelf/revision" || (r.URL.Path == "/api/shelf" && !query.Has("excludeList")) {
+		if r.URL.Path == "/api/series" || (r.URL.Path == "/api/shelf" && !query.Has("excludeList")) {
 			user := currentUser(r).ID
-			revision, e := store.ShelfRevision(user, true)
+			revision, e := store.ShelfRevision(user)
 			if e != nil {
 				obs.Fail(w, e, "无法读取书架版本", 500)
 				return
 			}
-			// Include the authenticated scope even if the catalogue itself is unchanged.
-			stamp := sha256.Sum256([]byte(fmt.Sprintf("%d/%d/%v/%d", epoch, user, allowed, revision)))
-			w.Header().Set("X-Shelf-Revision", fmt.Sprintf("%x", stamp))
+			// A validator belongs to this account, access scope and exact page.
+			stamp := sha256.Sum256([]byte(fmt.Sprintf("%d/%d/%v/%d/%s", epoch, user, allowed, revision, r.URL.RequestURI())))
+			tag := fmt.Sprintf(`W/"%x"`, stamp)
+			w.Header().Set("ETag", tag)
 			w.Header().Set("Cache-Control", "private, no-store")
-			if r.URL.Path == "/api/shelf/revision" {
-				w.WriteHeader(204)
+			if r.Header.Get("If-None-Match") == tag {
+				obs.Note(r.Context(), slog.String("cache", "validated"))
+				w.WriteHeader(http.StatusNotModified)
 				return
 			}
 		}
@@ -241,7 +243,6 @@ func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags) {
 	mux.HandleFunc("GET /api/history", handler)
 	mux.HandleFunc("GET /api/series", handler)
 	mux.HandleFunc("GET /api/shelf", handler)
-	mux.HandleFunc("GET /api/shelf/revision", handler)
 	mux.HandleFunc("GET /api/shelf/tags", handler)
 	mux.HandleFunc("GET /api/shelf/writers", handler)
 	mux.HandleFunc("GET /api/shelf/publishers", handler)

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import LoadingIndicator from './LoadingIndicator.vue'
-import {onMounted, onUnmounted, ref, watch} from 'vue'
+import {nextTick, onMounted, onUnmounted, ref, watch} from 'vue'
 import TopbarSearch from './TopbarSearch.vue'
 import {useRouter, useRoute} from 'vue-router'
 import AccountForm from "./AccountForm.vue"
@@ -21,8 +21,19 @@ function updateLayout() {
 }
 const activeLibMenu = ref<string | number | null>(null)
 
-function toggleSidebar() {
+const sidebarTrigger = ref<HTMLButtonElement>()
+const sidebarNav = ref<HTMLElement>()
+async function toggleSidebar(event: MouseEvent) {
   sidebarOpen.value = !sidebarOpen.value
+  if (sidebarOpen.value && event.detail === 0) {
+    await nextTick()
+    sidebarNav.value?.querySelector('a')?.focus()
+  }
+}
+function dismissSidebar() {
+  if (desktop.matches) return
+  closeSidebarOnMobile()
+  sidebarTrigger.value?.focus()
 }
 function closeSidebarOnMobile() {
   if (!desktop.matches) sidebarOpen.value = false
@@ -158,7 +169,7 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
     <div v-if="user && sidebarOpen" class="sidebar-backdrop" @click="sidebarOpen = false" aria-hidden="true"></div>
 
     <!-- Komga-style persistent collapsible left sidebar -->
-    <aside v-if="user" class="sidebar" :aria-hidden="!sidebarOpen" :inert="!sidebarOpen" @keydown.esc="closeSidebarOnMobile">
+    <aside v-if="user" class="sidebar" :aria-hidden="!sidebarOpen" :inert="!sidebarOpen" @keydown.esc="dismissSidebar">
       <div class="sidebar-brand">
         <RouterLink to="/" class="brand" @click="closeSidebarOnMobile">
           <img src="/logo.png" alt="MangaGopher" class="brand-logo">
@@ -166,7 +177,7 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
         </RouterLink>
       </div>
 
-      <nav class="sidebar-nav" aria-label="主导航">
+      <nav ref="sidebarNav" class="sidebar-nav" aria-label="主导航">
         <RouterLink to="/" class="nav-item" @click="closeSidebarOnMobile">
           <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
           <span>主页</span>
@@ -277,7 +288,7 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
     <!-- Main workspace column -->
     <div class="app-workspace">
       <header class="topbar">
-        <button v-if="user" type="button" class="menu-trigger" :aria-expanded="sidebarOpen" aria-label="切换侧边栏" @click="toggleSidebar">
+        <button v-if="user" ref="sidebarTrigger" type="button" class="menu-trigger" :aria-expanded="sidebarOpen" aria-label="切换侧边栏" @click="toggleSidebar">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
         </button>
         <RouterLink v-if="!user || !sidebarOpen" to="/" class="brand topbar-brand">

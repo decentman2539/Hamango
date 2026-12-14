@@ -19,7 +19,7 @@ func (s *Tags) ReadingCards(user int64, libraries []string, incomplete bool, lim
 	if incomplete {
 		query += " AND page<pages"
 	}
-	rows, err := s.db.Query(query+" ORDER BY read_at DESC,book_id LIMIT ? OFFSET ?", append(args, user, limit, offset)...)
+	rows, err := s.reads.Query(query+" ORDER BY read_at DESC,book_id LIMIT ? OFFSET ?", append(args, user, limit, offset)...)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +50,7 @@ func (s *Tags) RecentCards(user int64, libraries []string, bySeries bool) ([]She
 		query = "SELECT " + cardColumns + "," + completedVolume + source + " ORDER BY added DESC,title,id LIMIT 12"
 		args = append([]any{user}, args...)
 	}
-	rows, err := s.db.Query(query, args...)
+	rows, err := s.reads.Query(query, args...)
 	if err != nil {
 		return nil, err
 	}

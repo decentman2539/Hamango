@@ -79,35 +79,49 @@ const ready=ref(false)
 const resumeFailed = ref(false)
 const slowResume = ref(false)
 const resumeAttempt = ref(0)
-watch([() => book.value?.id,privateMode,resumeAttempt],async ([id,incognito],_,cleanup)=>{
+// A preview jump needs the page count. A normal resume only needs the route ID.
+watch([() => String(route.params.id),privateMode,resumeAttempt], ([id,incognito],_,cleanup)=>{
+ let stopPreview: (()=>void) | undefined
  const request = new AbortController()
  slowResume.value = false
  const timer = window.setTimeout(() => { slowResume.value = true }, 400)
- cleanup(() => { request.abort(); window.clearTimeout(timer) })
+ cleanup(() => { request.abort(); stopPreview?.(); window.clearTimeout(timer) })
  resumeFailed.value=false
  ready.value=false
  anchorTarget.value=undefined
- try{
-  if(!id || !book.value)return
-  let page=1
-  const history = router.options.history
-  const preview = history.state.previewPage
-  if (typeof preview === 'number' && Number.isInteger(preview) && preview >= 1 && preview <= book.value.pages) {
-   // A preview sets the initial page once. Reloading should resume the latest progress.
-   history.replace(route.fullPath, {previewPage:null})
-   page=preview
-  } else if(!incognito){
-   await waitForProgress(id)
-   if(request.signal.aborted)return
-   const response=await fetch('/api/books/'+id+'/progress?location=true', {signal:request.signal})
-   if(!response.ok)throw Error()
-   const position=await response.json()
-   page=position.page
-   if(!request.signal.aborted && position.block>0)anchorTarget.value={page,fragment:'',block:position.block}
+ const history = router.options.history
+ const preview = history.state.previewPage
+ async function resume() {
+  try {
+   let page = 1
+   if (typeof preview === 'number' && Number.isInteger(preview) && preview >= 1 && book.value && preview <= book.value.pages) {
+    history.replace(route.fullPath, {previewPage:null})
+    page = preview
+   } else if (!incognito) {
+    await waitForProgress(id)
+    if (request.signal.aborted) return
+    const response = await fetch('/api/books/'+encodeURIComponent(id)+'/progress?location=true', {signal:request.signal})
+    if (!response.ok) throw Error()
+    const position = await response.json()
+    if (request.signal.aborted) return
+    page = position.page
+    if (position.block > 0) anchorTarget.value = {page,fragment:'',block:position.block}
+   }
+   n.value = page
+   ready.value = true
+  } catch {
+   if (!request.signal.aborted) resumeFailed.value = true
+  } finally {
+   window.clearTimeout(timer)
   }
-  if(!request.signal.aborted){n.value=page;ready.value=true}
- }catch{if(!request.signal.aborted)resumeFailed.value=true}
- finally{window.clearTimeout(timer)}
+ }
+ if (typeof preview === 'number' && book.value?.id !== id) {
+  stopPreview = watch(() => book.value?.id, current => {
+   if (current !== id) return
+   stopPreview?.()
+   void resume()
+  })
+ } else void resume()
 },{immediate:true})
 function move(delta: number, repeat?: boolean) {
   if (!book.value || !canRender.value || preferencesState.value === 'loading') return
@@ -233,12 +247,17 @@ async function readPreferences() {
 
 const isPDF = computed(() => detail.value?.format === 'pdf')
 const continuous = computed(() => !isEpub.value && readingLayout.value === 'webtoon')
-const {quality, save, limited, prefetch} = useReadingQuality(pageURL)
+const {quality, save, largeOnly, limited, prefetch} = useReadingQuality(pageURL)
 const supportsQuality = computed(() => detail.value?.format === 'zip')
 const originalScale = computed(() => (continuous.value ? preferences.value.continuousScale : preferences.value.scale) === 'original')
 const reduced = computed(() => supportsQuality.value && !originalScale.value && save.value)
-const readingURL = (page:number) => imageURL(page) + (reduced.value ? '&quality=save' : '')
-watch(reduced, () => { pageFailed.value = false })
+const variant = computed(() => {
+  if (!supportsQuality.value || originalScale.value) return ''
+  if (reduced.value) return '&quality=save'
+  return largeOnly.value ? '&quality=large' : ''
+})
+const readingURL = (page:number) => imageURL(page) + variant.value
+watch(variant, () => { pageFailed.value = false })
 const vertical = computed(() => !isEpub.value && !continuous.value && readingDirection.value === 'vertical')
 const horizontalDirection = computed(() => readingDirection.value === 'rtl' ? 'rtl' : 'ltr')
 const doublePage = computed(() => !isEpub.value && ['cover', 'paired'].includes(readingLayout.value))

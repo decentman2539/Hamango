@@ -109,6 +109,7 @@ func TestMihonPNGPageHasSeparateCacheValidator(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer covers.Close()
 	handler := Handler(lib, nil, accounts, nil, nil, nil, nil, covers)
 	endpoint := "/api/v1/books/" + lib.List()[0].ID + "/pages/1"
 	request := func(query, etag string) *httptest.ResponseRecorder {
@@ -193,6 +194,7 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer covers.Close()
 	lists, err := catalog.NewReadLists(db)
 	if err != nil {
 		t.Fatal(err)
@@ -262,29 +264,37 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 				t.Errorf("%s: %d %s", sample.path, response.Code, response.Body.String())
 			}
 		}
-		revision := func() string {
-			request := httptest.NewRequest("GET", "/api/shelf/revision?genre=fantasy", nil)
+		pageWithValidator := func(path, tag string, status int) string {
+			t.Helper()
+			request := httptest.NewRequest("GET", path, nil)
 			request.AddCookie(cookies[0])
+			if tag != "" {
+				request.Header.Set("If-None-Match", tag)
+			}
 			response := httptest.NewRecorder()
 			handler.ServeHTTP(response, request)
-			stamp := response.Header().Get("X-Shelf-Revision")
-			if response.Code != http.StatusNoContent || stamp == "" {
-				t.Fatalf("revision status: %d", response.Code)
+			stamp := response.Header().Get("ETag")
+			if response.Code != status || stamp == "" || (status == 304 && response.Body.Len() != 0) {
+				t.Fatalf("shelf validation: %s status %d, tag %q", path, response.Code, stamp)
 			}
 			return stamp
 		}
+		const shelfURL = "/api/shelf?genre=fantasy"
 		ref := catalog.SeriesRef{LibraryID: primary, Series: "Atlas"}
 		metadata, err := store.SeriesMetadata(ref)
 		if err != nil {
 			t.Fatal(err)
 		}
-		before := revision()
+		before := pageWithValidator(shelfURL, "", 200)
+		pageWithValidator(shelfURL, before, 304)
+		pageWithValidator(shelfURL+"&page=2", before, 200)
+		pageWithValidator("/api/series?genre=fantasy", before, 200)
 		updated := metadata
 		updated.Genres = []string{"Adventure"}
 		if err := store.SaveSeriesMetadata(ref, updated); err != nil {
 			t.Fatal(err)
 		}
-		if after := revision(); after == before {
+		if after := pageWithValidator(shelfURL, before, 200); after == before {
 			t.Error("genre edit did not invalidate the shelf revision")
 		}
 		if err := store.SaveSeriesMetadata(ref, metadata); err != nil {
