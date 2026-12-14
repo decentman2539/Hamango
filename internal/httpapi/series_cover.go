@@ -70,7 +70,7 @@ func registerSeriesCover(mux routes, lib *catalog.Library, store *catalog.Tags, 
 				obs.Fail(w, err, "无法读取封面", 500)
 				return
 			}
-			if r.URL.Query().Get("size") != "card" {
+			if r.PathValue("id") != "" && r.URL.Query().Get("size") != "card" {
 				w.Header().Set("Cache-Control", "private, no-store")
 				http.Redirect(w, r, "/api/books/"+id+"/cover", http.StatusTemporaryRedirect)
 				return
@@ -80,13 +80,15 @@ func registerSeriesCover(mux routes, lib *catalog.Library, store *catalog.Tags, 
 				http.NotFound(w, r)
 				return
 			}
-			thumbnail, err = covers.Image(r.Context(), id, book.Path, book.FileVersion(), book.Pages)
+			thumbnail, err = bookCover(r, covers, book)
 			if err != nil {
 				obs.Fail(w, err, "无法读取封面", 500)
 				return
 			}
+		} else if r.URL.Query().Get("size") == "card" {
+			thumbnail = covers.ArtworkCard(r.Context(), thumbnail)
 		}
-		writeCover(w, r, covers, thumbnail)
+		writeCover(w, r, thumbnail)
 	}
 	mux.HandleFunc("GET /api/v1/series/{id}/thumbnail", func(w http.ResponseWriter, r *http.Request) {
 		ref, ok := mihonSeriesRef(r.PathValue("id"))

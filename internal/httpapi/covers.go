@@ -18,10 +18,14 @@ import (
 	"mangagopher/internal/reader"
 )
 
-func writeCover(w http.ResponseWriter, r *http.Request, covers *reader.Covers, data []byte) {
+func bookCover(r *http.Request, covers *reader.Covers, book catalog.Book) ([]byte, error) {
 	if r.URL.Query().Get("size") == "card" {
-		data = covers.CardImage(r.Context(), data)
+		return covers.BookCard(r.Context(), book.ID, book.Path, book.FileVersion(), book.Pages)
 	}
+	return covers.Image(r.Context(), book.ID, book.Path, book.FileVersion(), book.Pages)
+}
+
+func writeCover(w http.ResponseWriter, r *http.Request, data []byte) {
 	w.Header().Set("Content-Type", "image/jpeg")
 	w.Header().Set("Cache-Control", "private, no-cache")
 	w.Header().Set("ETag", fmt.Sprintf(`"%x"`, sha256.Sum256(data)))
@@ -100,16 +104,17 @@ func registerCovers(mux routes, lib *catalog.Library, covers *reader.Covers) {
 				http.Error(w, "无效页码", http.StatusBadRequest)
 				return
 			}
-			data, err = covers.Preview(r.Context(), book.Path, page, pageValidator(book, page, pageStamp(book.Path), thumbnailVariant))
+			stamp := pageStamp(book.Path)
+			data, err = pageThumbnail(r.Context(), covers, book, page, stamp, pageValidator(book, page, stamp, thumbnailVariant), false)
 		} else {
-			data, err = covers.Image(r.Context(), book.ID, book.Path, book.FileVersion(), book.Pages)
+			data, err = bookCover(r, covers, book)
 		}
 		if err != nil {
 			obs.Fail(w, err, "无法生成封面", 500)
 			return
 		}
 		if !r.URL.Query().Has("page") {
-			writeCover(w, r, covers, data)
+			writeCover(w, r, data)
 			return
 		}
 		w.Header().Set("Content-Type", "image/jpeg")

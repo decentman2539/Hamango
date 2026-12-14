@@ -1,0 +1,68 @@
+//go:build nativeimages
+
+package reader
+
+import (
+	"bytes"
+	"context"
+	"image"
+	"image/jpeg"
+	"image/png"
+	"io"
+	"testing"
+
+	"mangagopher/internal/archive"
+)
+
+func TestLargePNGUsesBoundedRows(t *testing.T) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, 4724, 7087))); err != nil {
+		t.Fatal(err)
+	}
+	src := buf.Bytes()
+	open := func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(src)), nil }
+	b := newRenderBudget(4)
+	b.memory.limit = 16 << 20
+	for _, priority := range []renderPriority{foreground, readingPage} {
+		out, err := b.renderImage(context.Background(), open, archive.MaxScaledPagePixels, priority, uint64(len(src)), 0)
+		if err != nil {
+			t.Errorf("priority %d: %v", priority, err)
+			continue
+		}
+		cfg, err := jpeg.DecodeConfig(bytes.NewReader(out))
+		w, h, _ := thumbnailSize(4724, 7087, 0, false)
+		if priority == readingPage {
+			w, h = readingSize(4724, 7087)
+		}
+		if err != nil || cfg.Width != w || cfg.Height != h || b.memory.used != 0 {
+			t.Errorf("got %dx%d, want %dx%d: %v, held %d", cfg.Width, cfg.Height, w, h, err, b.memory.used)
+		}
+	}
+	if _, err := b.renderImage(context.Background(), open, archive.MaxThumbnailPixels, foreground, uint64(len(src)), 0); err == nil {
+		t.Fatal("large upload accepted")
+	}
+	cfg := image.Config{Width: 4724, Height: 7087}
+	var reserved int64
+	opts := archive.DecodeOptions{Reserve: func(n int64) error { reserved = n; return nil }}
+	if _, err := archive.DecodeThumbnail(bytes.NewReader(src), "png", cfg, 320, 480, opts); err != nil || reserved <= 0 || reserved > 3<<20 {
+		t.Fatalf("row decode reserved %d: %v", reserved, err)
+	}
+	for _, tc := range []struct {
+		w, h      int
+		interlace byte
+	}{
+		{4724, 7087, 1}, {4724, 7087, 0}, {16000, 16000, 0},
+	} {
+		header := bytes.Clone(src[:33])
+		header[28] = tc.interlace
+		reserved = 0
+		w, h := 320, 480
+		if tc.interlace == 0 && tc.w == 4724 {
+			w, h = tc.w, tc.h
+		}
+		_, err := archive.DecodeThumbnail(bytes.NewReader(header), "png", image.Config{Width: tc.w, Height: tc.h}, w, h, opts)
+		if err == nil || reserved != 0 {
+			t.Errorf("unsafe decode %+v reserved %d: %v", tc, reserved, err)
+		}
+	}
+}

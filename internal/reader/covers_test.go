@@ -49,7 +49,7 @@ func TestCancelMidDecode(t *testing.T) {
 	b.memory.limit = 16 << 20
 	_, err := b.renderImage(ctx, func() (io.ReadCloser, error) {
 		return io.NopCloser(stream), nil
-	}, archive.MaxPageJPEGPixels, foreground, uint64(src.Len()), 0)
+	}, archive.MaxScaledPagePixels, foreground, uint64(src.Len()), 0)
 	if !errors.Is(err, context.Canceled) || stream.Len() < src.Len()/2 || b.memory.used != 0 {
 		t.Fatalf("canceled decode: %v, unread %d/%d, reserved %d", err, stream.Len(), src.Len(), b.memory.used)
 	}
@@ -65,7 +65,7 @@ func TestJPEGThumbnailSingleStream(t *testing.T) {
 	_, err := newRenderBudget(1).renderImage(context.Background(), func() (io.ReadCloser, error) {
 		opens++
 		return io.NopCloser(bytes.NewReader(src.Bytes())), nil
-	}, archive.MaxPageJPEGPixels, foreground, uint64(src.Len()), 0)
+	}, archive.MaxScaledPagePixels, foreground, uint64(src.Len()), 0)
 	if err != nil || opens != 1 {
 		t.Fatalf("opened %d times: %v", opens, err)
 	}
@@ -230,6 +230,147 @@ func TestAVIFConcurrentPreviews(t *testing.T) {
 	wg.Wait()
 }
 
+func TestSpreadFirstPageOnlyCropsGeneratedCover(t *testing.T) {
+	ctx := context.Background()
+	store := testCovers(t)
+	img := image.NewRGBA(image.Rect(0, 0, 1280, 960))
+	for y := range 960 {
+		for x := range 1280 {
+			c := color.RGBA{R: 255, A: 255}
+			if x >= 640 {
+				c = color.RGBA{B: 255, A: 255}
+			}
+			img.SetRGBA(x, y, c)
+		}
+	}
+	var raw, book bytes.Buffer
+	if err := png.Encode(&raw, img); err != nil {
+		t.Fatal(err)
+	}
+	z := zip.NewWriter(&book)
+	for _, name := range []string{"1.png", "2.png"} {
+		entry, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := entry.Write(raw.Bytes()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "spread.cbz")
+	if err := os.WriteFile(path, book.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check := func(cropped bool, data []byte, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := jpeg.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, _, b, _ := got.At(300, 120).RGBA()
+		if cropped {
+			if got.Bounds() != image.Rect(0, 0, 320, 480) || r <= b {
+				t.Errorf("want left panel at cover resolution, got %v red=%d blue=%d", got.Bounds(), r, b)
+			}
+		} else if got.Bounds() != image.Rect(0, 0, 320, 240) || r >= b {
+			t.Errorf("lost right panel of full spread: %v red=%d blue=%d", got.Bounds(), r, b)
+		}
+	}
+	preview, err := store.Preview(ctx, path, 1, "preview")
+	check(false, preview, err)
+	if _, err := store.db.Exec("INSERT INTO covers(book_id,page,version,thumbnail) VALUES('book',1,'cover-4:v1',?)", preview); err != nil {
+		t.Fatal(err)
+	}
+	cover, err := store.Image(ctx, "book", path, "v1", 2)
+	check(true, cover, err)
+	var first []byte
+	err = store.db.QueryRow("SELECT first_preview FROM covers WHERE book_id='book'").Scan(&first)
+	check(false, first, err)
+	hit, err := store.Image(ctx, "book", "missing.cbz", "v1", 2)
+	check(true, hit, err)
+	// A cover created before first_preview existed could be a cropped spread.
+	if _, err := store.db.Exec("CREATE TABLE shelf(id TEXT PRIMARY KEY); INSERT INTO shelf VALUES('book'); UPDATE covers SET first_preview=NULL,card=x''"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.WarmCover(ctx, "book", path, "v1", 2); err != nil {
+		t.Fatal(err)
+	}
+	first, err = store.FirstPreview(ctx, "book", "missing.cbz", "v1")
+	check(false, first, err)
+	if found, err := store.FirstPreview(ctx, "book", path, "v2"); err != nil || found != nil {
+		t.Fatal("outdated first page", err)
+	}
+	if err := store.Select("book", 2, 2); err != nil {
+		t.Fatal(err)
+	}
+	selected, err := store.Image(ctx, "book", path, "v1", 2)
+	check(false, selected, err)
+	if err := store.db.QueryRow("SELECT first_preview FROM covers WHERE book_id='book'").Scan(&first); err != nil || first != nil {
+		t.Fatal("selected cover is not a first page preview", err)
+	}
+	uploaded, err := store.UploadThumbnail(ctx, raw.Bytes())
+	check(false, uploaded, err)
+}
+
+func TestCardBackfillFromStoredCover(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	img := image.NewGray(image.Rect(0, 0, 320, 480))
+	rand.New(rand.NewSource(1)).Read(img.Pix)
+	var buf bytes.Buffer
+	if err := jpeg.Encode(&buf, img, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE covers(book_id TEXT PRIMARY KEY, page INTEGER NOT NULL DEFAULT 1, version TEXT NOT NULL DEFAULT '', thumbnail BLOB) WITHOUT ROWID;
+ INSERT INTO covers VALUES('book',2,?,?)`, coverVersion("missing.cbz", "v"), buf.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	store, err := NewCovers(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.WarmCover(ctx, "book", "missing.cbz", "v", 2); err != nil {
+		t.Fatal(err)
+	}
+	var card []byte
+	if err := db.QueryRow("SELECT card FROM covers WHERE book_id='book' AND page=2").Scan(&card); err != nil || len(card) == 0 || len(card) >= buf.Len() {
+		t.Fatal("card was not persisted from existing JPEG", len(card), err)
+	}
+	if _, err := db.Exec("CREATE TRIGGER prevent_rewrite BEFORE UPDATE ON covers BEGIN SELECT RAISE(ABORT,'unexpected rewrite'); END"); err != nil {
+		t.Fatal(err)
+	}
+	store, err = NewCovers(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hit, err := store.WarmCover(ctx, "book", "missing.cbz", "v", 2); err != nil || !hit {
+		t.Fatal("restart should find the stored card", err)
+	}
+	if read, err := store.BookCard(ctx, "book", "missing.cbz", "v", 2); err != nil || !bytes.Equal(read, card) {
+		t.Fatal("stored card changed on read", err)
+	}
+	if _, err := db.Exec("DROP TRIGGER prevent_rewrite"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Select("book", 1, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.QueryRow("SELECT card FROM covers WHERE book_id='book'").Scan(&card); err != nil || card != nil {
+		t.Fatal("stale card after selection", err)
+	}
+}
+
 func TestCoverSelectionAndCache(t *testing.T) {
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
@@ -325,7 +466,7 @@ func TestCoverSelectionAndCache(t *testing.T) {
 }
 
 func TestEPUBUsesDeclaredLegacyCover(t *testing.T) {
-	data, err := newRenderBudget(1).renderCover(context.Background(), "../archive/testdata/legacy-cover.epub", 1, foreground)
+	data, err := newRenderBudget(1).renderThumbnail(context.Background(), "../archive/testdata/legacy-cover.epub", 1, foreground, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -341,7 +482,7 @@ func TestEPUBUsesDeclaredLegacyCover(t *testing.T) {
 
 func TestJPEGCoverOrientation(t *testing.T) {
 	for index, corners := range []string{"0123", "1032", "3210", "2301", "0213", "2031", "3120", "1302"} {
-		data, err := newRenderBudget(1).renderCover(context.Background(), "testdata/jpeg-orientation.cbz", index+1, foreground)
+		data, err := newRenderBudget(1).renderThumbnail(context.Background(), "testdata/jpeg-orientation.cbz", index+1, foreground, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -389,7 +530,7 @@ func TestCoverPreservesFineScreenTone(t *testing.T) {
 	if err := os.WriteFile(path, book.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	data, err := newRenderBudget(1).renderCover(context.Background(), path, 1, foreground)
+	data, err := newRenderBudget(1).renderThumbnail(context.Background(), path, 1, foreground, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -477,11 +618,11 @@ func TestCanceledPreviewLeavesBusyQueue(t *testing.T) {
 }
 
 func TestJPEGCoverWithXMPBeforeEXIF(t *testing.T) {
-	data, err := newRenderBudget(1).renderCover(context.Background(), "testdata/jpeg-xmp-orientation.cbz", 1, foreground)
+	data, err := newRenderBudget(1).renderThumbnail(context.Background(), "testdata/jpeg-xmp-orientation.cbz", 1, foreground, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := newRenderBudget(1).renderCover(context.Background(), "testdata/jpeg-orientation.cbz", 6, foreground)
+	want, err := newRenderBudget(1).renderThumbnail(context.Background(), "testdata/jpeg-orientation.cbz", 6, foreground, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -499,7 +640,7 @@ func TestRARWindowAndPixelsShareBudget(t *testing.T) {
 	b.memory.used = other
 	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
 	defer cancel()
-	if _, err := b.renderCover(ctx, path, 2, foreground); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := b.renderThumbnail(ctx, path, 2, foreground, nil); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("CBR skipped the archive window: %v", err)
 	}
 	if b.memory.used != other {
@@ -508,7 +649,7 @@ func TestRARWindowAndPixelsShareBudget(t *testing.T) {
 	b.releaseDecode(other)
 	ctx, stop := context.WithTimeout(context.Background(), time.Second)
 	defer stop()
-	if data, err := b.renderCover(ctx, path, 2, foreground); err != nil || len(data) == 0 || b.memory.used != 0 {
+	if data, err := b.renderThumbnail(ctx, path, 2, foreground, nil); err != nil || len(data) == 0 || b.memory.used != 0 {
 		t.Fatalf("CBR after release: %v, held %d", err, b.memory.used)
 	}
 }
@@ -516,7 +657,7 @@ func TestRARWindowAndPixelsShareBudget(t *testing.T) {
 func BenchmarkCBRCover(b *testing.B) {
 	budget := newRenderBudget(1)
 	for range b.N {
-		data, err := budget.renderCover(context.Background(), "../archive/testdata/colors.cbr", 2, foreground)
+		data, err := budget.renderThumbnail(context.Background(), "../archive/testdata/colors.cbr", 2, foreground, nil)
 		if err != nil || len(data) == 0 {
 			b.Fatal(err)
 		}

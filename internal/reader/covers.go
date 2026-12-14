@@ -37,7 +37,7 @@ type Covers struct {
 func NewCovers(db *sql.DB) (*Covers, error) {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS covers (
  book_id TEXT PRIMARY KEY, page INTEGER NOT NULL DEFAULT 1,
- version TEXT NOT NULL DEFAULT '', thumbnail BLOB) WITHOUT ROWID;
+ version TEXT NOT NULL DEFAULT '', thumbnail BLOB, card BLOB, first_preview BLOB) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS page_previews (version TEXT UNIQUE NOT NULL, thumbnail BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS reading_images (version TEXT UNIQUE NOT NULL, image BLOB NOT NULL CHECK(length(image) BETWEEN 1 AND 1048576));
  CREATE TRIGGER IF NOT EXISTS trim_reading_images AFTER INSERT ON reading_images BEGIN
@@ -45,7 +45,21 @@ func NewCovers(db *sql.DB) (*Covers, error) {
  END;
  CREATE TABLE IF NOT EXISTS cover_candidates(id INTEGER PRIMARY KEY AUTOINCREMENT, book_id TEXT NOT NULL, thumbnail BLOB NOT NULL, UNIQUE(book_id,thumbnail));
  INSERT OR IGNORE INTO cover_candidates(book_id,thumbnail) SELECT book_id,thumbnail FROM covers WHERE version='uploaded';`)
-	return &Covers{db: db, budget: newRenderBudget(renderCores())}, err
+	if err != nil {
+		return nil, err
+	}
+	for _, column := range []string{"card", "first_preview"} {
+		var exists bool
+		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('covers') WHERE name=?)", column).Scan(&exists); err != nil {
+			return nil, err
+		}
+		if !exists {
+			if _, err := db.Exec("ALTER TABLE covers ADD COLUMN " + column + " BLOB"); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return &Covers{db: db, budget: newRenderBudget(renderCores())}, nil
 }
 
 func (c *Covers) Select(id string, page, total int) error {
@@ -53,7 +67,7 @@ func (c *Covers) Select(id string, page, total int) error {
 		return errors.New("封面页码超出范围")
 	}
 	_, err := c.db.Exec(`INSERT INTO covers(book_id,page) VALUES(?,?) ON CONFLICT(book_id)
- DO UPDATE SET page=excluded.page,thumbnail=NULL,version='' WHERE covers.page<>excluded.page OR covers.version='uploaded'`, id, page)
+ DO UPDATE SET page=excluded.page,thumbnail=NULL,card=NULL,first_preview=NULL,version='' WHERE covers.page<>excluded.page OR covers.version='uploaded'`, id, page)
 	return err
 }
 
@@ -61,43 +75,86 @@ func coverVersion(path, version string) string {
 	if strings.EqualFold(filepath.Ext(path), ".epub") {
 		return "epub-cover-2:" + version
 	}
-	return "cover-4:" + version
+	return "cover-5:" + version
 }
 
 func (c *Covers) Image(ctx context.Context, id, path, version string, total int) ([]byte, error) {
 	return c.image(ctx, id, path, coverVersion(path, version), total, foreground)
 }
 
-// CardImage only receives already rendered JPEG covers. Key by their contents
-// so uploaded artwork and changes to the selected page invalidate the same way.
-func (c *Covers) CardImage(ctx context.Context, cover []byte) []byte {
-	if len(cover) < 8<<10 {
+// BookCard reads only the required variant. A zero-length BLOB reuses the
+// regular cover, while NULL means that the card still needs to be prepared.
+func (c *Covers) BookCard(ctx context.Context, id, path, version string, total int) ([]byte, error) {
+	version = coverVersion(path, version)
+	var card []byte
+	err := c.db.QueryRowContext(ctx, `SELECT CASE WHEN length(card)=0 THEN thumbnail ELSE card END
+ FROM covers WHERE book_id=? AND (version=? OR version='uploaded') AND card IS NOT NULL`, id, version).Scan(&card)
+	if errors.Is(err, sql.ErrNoRows) {
+		return c.prepareCard(ctx, id, path, version, total, foreground)
+	}
+	if err == nil {
+		noteCache(ctx, true)
+		obs.Note(ctx, slog.String("card_cache", "stored"))
+	}
+	return card, err
+}
+
+func (c *Covers) prepareCard(ctx context.Context, id, path, version string, total int, priority renderPriority) ([]byte, error) {
+	cover, err := c.image(ctx, id, path, version, total, priority)
+	if err != nil {
+		return nil, err
+	}
+	card, err := c.cardImage(ctx, cover, priority)
+	if err == nil {
+		// Never attach an old card to a cover replaced during resize.
+		start := time.Now()
+		_, err = c.db.ExecContext(ctx, "UPDATE covers SET card=? WHERE book_id=? AND card IS NULL AND thumbnail=?", card, id, cover)
+		if err != nil && ctx.Err() == nil {
+			obs.Event(ctx, "cache.card_write", start, err, slog.String("book_id", id))
+		}
+	}
+	if err != nil && (priority == backfill || ctx.Err() != nil) {
+		return nil, err
+	}
+	if len(card) == 0 {
+		return cover, nil
+	}
+	return card, nil
+}
+
+// Series artwork is independent of any one volume. Cache it by content.
+func (c *Covers) ArtworkCard(ctx context.Context, cover []byte) []byte {
+	card, _ := c.cardImage(ctx, cover, foreground)
+	if len(card) == 0 {
 		return cover
+	}
+	return card
+}
+
+func (c *Covers) cardImage(ctx context.Context, cover []byte, priority renderPriority) ([]byte, error) {
+	if len(cover) < 8<<10 {
+		return []byte{}, nil
 	}
 	digest := sha256.Sum256(cover)
 	key := "card:" + string(digest[:])
 	if hit, ok := c.cards.get(key); ok {
 		obs.Note(ctx, slog.String("card_cache", "hit"))
-		if hit == nil {
-			return cover
-		}
-		return hit
+		return hit, nil
 	}
 	obs.Note(ctx, slog.String("card_cache", "miss"))
 	started := time.Now()
-	data, err := c.budget.run(ctx, key, foreground, func() ([]byte, error) {
+	data, err := c.budget.run(ctx, key, priority, func() ([]byte, error) {
 		if hit, ok := c.cards.get(key); ok {
 			return hit, nil
 		}
 		cfg, err := jpeg.DecodeConfig(bytes.NewReader(cover))
 		if err != nil || cfg.Width > 320 || cfg.Height > 480 || cfg.Width <= 224 || cfg.Height <= 336 {
-			c.cards.put(key, nil)
-			return nil, nil
+			return []byte{}, nil
 		}
 		// Keep enough pixels for object-fit: cover, including wide artwork.
 		w, h := max(224, 336*cfg.Width/cfg.Height), max(336, 224*cfg.Height/cfg.Width)
 		const reserve = 2 << 20
-		if err := c.budget.acquireDecode(ctx, foreground, reserve); err != nil {
+		if err := c.budget.acquireDecode(ctx, priority, reserve); err != nil {
 			return nil, err
 		}
 		defer c.budget.releaseDecode(reserve)
@@ -118,28 +175,47 @@ func (c *Covers) CardImage(ctx context.Context, cover []byte) []byte {
 			obs.Event(ctx, "image.card_fallback", started, err)
 		}
 		if err != nil || len(data) >= len(cover) {
-			data = nil
+			data = []byte{}
 		}
-		c.cards.put(key, data)
 		return data, nil
 	})
 	obs.Measure(ctx, "image.card", started, err, slog.Int("input_bytes", len(cover)), slog.Int("output_bytes", len(data)))
-	if err != nil || data == nil {
-		return cover
+	if err == nil && priority == foreground {
+		c.cards.put(key, data)
 	}
-	return data
+	return data, err
 }
 
-// WarmCover checks only metadata during startup, without reading each stored JPEG.
-func (c *Covers) WarmCover(ctx context.Context, id, path, version string, total int) error {
+// WarmCover returns true if all required variants were already present.
+// A normal restart only checks metadata, without reading the stored JPEGs.
+func (c *Covers) WarmCover(ctx context.Context, id, path, version string, total int) (bool, error) {
 	version = coverVersion(path, version)
-	var ready bool
-	err := c.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM covers WHERE book_id=? AND (version=? OR version='uploaded') AND thumbnail IS NOT NULL)`, id, version).Scan(&ready)
-	if err != nil || ready {
-		return err
+	var cardReady, missingFirst bool
+	err := c.db.QueryRowContext(ctx, `SELECT card IS NOT NULL, page=1 AND version<>'uploaded' AND first_preview IS NULL
+ FROM covers WHERE book_id=? AND (version=? OR version='uploaded') AND thumbnail IS NOT NULL`, id, version).Scan(&cardReady, &missingFirst)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
 	}
-	_, err = c.image(ctx, id, path, version, total, backfill)
-	return err
+	if !cardReady {
+		if _, err := c.prepareCard(ctx, id, path, version, total, backfill); err != nil {
+			return false, err
+		}
+	}
+	if missingFirst && !strings.EqualFold(filepath.Ext(path), ".epub") {
+		// A cached cover alone cannot tell us whether it was cropped. Keep
+		// serving it while recovering the full first page, once, when idle.
+		_, err := c.budget.run(ctx, "", backfill, func() ([]byte, error) {
+			var first []byte
+			if _, err := c.budget.renderThumbnail(ctx, path, 1, backfill, &first); err != nil {
+				return nil, err
+			}
+			_, err := c.db.ExecContext(ctx, `UPDATE covers SET first_preview=? WHERE book_id=? AND page=1
+ AND version=? AND first_preview IS NULL`, first, id, version)
+			return nil, err
+		})
+		return false, err
+	}
+	return cardReady, nil
 }
 
 func (c *Covers) image(ctx context.Context, id, path, version string, total int, priority renderPriority) ([]byte, error) {
@@ -160,17 +236,23 @@ func (c *Covers) image(ctx context.Context, id, path, version string, total int,
 		if page > total {
 			page = 1
 		}
-		data, err := c.budget.renderCover(ctx, path, page, priority)
+		var first []byte
+		var preview *[]byte
+		if page == 1 {
+			preview = &first
+		}
+		data, err := c.budget.renderThumbnail(ctx, path, page, priority, preview)
 		if err != nil {
 			return nil, err
 		}
 		// The worker may have been rendering while the library was removed.
-		query := `INSERT INTO covers(book_id,page,version,thumbnail) SELECT ?1,?2,?3,?4`
+		query := `INSERT INTO covers(book_id,page,version,thumbnail,first_preview) SELECT ?1,?2,?3,?4,?5`
 		if priority == backfill {
 			query += ` WHERE EXISTS(SELECT 1 FROM shelf WHERE id=?1)`
 		}
 		_, err = c.db.ExecContext(ctx, query+`
- ON CONFLICT(book_id) DO UPDATE SET version=excluded.version,thumbnail=excluded.thumbnail WHERE covers.page=excluded.page AND covers.version<>'uploaded'`, id, selected, version, data)
+ ON CONFLICT(book_id) DO UPDATE SET version=excluded.version,thumbnail=excluded.thumbnail,first_preview=excluded.first_preview,card=NULL
+ WHERE covers.page=excluded.page AND covers.version<>'uploaded'`, id, selected, version, data, first)
 		return data, err
 	})
 }
@@ -191,6 +273,19 @@ func (c *Covers) cached(ctx context.Context, id, version string) (int, []byte, e
 		return 1, nil, nil
 	}
 	return page, thumbnail, err
+}
+
+func (c *Covers) FirstPreview(ctx context.Context, id, path, version string) ([]byte, error) {
+	var data []byte
+	err := c.db.QueryRowContext(ctx, `SELECT CASE WHEN length(first_preview)=0 THEN thumbnail ELSE first_preview END
+ FROM covers WHERE book_id=? AND version=? AND page=1 AND first_preview IS NOT NULL`, id, coverVersion(path, version)).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err == nil {
+		noteCache(ctx, true)
+	}
+	return data, err
 }
 
 func (c *Covers) Preview(ctx context.Context, path string, page int, version string) ([]byte, error) {
@@ -237,7 +332,7 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 		if hit, err := cached(); err != nil || hit != nil {
 			return hit, err
 		}
-		data, err := c.budget.renderCover(ctx, path, page, priority)
+		data, err := c.budget.renderThumbnail(ctx, path, page, priority, nil)
 		if err == nil && version != "" {
 			// A failed cache write need not fail an online image.
 			saved := time.Now()
@@ -251,12 +346,26 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 	})
 }
 
-func (b *renderBudget) renderCover(ctx context.Context, path string, page int, priority renderPriority) ([]byte, error) {
+// For an automatic front cover, firstPreview receives the uncropped page
+// from the same decode. A nil destination requests an ordinary thumbnail.
+func (b *renderBudget) renderThumbnail(ctx context.Context, path string, page int, priority renderPriority, firstPreview *[]byte) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if archive.IsPDF(path) {
-		return archive.RenderPDF(ctx, path, page, 320)
+		if firstPreview == nil {
+			return archive.RenderPDF(ctx, path, page, 320)
+		}
+		// Rasterize enough pixels for both panels, then use the same rule as archives.
+		data, err := archive.RenderPDF(ctx, path, page, 640)
+		if err != nil {
+			return nil, err
+		}
+		return b.withDecode(ctx, priority, uint64(len(data)), 0, func(opts archive.DecodeOptions) ([]byte, error) {
+			return b.decodeImage(func() (io.ReadCloser, error) {
+				return io.NopCloser(bytes.NewReader(data)), nil
+			}, archive.MaxThumbnailPixels, priority, opts, firstPreview)
+		})
 	}
 	var volume *archive.Volume
 	var err error
@@ -275,6 +384,7 @@ func (b *renderBudget) renderCover(ctx context.Context, path string, page int, p
 	}
 	file := volume.Pages[page-1]
 	if strings.HasSuffix(file.Name, ".chapter") {
+		firstPreview = nil
 		if volume.EPUBCover != nil {
 			file = *volume.EPUBCover
 		} else {
@@ -291,7 +401,9 @@ func (b *renderBudget) renderCover(ctx context.Context, path string, page int, p
 		}
 	}
 	size, window := file.PreviewBytes()
-	return b.renderImage(ctx, file.Open, archive.MaxPageJPEGPixels, priority, size, window)
+	return b.withDecode(ctx, priority, size, window, func(opts archive.DecodeOptions) ([]byte, error) {
+		return b.decodeImage(file.Open, archive.MaxScaledPagePixels, priority, opts, firstPreview)
+	})
 }
 
 var ErrInvalidCover = errors.New("无效的封面图片")
@@ -341,9 +453,9 @@ func (r pageInput) Read(p []byte) (int, error) {
 	return r.src.Read(p[:min(len(p), 64<<10)])
 }
 
-func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadCloser, error), jpegLimit int, priority renderPriority, size uint64, window int64) ([]byte, error) {
+func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadCloser, error), scaledLimit int, priority renderPriority, size uint64, window int64) ([]byte, error) {
 	return b.withDecode(ctx, priority, size, window, func(opts archive.DecodeOptions) ([]byte, error) {
-		return b.decodeImage(open, jpegLimit, priority, opts)
+		return b.decodeImage(open, scaledLimit, priority, opts, nil)
 	})
 }
 
@@ -397,7 +509,7 @@ func (b *renderBudget) withDecode(ctx context.Context, priority renderPriority, 
 	}
 }
 
-func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), jpegLimit int, priority renderPriority, opts archive.DecodeOptions) (data []byte, err error) {
+func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLimit int, priority renderPriority, opts archive.DecodeOptions, firstPreview *[]byte) (data []byte, err error) {
 	ctx, size := opts.Context, opts.Size
 	started := time.Now()
 	var config image.Config
@@ -422,8 +534,8 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), jpegLimit
 		return nil, nil
 	}
 	limit := archive.MaxThumbnailPixels
-	if format == "jpeg" {
-		limit = jpegLimit
+	if format == "jpeg" || format == "png" {
+		limit = scaledLimit
 	}
 	if config.Width < 1 || config.Height < 1 || config.Width > limit/config.Height {
 		stream.Close()
@@ -469,7 +581,7 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), jpegLimit
 	}
 	var source image.Image
 	var encoded []byte
-	w, h := coverSize(config.Width, config.Height, orientation)
+	w, h, cropLeft := thumbnailSize(config.Width, config.Height, orientation, firstPreview != nil)
 	quality := 85
 	if reading {
 		w, h = readingSize(config.Width, config.Height)
@@ -508,7 +620,7 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), jpegLimit
 		source, _, err = image.Decode(pixels)
 		if err == nil {
 			// A GIF's first frame can occupy only part of its logical screen.
-			w, h = coverSize(source.Bounds().Dx(), source.Bounds().Dy(), orientation)
+			w, h, cropLeft = thumbnailSize(source.Bounds().Dx(), source.Bounds().Dy(), orientation, firstPreview != nil)
 		}
 	}
 	decode = time.Since(decodeStart)
@@ -529,6 +641,23 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), jpegLimit
 		target = imaging.Resize(source, w, h, imaging.Box)
 	}
 	target = orientCover(target, orientation)
+	if firstPreview != nil {
+		*firstPreview = []byte{}
+	}
+	if cropLeft {
+		bounds := target.Bounds()
+		stage = "encode_preview"
+		full := target
+		if bounds.Dx() > 320 {
+			full = imaging.Resize(target, 320, 0, imaging.Box)
+		}
+		*firstPreview, err = archive.EncodeJPEG(full, quality)
+		if err != nil {
+			return nil, err
+		}
+		bounds.Max.X = bounds.Min.X + bounds.Dx()/2
+		target = imaging.Crop(target, bounds)
+	}
 	if reading && format == "png" {
 		opacity, ok := target.(interface{ Opaque() bool })
 		if !ok || !opacity.Opaque() {
@@ -567,13 +696,24 @@ func codecResult(ctx context.Context, started time.Time, err error, format, stag
 		slog.Int64("decode_us", decode.Microseconds()), slog.Int64("encode_us", encode.Microseconds()))
 }
 
-func coverSize(w, h, orientation int) (int, int) {
-	maxWidth, maxHeight := 320.0, 480.0
-	if orientation >= 5 && orientation <= 8 {
-		maxWidth, maxHeight = maxHeight, maxWidth
+func thumbnailSize(w, h, orientation int, firstCover bool) (int, int, bool) {
+	rotated := orientation >= 5 && orientation <= 8
+	if rotated {
+		w, h = h, w
 	}
-	scale := min(1.0, maxWidth/float64(w), maxHeight/float64(h))
-	return max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))
+	// A typical pair of portrait pages forms a 4:3 or A-series landscape.
+	// Leave near-square artwork and wide panoramas intact.
+	cropLeft := firstCover && w*5 >= h*6 && w*5 <= h*9
+	maxWidth := 320.0
+	if cropLeft {
+		maxWidth *= 2
+	}
+	scale := min(1.0, maxWidth/float64(w), 480.0/float64(h))
+	w, h = max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))
+	if rotated {
+		return h, w, cropLeft
+	}
+	return w, h, cropLeft
 }
 
 func (c *Covers) RemoveLibraryCovers(tx *sql.Tx, id string) error {

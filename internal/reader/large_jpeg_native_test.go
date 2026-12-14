@@ -39,13 +39,13 @@ func TestRotatedJPEGWaitsBeforeAllocatingFrame(t *testing.T) {
 	defer cancel()
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	_, err := b.renderImage(ctx, open, archive.MaxPageJPEGPixels, readingPage, uint64(len(data)), 0)
+	_, err := b.renderImage(ctx, open, archive.MaxScaledPagePixels, readingPage, uint64(len(data)), 0)
 	runtime.ReadMemStats(&after)
 	if allocated := after.TotalAlloc - before.TotalAlloc; !errors.Is(err, context.DeadlineExceeded) || allocated >= 4<<20 {
 		t.Fatalf("waiting for rotation allocated %d bytes: %v", allocated, err)
 	}
 	b.releaseDecode(b.memory.limit)
-	got, err := b.renderImage(context.Background(), open, archive.MaxPageJPEGPixels, readingPage, uint64(len(data)), 0)
+	got, err := b.renderImage(context.Background(), open, archive.MaxScaledPagePixels, readingPage, uint64(len(data)), 0)
 	cfg, decodeErr := jpeg.DecodeConfig(bytes.NewReader(got))
 	if err != nil || decodeErr != nil || cfg.Width != 1800 || cfg.Height != 1200 || b.memory.used != 0 {
 		t.Fatalf("rotated page %dx%d: %v, %v", cfg.Width, cfg.Height, err, decodeErr)
@@ -102,11 +102,11 @@ func TestDenseJPEGReleasesBeforeRetry(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 	}()
-	got, err := b.renderImage(ctx, open, archive.MaxPageJPEGPixels, foreground, uint64(len(data)), 0)
+	got, err := b.renderImage(ctx, open, archive.MaxScaledPagePixels, foreground, uint64(len(data)), 0)
 	if err != nil || opens != 2 || b.memory.used != 0 {
 		t.Fatalf("dense retry failed: %v after %d opens, %d bytes held", err, opens, b.memory.used)
 	}
-	want, err := b.renderImage(ctx, open, archive.MaxPageJPEGPixels, foreground, uint64(len(data)), 0)
+	want, err := b.renderImage(ctx, open, archive.MaxScaledPagePixels, foreground, uint64(len(data)), 0)
 	if err != nil || !bytes.Equal(got, want) || opens != 3 {
 		t.Fatalf("exclusive decode differs: %v, %d opens", err, opens)
 	}
@@ -119,7 +119,7 @@ func TestProgressiveRowsShareBudget(t *testing.T) {
 	}
 	open := func() (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(data)), nil }
 	b := newRenderBudget(2)
-	want, err := b.renderImage(context.Background(), open, archive.MaxPageJPEGPixels, readingPage, 0, 0)
+	want, err := b.renderImage(context.Background(), open, archive.MaxScaledPagePixels, readingPage, 0, 0)
 	if err != nil || len(want) == 0 {
 		t.Fatal("reference transcode", err)
 	}
@@ -129,7 +129,7 @@ func TestProgressiveRowsShareBudget(t *testing.T) {
 	b.memory.used = 5 << 20
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	got, err := b.renderImage(ctx, open, archive.MaxPageJPEGPixels, readingPage, uint64(len(data)), 0)
+	got, err := b.renderImage(ctx, open, archive.MaxScaledPagePixels, readingPage, uint64(len(data)), 0)
 	if err != nil || !bytes.Equal(got, want) || b.memory.used != 5<<20 {
 		t.Fatalf("cannot share decoder budget: %v, held %d", err, b.memory.used)
 	}

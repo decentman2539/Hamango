@@ -723,9 +723,13 @@ func sameIndexEntries(previous, next []Book) bool {
 	return true
 }
 
+func StampedVersion(analysis int, stamp string) string {
+	return fmt.Sprintf("%d-%s", analysis, stamp)
+}
+
 func (b Book) FileVersion() string {
 	if b.version.Stamp != "" {
-		return fmt.Sprintf("%d-%s", b.analysisVersion, b.version.Stamp)
+		return StampedVersion(b.analysisVersion, b.version.Stamp)
 	}
 	return fmt.Sprintf("%d-%d-%d", b.analysisVersion, b.Bytes, b.version.Modified.UnixNano())
 }

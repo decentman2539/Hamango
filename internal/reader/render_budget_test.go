@@ -258,12 +258,12 @@ func TestAVIFWaitsForLargeJPEG(t *testing.T) {
 	short, stop := context.WithTimeout(ctx, 100*time.Millisecond)
 	defer stop()
 	const path = "testdata/colors-avif.cbz"
-	_, err := b.renderCover(short, path, 1, foreground)
+	_, err := b.renderThumbnail(short, path, 1, foreground, nil)
 	b.releaseDecode(5000 * 5100 * 6)
 	if !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("AVIF bypassed exhausted decode budget: %v", err)
 	}
-	if _, err := b.renderCover(ctx, path, 1, foreground); err != nil {
+	if _, err := b.renderThumbnail(ctx, path, 1, foreground, nil); err != nil {
 		t.Fatal(err)
 	}
 }

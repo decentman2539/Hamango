@@ -70,8 +70,8 @@ func mgReadImage(input C.uintptr_t, buf *C.uint8_t, size C.size_t) C.size_t {
 	return C.size_t(n)
 }
 
-// MaxPageJPEGPixels only applies to single-scan pages decoded at reduced scale.
-const MaxPageJPEGPixels = 128_000_000
+// MaxScaledPagePixels is for reduced single-scan JPEG or row-scaled PNG pages.
+const MaxScaledPagePixels = 128_000_000
 
 // Both native encoders borrow a four-byte pixel buffer. A subimage can
 // retain its parent's stride without padding after the last visible row.
@@ -111,7 +111,7 @@ func fullFrameJPEG(cfg image.Config) bool {
 // and header checks as DecodeThumbnail.
 func TranscodeJPEG(r io.Reader, cfg image.Config, width, height, quality int, opts DecodeOptions) ([]byte, error) {
 	w, h := cfg.Width, cfg.Height
-	if width < 1 || height < 1 || width > 1800 || height > 1800 || w < width || h < height || w > MaxPageJPEGPixels/h || fullFrameJPEG(cfg) {
+	if width < 1 || height < 1 || width > 1800 || height > 1800 || w < width || h < height || w > MaxScaledPagePixels/h || fullFrameJPEG(cfg) {
 		return nil, nil
 	}
 	denom, sw, sh := jpegScale(w, h, width, height)
@@ -147,12 +147,12 @@ func TranscodeJPEG(r io.Reader, cfg image.Config, width, height, quality int, op
 // as rows arrive. The reader handles larger residual reductions.
 func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height int, opts DecodeOptions) (image.Image, error) {
 	w, h := cfg.Width, cfg.Height
-	if width < 1 || height < 1 || w < width || h < height || w > MaxPageJPEGPixels/h {
+	if width < 1 || height < 1 || w < width || h < height || w > MaxScaledPagePixels/h {
 		return nil, errors.New("invalid thumbnail dimensions")
 	}
 	var singleScan C.int
 	fullJPEG := fullFrameJPEG(cfg)
-	if w > MaxThumbnailPixels/h {
+	if w > MaxThumbnailPixels/h && format != "png" {
 		// Large pages must never fall back to a full frame or require a
 		// full coefficient buffer. Verify the scan count in libjpeg.
 		if format != "jpeg" || w/4 < width || h/4 < height || fullJPEG {
@@ -193,6 +193,9 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 		// a full 16-bit RGBA frame. libpng needs the scaled output, input
 		// rows and one row of box accumulators.
 		fullPNG := header[28] != 0 || w > 1000000 || h > 1000000
+		if w > MaxThumbnailPixels/h && (fullPNG || width > 1800 || height > 1800) {
+			return nil, errors.New("large PNG requires row scaling")
+		}
 		if opts.Reserve != nil {
 			cost := int64(width)*int64(height)*4 + int64(w)*16 + int64(width)*40 + (1 << 20)
 			if fullPNG {

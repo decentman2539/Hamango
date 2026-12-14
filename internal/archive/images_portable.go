@@ -14,7 +14,7 @@ import (
 
 func configureReading(*zip.Reader) {}
 
-const MaxPageJPEGPixels = MaxThumbnailPixels
+const MaxScaledPagePixels = MaxThumbnailPixels
 
 const CanEncodeWebP = false
 

@@ -36,7 +36,7 @@ func (c *Covers) CandidateImage(ctx context.Context, book string, id int64) ([]b
 
 func selectUploadedCover(ctx context.Context, tx *sql.Tx, book string, image []byte) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO covers(book_id,page,version,thumbnail) VALUES(?,1,'uploaded',?)
- ON CONFLICT(book_id) DO UPDATE SET page=1,version=excluded.version,thumbnail=excluded.thumbnail`, book, image)
+ ON CONFLICT(book_id) DO UPDATE SET page=1,version=excluded.version,thumbnail=excluded.thumbnail,card=NULL,first_preview=NULL`, book, image)
 	return err
 }
 

@@ -219,7 +219,7 @@ func warmCovers(ctx context.Context, lib *catalog.Library, covers *reader.Covers
 			return
 		case ids := <-changes:
 			warmStart := time.Now()
-			var failed, checked int
+			var failed, checked, ready int
 			var firstErr error
 			var firstBook string
 			for id := range ids {
@@ -231,15 +231,18 @@ func warmCovers(ctx context.Context, lib *catalog.Library, covers *reader.Covers
 					continue
 				}
 				checked++
-				if err := covers.WarmCover(ctx, b.ID, b.Path, b.FileVersion(), b.Pages); err != nil {
+				hit, err := covers.WarmCover(ctx, b.ID, b.Path, b.FileVersion(), b.Pages)
+				if err != nil {
 					if failed == 0 {
 						firstErr = err
 						firstBook = b.ID
 					}
 					failed++
+				} else if hit {
+					ready++
 				}
 			}
-			obs.Event(ctx, "covers.warm", warmStart, firstErr, slog.String("first_failed_book", firstBook), slog.Int("queued", len(ids)), slog.Int("checked", checked), slog.Int("failed", failed))
+			obs.Event(ctx, "covers.warm", warmStart, firstErr, slog.String("first_failed_book", firstBook), slog.Int("queued", len(ids)), slog.Int("checked", checked), slog.Int("ready", ready), slog.Int("failed", failed))
 		}
 	}
 }

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -640,7 +641,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 						continue
 					}
 					key := pageValidator(book, page, stamp, thumbnailVariant)
-					if err := covers.WarmPreview(r.Context(), book.Path, page, key); err != nil {
+					if _, err := pageThumbnail(r.Context(), covers, book, page, stamp, key, true); err != nil {
 						obs.Note(r.Context(), slog.Bool("warm_incomplete", true))
 						break
 					}
@@ -689,7 +690,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			}
 		}
 		if thumbnail {
-			data, err := covers.Preview(r.Context(), book.Path, n, validator)
+			data, err := pageThumbnail(r.Context(), covers, book, n, stamp, validator, false)
 			if err != nil {
 				obs.Fail(w, err, "cannot render page thumbnail", http.StatusInternalServerError)
 				return
@@ -746,6 +747,20 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 	})
 	mux.Handle("GET /", staticFiles(http.Dir("web/dist")))
 	return withAccounts(mux, accounts, progress, lib)
+}
+
+func pageThumbnail(ctx context.Context, covers *reader.Covers, book catalog.Book, page int, stamp, key string, warm bool) ([]byte, error) {
+	// Match the current file, even if it changed since the last catalog scan.
+	if page == 1 && stamp != "" {
+		data, err := covers.FirstPreview(ctx, book.ID, book.Path, catalog.StampedVersion(archive.AnalysisVersion(book.Path), stamp))
+		if err != nil || data != nil {
+			return data, err
+		}
+	}
+	if warm {
+		return nil, covers.WarmPreview(ctx, book.Path, page, key)
+	}
+	return covers.Preview(ctx, book.Path, page, key)
 }
 
 func pageStamp(path string) string {

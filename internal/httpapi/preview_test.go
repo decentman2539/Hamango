@@ -193,3 +193,36 @@ func TestWarmNearbyPreviews(t *testing.T) {
 	}
 	count(6)
 }
+
+func TestPageAndPickerReuseScannedFirstPreview(t *testing.T) {
+	const path = "../reader/testdata/jpeg-orientation.cbz"
+	if pageStamp(path) == "" {
+		t.Skip("file version unavailable")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, app, prefix, secret := pageFixture(t, data)
+	get := func(suffix string) []byte {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodGet, prefix+suffix, nil)
+		r.Header.Set("X-API-Key", secret)
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, r)
+		if w.Code != 200 {
+			t.Fatal(suffix, w.Code)
+		}
+		return w.Body.Bytes()
+	}
+	cover := get("/cover")
+	// A prewarmed ordinary page should work even if the rolling cache is unavailable.
+	if _, err := db.Exec("DROP TABLE page_previews"); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"/pages/1?thumbnail=1", "/cover?page=1"} {
+		if !bytes.Equal(get(suffix), cover) {
+			t.Fatal("did not reuse first page", suffix)
+		}
+	}
+}

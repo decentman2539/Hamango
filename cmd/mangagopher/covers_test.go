@@ -49,7 +49,7 @@ func TestWarmCoversOnStartupAndAdd(t *testing.T) {
 		t.Helper()
 		for {
 			var count int
-			if err := db.QueryRow("SELECT count(*) FROM covers WHERE thumbnail IS NOT NULL").Scan(&count); err != nil {
+			if err := db.QueryRow("SELECT count(*) FROM covers WHERE thumbnail IS NOT NULL AND card IS NOT NULL").Scan(&count); err != nil {
 				t.Fatal(err)
 			}
 			if count == want {
@@ -72,11 +72,15 @@ func TestWarmCoversOnStartupAndAdd(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait(2)
+	var previews int
+	if err := db.QueryRow("SELECT count(*) FROM covers WHERE page=1 AND length(first_preview)=0").Scan(&previews); err != nil || previews != 1 {
+		t.Fatal("ordinary first page should reuse its cover", previews, err)
+	}
 	removed := lib.List()[1]
 	if err := lib.RemoveLibrary(added.ID, covers.RemoveLibraryCovers); err != nil {
 		t.Fatal(err)
 	}
-	if err := covers.WarmCover(ctx, removed.ID, removed.Path, removed.FileVersion(), removed.Pages); err != nil {
+	if _, err := covers.WarmCover(ctx, removed.ID, removed.Path, removed.FileVersion(), removed.Pages); err != nil {
 		t.Fatal(err)
 	}
 	wait(1)
