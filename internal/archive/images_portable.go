@@ -5,6 +5,7 @@ package archive
 import (
 	"archive/zip"
 	"bufio"
+	"bytes"
 	"image"
 	"io"
 
@@ -50,6 +51,10 @@ func DecodeAVIF(r io.Reader, _, _ int, size uint64, _ int) (image.Image, error) 
 	return avif.Decode(boundedAVIF(r))
 }
 
-func DecodeWebP(r io.Reader, _, _ int, _ uint64) (image.Image, error) {
+func decodeWebPStill(r io.Reader, _, _ int, _ uint64) (image.Image, error) {
 	return webp.Decode(r)
+}
+
+func decodeWebPFrame(data []byte, _, _ int) (image.Image, error) {
+	return webp.Decode(bytes.NewReader(data))
 }

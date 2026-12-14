@@ -70,7 +70,7 @@ func mgReadImage(input C.uintptr_t, buf *C.uint8_t, size C.size_t) C.size_t {
 	return C.size_t(n)
 }
 
-// MaxScaledPagePixels is for reduced single-scan JPEG or row-scaled PNG pages.
+// MaxScaledPagePixels is for reduced single-scan JPEG, row-scaled PNG and opaque lossy WebP.
 const MaxScaledPagePixels = 128_000_000
 
 // Both native encoders borrow a four-byte pixel buffer. A subimage can

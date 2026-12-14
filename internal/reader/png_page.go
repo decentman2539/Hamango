@@ -92,7 +92,7 @@ func convertPNG(open func() (io.ReadCloser, error), opts archive.DecodeOptions) 
 	if opts.Reserve != nil {
 		// Full decoded frame, codec scratch space and growing PNG output.
 		cost := int64(cfg.Width*cfg.Height) * 12
-		if format == "avif" {
+		if format == "avif" || format == "webp" {
 			cost += archive.MaxEncodedImageBytes
 		}
 		if err := opts.Reserve(cost); err != nil {
@@ -110,7 +110,12 @@ func convertPNG(open func() (io.ReadCloser, error), opts archive.DecodeOptions) 
 		reader.Reset(input)
 	}
 	decodeStart := time.Now()
-	bitmap, _, err := image.Decode(reader)
+	var bitmap image.Image
+	if format == "webp" {
+		bitmap, err = archive.DecodeWebP(reader, cfg.Width, cfg.Height, opts.Size)
+	} else {
+		bitmap, _, err = image.Decode(reader)
+	}
 	decode = time.Since(decodeStart)
 	if err == nil {
 		// Validate trailing data, ZIP CRC and unknown-length entries.

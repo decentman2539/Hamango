@@ -14,7 +14,7 @@ import (
 // MaxThumbnailPixels limits uploaded images and decoders that may need a full frame.
 const MaxThumbnailPixels = 32_000_000
 
-// MaxEncodedImageBytes limits AVIF and native WebP inputs.
+// MaxEncodedImageBytes limits AVIF and WebP inputs.
 const MaxEncodedImageBytes = 32 << 20
 
 // DecodeOptions supplies the archive entry length and the reader's admission

@@ -186,6 +186,10 @@ func (c *Covers) cardImage(ctx context.Context, cover []byte, priority renderPri
 	return data, err
 }
 
+// Backfill jobs have no HTTP request ID. Carry the opaque book ID only
+// when a render is needed so a sampled failure can be traced to its source.
+type warmBookKey struct{}
+
 // WarmCover returns true if all required variants were already present.
 // A normal restart only checks metadata, without reading the stored JPEGs.
 func (c *Covers) WarmCover(ctx context.Context, id, path, version string, total int) (bool, error) {
@@ -195,6 +199,9 @@ func (c *Covers) WarmCover(ctx context.Context, id, path, version string, total 
  FROM covers WHERE book_id=? AND (version=? OR version='uploaded') AND thumbnail IS NOT NULL`, id, version).Scan(&cardReady, &missingFirst)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
+	}
+	if !cardReady || missingFirst {
+		ctx = context.WithValue(ctx, warmBookKey{}, id)
 	}
 	if !cardReady {
 		if _, err := c.prepareCard(ctx, id, path, version, total, backfill); err != nil {
@@ -534,7 +541,7 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 		return nil, nil
 	}
 	limit := archive.MaxThumbnailPixels
-	if format == "jpeg" || format == "png" {
+	if format == "jpeg" || format == "png" || format == "webp" {
 		limit = scaledLimit
 	}
 	if config.Width < 1 || config.Height < 1 || config.Width > limit/config.Height {
@@ -690,8 +697,14 @@ func codecResult(ctx context.Context, started time.Time, err error, format, stag
 		return
 	}
 	obs.Note(ctx, obs.Elapsed("codec_ms", started), slog.String("format", format))
+	var book slog.Attr
+	if err != nil {
+		if id, ok := ctx.Value(warmBookKey{}).(string); ok {
+			book = slog.String("book_id", id)
+		}
+	}
 	obs.Measure(ctx, "image.codec", started, err,
-		slog.String("stage", stage), slog.String("format", format), slog.Int("width", cfg.Width), slog.Int("height", cfg.Height),
+		book, slog.String("stage", stage), slog.String("format", format), slog.Int("width", cfg.Width), slog.Int("height", cfg.Height),
 		slog.Uint64("input_bytes", size), slog.Int("output_bytes", output),
 		slog.Int64("decode_us", decode.Microseconds()), slog.Int64("encode_us", encode.Microseconds()))
 }
