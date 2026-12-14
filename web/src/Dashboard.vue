@@ -4,6 +4,7 @@ const positions = historyPositions<Record<string, number>>()
 </script>
 
 <script setup lang="ts">
+import LoadingIndicator from './LoadingIndicator.vue'
 import CatalogPagination from './CatalogPagination.vue'
 import ReadBadge from './ReadBadge.vue'
 import {vNearbyCover} from './nearbyCover'
@@ -13,6 +14,7 @@ import {completedScan,cardSeries,seriesCoverURL,coverURL,seriesPath,type Book} f
 
 import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
 import {waitForLibraryWrites} from './bookEdits'
+import {user} from './session'
 import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter} from 'vue-router'
 const route=useRoute()
 const router=useRouter()
@@ -40,16 +42,18 @@ function refresh(event: MouseEvent) {
   if (event.detail === 0) heading.value?.focus({preventScroll: true})
   retry.value++
 }
-watch([()=>props.historyOnly,page,retry,completedScan],async ([historyOnly,currentPage],_,cleanup)=>{
- const nextEntry = positions.key(route.fullPath)
- if (entry === nextEntry) rememberRows()
+watch([()=>props.historyOnly,page,()=>user.value?.id,retry,completedScan],async ([historyOnly,currentPage,owner],_,cleanup)=>{
+ const nextEntry = positions.key(owner+':'+route.fullPath)
+ const refreshing = entry === nextEntry && !loading.value && !error.value
  entry = nextEntry
  const controller=new AbortController()
  cleanup(()=>controller.abort())
  error.value=''
- loading.value=true
- hasNext.value=false
- history.value=[];ongoing.value=[];newest.value=[];series.value=[]
+ if (!refreshing) {
+  loading.value=true
+  hasNext.value=false
+  history.value=[];ongoing.value=[];newest.value=[];series.value=[]
+ }
  try{
   const url=historyOnly?'/api/history?page='+currentPage:'/api/dashboard'
   await waitForLibraryWrites()
@@ -71,10 +75,11 @@ watch([()=>props.historyOnly,page,retry,completedScan],async ([historyOnly,curre
  finally{
   if(!controller.signal.aborted){
    loading.value=false
-   if(!error.value){
+   if(error.value) restoreShelfScroll(route.fullPath)
+   else {
     await nextTick()
     if (controller.signal.aborted) return
-    const offsets = positions.get(entry)
+    const offsets = !refreshing && positions.get(entry)
     if (offsets) {
       dashboard.value?.querySelectorAll<HTMLElement>('[data-home-row]').forEach(row => {
         row.scrollLeft = offsets[row.dataset.homeRow!] ?? 0
@@ -99,7 +104,7 @@ const sections=computed(()=>[
   <span ref="heading" tabindex="-1" class="sr-only">{{props.historyOnly?'历史记录':'主页'}}</span>
   <p v-if="error" role="alert">{{error}} <button @click="refresh">重试</button></p>
   <template v-if="historyOnly">
-    <p v-if="loading" role="status">正在加载阅读记录…</p>
+    <LoadingIndicator v-if="loading" label="正在加载阅读记录"/>
     <p v-else-if="!error && !history.length" class="empty-state">暂无阅读记录</p>
     <template v-else-if="!error">
     <CatalogPagination top :page="page" :has-next="hasNext" label="历史分页"/>
@@ -127,7 +132,7 @@ const sections=computed(()=>[
     </template>
   </template>
   <template v-else>
-    <p v-if="loading" role="status">正在加载书库…</p>
+    <LoadingIndicator v-if="loading" label="正在加载书库"/>
     <p v-else-if="!error && !sections.length" class="empty-state">书库中还没有书籍</p>
     <section v-for="section in sections" :key="section.id" class="home-section">
     <h2>{{section.name}}</h2>

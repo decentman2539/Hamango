@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import LoadingIndicator from './LoadingIndicator.vue'
 import ReadBadge from './ReadBadge.vue'
 import ShelfSort from './ShelfSort.vue'
-import { Layers, Search} from '@lucide/vue'
+import {Layers} from '@lucide/vue'
 import ShelfMode from './ShelfMode.vue'
 import ShelfScan from './ShelfScan.vue'
 import EmptyShelfStatus from './EmptyShelfStatus.vue'
@@ -26,7 +27,6 @@ const query=computed(()=>String(route.query.q || ''))
 
 const randomSort = computed(() => typeof route.query.sort === 'string' && /^random-[0-9a-f]{8}$/i.test(route.query.sort))
 const sort = computed(() => typeof route.query.sort==='string' ? route.query.sort : '')
-const term=ref('')
 function changeSort(value:string) {
   if (value === 'random') reshuffle()
   else router.push({query: {...route.query, sort: value || undefined, page: undefined}})
@@ -48,10 +48,6 @@ const filterParams = computed(() => {
   if (initial.value) params.set('initial', initial.value)
   return params.toString()
 })
-watch([query, page, library], ([value]) => {
-  term.value = value
-}, {immediate: true})
-function search(){router.push({query:{...route.query,page:undefined,volumePage:undefined,q:term.value.trim() || undefined}})}
 const requestQuery = computed(() => {
   const params = new URLSearchParams(filterParams.value)
   params.set('library', library.value)
@@ -101,9 +97,9 @@ function retrySeries(event: MouseEvent) {
 }
 const seriesGrid = ref<HTMLElement>()
 function restoreWhenReady() {
-  if (!filtersReady.value || loading.value || error.value) return
+  if (loading.value || (!filtersReady.value && !error.value)) return
   restoreShelfScroll(route.fullPath)
-  restoreKeyboardLink(seriesGrid.value)
+  if (!error.value) restoreKeyboardLink(seriesGrid.value)
 }
 watch(filtersReady, restoreWhenReady, {flush: 'post'})
 </script>
@@ -121,24 +117,19 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
     </template>
     <template #after><ShelfScan/></template>
     <template #extra>
-      <form class="library-search" @submit.prevent="search">
-        <input type="search" aria-label="系列或卷册" placeholder="搜索系列或卷册" v-model="term">
-        <button aria-label="搜索系列" title="搜索系列"><Search :size="17"/></button>
-        <label>首字母 <select v-model="initial">
-          <option v-if="initial && initial !== '#' && !initials.includes(initial)" :value="initial" disabled>无效首字母</option>
-          <option value="">全部</option>
-          <option v-for="letter in initials" :key="letter">{{letter}}</option>
-          <option>#</option>
-        </select></label>
-      </form>
+      <label>首字母 <select v-model="initial">
+        <option v-if="initial && initial !== '#' && !initials.includes(initial)" :value="initial" disabled>无效首字母</option>
+        <option value="">全部</option>
+        <option v-for="letter in initials" :key="letter">{{letter}}</option>
+        <option>#</option>
+      </select></label>
     </template>
   </ShelfFilters>
-  <div v-if="query || initial" class="active-filters">
-    <button class="chip" v-if="query" @click="term=''; search()">{{query}} ×</button>
-    <button class="chip" v-if="initial" @click="initial=''">首字母 {{initial}} ×</button>
+  <div v-if="initial" class="active-filters">
+    <button class="chip" @click="initial=''">首字母 {{initial}} ×</button>
   </div>
   <p v-if="error" role="alert">{{error.message}} <button v-if="!(error instanceof ShelfFilterError)" @click="retrySeries">重试</button></p>
-  <p v-else-if="loading && !keepVisibleDuringRefresh">正在加载书架…</p>
+  <LoadingIndicator v-else-if="loading && !keepVisibleDuringRefresh" label="正在加载书架"/>
   <template v-else>
     <EmptyShelfStatus v-if="!total" :active="!!user?.admin && !library && !query && !filterParams && page === 1" fallback="没有找到系列"/>
     <CatalogPagination top :page="page" :pages="Math.ceil(total/24)" label="系列分页"/>
@@ -153,7 +144,5 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
 </template>
 
 <style scoped>
-.library-search {grid-column:1/-1; display:flex; flex-wrap:wrap; align-items:center; gap:8px}
-.library-search input {flex:1; min-width:140px; max-width:420px}
 small {display:flex;align-items:center;gap:5px}
 </style>

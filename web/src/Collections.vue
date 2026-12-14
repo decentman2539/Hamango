@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingIndicator from './LoadingIndicator.vue'
 import {ChevronLeft as PageBack, ChevronRight as PageNext} from '@lucide/vue'
 import {computed,nextTick,ref,watch} from 'vue'
 import {Folders, Plus} from '@lucide/vue'
@@ -26,8 +27,8 @@ const search=ref(''), page=ref(1), total=ref(0), retry=ref(0)
 const loading=ref(false), error=ref('')
 const editing=computed(()=>Boolean(draft.value))
 const listReady=computed(()=>loadState.value==='ready' && !editing.value)
-watch(listReady, ready => {
-  if (ready) restoreShelfScroll(route.fullPath)
+watch([listReady,loadState], ([ready,state]) => {
+  if (ready || state === 'error') restoreShelfScroll(route.fullPath)
 }, {flush:'post'})
 const selectedKeys=computed(()=>new Set(draft.value?.series.map(seriesPath)))
 const seriesField = ref<HTMLFieldSetElement>()
@@ -140,7 +141,7 @@ async function submit(remove=false){
   <form class="list-editor" @submit.prevent="submit()" @keydown.esc="cancelEdit"><label>合集名称 <input ref="nameInput" required v-model.trim="draft.name"></label>
    <fieldset ref="seriesField" tabindex="-1"><legend>系列（已选 {{draft.series.length}}）</legend>
     <label>搜索系列 <input type="search" v-model="search"></label>
-    <p v-if="loading">正在加载系列…</p>
+    <LoadingIndicator v-if="loading" inline label="正在加载系列"/>
     <p v-else-if="error">{{error}} <button type="button" @click="retry++">重试</button></p>
     <template v-else>
      <label class="series-choice" v-for="b in candidates" :key="seriesPath(b)"><input type="checkbox" :checked="selectedKeys.has(seriesPath(b))" @change="toggle(b)"><span>{{label(b)}}</span></label>
@@ -154,7 +155,7 @@ async function submit(remove=false){
   </form>
  </template>
  <p v-else-if="loadState==='error'" role="alert">无法读取系列合集 <button @click="refresh">重试</button></p>
- <p v-else-if="loadState==='loading'">正在加载合集…</p>
+ <LoadingIndicator v-else-if="loadState==='loading'" label="正在加载合集"/>
  <template v-else-if="!route.params.id">
   <div class="row index-heading">
    <h1>系列合集</h1>

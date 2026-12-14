@@ -1,13 +1,12 @@
 <script setup lang="ts">
+import LoadingIndicator from './LoadingIndicator.vue'
 import PageExplorer from './PageExplorer.vue'
 import ComicPage from './ComicPage.vue'
-import {vCancelImage} from './cancelImage'
 import {X, ChevronLeft, ChevronRight, SkipBack, SkipForward, Images, Keyboard, Maximize, Minimize, Settings2, EyeOff} from '@lucide/vue'
 import {computed,nextTick,ref,watch,onMounted,onUnmounted} from 'vue'
 import {onBeforeRouteLeave,onBeforeRouteUpdate,useRoute,useRouter,type RouteLocationRaw} from 'vue-router'
 import {useShelfReturn} from './shelfScroll'
 import Webtoon from './Webtoon.vue'
-import RenderedImage from './RenderedImage.vue'
 import EpubPage from './EpubPage.vue'
 import EpubContents from './EpubContents.vue'
 import BookLoadStatus from './BookLoadStatus.vue'
@@ -290,30 +289,14 @@ const spreadByPage = computed(() => {
   return groups
 })
 const activeSpread = computed(() => spreadByPage.value[n.value])
-const spreadKey = computed(() => `${book.value?.id}:${fileVersion.value}:${readingLayout.value}:${activeSpread.value?.first}:${activeSpread.value?.last}:${reduced.value}`)
 const displayedPages = computed(() => {
   const group = activeSpread.value
-  if (!group) return []
+  if (!group) return [n.value]
   if (group.first !== group.last) return [group.first, group.last]
   if (group.blank === 'before') return [0, group.first]
   if (group.blank === 'after') return [group.first, 0]
   return [group.first]
 })
-const loadedPages = new Set<number>()
-watch([spreadKey, pageFailed], () => loadedPages.clear(), {flush:'sync'})
-function spreadLoaded(page: number) {
-  const group = activeSpread.value
-  if (!group || page < group.first || page > group.last || pageFailed.value || loadedPages.has(page)) return
-  loadedPages.add(page)
-  if (loadedPages.size === group.last - group.first + 1) record()
-}
-function spreadImage(event: Event, page: number) {
-  const image = event.currentTarget as HTMLImageElement
-  if (!image.isConnected || image.getAttribute('src') !== readingURL(page)) return
-  if (event.type === 'error') pageFailed.value = true
-  else spreadLoaded(page)
-}
-
 const scaleOptions = [
   {value:'screen', label:'适应屏幕'}, {value:'width', label:'适应宽度'}, {value:'height', label:'适应高度'}, {value:'original', label:'原始尺寸'}
 ] as const
@@ -375,7 +358,10 @@ async function toggleControls() {
   const restoreFocus = controlsButton.value === document.activeElement ||
     toolbar.value?.contains(document.activeElement) || footer.value?.contains(document.activeElement)
   controls.value = !controls.value
-  if (!controls.value) settings.value = false
+  if (!controls.value) {
+    editingPage.value = false
+    settings.value = false
+  }
   if (restoreFocus) {
     await nextTick()
     controlsButton.value?.focus({preventScroll:true})
@@ -409,6 +395,8 @@ function turnBySwipe(start: SwipePoint, end: SwipePoint) {
   return true
 }
 function startDrag(event: PointerEvent) {
+  // Pointer capture prevents the native blur on mouse and pen swipes.
+  editingPage.value = false
   suppressClick = false
   if (event.pointerType === 'touch' || !event.isPrimary || event.button !== 0) return
   const surface = event.currentTarget as HTMLElement
@@ -643,7 +631,10 @@ const previousPageButton = ref<HTMLButtonElement>()
 const nextPageButton = ref<HTMLButtonElement>()
 const editingPage = ref(false)
 const jumpInput = ref<HTMLInputElement>()
-watch(jumpInput, input => input?.select(), {flush:'post'})
+watch(jumpInput, input => {
+  input?.focus({preventScroll:true})
+  input?.select()
+}, {flush:'post'})
 function submitPage(input:HTMLInputElement) {
   editingPage.value = false
   if (input.value && input.validity.valid) goToPage(input.valueAsNumber)
@@ -651,7 +642,7 @@ function submitPage(input:HTMLInputElement) {
 }
 const pageSlider = ref<HTMLInputElement>()
 watch(n, page => {
-  if (!continuous.value) stage.value?.scrollTo(0, 0)
+  if (isEpub.value) stage.value?.scrollTo(0, 0)
   const focused = document.activeElement
   if ((page === 1 && focused === previousPageButton.value) ||
       (page === book.value?.pages && focused === nextPageButton.value)) {
@@ -680,7 +671,7 @@ onUnmounted(() => {
 </script>
 <template>
   <section v-if="book" ref="viewport" class="reader-view" tabindex="-1" :style="{'--toolbar-inset': chapterInset + 'px', '--footer-inset': bottomInset + 'px'}">
-    <div ref="stage" class="reader-stage" :data-background="preferences.background" :class="['scale-'+preferences.scale, {'with-controls':controls,'animate-turn':preferences.animate}]"
+    <div ref="stage" class="reader-stage" :data-background="preferences.background" :class="['scale-'+preferences.scale, {'with-controls':controls}]"
       @pointerdown="startDrag" @pointerup="finishDrag" @lostpointercapture="dragStart=undefined"
       @touchstart.passive="startSwipe" @touchmove="trackSwipe" @touchcancel="touchStart=undefined" @touchend="finishSwipe"
       @click="tap" @scrollend="recordScroll">
@@ -688,7 +679,7 @@ onUnmounted(() => {
         <p role="alert">无法读取阅读进度</p>
         <button @click="resumeAttempt++">重新读取进度</button>
       </div>
-      <span v-else-if="!ready && slowResume" role="status" class="render-status">正在读取阅读进度…</span>
+      <LoadingIndicator v-else-if="!ready && slowResume" immediate label="正在读取阅读进度"/>
       <div v-else-if="ready && pageFailed" class="page-error" @click.stop>
         <p role="alert">无法读取第 {{n}} 页</p>
         <button @click="retryPage">重新加载本页</button>
@@ -699,17 +690,12 @@ onUnmounted(() => {
       </div>
       <Webtoon v-else-if="canRender && continuous && pageSizes" ref="webtoon" :key="book.id+':'+fileVersion"
         :sizes="pageSizes" :scale="preferences.continuousScale" :gap="preferences.pageGap" :side-padding="preferences.sidePadding" :page="n" :url="readingURL" :limited="limited" :pdf="!!isPDF" @position="n=$event" @viewed="record(0,$event)"/>
-      <div v-else-if="canRender && activeSpread" :key="spreadKey" class="spread" :dir="horizontalDirection" :class="{'two-slots': displayedPages.length === 2}">
-        <div v-for="page in displayedPages" :key="page" class="spread-slot">
-          <RenderedImage v-if="page && isPDF" :src="imageURL(page)" :alt="'第 '+page+' 页'" @load="spreadLoaded(page)" @error="pageFailed=true"/>
-          <img v-else-if="page" v-cancel-image :src="readingURL(page)" :alt="'第 '+page+' 页'" @load="spreadImage($event,page)" @error="spreadImage($event,page)">
-        </div>
-      </div>
       <EpubPage :bottom-inset="bottomInset" :inset="controls ? chapterInset : 0" ref="epubPage" v-else-if="ready && isEpub" :key="pageURL" :src="pageURL" :page="n" :target="anchorTarget" @jump="jumpToEntry" @load="record" @error="pageFailed=true"/>
-      <RenderedImage v-else-if="canRender && isPDF" :key="pageURL"
-        :src="pageURL" :alt="'第 '+n+' 页'" @load="record()" @error="pageFailed=true"/>
-      <ComicPage v-else-if="canRender" :key="book.id+':'+fileVersion"
-        :page="n" :count="book.pages" :url="readingURL" :prefetch="prefetch && visible && !explorerOpen && (!limited || reduced)" @load="record()" @error="pageFailed=true"/>
+      <ComicPage v-else-if="canRender" :key="book.id+':'+fileVersion+':'+readingLayout"
+        :pages="displayedPages" :spread="doublePage" :count="book.pages" :url="readingURL" :pdf="isPDF"
+        :direction="readingDirection" :animate="preferences.animate"
+        :prefetch="!doublePage && !isPDF && prefetch && visible && !explorerOpen && (!limited || reduced)"
+        @load="record()" @error="pageFailed=true"/>
     </div>
     <p v-if="boundaryBook" class="reader-message boundary-prompt" role="status">{{boundaryBook === 'next' ? '再按一次阅读下一本' : '再按一次阅读上一本'}}</p>
     <dialog ref="shortcutHelp" class="page-explorer" aria-label="快捷键">
@@ -734,7 +720,9 @@ onUnmounted(() => {
         <RouterLink v-else-if="returnDashboard" :to="returnDashboard.location" custom v-slot="{href, navigate}">
           <a :href="href" @click="returnToOrigin($event, returnDashboard.location, navigate)"><span aria-hidden="true">← </span>{{returnDashboard.label}}</a>
         </RouterLink>
-        <RouterLink v-else :title="book.title" :to="'/book/'+book.id">← {{book.title}}</RouterLink>
+        <RouterLink v-else :to="'/book/'+book.id" custom v-slot="{href, navigate}">
+          <a :href="href" :title="book.title" @click="returnToOrigin($event, '/book/'+book.id, navigate)">← {{book.title}}</a>
+        </RouterLink>
         <span v-if="privateMode">无痕阅读</span>
         <div class="actions">
           <EpubContents v-if="ready && isEpub" :key="book.id" :src="'/api/books/'+book.id+'/contents?v='+fileVersion" :page="n" :fragment="anchorTarget?.fragment" @jump="jumpToEntry"/>
@@ -744,19 +732,14 @@ onUnmounted(() => {
           <button ref="settingsButton" :aria-expanded="settings" aria-keyshortcuts="S" title="阅读设置 (S)" @click="toggleSettings" aria-label="阅读设置"><Settings2 :size="18"/></button>
           <button ref="controlsButton" aria-keyshortcuts="M" @click="toggleControls" aria-label="隐藏工具栏" title="隐藏工具栏 (M)"><EyeOff :size="18"/></button>
         </div>
-        <div v-if="settings" class="reader-options" @keydown.esc.stop="dismissSettings">
+        <div v-if="settings" class="reader-options" role="group" aria-label="阅读设置" @keydown.esc.stop="dismissSettings">
           <p v-if="preferencesState === 'failed'" role="alert">无法读取阅读设置 <button @click="readPreferences">重新读取设置</button></p>
           <div class="options-title"><strong>阅读设置</strong><button aria-label="关闭阅读设置" title="关闭" @click="dismissSettings"><X :size="20"/></button></div>
-          <strong>常规</strong>
           <label v-if="!continuous">阅读方向
             <select :value="readingDirection" :disabled="saving || preferencesState !== 'ready'" @change="changePreference('direction',$event)">
               <option value="ltr">从左到右</option><option value="rtl">从右到左</option><option v-if="!isEpub" value="vertical">竖向翻页</option>
             </select>
           </label>
-          <label v-if="!continuous && !isEpub">页面过渡动画<input type="checkbox" :checked="preferences.animate" :disabled="saving" @change="changePreference('animate',$event)"></label>
-          <label v-if="!continuous && !isEpub">滑动翻页 <input type="checkbox" :checked="preferences.swipe" :disabled="saving" @change="changePreference('swipe',$event)"></label>
-          <label>始终全屏<input type="checkbox" :checked="preferences.alwaysFullscreen" :disabled="saving" @change="changePreference('alwaysFullscreen',$event)"></label>
-          <strong>显示</strong>
           <label v-if="supportsQuality">阅读画质
             <select v-model="quality" :disabled="originalScale">
               <option value="auto">自动</option><option value="save">省流</option><option value="original">原图</option>
@@ -790,6 +773,11 @@ onUnmounted(() => {
               <option value="white">白色</option><option value="gray">深灰色</option><option value="black">黑色</option>
             </select>
           </label>
+          <div class="option-switches">
+            <label v-if="!continuous && !isEpub">翻页动画<input type="checkbox" :checked="preferences.animate" :disabled="saving" @change="changePreference('animate',$event)"></label>
+            <label v-if="!continuous && !isEpub">滑动翻页 <input type="checkbox" :checked="preferences.swipe" :disabled="saving" @change="changePreference('swipe',$event)"></label>
+            <label>始终全屏<input type="checkbox" :checked="preferences.alwaysFullscreen" :disabled="saving" @change="changePreference('alwaysFullscreen',$event)"></label>
+          </div>
         </div>
       </nav>
       <footer ref="footer" v-if="ready" class="reader-bottom">
@@ -797,7 +785,7 @@ onUnmounted(() => {
         <button ref="previousPageButton" :disabled="!canRender || (activeSpread?.first ?? n)===1" @click="move(-1)" aria-label="上一页" title="上一页"><ChevronLeft/></button>
         <input ref="pageSlider" aria-label="页码" type="range" min="1" :max="book.pages" :value="n" @input="goToPage(Number(($event.target as HTMLInputElement).value))" :dir="continuous ? 'ltr' : horizontalDirection">
         <input v-if="editingPage" class="jump-page" aria-label="跳至页码" type="number" inputmode="numeric" min="1" :max="book.pages" :value="n"
-          ref="jumpInput" @keydown.enter.prevent="submitPage($event.target as HTMLInputElement)" @blur="editingPage=false" @keydown.esc="editingPage=false">
+          ref="jumpInput" @keydown.enter.prevent="submitPage($event.target as HTMLInputElement)" @blur="editingPage=false" @keydown.esc.stop.prevent="editingPage=false; pageSlider?.focus({preventScroll:true})">
         <button v-else class="page-number" title="跳至页码" aria-label="跳至页码" @click="editingPage=true"><output>{{activeSpread && activeSpread.first !== activeSpread.last ? `${activeSpread.first}–${activeSpread.last}` : n}} / {{book.pages}}</output></button>
         <button ref="nextPageButton" :disabled="!canRender || (activeSpread?.last ?? n)===book.pages" @click="move(1)" aria-label="下一页" title="下一页"><ChevronRight/></button>
         <RouterLink v-if="siblings?.next" :to="{path:'/book/'+siblings.next+'/read',query:readingQuery}" aria-label="阅读下一本" title="阅读下一本"><SkipForward :size="18"/></RouterLink>
@@ -824,7 +812,6 @@ onUnmounted(() => {
 .reader-stage{background:black;color:#eee}
 .reader-stage[data-background=gray]{background:#212121}
 .reader-stage[data-background=white]{background:white;color:#212121}
-.reader-stage :deep(.render-status){display:grid;height:100%;place-items:center}
 .page-error p{color:inherit}
 .page-explorer{width:min(38rem,calc(100% - 2rem));max-height:calc(100% - 2rem);padding:1rem;border:0;border-radius:12px;color:#f5f5f5;background:#212121}
 .page-explorer::backdrop{background:#0009}
@@ -834,23 +821,6 @@ onUnmounted(() => {
 .shortcut-list dd{margin:0}
 .reader-stage img{vertical-align:top}
 .page-error{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);text-align:center}
-.scale-screen img{width:100%;height:100%;object-fit:contain}
-.scale-width img{width:100%;height:auto}
-.scale-original img{max-width:none}
-.spread{display:flex;justify-content:center;min-height:100%}
-.spread-slot{min-width:0;width:100%}
-.two-slots .spread-slot{width:50%}
-.scale-screen .spread{height:100%}
-.scale-screen .two-slots .spread-slot:first-child :deep(img){object-position:right center}
-.scale-screen .two-slots .spread-slot:last-child :deep(img){object-position:left center}
-.scale-screen .two-slots[dir=rtl] .spread-slot:first-child :deep(img){object-position:left center}
-.scale-screen .two-slots[dir=rtl] .spread-slot:last-child :deep(img){object-position:right center}
-.scale-screen .spread :deep(img){width:100%;height:100%;object-fit:contain}
-.scale-width .spread :deep(img){width:100%;height:auto}
-.scale-original .spread{width:max-content;min-width:100%}
-.scale-original .two-slots .spread-slot{width:auto;min-width:0;flex:1}
-.scale-original .two-slots .spread-slot:first-child{text-align:end}
-.scale-original .two-slots .spread-slot:last-child{text-align:start}
 .reader-top,.reader-bottom,.reader-options,.reader-message{position:absolute;background:var(--bg-surface)}
 .reader-top{inset:0 0 auto;gap:8px}
 .reader-top .actions {gap:4px}
@@ -866,30 +836,26 @@ onUnmounted(() => {
 .reader-bottom input[type=range]{flex:1;min-width:40px;max-width:720px;margin:0 6px;padding:0;cursor:pointer}
 .reader-bottom .page-number,.reader-bottom .jump-page{font-variant-numeric:tabular-nums;min-width:72px;white-space:nowrap;padding:0 4px}
 .reader-bottom .jump-page{width:76px;height:40px;text-align:center}
-.reader-options{right:12px;top:calc(100% + 4px);padding:18px;display:grid;gap:14px;border:1px solid #515151}
 .reader-options{
-  max-height:calc(100dvh - 100% - 8px);
-  box-sizing:border-box;
-  overflow-y:auto;
-  overscroll-behavior:contain;
-  z-index:1;
+  right:8px;top:calc(100% + 4px);z-index:1;
+  width:min(324px,calc(100vw - 16px));max-height:calc(100dvh - 100% - 8px);
+  display:grid;gap:5px;padding:8px 12px 10px;
+  overflow-y:auto;overscroll-behavior:contain;
+  font-size:13.5px;border:1px solid var(--border-strong);
+  border-radius:var(--radius-md);box-shadow:var(--shadow-lg)
 }
-.reader-options{width:min(420px,calc(100vw - 24px));border:1px solid var(--border-subtle);border-radius:8px;box-shadow:0 14px 44px #0008;gap:12px}
-.options-title{display:flex;justify-content:space-between;align-items:center;font-size:18px}
-.options-title button{background:transparent;padding:6px;border:none}
-.reader-options>strong{color:var(--accent);font-size:14px;border-top:1px solid var(--border-subtle);padding-top:12px}
-.reader-options select{width:60%;min-width:0}
-.reader-options input[type=checkbox]{appearance:none;width:40px;height:24px;padding:3px;border:0;border-radius:18px;background:#505664;cursor:pointer}
-.reader-options input[type=checkbox]:before{display:block;content:"";background:white;width:18px;height:18px;border-radius:50%}
-.reader-options input:checked{background:var(--accent)}
-.reader-options input:checked:before{transform:translateX(16px)}
-.scale-height .spread{height:100%;width:max-content;min-width:100%}
-.scale-height .spread-slot :deep(img),.scale-height :deep(.comic-frame img),.scale-height :deep(> img){height:100%;width:auto;max-width:none}
-@media(prefers-reduced-motion:no-preference){
-.animate-turn :deep(.comic-frame img),.animate-turn .spread,.animate-turn>img{animation:turn 145ms ease-out}
-@keyframes turn{from{opacity:.7;transform:translateY(5px)}}
-}
-.reader-options label{display:flex;align-items:center;justify-content:space-between;gap:18px}
+.options-title,.reader-options label{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:34px}
+.options-title{font-size:15px;margin-bottom:2px}
+.options-title button{background:transparent;border:0;padding:4px;width:32px;height:32px;min-height:0;color:var(--text-secondary)}
+.options-title button:hover{background:var(--bg-hover);color:var(--text-primary)}
+.reader-options select{width:66%;max-width:none;min-width:0;height:34px;padding:3px 8px}
+.option-switches{display:grid;grid-template-columns:repeat(auto-fit,minmax(122px,1fr));gap:0 16px;border-top:1px solid var(--border-subtle);padding-top:5px;margin-top:3px}
+.option-switches label{cursor:pointer}
+.option-switches input{appearance:none;margin:0;padding:3px;width:34px;height:20px;border:0;border-radius:12px;background:#505664;cursor:pointer}
+.option-switches input:before{display:block;content:"";background:white;width:14px;height:14px;border-radius:50%;transition:transform .14s var(--ease-out)}
+.option-switches input:checked{background:var(--accent)}
+.option-switches input:checked:before{transform:translateX(14px)}
+@media(pointer:coarse){.reader-options label,.reader-options select{min-height:40px}}
 .reader-message{left:10px;max-width:calc(100% - 20px);overflow-wrap:anywhere;bottom:max(8px,var(--footer-inset));margin:0;padding:8px}
 .boundary-prompt{pointer-events:none}
 .show-controls{position:absolute;left:8px;top:8px;opacity:0;pointer-events:none}

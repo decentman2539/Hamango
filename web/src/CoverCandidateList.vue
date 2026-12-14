@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {vImagePlaceholder} from './nearbyCover'
 defineProps<{
   candidates: {id: number; selected: boolean}[]
   busy: boolean
@@ -11,7 +12,7 @@ const emit = defineEmits<{change: [id: number, method: 'PUT' | 'DELETE']}>()
 <template>
   <ul v-if="candidates.length" class="cover-candidates">
     <li v-for="(candidate, index) in candidates" :key="candidate.id">
-      <img :src="imageUrl(candidate.id)" :alt="`${imageLabel} ${index + 1}`">
+      <img v-image-placeholder :src="imageUrl(candidate.id)" :alt="`${imageLabel} ${index + 1}`">
       <button type="button" :disabled="busy || candidate.selected" @click="emit('change', candidate.id, 'PUT')">
         {{ candidate.selected ? '当前封面' : '使用此图' }}
       </button>

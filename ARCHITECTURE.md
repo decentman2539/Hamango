@@ -25,23 +25,25 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | 位置 | 负责的规则与数据 | 谁来调用 |
 | --- | --- | --- |
 | `internal/observability/` | 结构化日志、请求号、静态路由、响应计量、错误分类与栈、限流和汇总 | cmd 启停日志并包住 HTTP 服务。httpapi、scan、catalog、archive、reader 在已有处理入口报告结果和计时。该包不调用业务模块，不写业务数据库 |
-| `web/src/diagnostics.ts`、`internal/httpapi/diagnostics.go` | 同源资源加载和单页解码的异常、慢样本 | main 和 ComicPage 采样，已登录接口校验类别、时间和请求号，再写入诊断日志。 |
+| `web/src/diagnostics.ts`、`internal/httpapi/diagnostics.go` | 同源资源加载和分页阅读中每张图片解码的异常、慢样本 | main 和 ComicPage 采样，已登录接口校验类别、时间和请求号，再写入诊断日志。 |
 | `scripts/export_komga.py`、`cmd/import-komga/` | 从 Komga 只读导出 JSON Lines，提供离线预览、导入和词典安装参数 | 管理员在数据库所在主机导出，在本地调用 catalog 导入 |
 | `scripts/samples.py` | 用固定标题和页数绘制 PNG，打包为本地 CBZ | 开发者在启动前运行 |
 | `internal/catalog/` | 书库、系列、稳定的书籍 ID、按书库和完整 SHA-256 唯一匹配移动文件，持久化卷册最后路径与摘要、按完整摘要分组重复卷册、手工标签、有序阅读列表、按书库区分系列的合集。缓存文档标识并按书库权限匹配设备文件。维护书目写入、标签补全、筛选、排序、分页、计数及相应的存储查询 | 基准命令和 HTTP 查询书目，扫描模块调用其写入入口 |
 | `internal/scan/` | 目录变化、后台扫描调度、任务合并、重试和 SQLite 任务记录 | 扫描入口或后台任务调用，文件变化通过 catalog 登记 |
 | `internal/archive/` | 文件版本、阅读目录与尺寸缓存，分析 ZIP、CBZ、RAR、CBR、PDF 和含图像或正文章节的 EPUB，确定页序和页面方向、计算 KOReader 文档标识、读取原图或渲染 PDF 页面 | scan、catalog、HTTP 和阅读流程共用文件版本规则，扫描分析与阅读共用归档读取行为 |
 | `internal/reader/` | 页面与封面交付、缩略图缓存失效、按用户和书籍保存进度、按用户保存阅读设置 | 阅读接口调用，书籍身份取自 catalog，页面取自 archive |
-| `web/src/ComicPage.vue` | 单页漫画的解码、换帧与单页预取 | Reader 提供版本化 URL 和目标页，显示成功后由 Reader 记录进度 |
+| `web/src/ComicPage.vue` | 漫画与 PDF 分页解码、整组换帧、滑动动画和漫画单页预取 | Reader 提供版本化 URL、页组与方向，整组显示后记录进度。连续阅读和 EPUB 使用各自的视图 |
+| `web/src/renderedImage.ts`、`RenderedImage.vue` | 可取消的渲染图请求及临时图片地址 | ComicPage 与 RenderedImage 共用请求，各自负责释放地址。Webtoon 的 PDF 和 CoverPicker 使用 RenderedImage |
+| `web/src/main.ts`、`shelfScroll.ts` | 管理返回书架和详情的位置、键盘焦点及加载时的临时高度 | 路由提供历史位置，页面成功或失败后释放占位。Dashboard、Search 与 BookPreviews 按历史记录保存局部滚动位置。 |
 | `web/src/readingQuality.ts` | 设备画质偏好、同源传输测速和预取策略 | Reader 按页选择原图或省流图，单页、双页和连续滚动共用同一 URL 规则 |
 | `internal/archive/jpeg_encode.go` | 缩放后的封面、预览和阅读图 JPEG 编码，原生构建复用 libjpeg-turbo | reader 选择输出尺寸、方向和画质，archive 校验像素布局并编码 |
 | `internal/archive/thumbnail_native.c`、`jpeg_rows.h`、`jpeg_refine.h`、`jpeg_blocks.h` | 原生 JPEG 系数存储、逐行缩放和编码 | libjpeg 校验图像头后向 reader 申请预算。按分量、频段和精度核对渐进扫描，各轮共用一个 iMCU 行。完整频段的 AC 细化按非零位置处理。 |
 | `internal/reader/render_budget.go` | 读图、预览和后台任务共用 CPU 与内存预算 | Covers 合并同页生成。正文按可用逻辑 CPU 数扩展，预览在容量充足时给正文留出名额。CPU 和解码内存用同一排队规则，正文优先，连续三次后轮到等待最久的预览。 |
 | `internal/reader/png_page.go`、`reading_image.go` | 兼容 PNG 转换、省流图和原图决定缓存 | HTTP 鉴权后调用 Covers。archive.LookupPage 延迟打开图片流。reader 统筹预算与输出体积，archive 负责图像头、原生转码和固实 RAR 顺读。 |
 | `internal/reader/reading_image.go` | 省流页尺寸、转换收益判断、内存缓存和 SQLite 的 reading_images | httpapi 对卷册鉴权后调用 Covers.ReadingImage，大图按页面版本复用转码结果。和预览共用渲染预算 |
-| `web/src/cancelImage.ts` | 移除未加载的图片时取消请求 | PageThumbnail、Webtoon、Reader 的双页视图共用，单页由 ComicPage 管理预取和取消 |
+| `web/src/cancelImage.ts` | 移除未加载的图片时取消请求 | PageThumbnail 和 Webtoon 共用。分页阅读由 ComicPage 管理预取和取消 |
 | `internal/httpapi/transfer.go` | 协商 JS、CSS 和 JSON 的传输编码 | Vite 在 writeBundle 中预压缩最终资源，Go 按需压缩书架、详情、首页和页面尺寸表。 |
-| `web/src/bookDetail.ts`、`BookPreviews.vue` | 详情和阅读器共用卷册格式和带版本的页面地址。BookPreviews 按可用宽度排列内页，最多展示三行，滚动时只渲染可见行和相邻行 | Detail 通过路由状态把选中页交给 Reader，Reader 初始化后消费一次，后续照常续读。 |
+| `web/src/bookDetail.ts`、`BookPreviews.vue` | 详情和阅读器共用卷册格式和带版本的页面地址。BookPreviews 从完整第 1 页开始，最多展示三行，只渲染可见行和相邻行 | Detail 通过路由状态把选中页交给 Reader，Reader 初始化后消费一次，后续照常续读。 |
 | `internal/catalog/tag_index.go`、`tag_options.go` | 从在线书架和标签关联构建有序倒排索引，按可见书库、系列统计候选及执行包含、任选和排除。SQLite 同事务登记每卷最新变化 | Tags.RunIndexes 与推荐共用书目通知。Shelf、FilteredSeriesPage、PopularTags、ShelfTags 在同一读事务校验版本。OpenWithReader 复用 WAL 只读连接查询书库范围。 |
 | `internal/catalog/recommendation*.go` | 根据有效标题、创作者和分类标签维护内存倒排索引，按可读范围排序、合并版本，批量读取当前账号的完成状态 | cmd 在启动扫描后运行 Tags.RunIndexes。书目发布和元数据、标签编辑唤醒后台刷新。Detail 通过 `GET /api/books/{id}/recommendations` 调用 Tags.Recommendations，与后台共用构建入口。 |
 | `web/src/PageExplorer.vue`、`PageThumbnail.vue` | PageExplorer 管理阅读器选页弹窗的网格和分组，每张图由 PageThumbnail 管理重试和取消 | BookPreviews 和 PageExplorer 共用 PageThumbnail。浏览缩略图不写进度 |
@@ -51,8 +53,10 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/access/` | 用户身份和可访问的书库范围 | 需要鉴权的入口从这里取得范围，再传给业务查询 |
 | `internal/httpapi/`、`cmd/<命令>/` | HTTP 参数、响应与错误映射，程序装配和命令行参数 | 把请求交给业务包。基准命令直接调用被测查询，另测 HTTP 开销 |
 | `web/` | 书架、筛选 URL、浏览器列表缓存与滚动恢复 | 页面共享筛选状态和 API 调用入口，按用户和书库隔离缓存 |
+| `web/src/TopbarSearch.vue`、`shelfFilters.ts` | 顶栏管理输入草稿和标签联想。路由保存已提交的文本、包含和排除项 | ShelfFilters 与顶栏共用标签范围、选中规则和候选请求。Shelf、SeriesBrowser 和 Search 共用筛选参数，catalog 在分页前取交集。 |
 | `web/src/bookEdits.ts` | 发送卷册标签、元数据修改，等待书目写入完成 | 详情按卷等待。首页和书单成员通过同一入口等待书目与阅读进度，进度写入由 readStatus.ts 管理 |
-| `web/src/nearbyCover.ts`、`internal/reader/covers.go` | 邻近书卡的封面加载、按显示尺寸选图 | 书架、推荐、搜索、历史及书单共用。HTTP 在鉴权后通过 writeCover 交付系列和卷册封面，Covers.CardImage 从现有 JPEG 生成并缓存小图 |
+| `web/src/nearbyCover.ts`、`internal/reader/covers.go` | 邻近书卡的封面加载、按显示尺寸选图 | 书架、推荐、搜索、历史及书单共用。reader 在生成封面时裁切双开首页，内页缩略图保留完整画面。HTTP 鉴权后通过 writeCover 交付系列和卷册封面，Covers.BookCard 读取持久化小图，独立上传的系列图按内容在内存缓存。第一页和选页共用 pageThumbnail，按实时文件版本查 FirstPreview，再回退到滚动缓存。 |
+| `web/src/LoadingIndicator.vue` | 页面和局部等待的 Logo 动画、减少动态效果和无障碍状态 | 书架、详情、阅读器、管理及选择器按各自加载状态调用。单张图片由 nearbyCover 的 vImagePlaceholder 提供占位，完成或失败后移除 |
 
 依赖从入口指向业务包。catalog 接收书库范围作为查询条件，不依赖 HTTP、扫描器或阅读器。一个包需要另一个包提供能力时，先尝试直接调用已有入口；出现具体替换需求时，再在调用方定义小接口。业务规则留在归属包，提取共享代码前列出实际调用者和需要共同保证的行为。
 

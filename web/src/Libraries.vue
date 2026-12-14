@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingIndicator from './LoadingIndicator.vue'
 import AdminDialog from './AdminDialog.vue'
 import {Plus, Folder, Pencil, Clock} from '@lucide/vue'
 import {computed, nextTick, ref, watch} from 'vue'
@@ -91,9 +92,9 @@ function hideSuggestions() {
 
 const {importing, results, activeFile, skippedUploads, retryBatch, retryUpload, resultLibrary, importVolume, uploadPercent, cancelUpload} = useVolumeImport()
 
-const offline = ref<{id: string; message: string; revision?: string}>()
+const offline = ref<{id: string; message?: string; pending?: string; revision?: string}>()
 async function checkOffline(id: string) {
-  offline.value = {id, message: '正在检查离线卷册…'}
+  offline.value = {id, pending: '正在检查离线卷册'}
   try {
     const response = await fetch(`/api/libraries/${id}/offline`)
     if (offline.value?.id !== id) return
@@ -108,7 +109,7 @@ async function checkOffline(id: string) {
 }
 
 async function clearOffline(id: string, revision: string) {
-  offline.value = {id, message: '正在清理离线卷册…'}
+  offline.value = {id, pending: '正在清理离线卷册'}
   try {
     const response = await fetch(`/api/libraries/${id}/offline`, {
       method: 'POST',
@@ -356,7 +357,8 @@ async function addLibrary() {
 
           <!-- Offline check status -->
           <div v-if="offline?.id === lib.id" class="lib-status-bar" @click.stop>
-            <span>{{ offline.message }}</span>
+            <LoadingIndicator v-if="offline.pending" inline :label="offline.pending"/>
+            <span v-else>{{ offline.message }}</span>
             <button v-if="offline.revision" type="button" class="btn-xs" @click="clearOffline(lib.id, offline.revision)">清理离线卷册</button>
           </div>
 

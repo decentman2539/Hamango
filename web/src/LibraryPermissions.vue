@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingIndicator from './LoadingIndicator.vue'
 import {onMounted,ref} from 'vue'
 import ChangePassword from "./ChangePassword.vue"
 import {libraries,message} from './library'
@@ -34,7 +35,7 @@ async function toggle(reader:Reader,id:string,event:Event){
 </script>
 <template><section><h2>读者可访问的书库</h2>
 <p v-if="listState==='failed'" role="alert"><span>无法读取读者名单</span> <button @click="loadReaders">重试</button></p>
-<p v-else-if="listState==='loading'" role="status">正在读取读者名单…</p>
+<LoadingIndicator v-else-if="listState==='loading'" inline label="正在读取读者名单"/>
 <p v-else-if="!readers.length">暂无读者</p>
 <fieldset v-for="reader in readers" :key="reader.id"><legend>{{reader.email}}</legend>
 <label v-for="lib in libraries" :key="lib.id"><input type="checkbox" :disabled="busy" :checked="reader.permissions?.[lib.id] ?? false" @change="toggle(reader,lib.id,$event)">{{lib.name}}</label>

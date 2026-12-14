@@ -31,8 +31,8 @@ function latest(src:string, since:number) {
   if (entry && entry.startTime >= since) return entry
 }
 
-// The current single-page image has actually finished decode(). Don't count
-// time a prefetched frame spent sitting ready or an abandoned request.
+// ComicPage times each current image through decode(), including spreads and PDF.
+// Exclude idle time after prefetch and requests abandoned on a later turn.
 export function pageReady(src:string, started:number, elapsed:number, failed:boolean) {
   if (!failed && elapsed < slow) return
   report('page',failed,elapsed,latest(src,started))

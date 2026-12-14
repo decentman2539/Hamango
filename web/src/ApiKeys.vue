@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingIndicator from './LoadingIndicator.vue'
 import {nextTick,onMounted,ref} from 'vue'
 const catalogURL = location.origin + '/opds/v2/catalog'
 const syncURL = location.origin + '/koreader'
@@ -109,6 +110,7 @@ onMounted(load)
 <section class="wrap key-page">
   <h1>API 密钥</h1>
   <p v-if="error" role="alert">{{error}} <button v-if="!ready" ref="retryButton" :aria-disabled="loading" @click="load">重试</button></p>
+  <LoadingIndicator v-if="loading && !ready" label="正在加载密钥"/>
   <template v-if="ready">
     <form class="key-form" @submit.prevent="create">
       <label>密钥名称 <input ref="nameInput" v-model.trim="label" required placeholder="例如：平板阅读器"></label>

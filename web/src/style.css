@@ -31,7 +31,9 @@
 html {
   color-scheme: dark;
   scroll-padding-top: calc(var(--header-h) + 12px);
+  scrollbar-gutter: stable;
 }
+html:has(.app-shell.reading) {scrollbar-gutter:auto;overflow:hidden}
 
 body {
   margin: 0;
@@ -147,37 +149,6 @@ nav {
 .menu-trigger:hover {
   background: var(--bg-hover);
   border-color: var(--border-subtle);
-}
-
-header > form {
-  min-width: 0;
-  margin-left: auto;
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-header > form input {
-  max-width: 100%;
-  width: min(36vw, 420px);
-  padding: 9px 14px 9px 38px;
-  border-radius: 999px;
-  background: var(--bg-input);
-  border: 1px solid var(--border-subtle);
-  transition: border-color 0.2s var(--ease-out), box-shadow 0.2s var(--ease-out), background-color 0.2s var(--ease-out);
-}
-header > form input:focus {
-  outline: none;
-  border-color: var(--accent);
-  background: var(--bg-elevated);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
-.search-icon {
-  position: absolute;
-  left: 13px;
-  width: 16px;
-  height: 16px;
-  color: var(--text-muted);
-  pointer-events: none;
 }
 
 input,
@@ -421,6 +392,16 @@ h2 {
   object-fit: cover;
   background: #14171f;
 }
+
+/* Keep a quiet, fixed-size placeholder while image requests are in flight. */
+img.image-pending[src] {
+  color: transparent;
+  background: linear-gradient(110deg, #1a1e27 30%, #252b36 46%, #1a1e27 62%) 100% 0 / 260% 100%;
+}
+@media (prefers-reduced-motion:no-preference) {
+  img.image-pending[src] { animation: image-wait 1.6s .2s ease-in-out infinite; }
+}
+@keyframes image-wait { to {background-position:0 0} }
 
 .card strong {
   font-size: 13.5px;
@@ -912,6 +893,7 @@ button.nav-item {
 
 .topbar {
   position: sticky;
+  flex-shrink: 0;
   top: 0;
   z-index: 20;
   height: var(--header-h);
@@ -923,26 +905,6 @@ button.nav-item {
   display: flex;
   align-items: center;
   gap: 14px;
-}
-
-.topbar-search {
-  margin-left: 0;
-  flex: 0 1 460px;
-  position: relative;
-  display: flex;
-  align-items: center;
-}
-.topbar-search input {
-  width: 100%;
-  padding: 8px 14px 8px 38px;
-  border-radius: 10px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--border-subtle);
-}
-.topbar-search input:focus {
-  background: var(--bg-elevated);
-  border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 .sidebar-backdrop {
@@ -973,10 +935,11 @@ button.nav-item {
   opacity: 0.85;
 }
 
-#app:has(.reader-view) .sidebar,
-#app:has(.reader-view) .topbar,
-#app:has(.reader-view) .notice,
-#app:has(.reader-view) .sidebar-backdrop,
+.app-shell.reading {background:black}
+.app-shell.reading .sidebar,
+.app-shell.reading .topbar,
+.app-shell.reading .notice,
+.app-shell.reading .sidebar-backdrop,
 .app-shell:not(.has-user) .topbar {
   display: none;
 }
@@ -1057,9 +1020,8 @@ main > .wrap, main > .detail-root {
     padding: 0 12px;
     gap: 8px;
   }
-  header > form input {
-    width: min(44vw, 220px);
-  }
+  .has-user .topbar-brand {display:none}
+  .topbar {padding:0 10px; gap:6px}
   .brand-text {
     font-size: 16px;
   }
@@ -1069,7 +1031,7 @@ main > .wrap, main > .detail-root {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition: none !important;
     scroll-behavior: auto !important;
   }
   .card:hover, button:active:not(:disabled), .primary:active {transform:none}

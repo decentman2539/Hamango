@@ -1,16 +1,16 @@
 <script setup lang="ts">
-import {vNearbyCover} from './nearbyCover'
+import {vImagePlaceholder, vNearbyCover} from './nearbyCover'
 import {libraryPath, creatorFields, cardSeries, isStandalone, coverURL, seriesPath} from './library'
 import {ArrowLeft, BookOpen, ChevronLeft, ChevronRight, Download, EyeOff, Pencil, Play, X} from '@lucide/vue'
 import BookTagEditor from './BookTagEditor.vue'
 import type {ShelfCard} from './shelfPages'
 import ReadBadge from './ReadBadge.vue'
-import {useShelfReturn} from './shelfScroll'
+import {restoreShelfScroll, useShelfReturn} from './shelfScroll'
 import SeriesCoverButton from "./SeriesCoverButton.vue"
 import CoverPicker from './CoverPicker.vue'
 import BookMetadata from './BookMetadata.vue'
 import {useRoute, useRouter} from 'vue-router'
-import {computed, onMounted, onUnmounted, ref, watch} from 'vue'
+import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue'
 import {useDownloadPermission, user} from "./session"
 import BookTags from './BookTags.vue'
 import BookPreviews from './BookPreviews.vue'
@@ -86,9 +86,14 @@ function onKeydown(e: KeyboardEvent) {
 onMounted(() => document.addEventListener('keydown', onKeydown))
 onUnmounted(() => document.removeEventListener('keydown', onKeydown))
 
+watch(error, failure => {
+  if (failure && !book.value) restoreShelfScroll(route.fullPath)
+}, {flush:'post'})
 watch(book, (current, previous, cleanup) => {
-  if (current?.id !== previous?.id) showManage.value = false
-  recommendations.value = []
+  if (current?.id !== previous?.id) {
+    showManage.value = false
+    recommendations.value = []
+  }
   if (!current || !user.value) return
   const controller = new AbortController()
   const {signal} = controller
@@ -97,7 +102,10 @@ watch(book, (current, previous, cleanup) => {
     if (!response.ok) return
     const items: ShelfCard[] = await response.json()
     if (!signal.aborted) recommendations.value = items
-  }).catch(() => {})
+  }).catch(() => {}).finally(async () => {
+    await nextTick()
+    if (!signal.aborted) restoreShelfScroll(route.fullPath)
+  })
 }, {immediate:true})
 </script>
 
@@ -134,7 +142,7 @@ watch(book, (current, previous, cleanup) => {
 
         <div class="book-hero-grid">
           <RouterLink :to="readTarget" class="book-cover-frame" :title="inProgress ? '点击继续阅读' : '点击开始阅读'">
-            <img class="book-cover" fetchpriority="high" :src="coverURL(book)" :alt="book.title">
+            <img v-image-placeholder class="book-cover" fetchpriority="high" :src="coverURL(book)" :alt="book.title">
             <ReadBadge v-if="progress>=book.pages"/>
             <span class="cover-read-overlay" aria-hidden="true">
               <Play :size="18" aria-hidden="true"/>
@@ -198,7 +206,7 @@ watch(book, (current, previous, cleanup) => {
         </div>
       </section>
 
-      <BookPreviews v-if="book.pages > 1 && !isEpub" :key="imageURL(1)"
+      <BookPreviews v-if="book.pages > 0 && !isEpub" :key="imageURL(1)"
         class="book-body" :count="book.pages" :url="imageURL" @select="readPage"/>
 
       <section v-if="recommendations.length" class="book-body recommendations-section">

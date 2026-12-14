@@ -1,5 +1,10 @@
+<script lang="ts">
+import {historyPositions} from './shelfScroll'
+const positions = historyPositions<{page:number; fraction:number}>()
+</script>
 <script setup lang="ts">
-import {computed, nextTick, onMounted, onUnmounted, ref} from 'vue'
+import {computed, nextTick, onBeforeUnmount, onMounted, ref} from 'vue'
+import {useRoute} from 'vue-router'
 import PageThumbnail from './PageThumbnail.vue'
 
 const props = defineProps<{count:number; url:(page:number) => string}>()
@@ -10,23 +15,24 @@ const gap = 12
 const visibleRows = 3
 const width = ref(0)
 const scrollTop = ref(0)
-const columns = computed(() => Math.max(2, Math.min(10, Math.floor((width.value + gap) / 144))))
+const entry = positions.key(useRoute().fullPath)
+const columns = computed(() => Math.max(2, Math.min(10, Math.floor((width.value + gap) / 142))))
 const rowHeight = computed(() => Math.round(((width.value + gap) / columns.value - gap) * 1.5))
 const pitch = computed(() => rowHeight.value + gap)
-const rows = computed(() => Math.ceil((props.count - 1) / columns.value))
+const rows = computed(() => Math.ceil(props.count / columns.value))
 const gridHeight = (n:number) => n * pitch.value - gap
 const lastTopRow = computed(() => Math.max(0, rows.value - visibleRows))
 
-// Page 1 is the cover. Include partially visible rows, but not the gaps between them.
+// Include partially visible rows, but not the gaps between them.
 const firstRow = computed(() => Math.floor((scrollTop.value + gap) / pitch.value))
 const afterRow = computed(() => Math.ceil((scrollTop.value - gap) / pitch.value) + visibleRows)
-const start = computed(() => 2 + firstRow.value * columns.value)
-const end = computed(() => Math.min(props.count, 1 + afterRow.value * columns.value))
+const start = computed(() => 1 + firstRow.value * columns.value)
+const end = computed(() => Math.min(props.count, afterRow.value * columns.value))
 
 // Keep one extra row on each side, independent of the length of the book.
 const renderRow = computed(() => Math.max(0, firstRow.value - 1))
 const pages = computed(() => {
-  const first = 2 + renderRow.value * columns.value
+  const first = 1 + renderRow.value * columns.value
   const last = Math.min(props.count, end.value + columns.value)
   return Array.from({length:last - first + 1}, (_,i) => first + i)
 })
@@ -38,9 +44,10 @@ async function measure() {
   const el = strip.value!
   const nextWidth = el.clientWidth
   if (!nextWidth || width.value === nextWidth) return
-  const anchor = width.value ? start.value - 2 : 0
+  const saved = width.value ? undefined : positions.get(entry)
+  const anchor = width.value ? start.value - 1 : saved?.page ?? 0
   width.value = nextWidth
-  const row = Math.min(Math.floor(anchor / columns.value), lastTopRow.value)
+  const row = Math.min(Math.floor(anchor / columns.value) + (saved?.fraction ?? 0), lastTopRow.value)
   scrollTop.value = row * pitch.value
   await nextTick()
   el.scrollTop = scrollTop.value
@@ -51,7 +58,12 @@ onMounted(() => {
   measure()
   observer.observe(heading.value!)
 })
-onUnmounted(() => observer.disconnect())
+onBeforeUnmount(() => {
+  observer.disconnect()
+  if (!width.value) return
+  const row = Math.max(0, strip.value!.scrollTop / pitch.value)
+  positions.save(entry, {page:Math.floor(row) * columns.value, fraction:row % 1})
+})
 </script>
 
 <template>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {vImagePlaceholder} from './nearbyCover'
 import {languageLabel} from './languageLabel'
 import {computed, nextTick, ref, watch} from 'vue'
 import {seriesStatuses as statuses} from './seriesStatuses'
@@ -61,7 +62,7 @@ watch(()=>props.revision, () => { if (!draft.value) void load() }, {immediate:tr
   <template v-if="draft">
     <header><h2>编辑系列资料</h2><button aria-label="关闭" title="关闭" :disabled="busy" @click="dialog?.close()"><X :size="18" aria-hidden="true"/></button></header>
     <div class="cover-tools">
-      <img :src="seriesCoverURL(library,series)" alt="当前系列封面">
+      <img v-image-placeholder :src="seriesCoverURL(library,series)" alt="当前系列封面">
       <div><strong>系列封面</strong>
         <SeriesCoverButton :library="library" :series="series" book-id=""/>
       </div>

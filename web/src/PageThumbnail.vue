@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import {vImagePlaceholder} from './nearbyCover'
 import {onBeforeUnmount, ref} from 'vue'
-import {LoaderCircle, RotateCw} from '@lucide/vue'
+import {RotateCw} from '@lucide/vue'
+import LoadingIndicator from './LoadingIndicator.vue'
 import {vCancelImage} from './cancelImage'
 
 defineProps<{page:number; src:string}>()
@@ -34,8 +36,8 @@ onBeforeUnmount(() => window.clearTimeout(timer))
 <template>
   <button @click="choose">
     <span v-if="failed" class="retry"><RotateCw aria-hidden="true" />重新加载</span>
-    <span v-else-if="waiting" class="waiting"><LoaderCircle aria-hidden="true" /></span>
-    <img v-else v-cancel-image :src="src+'&thumbnail=1'+(attempt?'&retry='+attempt:'')" alt="" loading="lazy" decoding="async" @error="retry">
+    <span v-else-if="waiting" class="waiting"><LoadingIndicator inline immediate :label="'正在重试第 '+page+' 页'"/></span>
+    <img v-image-placeholder v-else v-cancel-image :src="src+'&thumbnail=1'+(attempt?'&retry='+attempt:'')" alt="" loading="lazy" decoding="async" @error="retry">
     <span class="page-number">第 {{page}} 页</span>
   </button>
 </template>
@@ -43,7 +45,4 @@ onBeforeUnmount(() => window.clearTimeout(timer))
 <style scoped>
 img,.retry,.waiting{width:100%;display:block;height:auto;aspect-ratio:auto 2/3;object-fit:contain;background:#090a0d;border-radius:4px}
 .retry,.waiting{display:grid;place-items:center;align-content:center;gap:6px;color:#adb4c1}
-.waiting svg{animation:spin 1s linear infinite}
-@keyframes spin{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:reduce){.waiting svg{animation:none}}
 </style>

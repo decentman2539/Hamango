@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingIndicator from './LoadingIndicator.vue'
 import {RefreshCw} from '@lucide/vue'
 import {computed, onMounted, onUnmounted, ref} from 'vue'
 import {recentTasks, scan, scanning, scanStateLabels, type ScanJob} from './library'
@@ -86,7 +87,7 @@ onUnmounted(() => {
 
       <p v-if="error" role="alert">{{ error }}</p>
       <p v-else-if="loaded && !tasks.length" class="empty-state">暂无扫描记录</p>
-      <p v-else-if="!loaded && !tasks.length" role="status">正在加载任务…</p>
+      <LoadingIndicator v-else-if="!loaded && !tasks.length" label="正在加载任务"/>
 
       <div v-else-if="tasks.length" class="tasks-list">
         <div v-for="task in tasks" :key="task.id" class="task-row" :class="'state-' + task.state">

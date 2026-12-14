@@ -60,8 +60,9 @@ docker logs --since 1h MangaGopher 2>&1 |
 | 编辑后推荐没有更新 | `index.recommendations` 给出修订号、首次构建、是否重建、变更数、书目和倒排键数量。后台合并多次编辑，一次刷新可能对应多个请求。错误时查同名事件后续重试结果。 |
 | 新书已上架但还不能查重或同步 | `scan.deferred` 按书库记录本轮延后计算的卷数。后台按分钟输出 `catalog.digest_progress`，结束时输出 `catalog.digests`，查看本次启动的 `total`、`checked`、`failed` 和已完整读取的 `bytes`。被新扫描替换或移除的卷会跳过。失败按 `catalog.digest_error` 的卷册和书库 ID 定位。 |
 | 书架、详情慢 | `http.request` 看模板路由、`query_ms` 或 `detail_ms`、`json_ms`、`first_write_ms`、`duration_ms` 和 `encoding`。JSON 耗时包含写出，阶段可能重叠。 |
+| 封面首次出现慢 | `covers.warm` 的 `queued` 是收到的变更数，`checked` 是有效卷册数，`ready` 是无需生成的卷册数。结合 `failed`、`first_failed_book` 和 `duration_ms` 区分首次补图与重启复用。书卡请求中 `card_cache=stored` 表示直接从 SQLite 取图。缩放降级查 `image.card_fallback`，保存小图失败查 `cache.card_write`。 |
 | 翻页或预览慢 | 对照 `variant`、`archive_hit`、`cache`、`queue_ms`、`codec_ms` 和 `original_fallback`。用相同请求号找 `image.codec`、`image.pdf`、`image.card`、`page.fallback`、`cache.*`。查看格式、宽高、输入输出字节、`decode_us` 和 `encode_us`。原生合并转码的 `stage=transcode` 将整段工作计入 decode，无法拆分。解码可能含解压、读取和预算等待。 |
-| 服务端很快但浏览器很慢 | 服务端 `bytes` 是 ResponseWriter 接受的正文大小，`first_write_ms` 是首次提交响应的时间。浏览器 `browser.load` 中 `server_ms` 来自 Server-Timing，`wait_ms` 从资源请求开始到响应开始，`transfer_ms` 为接收正文时间，`ready_ms` 为资源总时间或单页 decode 完成时间。不能用相减结果当作精确网络延迟或纯解码耗时。 |
+| 服务端很快但浏览器很慢 | 服务端 `bytes` 是 ResponseWriter 接受的正文大小，`first_write_ms` 是首次提交响应的时间。浏览器 `browser.load` 中 `server_ms` 来自 Server-Timing，`wait_ms` 从资源请求开始到响应开始，`transfer_ms` 为接收正文时间，`ready_ms` 为资源总时间或分页阅读中单张图片完成 decode 的时间。双页分别采样，PDF 包含等待渲染和下载的时间。预取完成后的等待和翻页动效不计入解码采样。不能用相减结果当作精确网络延迟或纯解码耗时。 |
 | 返回 200 但图片不完整 | 同时检查 `result=aborted/failed/panic` 和 `operation`。响应头发出后无法修改状态码。已取消请求计入 `canceled`。内部错误用 `error`、`error_type` 和 `stack` 定位处理位置。普通 Go 错误栈从记录错误的位置开始，panic 包含发生处，外部进程仅能提供退出状态。 |
 
 ## 详细程度和容量

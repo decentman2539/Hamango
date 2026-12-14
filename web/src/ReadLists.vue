@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingIndicator from './LoadingIndicator.vue'
 import CatalogPagination from './CatalogPagination.vue'
 import {ChevronLeft as PageBack, ChevronRight as PageNext} from '@lucide/vue'
 import {vNearbyCover} from './nearbyCover'
@@ -48,7 +49,7 @@ const retryCandidates = ref(0), retryMembers = ref(0)
 const candidatePrompt = computed(() => {
   if (candidateError.value) return '搜索失败'
   if (total.value === 0) return search.value.trim() ? '未找到卷册' : '暂无可添加的卷册'
-  return candidates.value.length ? '选择书籍' : '正在加载卷册…'
+  return '选择书籍'
 })
 const byID=computed(()=>new Map(cards.value.map(book=>[book.id,book])))
 const memberSubtitles = computed(() => cardSubtitles(cards.value, () => undefined))
@@ -59,11 +60,9 @@ const membersLoading=ref(false)
 const listReady = computed(() => loadState.value === 'ready' &&
   (!route.params.id || (!!selected.value && !membersLoading.value && !memberError.value)))
 const memberList = ref<HTMLOListElement>()
-watch(listReady, ready => {
-  if (ready) {
-    restoreShelfScroll(route.fullPath)
-    if (memberList.value) restoreKeyboardLink(memberList.value)
-  }
+watch([listReady,loadState,memberError], ([ready,state,failed]) => {
+  if (ready || state === 'error' || failed || (state === 'ready' && !selected.value)) restoreShelfScroll(route.fullPath)
+  if (ready && memberList.value) restoreKeyboardLink(memberList.value)
 }, {flush: 'post'})
 const memberPages=computed(()=>Math.max(1,Math.ceil((selected.value?.count??0)/24)))
 const memberPage = computed(() => Math.min(routePage(route.query.page, Number.MAX_SAFE_INTEGER), memberPages.value))
@@ -221,7 +220,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
 <template>
 <div class="wrap" :class="{'shelf-ready': listReady}">
   <p v-if="loadState==='error'" role="alert">无法加载阅读列表 <button @click="refresh">重试</button></p>
-  <p v-else-if="loadState==='loading'">正在加载阅读列表…</p>
+  <LoadingIndicator v-else-if="loadState==='loading'" label="正在加载阅读列表"/>
   <template v-else-if="!route.params.id">
     <div class="row index-heading">
       <h1>阅读列表</h1>
@@ -264,11 +263,14 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
       <label>搜索卷册 <input type="search" v-model="search"></label>
       <div class="volume-field"><label for="readlist-volume">卷册</label> <select id="readlist-volume" v-model="addition" :disabled="!candidates.length" required><option value="" disabled>{{candidatePrompt}}</option>
         <option v-for="book in candidates" :key="book.id" :value="book.id">{{[candidateSubtitles.get(book), book.title].filter(Boolean).join(' · ')}}</option>
-      </select></div><button :disabled="busy || !addition">添加卷册</button>
+      </select></div>
+      <LoadingIndicator v-if="!candidates.length && total!==0 && !candidateError" inline label="正在加载卷册"/>
+      <button :disabled="busy || !addition">添加卷册</button>
       <template v-if="total !== undefined && total>24"><button type="button" :disabled="candidatePage===1" @click="candidatePage--" aria-label="上一页候选" title="上一页候选" data-page-step><PageBack :size="19" aria-hidden="true"/></button><span>{{candidatePage}} / {{Math.ceil(total/24)}}</span><button type="button" :disabled="candidatePage*24>=total" @click="candidatePage++" aria-label="下一页候选" title="下一页候选" data-page-step><PageNext :size="19" aria-hidden="true"/></button></template>
     </form>
     <p v-if="candidateError" role="alert">{{candidateError}} <button @click="retryCandidates++">重试</button></p>
     <p v-if="memberError" role="alert">{{memberError}} <button @click="retryMembers++">重试</button></p>
+    <LoadingIndicator v-if="membersLoading && !members.length" label="正在加载书单成员"/>
     <CatalogPagination top :page="memberPage" :pages="memberPages" label="书单分页"/>
     <ol ref="memberList" :start="memberOffset+1" class="lists"><li v-for="(id,i) in members" :key="id">
       <div class="actions"><template v-if="byID.has(id)">

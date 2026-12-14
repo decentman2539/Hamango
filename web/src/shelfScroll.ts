@@ -32,19 +32,28 @@ export function deferShelfFocus(hash?: string) {
   pendingFocus = hash
 }
 
-let pending: {path:string; left:number; top:number} | undefined
+let pending: {path:string; shell:HTMLElement} | undefined
 
 export function deferShelfScroll(path:string, position:{left:number; top:number}) {
-  pending = {path, ...position}
+  const shell = document.querySelector<HTMLElement>('.app-shell')
+  if (!shell || shell.querySelector('main > p[role="alert"]')) return
+  // Reserve the missing rows before the first paint. Otherwise the browser
+  // clamps scrollY to zero until the list has enough content to scroll.
+  pending = {path, shell}
+  shell.style.minHeight = `calc(100dvh + ${position.top}px)`
+  shell.style.overflowAnchor = 'none'
+  window.scrollTo(position.left, position.top)
 }
 
 export function restoreShelfScroll(path:string) {
-  if (pending?.path !== path) return
-  window.scrollTo(pending.left, pending.top)
-  pending = undefined
+  // Don't overwrite a scroll the user made while waiting.
+  if (pending?.path === path) clearShelfScroll()
 }
 
 export function clearShelfScroll() {
+  if (!pending) return
+  pending.shell.style.removeProperty('min-height')
+  pending.shell.style.removeProperty('overflow-anchor')
   pending = undefined
 }
 

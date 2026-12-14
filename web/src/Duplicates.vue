@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingIndicator from './LoadingIndicator.vue'
 import CatalogPagination from './CatalogPagination.vue'
 import {computed, nextTick, ref, watch} from 'vue'
 import {completedScan, libraries} from './library'
@@ -51,7 +52,7 @@ watch([completedScan, retry, () => user.value?.admin, page, groupID], async ([,,
     <RouterLink v-else to="/manage/libraries">← 管理书库</RouterLink>
     <h1>重复卷册</h1>
     <p v-if="!user?.admin">需要管理员权限</p>
-    <p v-else-if="state === 'loading'" role="status">正在查找重复卷册…</p>
+    <LoadingIndicator v-else-if="state === 'loading'" label="正在查找重复卷册"/>
     <p v-else-if="state === 'error'" role="alert">无法读取重复卷册 <button @click="retry++">重试</button></p>
     <p v-else-if="!groups.length">{{ groupID ? '此组已无重复卷册' : '没有重复卷册' }}</p>
     <template v-else>

@@ -10,6 +10,7 @@ import SeriesBrowser from './SeriesBrowser.vue'
 import Detail from './Detail.vue'
 import './style.css'
 const watchedCatalog = {keepMountedDuringLibraryRefresh:true, watchCatalogVersion:true}
+const scopedShelf = {...watchedCatalog, shelfSearch:true}
 let readingShelfPosition: {path: string; left: number; top: number; focus?: string; entry?: number} | undefined
 const router=createRouter({history:createWebHashHistory(),routes:[
  {path:'/search',component:Search,meta:{...watchedCatalog, volumeShelf:true}},
@@ -17,19 +18,19 @@ const router=createRouter({history:createWebHashHistory(),routes:[
  {path:'/account/password',name:'change-password',component:()=>import('./ChangePassword.vue'),meta:{keepMountedDuringLibraryRefresh:true}},
  {path:'/manage/readers/new',name:'add-reader',component:()=>import('./Users.vue'),meta:{keepMountedDuringLibraryRefresh:true}},
  {path:'/account/api-keys',component:()=>import('./ApiKeys.vue'),meta:{keepMountedDuringLibraryRefresh:true}},
- {path:'/browse-series',component:SeriesBrowser,meta:watchedCatalog},
- {path:'/library/:library',component:SeriesBrowser,meta:{...watchedCatalog, volumeShelf:true}},
- {path:'/library/:library/volumes',component:Shelf,meta:{...watchedCatalog, volumeShelf:true}},
+ {path:'/browse-series',component:SeriesBrowser,meta:scopedShelf},
+ {path:'/library/:library',component:SeriesBrowser,meta:{...scopedShelf, volumeShelf:true}},
+ {path:'/library/:library/volumes',component:Shelf,meta:{...scopedShelf, volumeShelf:true}},
  {path:'/collections/:id?',component:()=>import('./Collections.vue'),meta:{...watchedCatalog,scrollList:true}},
  {path:'/readlists/:id?',component:()=>import('./ReadLists.vue'),meta:{...watchedCatalog,scrollList:true}},
  {path:'/',component:Dashboard,meta:watchedCatalog},
  {path:'/history',component:Dashboard,props:{historyOnly:true},meta:watchedCatalog},
  {path:'/manage/libraries',component:()=>import('./Libraries.vue'),meta:{keepMountedDuringLibraryRefresh:true}},
  {path:'/tasks',component:()=>import('./Tasks.vue')},
- {path:'/library',component:Shelf,meta:{...watchedCatalog, volumeShelf:true}},
- {path:'/library/:library/series/:series',component:Shelf,meta:{...watchedCatalog, volumeShelf:true}},
- {path:'/series/:series',component:Shelf,meta:{...watchedCatalog, volumeShelf:true}},
- {path:'/book/:id',component:Detail,meta:watchedCatalog},
+ {path:'/library',component:Shelf,meta:{...scopedShelf, volumeShelf:true}},
+ {path:'/library/:library/series/:series',component:Shelf,meta:{...scopedShelf, volumeShelf:true}},
+ {path:'/series/:series',component:Shelf,meta:{...scopedShelf, volumeShelf:true}},
+ {path:'/book/:id',component:Detail,meta:{...watchedCatalog,scrollList:true}},
  {path:'/book/:id/read',name:'reader',component:()=>import('./Reader.vue'),meta:watchedCatalog}
 ],scrollBehavior(to,from,saved){
  if (!saved && to.path === from.path && to.matched.some(record =>
@@ -44,7 +45,7 @@ const router=createRouter({history:createWebHashHistory(),routes:[
   record.components?.default === Shelf || record.components?.default === SeriesBrowser || record.meta.scrollList)
  const readingPosition = shelfReturnPosition(to, from)
  const position = saved ?? readingPosition
- if(position && restoresList && !document.querySelector('.shelf-ready')){
+ if(position && position.top > 0 && restoresList && !document.querySelector('.shelf-ready')){
   deferShelfScroll(to.fullPath,position)
   return false
  }

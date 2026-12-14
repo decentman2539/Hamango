@@ -5,10 +5,12 @@ const positions = historyPositions<Record<string, SearchPosition>>()
 </script>
 
 <script setup lang="ts">
+import LoadingIndicator from './LoadingIndicator.vue'
 import {computed, nextTick, ref, watch} from 'vue'
 import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute} from 'vue-router'
 import {completedScan, cardSeries,seriesCoverURL,coverURL, cardSubtitles, seriesPath} from './library'
 
+import {appendShelfFilters, filterValues} from './shelfFilters'
 import {loadShelfPage, loadSeriesPage} from './shelfPages'
 import {user} from './session'
 import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
@@ -17,9 +19,12 @@ import ReadBadge from './ReadBadge.vue'
 import VolumeActions from './VolumeActions.vue'
 
 interface Card {source?:string; libraryId?:string; book?:{id:string;pages:number;completed?:boolean}; title:string; path:string; image?:string; subtitle?:string}
-const groups=[
+const bookGroups=[
   {name:'系列',endpoint:'/api/series'},
-  {name:'卷册',endpoint:'/api/shelf'},
+  {name:'卷册',endpoint:'/api/shelf'}
+]
+const groups=[
+  ...bookGroups,
   {name:'系列合集',endpoint:'/api/search/collections'},
   {name:'阅读列表',endpoint:'/api/search/readlists'}
 ]
@@ -37,6 +42,9 @@ const subtitles = computed(() => {
 })
 const route=useRoute()
 const query=computed(()=>String(route.query.q || '').trim())
+const tags = computed(() => ({tag:filterValues(route.query,'tag'), excludeTag:filterValues(route.query,'excludeTag')}))
+const hasTags = computed(() => tags.value.tag.length + tags.value.excludeTag.length > 0)
+const hasQuery = computed(() => hasTags.value || !!query.value)
 let signal:AbortSignal
 let entry:string
 const results=ref<HTMLElement>()
@@ -63,6 +71,7 @@ async function load(row:Row) {
   row.failed=false
   try{
     const params=new URLSearchParams({q:query.value,page:String(row.page)})
+    appendShelfFilters(params,tags.value)
     if (!user.value) throw Error('未登录')
     if (row.endpoint === '/api/series') {
       const data = await loadSeriesPage(user.value.id, params.toString(), request)
@@ -127,8 +136,8 @@ watch([()=>route.fullPath, scanRevision, refresh],async ([path], [previousPath],
   ready.value=false
   if (!refreshing) selected.value=[]
   saving.value=false
-  rows.value=groups.map(group=>({...group,cards:[],page:1,more:false,loading:false,failed:false}))
-  if(query.value) await Promise.all(rows.value.map(row => {
+  rows.value=(hasTags.value ? bookGroups : groups).map(group=>({...group,cards:[],page:1,more:false,loading:false,failed:false}))
+  if(hasQuery.value) await Promise.all(rows.value.map(row => {
     row.restore = snapshot?.[row.endpoint]
     return loadResults(row)
   }))
@@ -144,26 +153,26 @@ watch([()=>route.fullPath, scanRevision, refresh],async ([path], [previousPath],
 
 <template>
   <article ref="results" class="wrap" :class="{'shelf-ready':ready}">
-    <h1>搜索结果<span v-if="query"> · {{query}}</span></h1>
-    <p v-if="!query">请输入搜索词</p>
-    <p v-else-if="awaitingFirstPage" role="status">正在搜索…</p>
+    <h1>搜索结果</h1>
+    <p v-if="!hasQuery">请输入搜索词</p>
+    <LoadingIndicator v-else-if="awaitingFirstPage" label="正在搜索"/>
     <p v-else-if="rows.every(row=>!row.loading && !row.failed && !row.cards.length)">没有找到匹配结果</p>
     <template v-for="row in rows" :key="row.endpoint">
       <section v-if="row.cards.length || row.failed" :aria-label="row.name" class="home-section">
         <h2>{{row.name}}</h2>
-        <VolumeActions select-all-label="全选已加载卷册" v-if="row.endpoint==='/api/shelf' && !row.restore" :key="query" v-model="selected" v-model:saving="saving"
+        <VolumeActions select-all-label="全选已加载卷册" v-if="row.endpoint==='/api/shelf' && !row.restore" :key="route.fullPath" v-model="selected" v-model:saving="saving"
           :books="row.cards.flatMap(card=>card.book ? [card.book] : [])"/>
         <div v-if="row.cards.length" class="carousel" :data-results="row.endpoint">
           <div v-for="card in row.cards" :key="card.path" class="card search-card">
             <label v-if="card.book" class="cover-select"><input type="checkbox" v-model="selected" :value="card.book.id"
               :disabled="saving" :aria-label="'选择 '+card.title"></label>
-            <RouterLink :to="{path: card.path, query: row.endpoint === '/api/series' ? {q: query} : card.book ? {shelf: route.fullPath} : undefined}" @click.capture="rememberKeyboardLink">
+            <RouterLink :to="{path: card.path, query: row.endpoint === '/api/series' ? {...tags,q: query || undefined} : card.book ? {shelf: route.fullPath} : undefined}" @click.capture="rememberKeyboardLink">
             <div v-if="card.image" class="card-cover"><img v-nearby-cover="card.image" alt=""><ReadBadge v-if="card.book?.completed"/></div>
             <strong class="card-title" :title="card.title">{{card.title}}</strong><small v-if="subtitles.get(card.path)">{{subtitles.get(card.path)}}</small>
           </RouterLink>
           </div>
         </div>
-        <p v-if="row.loading" role="status">正在加载更多{{row.name}}…</p>
+        <LoadingIndicator v-if="row.loading" inline :label="'正在加载更多'+row.name"/>
         <p v-else-if="row.failed" role="alert">搜索失败 <button @click="loadResults(row)">重试</button></p>
         <button v-else-if="row.more" @click="loadResults(row)">加载更多{{row.name}}</button>
       </section>

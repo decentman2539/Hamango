@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingIndicator from './LoadingIndicator.vue'
 import {ChevronLeft as PageBack, ChevronRight as PageNext} from '@lucide/vue'
 import type {LocationQueryRaw} from 'vue-router'
 import {computed, nextTick, ref, watch} from 'vue'
@@ -75,7 +76,7 @@ watch([opened, page, attempt, completedScan], async ([visible, currentPage], _, 
   <button popovertarget="volume-picker" :aria-expanded="opened">选择卷册</button>
   <section ref="panel" id="volume-picker" popover aria-label="系列卷册" @toggle="toggle">
     <p v-if="failed" role="alert">无法加载卷册 <button @click="attempt++">重试</button></p>
-    <p v-else-if="loading" role="status">正在加载卷册…</p>
+    <LoadingIndicator v-else-if="loading" inline label="正在加载卷册"/>
     <ul v-else>
       <li v-for="volume in volumes" :key="volume.id">
         <RouterLink :to="{path:'/book/'+volume.id, query}" @click="panel?.hidePopover()">{{volume.title}}<template v-if="subtitles.get(volume)"> · {{subtitles.get(volume)}}</template></RouterLink>

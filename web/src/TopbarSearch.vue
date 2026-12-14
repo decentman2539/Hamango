@@ -1,0 +1,182 @@
+<script setup lang="ts">
+import {computed, nextTick, ref, watch} from 'vue'
+import {useRoute, useRouter, type LocationQueryRaw} from 'vue-router'
+import {Search, Tag, X} from '@lucide/vue'
+import {filterValues, loadTagPage, tagScope, toggleTag} from './shelfFilters'
+
+const route = useRoute(), router = useRouter()
+const path = computed(() => route.meta.shelfSearch ? route.path : '/search')
+const query = computed(() => route.path === path.value ? route.query : {})
+const scope = computed(() => route.meta.shelfSearch ? tagScope(route.params) : '')
+const title = computed(() => typeof query.value.q === 'string' ? query.value.q : '')
+const chips = computed(() => (['tag', 'excludeTag'] as const).flatMap(key =>
+  filterValues(query.value, key).map(name => ({key, name}))))
+const input = ref<HTMLInputElement>()
+const chipList = ref<HTMLElement>()
+const draft = ref('')
+const editing = ref(false)
+const composing = ref(false)
+const term = computed(() => editing.value && !composing.value ? draft.value.trim() : '')
+const active = ref(-1)
+const failed = ref(false)
+const choices = ref<{name:string; alias?:string; count:number}[]>([])
+const options = computed(() => choices.value.filter(item => !chips.value.some(chip => chip.name === item.name)))
+const match = ref('')
+const remaining = ref('')
+
+watch([() => route.path, title], () => {
+  draft.value = title.value
+  editing.value = false
+}, {immediate:true})
+
+watch([term, scope], ([text, params], _, cleanup) => {
+  active.value = -1
+  choices.value = []
+  failed.value = false
+  if (!text) return
+  const request = new AbortController()
+  const timer = window.setTimeout(async () => {
+    try {
+      // Prefer a whole alias with spaces. A trailing token can also follow a title.
+      let token = text
+      let page = await loadTagPage(params, token, '', request.signal)
+      const last = text.match(/\s+(\S+)$/)
+      if (!page.items.length && last) {
+        token = last[1]
+        page = await loadTagPage(params, token, '', request.signal)
+      }
+      if (request.signal.aborted) return
+      match.value = token
+      remaining.value = token === text ? title.value : text.slice(0,-token.length).trim()
+      choices.value = page.items.map(name => ({name,alias:page.aliases?.[name],count:page.counts[name]}))
+    } catch {
+      if (!request.signal.aborted) failed.value = true
+    }
+  }, 140)
+  cleanup(() => {
+    window.clearTimeout(timer)
+    request.abort()
+  })
+})
+
+function parts(text: string) {
+  const i = text.toLowerCase().replaceAll('_',' ').indexOf(match.value.toLowerCase().replaceAll('_',' '))
+  const end = i + match.value.length
+  return i < 0 ? [text] : [text.slice(0,i), text.slice(i,end), text.slice(end)]
+}
+function apply(next: LocationQueryRaw, text: string) {
+  editing.value = false
+  draft.value = text
+  return router.push({path:path.value, query:{...next, q:text || undefined, page:undefined, seriesPage:undefined, volumePage:undefined}})
+}
+function submit() {
+  if (composing.value) return
+  const text = draft.value.trim()
+  if (text || title.value) return apply(query.value,text)
+}
+async function choose(name: string) {
+  await apply(toggleTag(query.value,'tag',name),remaining.value)
+  if (chipList.value) chipList.value.scrollLeft = chipList.value.scrollWidth
+  input.value?.focus()
+}
+function remove(chip: typeof chips.value[number]) {
+  editing.value = false
+  router.push({path:path.value, query:toggleTag(query.value,chip.key,chip.name)})
+  input.value?.focus()
+}
+function clear() {
+  apply(query.value,'')
+  input.value?.focus()
+}
+function onBlur() {
+  // Switching windows can blur the page while the input still owns focus.
+  if (document.activeElement !== input.value) editing.value = false
+}
+async function onKey(event: KeyboardEvent) {
+  if (event.isComposing || composing.value) return
+  const choice = options.value[active.value]
+  if (event.key === 'Enter' && choice) {
+    event.preventDefault()
+    await choose(choice.name)
+  } else if (event.key === 'Escape') {
+    editing.value = false
+  } else if (event.key === 'Backspace' && !draft.value && chips.value.length && !event.repeat) {
+    event.preventDefault()
+    remove(chips.value[chips.value.length-1])
+  } else if (options.value.length && (event.key === 'ArrowDown' || event.key === 'ArrowUp')) {
+    event.preventDefault()
+    const count = options.value.length
+    active.value = event.key === 'ArrowDown' ? (active.value + 1) % count : active.value <= 0 ? count - 1 : active.value - 1
+    await nextTick()
+    document.getElementById('tag-option-'+active.value)?.scrollIntoView({block:'nearest'})
+  }
+}
+</script>
+
+<template>
+  <form class="topbar-search" role="search" @submit.prevent="submit">
+    <button type="submit" aria-label="搜索" title="搜索"><Search :size="17"/></button>
+    <div v-if="chips.length" class="tokens" ref="chipList">
+      <button v-for="chip in chips" :key="chip.key+chip.name" type="button" :title="chip.name"
+        :class="{excluded:chip.key==='excludeTag'}" @click="remove(chip)"
+        :aria-label="(chip.key==='tag' ? '移除标签 ' : '移除排除标签 ')+chip.name">
+        <span>{{chip.key==='tag' ? '' : '排除 '}}{{chip.name}}</span><X :size="13"/>
+      </button>
+    </div>
+    <input ref="input" v-model="draft" role="combobox" aria-label="搜索书库" aria-autocomplete="list" autocomplete="off"
+      :placeholder="chips.length ? '标题或标签' : '搜索系列、卷册、标签…'"
+      :aria-expanded="!!options.length" :aria-controls="options.length ? 'tag-options' : undefined"
+      :aria-activedescendant="options[active] ? 'tag-option-'+active : undefined"
+      @input="editing=true" @focus="editing=draft!==title" @blur="onBlur" @keydown="onKey"
+      @compositionstart="composing=true" @compositionend="composing=false; editing=true">
+    <button v-if="draft || title" type="button" :aria-label="'清除搜索词 '+(draft || title)" @click="clear"><X :size="16"/></button>
+    <div v-if="options.length" id="tag-options" class="suggestions" role="listbox" aria-label="标签建议" @mousedown.prevent>
+      <div v-for="(item,i) in options" :key="item.name" role="option" :id="'tag-option-'+i" :aria-selected="i===active"
+        @click="choose(item.name)">
+        <Tag :size="15" aria-hidden="true"/>
+        <span class="label">
+          <span v-for="label in item.alias ? [item.name,item.alias] : [item.name]" :key="label">
+            <template v-for="(part,j) in parts(label)" :key="j"><mark v-if="j===1">{{part}}</mark><template v-else>{{part}}</template></template>
+          </span>
+        </span>
+        <span class="count">{{item.count}} 本</span>
+      </div>
+    </div>
+    <div v-else-if="failed" class="suggestions error" role="status">标签建议加载失败</div>
+  </form>
+</template>
+
+<style scoped>
+.topbar-search {
+  position:relative; flex:1 1 640px; min-width:0; max-width:640px;
+  display:flex; align-items:center; gap:4px; padding:3px; border:1px solid var(--border-subtle);
+  border-radius:10px; background:var(--bg-input); transition:border-color .16s,box-shadow .16s;
+}
+.topbar-search:focus-within {border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft)}
+.topbar-search input {min-width:0; flex:1; background:none; box-shadow:none; outline:none; border:0; padding:5px 2px}
+.topbar-search button {flex:none; padding:0; background:none; border:none; color:var(--text-secondary); display:inline-flex; justify-content:center; align-items:center}
+.topbar-search > button {height:30px; width:30px}
+.topbar-search button:hover {background:var(--bg-hover); color:var(--text-primary)}
+.tokens {display:flex; gap:4px; max-width:55%; overflow-x:auto; scrollbar-width:thin; scrollbar-color:var(--border-subtle) transparent}
+.tokens button {padding:4px 7px; gap:4px; background:var(--accent-soft); color:var(--accent-hover); font-size:13px; border-radius:6px; max-width:100%}
+.tokens button.excluded {background:rgb(239 68 68 / 14%); color:#ffaaa5}
+.tokens span {white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.tokens svg {flex:none}
+.suggestions {
+  position:absolute; top:calc(100% + 7px); left:0; right:0; padding:5px;
+  background:var(--bg-elevated); border:1px solid var(--border-subtle); border-radius:10px;
+  max-height:min(45dvh,380px); overflow-y:auto; overscroll-behavior:contain;
+  box-shadow:var(--shadow-lg); animation:slideDownFade .12s var(--ease-out);
+}
+.suggestions [role=option] {display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:10px; cursor:pointer; padding:9px; border-radius:6px; font-size:14px}
+.suggestions [aria-selected=true], .suggestions [role=option]:hover {background:var(--bg-hover)}
+.label {display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 9px; overflow-wrap:anywhere; min-width:0}
+.label span+span, .count, .suggestions svg, .error {font-size:12px; color:var(--text-secondary); font-variant-numeric:tabular-nums}
+.error {padding:10px}
+mark {color:var(--accent-hover); background:none; font-weight:700}
+@media(max-width:600px) {
+  .suggestions {left:-42px}
+  .topbar-search input {font-size:16px}
+  .tokens {max-width:47%}
+}
+</style>

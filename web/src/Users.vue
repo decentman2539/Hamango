@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingIndicator from './LoadingIndicator.vue'
 import AdminDialog from './AdminDialog.vue'
 import {onMounted, ref} from 'vue'
 import {Plus} from '@lucide/vue'
@@ -112,7 +113,8 @@ onMounted(loadReaders)
     <div v-if="!user?.admin" class="empty-state">需要管理员权限</div>
     <template v-else>
       <div class="users-toolbar">
-        <div class="users-count">{{ 1 + readers.length }} 位用户</div>
+        <LoadingIndicator v-if="loading && !readers.length" inline label="正在加载用户"/>
+        <div v-else class="users-count">{{ 1 + readers.length }} 位用户</div>
         <button type="button" class="primary" @click="showAddModal = true; addError = ''">
           <Plus :size="16" aria-hidden="true"/>
           添加读者

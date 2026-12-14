@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingIndicator from './LoadingIndicator.vue'
 import {Mail, LockKeyhole} from '@lucide/vue'
 import {ref} from 'vue'
 import {accountError, claim, connectionError} from './session'
@@ -71,7 +72,8 @@ async function submit() {
 
       <div class="auth-actions">
         <button type="submit" class="primary auth-submit" :disabled="busy">
-          {{ busy ? '请稍候…' : createReader ? '添加读者' : claim ? '创建并登录' : '登录' }}
+          <LoadingIndicator v-if="busy" inline label="正在提交"/>
+          <template v-else>{{ createReader ? '添加读者' : claim ? '创建并登录' : '登录' }}</template>
         </button>
         <button v-if="createReader" type="button" class="auth-cancel" :disabled="busy" @click="emit('cancel')">取消</button>
       </div>

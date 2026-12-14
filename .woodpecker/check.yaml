@@ -48,6 +48,10 @@ steps:
     commands:
       - sh scripts/ci-install-deps.sh chromium fonts-noto-cjk fonts-dejavu-core poppler-utils python3-pil debianutils libavif16 libwebp7 libjpeg62-turbo libpng16-16t64 zlib1g
       - npm install --prefer-offline --no-fund --prefix /tmp/reader-js playwright@1.62.1
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --mixed-search
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-layout
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-turns
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --detail-previews
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --live-shelf
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --mihon-browser-links

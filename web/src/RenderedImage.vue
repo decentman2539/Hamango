@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import LoadingIndicator from './LoadingIndicator.vue'
 import {ref, watch} from 'vue'
+import {renderedImage} from './renderedImage'
 
 const props = defineProps<{src: string; alt: string}>()
 const emit = defineEmits<{load: []; error: []}>()
@@ -18,11 +20,8 @@ watch(() => props.src, async (src, _, cleanup) => {
   })
   imageURL.value = ''
   try {
-    const response = await fetch(src, {signal: controller.signal})
-    if (!response.ok) throw Error()
-    const image = await response.blob()
-    if (controller.signal.aborted) return
-    url = URL.createObjectURL(image)
+    url = await renderedImage(src, controller.signal)
+    if (controller.signal.aborted) return URL.revokeObjectURL(url)
     imageURL.value = url
   } catch {
     if (!controller.signal.aborted) emit('error')
@@ -34,5 +33,5 @@ watch(() => props.src, async (src, _, cleanup) => {
 
 <template>
   <img v-if="imageURL" :src="imageURL" :alt="alt" @load="emit('load')" @error="emit('error')">
-  <span v-else-if="slow" role="status" class="render-status">正在加载{{ alt }}</span>
+  <LoadingIndicator v-else-if="slow" immediate :label="'正在加载'+alt"/>
 </template>

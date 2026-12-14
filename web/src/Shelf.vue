@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import {vNearbyCover} from "./nearbyCover"
+import LoadingIndicator from './LoadingIndicator.vue'
+import {vImagePlaceholder, vNearbyCover} from "./nearbyCover"
 import CatalogPagination from './CatalogPagination.vue'
 import {routePage} from './pagination'
 import {user} from "./session"
@@ -115,10 +116,8 @@ function retryShelf(event: MouseEvent) {
 }
 const shelfGrid = ref<HTMLElement>()
 function restoreWhenReady() {
- if (layoutReady.value) {
-  restoreShelfScroll(route.fullPath)
-  restoreKeyboardLink(shelfGrid.value)
- }
+ if (layoutReady.value || error.value) restoreShelfScroll(route.fullPath)
+ if (layoutReady.value) restoreKeyboardLink(shelfGrid.value)
 }
 watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
 </script>
@@ -126,7 +125,7 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
 <div class="wrap">
 <ShelfFilters v-model:ready="filtersReady" :revision="scanRevision">
   <template v-if="series" #cover>
-    <img class="series-cover" :src="seriesCoverURL(library, series)" alt="系列封面">
+    <img v-image-placeholder class="series-cover" :src="seriesCoverURL(library, series)" alt="系列封面">
   </template>
   <template #heading>
     <h1>{{series || current?.name || (library ? '书库不可用' : route.query.q ? '搜索结果' : '全部书库')}}</h1>
@@ -148,11 +147,9 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
   </template>
   <template #after><ShelfScan/></template>
 </ShelfFilters>
-<RouterLink v-if="route.query.q" class="chip search-filter" :to="{query: {...route.query, q: undefined, page: undefined, seriesPage: undefined}}"
-  :aria-label="'清除搜索词 '+route.query.q">{{route.query.q}} ×</RouterLink>
 <VolumeActions select-all-label="全选本页" :key="query" v-model="selectedBooks" v-model:saving="savingSelection" :books="results" @changed="afterVolumeProgressChange"/>
 <p v-if="error" role="alert">{{error.message}} <button v-if="!(error instanceof ShelfFilterError)" @click="retryShelf">重试</button></p>
-<p v-else-if="loading && !keepVisibleDuringRefresh">正在加载书架…</p>
+<LoadingIndicator v-else-if="loading && !keepVisibleDuringRefresh" label="正在加载书架"/>
 <template v-else>
 <CatalogPagination v-if="!series" top :page="page" :pages="pages" label="书架分页"/>
 <div ref="shelfGrid" class="grid" :class="{'shelf-ready':layoutReady}"><div class="volume-card" v-for="b in results" :key="b.id">
@@ -166,10 +163,9 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
 
 <style scoped>
 .series-row { display:flex; align-items:flex-end; justify-content:space-between; flex-wrap:wrap; gap:8px; }
-.series-row .catalog-pagination { margin:0; }
+.series-row .catalog-pagination { margin:0 0 0 auto; }
 .series-cover { display:block; width:100px; aspect-ratio:2/3; object-fit:cover; border-radius:var(--radius-sm); box-shadow:var(--shadow-sm); }
 .edit-series { padding:8px; color:var(--text-secondary); flex:none; }
-.search-filter { display:table; max-width:100%; overflow-wrap:anywhere; }
 .card-meta { display:flex; align-items:baseline; gap:4px; min-width:0; }
 .series-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .card-meta > :last-child { flex:none; }

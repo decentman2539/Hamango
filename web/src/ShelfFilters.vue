@@ -1,7 +1,8 @@
 <script setup lang="ts">
+import LoadingIndicator from './LoadingIndicator.vue'
 import {CircleMinus, Search, SlidersHorizontal} from '@lucide/vue'
 import {creatorLabel} from './library'
-import {clearShelfFilters} from './shelfFilters'
+import {clearShelfFilters, filterValues as queryValues, loadTagPage, tagScope, toggleTag} from './shelfFilters'
 import type {ListSummary} from './readlists'
 import {languageLabel} from './languageLabel'
 import {computed, ref, watch, type Ref} from 'vue'
@@ -27,9 +28,7 @@ const tagSearch = computed({
  get: () => typeof route.query.tagSearch === 'string' ? route.query.tagSearch : '',
  set: term => router.replace({query: {...route.query, tagSearch: term || undefined}})
 })
-function filterValues(key: 'tag' | 'excludeTag' | 'state' | 'seriesStatus' | 'releaseYear' | 'genre' | 'creator') {
- return [route.query[key]].flat().filter((value): value is string => typeof value === 'string')
-}
+const filterValues = (key: Parameters<typeof queryValues>[1]) => queryValues(route.query, key)
 const selected = computed(() => filterValues('tag'))
 const excluded = computed(() => filterValues('excludeTag'))
 const stateOptions = [{value:'unread',label:'未读'},{value:'reading',label:'阅读中'},{value:'read',label:'已读'}]
@@ -86,13 +85,13 @@ const readList = computed({
   get: () => typeof route.query.readList === 'string' ? route.query.readList : '',
   set: value => router.push({query: {...route.query, readList: value || undefined, page: undefined, seriesPage: undefined, volumePage: undefined}})
 })
-const filterCount=computed(()=>selected.value.length+excluded.value.length+states.value.length+selectedStatuses.value.length+Number(!!format.value)+Number(!!writer.value)+Number(!!publisher.value)+Number(!!language.value)+Number(!!ageRating.value)+Number(!!complete.value)+selectedYears.value.length+selectedGenres.value.length+selectedCreators.value.length+Number(!!collection.value)+Number(!!readList.value))
-const scope=computed(()=>{
- const params = new URLSearchParams()
- if (route.params.library) params.set("library", String(route.params.library))
- if (typeof route.params.series === 'string') params.set("series", route.params.series)
- return params.toString()
-})
+const summaryCount = computed(() =>
+  states.value.length + selectedStatuses.value.length + selectedYears.value.length +
+  selectedGenres.value.length + selectedCreators.value.length +
+  [format, writer, publisher, language, ageRating, complete].filter(item => item.value).length)
+const filterCount = computed(() => summaryCount.value + selected.value.length + excluded.value.length +
+  Number(!!collection.value) + Number(!!readList.value))
+const scope = computed(() => tagScope(route.params))
 async function fetchShelfOptions<T>(endpoint: string, params: string | URLSearchParams, signal: AbortSignal): Promise<T[]> {
  await waitForBookEdits()
  signal.throwIfAborted()
@@ -199,16 +198,10 @@ watch([panel,scope,tagSearch,afterTag,tagRetry,scanRevision,() => user.value?.id
  tagsLoading.value=true
  if(!after)candidates.value=[]
  try{
-  await waitForBookEdits()
-  controller.signal.throwIfAborted()
-  const params=new URLSearchParams(scopeParams)
-  if(term.trim()) {
-   params.set('q',term.trim())
-   if (!after) {
-    await new Promise(resolve => setTimeout(resolve, 140))
-    controller.signal.throwIfAborted()
-   }
-  } else params.set('order','popular')
+  if (term.trim() && !after) {
+   await new Promise(resolve => setTimeout(resolve, 140))
+   controller.signal.throwIfAborted()
+  }
   const key=tagKey.value
   const saved=window.history.state?.shelfTags
   const target=saved?.key===key ? saved.count : 0
@@ -216,10 +209,7 @@ watch([panel,scope,tagSearch,afterTag,tagRetry,scanRevision,() => user.value?.id
   let cursor=after
   let more=false
   do {
-   if(cursor)params.set('after',cursor)
-   const response=await fetch('/api/shelf/tags?'+params,{signal:controller.signal})
-   if(!response.ok)throw Error()
-   const result=await response.json()
+   const result=await loadTagPage(scopeParams,term,cursor,controller.signal)
    if(controller.signal.aborted)return
    items.push(...result.items)
    Object.assign(tagCounts.value, result.counts)
@@ -257,14 +247,11 @@ function removeFilter(key: 'readList' | 'collection' | 'writer' | 'publisher' | 
  return applyFilterQuery({...route.query, [key]: undefined, page: undefined, seriesPage: undefined, volumePage: undefined}, event)
 }
 function toggle(key: 'tag' | 'excludeTag' | 'state' | 'seriesStatus' | 'releaseYear' | 'genre' | 'creator', value: string, event?: MouseEvent) {
+ if (key === 'tag' || key === 'excludeTag') return applyFilterQuery(toggleTag(route.query,key,value), event)
  const current = filterValues(key)
  const matches = key === 'genre' ? (item: string) => genreKey(item) === genreKey(value) : (item: string) => item === value
  const adding = !current.some(matches)
  const query = {...route.query, page: undefined, seriesPage: undefined, volumePage: undefined, [key]: adding ? [...current, value] : current.filter(item => !matches(item))}
- if (adding && (key === 'tag' || key === 'excludeTag')) {
-  const opposite = key === 'tag' ? 'excludeTag' : 'tag'
-  query[opposite] = filterValues(opposite).filter(item => item !== value)
- }
  return applyFilterQuery(query, event)
 }
 watch([panel, tagsLoading, tagError], () => {
@@ -286,11 +273,9 @@ watch([panel, tagsLoading, tagError], () => {
     <div v-if="$slots.summary" class="shelf-summary"><slot name="summary"/>
     </div>
   </div>
-  <div v-if="(!panel && filterCount) || writer" class="active-filters" role="group" aria-label="当前筛选">
+  <div v-if="(!panel && summaryCount) || writer" class="active-filters" role="group" aria-label="当前筛选">
     <button v-if="writer" type="button" class="chip" :aria-label="'移除作者 '+writer"
       @click="removeFilter('writer', $event)">{{writer}} ×</button>
-    <button v-for="tag in panel ? [] : selected" :key="'include:'+tag" class="chip" :aria-label="'移除标签 '+tag" @click="toggle('tag', tag, $event)">{{tag}} ×</button>
-    <button v-for="tag in panel ? [] : excluded" :key="'exclude:'+tag" class="chip" :aria-label="'移除排除标签 '+tag" @click="toggle('excludeTag', tag, $event)">排除 {{tag}} ×</button>
     <button v-for="option in stateOptions.filter(option => !panel && states.includes(option.value))" :key="option.value" class="chip"
       :aria-label="'移除阅读状态 '+option.label" @click="toggle('state', option.value, $event)">{{option.label}} ×</button>
     <button v-for="status in panel ? [] : selectedStatuses" :key="'status:'+status" class="chip"
@@ -335,7 +320,7 @@ watch([panel, tagsLoading, tagError], () => {
       </button>
     </span>
     <button v-if="tagError" @click="tagRetry++">重新加载标签</button>
-    <span v-else-if="tagsLoading" role="status">正在查找标签…</span>
+    <LoadingIndicator v-else-if="tagsLoading" inline label="正在查找标签"/>
     <button v-else-if="hasMoreTags" class="more-tags" @click="afterTag=candidates[candidates.length-1]">更多标签</button>
     <span v-else-if="!candidates.length">{{tagSearch?'没有匹配的标签':'尚无标签'}}</span>
   </div>

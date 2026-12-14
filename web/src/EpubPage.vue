@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingIndicator from './LoadingIndicator.vue'
 import {computed,onMounted,onUnmounted,ref,watch} from 'vue'
 const props=defineProps<{src:string; page:number; inset:number; bottomInset:number; target?:{fragment:string;block?:number}}>()
 const emit=defineEmits<{load:[block?:number];error:[];jump:[page:number,fragment:string]}>()
@@ -136,7 +137,7 @@ onUnmounted(()=>{request.abort();if(imageURL.value)URL.revokeObjectURL(imageURL.
       </component>
     </template>
   </article>
-  <span v-else-if="slowChapter" role="status" class="render-status">正在加载第 {{page}} 页</span>
+  <LoadingIndicator v-else-if="slowChapter" immediate :label="'正在加载第 '+page+' 页'"/>
 </template>
 <style scoped>
 .chapter{margin:auto;max-width:68ch;padding:clamp(20px,5vw,56px);text-align:start;color:inherit;line-height:1.7;font:1.18rem/1.7 Georgia,serif;overflow-wrap:anywhere}

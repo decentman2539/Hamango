@@ -69,15 +69,21 @@ onMounted(load)
     </div>
     <p v-if="saveError" role="alert">系列进度保存失败，请重试</p>
   </section>
+  <div v-else-if="!failed" class="series-reading pending" aria-hidden="true">
+    <p></p><span></span>
+  </div>
   <p v-if="failed" role="alert">无法加载系列进度 <button @click="load">重试</button></p>
 </template>
 <style scoped>
-.series-reading { display:grid; gap:10px; }
+.series-reading { display:grid; gap:10px; flex:1 1 172px; container-type:inline-size; }
 .series-reading p { margin:0; color:var(--text-secondary); font-size:14px; }
+.pending p, .pending span { background:var(--bg-elevated); border-radius:var(--radius-sm); }
+.pending p { width:92px; height:1lh; }
+.pending span { width:112px; height:calc(1lh + 18px); }
 .series-controls,.marks { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
 .series-controls :is(button,a) { gap:6px; }
 .more { display:none; }
-@media (max-width:700px) {
+@container (max-width:480px) {
   .more { display:inline-flex; padding-inline:10px; }
   .mark-menu { position:relative; }
   .marks:not(.expanded) { display:none; }

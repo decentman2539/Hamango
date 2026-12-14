@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import LoadingIndicator from './LoadingIndicator.vue'
 import {ref,onUnmounted,watch} from 'vue'
 const props=defineProps<{src:string; page:number; fragment?:string}>()
 const emit=defineEmits<{jump:[number,string]}>()
@@ -36,7 +37,7 @@ onUnmounted(()=>pending?.abort())
   <button popovertarget="epub-contents">目录</button>
   <section ref="panel" id="epub-contents" popover tabindex="-1" autofocus aria-label="章节目录" @keydown.stop @toggle="load">
     <p v-if="failed">无法读取章节目录 <button @click="load">重试</button></p>
-    <p v-else-if="!entries">正在读取目录…</p>
+    <LoadingIndicator v-else-if="!entries" inline label="正在读取目录"/>
     <ol v-else><li v-for="(entry,index) in entries" :key="index">
       <button :aria-current="page===entry.page && (fragment || '')===(entry.fragment || '')?'page':undefined" @click="jump(entry.page,entry.fragment)">{{entry.title}}</button>
     </li></ol>

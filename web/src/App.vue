@@ -1,5 +1,7 @@
 <script setup lang="ts">
+import LoadingIndicator from './LoadingIndicator.vue'
 import {onMounted, onUnmounted, ref, watch} from 'vue'
+import TopbarSearch from './TopbarSearch.vue'
 import {useRouter, useRoute} from 'vue-router'
 import AccountForm from "./AccountForm.vue"
 import {waitForLibraryWrites} from './bookEdits'
@@ -8,7 +10,6 @@ import {canOpenShelf, checkCatalogVersion, completedScan, initializeLibraries, l
 
 const router = useRouter()
 const route = useRoute()
-const search = ref('')
 const startup = ref<'loading' | 'ready' | 'failed'>('loading')
 
 // Persistent sidebar state: open by default on desktop (>= 900px), closed on mobile
@@ -70,7 +71,6 @@ async function logout() {
   }
 }
 async function signedOut(notice = '') {
-  search.value = ''
   libraries.value = []
   user.value = undefined
   message.value = notice
@@ -108,7 +108,6 @@ watch(message, (val) => {
 watch(() => route.fullPath, () => {
   closeSidebarOnMobile()
   closeLibMenu()
-  if (route.path === '/search') search.value = String(route.query.q || '')
 }, {immediate: true})
 
 watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled, state, owner, busy], _, cleanup) => {
@@ -150,16 +149,11 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
   timer = setTimeout(check, 2000)
 }, {flush: 'sync'})
 
-function submit() {
-  const q = search.value.trim()
-  if (q || route.path === '/search') {
-    router.push({path: '/search', query: {q: q || undefined}})
-  }
-}
 </script>
 
 <template>
-  <div class="app-shell" :class="{'sidebar-collapsed': !sidebarOpen, 'has-user': !!user}">
+  <div class="app-shell" :class="{'sidebar-collapsed': !sidebarOpen, 'has-user': !!user,
+      'reading': route.name === 'reader' && startup === 'ready' && !!user}">
     <!-- Mobile backdrop -->
     <div v-if="user && sidebarOpen" class="sidebar-backdrop" @click="sidebarOpen = false" aria-hidden="true"></div>
 
@@ -290,10 +284,7 @@ function submit() {
           <img src="/logo.png" alt="MangaGopher" class="brand-logo">
           <span class="brand-text">MangaGopher</span>
         </RouterLink>
-        <form v-if="user" class="topbar-search" @submit.prevent="submit">
-          <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
-          <input v-model="search" aria-label="搜索书库" placeholder="搜索系列、卷册、标签…">
-        </form>
+        <TopbarSearch v-if="user" :key="user.id"/>
       </header>
 
       <div role="status" v-if="message" class="notice"><span>{{message}}</span> <button @click="message=''">关闭</button></div>
@@ -313,7 +304,7 @@ function submit() {
           <component v-else :is="Component"/>
         </RouterView>
       </main>
-      <p v-else class="wrap">正在加载书库…</p>
+      <LoadingIndicator v-else label="正在加载书库"/>
     </div>
   </div>
 </template>
