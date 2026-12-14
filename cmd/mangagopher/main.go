@@ -78,7 +78,7 @@ func run() int {
 		return failed("collections", err)
 	}
 	started := time.Now()
-	lib, err := catalog.Open(*dir, db)
+	lib, err := catalog.OpenWithReader(*dir, db, reads)
 	if err != nil {
 		return failed("catalog", err)
 	}
@@ -130,15 +130,15 @@ func run() int {
 		}
 		warmCovers(stopping, lib, covers)
 	}()
-	recommendationsDone := make(chan struct{})
+	indexesDone := make(chan struct{})
 	go func() {
-		defer close(recommendationsDone)
+		defer close(indexesDone)
 		select {
 		case <-startupDone:
 		case <-stopping.Done():
 			return
 		}
-		tags.RunRecommendations(stopping, lib, nil)
+		tags.RunIndexes(stopping, lib, nil)
 	}()
 	backfilled := make(chan struct{})
 	go func() {
@@ -205,7 +205,7 @@ func run() int {
 		jobs.Wait()
 		<-backfilled
 		<-coversDone
-		<-recommendationsDone
+		<-indexesDone
 	}
 	obs.Event(stopping, "service.stop", boot, nil)
 	return 0

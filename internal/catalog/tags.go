@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/mattn/go-sqlite3"
 )
@@ -33,6 +34,7 @@ func init() {
 type Tags struct {
 	db              *sql.DB
 	recommendations recommendationIndex
+	filter          atomic.Pointer[tagIndex]
 }
 
 // OpenDatabase opens SQLite with the Unicode functions used by catalog queries.
@@ -60,11 +62,14 @@ func OpenTags(path string) (*Tags, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS book_tags (
+	// Scattered shelf lookups on the NAS otherwise pay for a read through
+	// the filesystem per SQLite page. This caps the address range, not RAM.
+	_, err = db.Exec(`PRAGMA mmap_size=2147483648;
+ CREATE TABLE IF NOT EXISTS book_tags (
  book_id TEXT NOT NULL, tag TEXT NOT NULL,
  PRIMARY KEY(book_id,tag)
  ) WITHOUT ROWID;
- CREATE INDEX IF NOT EXISTS tags_by_name ON book_tags(tag,book_id);` + tagDictionarySchema + seriesMetadataSchema)
+ CREATE INDEX IF NOT EXISTS tags_by_name ON book_tags(tag,book_id);` + tagDictionarySchema + seriesMetadataSchema + tagChanges)
 	for _, column := range []struct{ name, definition string }{
 		{"links", "TEXT NOT NULL DEFAULT '[]'"},
 		{"alternate_titles", "TEXT NOT NULL DEFAULT '[]'"},

@@ -5,13 +5,15 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"path"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
+	"time"
 
 	"mangagopher/internal/archive"
+	obs "mangagopher/internal/observability"
 )
 
 // Bare volume numbers and 第N卷 titles share the numeric series order.
@@ -65,7 +67,7 @@ const shelfSchema = identitySchema + sourceMetadataSchema + `CREATE TABLE IF NOT
  CREATE INDEX IF NOT EXISTS shelf_by_title ON shelf(library_id,title,id);
  DROP INDEX IF EXISTS shelf_by_volume;
  DROP INDEX IF EXISTS shelf_by_volume_number;
- CREATE INDEX IF NOT EXISTS shelf_by_effective_volume ON shelf(library_id,series,` + volumeOrder + `);` + shelfTotalsSchema
+ CREATE INDEX IF NOT EXISTS shelf_by_effective_volume ON shelf(library_id,series,` + volumeOrder + `);` + shelfTotalsSchema + shelfChanges
 
 func initializeShelf(db *sql.DB) error {
 	tx, err := db.Begin()
@@ -293,12 +295,14 @@ func libraryFilter(libraries []string) (string, []any) {
 const completedVolume = "EXISTS(SELECT 1 FROM progress r WHERE r.book_id=shelf.id AND r.user_id=? AND r.page>=shelf.pages)"
 const updatedTime = "julianday(coalesce((SELECT updated FROM source_metadata WHERE book_id=shelf.id),shelf.modified))"
 
+const defaultVolumeOrder = "library_id,series," + volumeOrder
+
 func (s *Tags) Shelf(ctx context.Context, q ShelfFilter) (ShelfPage, error) {
 	result := ShelfPage{Items: []ShelfItem{}}
 	if q.Limit < 1 || q.Limit > 100 || q.Offset < 0 {
 		return result, errors.New("invalid pagination")
 	}
-	order := "library_id,series," + volumeOrder
+	order := defaultVolumeOrder
 	switch q.Sort {
 	case "", "series":
 	case "title":
@@ -341,27 +345,34 @@ func (s *Tags) Shelf(ctx context.Context, q ShelfFilter) (ShelfPage, error) {
 		return result, err
 	}
 	defer tx.Rollback()
-	return shelfPage(ctx, tx, q, order)
+	return s.shelfPage(ctx, tx, q, order)
 }
 
-func shelfPage(ctx context.Context, tx *sql.Tx, q ShelfFilter, order string) (ShelfPage, error) {
+func (s *Tags) shelfPage(ctx context.Context, tx *sql.Tx, q ShelfFilter, order string) (ShelfPage, error) {
 	result := ShelfPage{Items: []ShelfItem{}}
-	selection, err := shelfSelection(ctx, tx, q)
+	selection, err := s.shelfSelection(ctx, tx, q, order)
 	if err != nil {
 		return result, err
 	}
 	var total *sql.Row
-	if selection.librariesOnly {
+	if selection.tagTotal != nil {
+		result.Total = *selection.tagTotal
+	} else if selection.librariesOnly {
 		scope, args := libraryFilter(q.Libraries)
 		total = tx.QueryRowContext(ctx, shelfTotalSQL+" WHERE "+scope, args...)
 	} else {
 		total = tx.QueryRowContext(ctx, "SELECT COUNT(*)"+selection.clause, selection.args...)
 	}
-	if err := total.Scan(&result.Total); err != nil {
-		return result, err
+	if total != nil {
+		if err := total.Scan(&result.Total); err != nil {
+			return result, err
+		}
 	}
 	if q.Offset >= result.Total {
 		return result, nil
+	}
+	if selection.tagTotal != nil && order == defaultVolumeOrder {
+		q.Offset = 0
 	}
 	args := selection.args
 	completed := "0"
@@ -390,9 +401,10 @@ type shelfQuery struct {
 	clause        string
 	args          []any
 	librariesOnly bool
+	tagTotal      *int
 }
 
-func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (shelfQuery, error) {
+func (s *Tags) shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter, order string) (shelfQuery, error) {
 	scope, args := libraryFilter(q.Libraries)
 	from := " FROM shelf"
 	if q.Series != "" {
@@ -576,88 +588,34 @@ func shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter) (shelfQuery,
 		}
 		where += " AND EXISTS (SELECT 1 FROM volume_identity WHERE id=shelf.id AND (" + strings.Join(matches, " OR ") + "))"
 	}
-	spansPage := func(tag string) (bool, error) {
-		var more bool
-		err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM book_tags WHERE tag=? LIMIT 1 OFFSET ?)", tag, q.Limit).Scan(&more)
-		return more, err
+	if len(q.Tags)+len(q.ExcludedTags)+len(q.AnyTags) == 0 {
+		return shelfQuery{clause: from + " WHERE " + scope + where, args: args, librariesOnly: where == ""}, nil
 	}
-	if len(q.AnyTags) > 0 {
-		tags, err := mappedTags(tx, q.AnyTags)
-		if err != nil {
-			return shelfQuery{}, err
-		}
-		if len(tags) == 0 {
-			where += " AND 0"
-		} else {
-			where += " AND shelf.id IN (SELECT book_id FROM book_tags WHERE tag IN (" + strings.TrimSuffix(strings.Repeat("?,", len(tags)), ",") + "))"
-			for _, tag := range tags {
-				args = append(args, tag)
-			}
-		}
-	}
-
-	tags, err := mappedTags(tx, q.Tags)
+	started := time.Now()
+	idx, err := s.filterIndex(ctx, tx)
 	if err != nil {
 		return shelfQuery{}, err
 	}
-	if len(tags) > 1 {
-		// Start with the smallest posting list. Each remaining membership check
-		// uses the (book_id,tag) primary key.
-		seed := 0
-		smallest := int64(-1)
-		for i, tag := range tags {
-			var count int64
-			if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM book_tags WHERE tag=?", tag).Scan(&count); err != nil {
-				return shelfQuery{}, err
-			}
-			if count == 0 {
-				return shelfQuery{clause: " FROM shelf WHERE 0"}, nil
-			}
-			if smallest < 0 || count < smallest {
-				smallest, seed = count, i
-			}
-		}
-		from = " FROM book_tags seed CROSS JOIN" + strings.TrimPrefix(from, " FROM")
-		where += " AND seed.tag=? AND shelf.id=seed.book_id"
-		args = append(args, tags[seed])
-		for i, tag := range tags {
-			if i != seed {
-				where += " AND EXISTS (SELECT 1 FROM book_tags other WHERE other.book_id=seed.book_id AND other.tag=?)"
-				args = append(args, tag)
-			}
-		}
-	} else if len(tags) == 1 {
-		// A tag that fits on one page is cheaper to read from the tag index.
-		// For common tags SQLite can walk the shelf in the requested order.
-		more, err := spansPage(tags[0])
-		if err != nil {
-			return shelfQuery{}, err
-		}
-		if more {
-			where += " AND id IN (SELECT book_id FROM book_tags WHERE tag=?)"
-		} else {
-			from = " FROM book_tags seed CROSS JOIN" + strings.TrimPrefix(from, " FROM")
-			where += " AND seed.tag=? AND shelf.id=seed.book_id"
-		}
-		args = append(args, tags[0])
-	}
-	excluded, err := mappedTags(tx, q.ExcludedTags)
+	slots, err := idx.matching(ctx, tx, q)
 	if err != nil {
 		return shelfQuery{}, err
 	}
-	for _, tag := range excluded {
-		more, err := spansPage(tag)
-		if err != nil {
-			return shelfQuery{}, err
+	count := len(slots)
+	obs.Note(ctx, obs.Elapsed("tag_match_ms", started), slog.Int("tag_candidates", count))
+	var total *int
+	if where == "" {
+		total = &count
+		if order == defaultVolumeOrder {
+			start := min(q.Offset, count)
+			slots = slots[start : start+min(q.Limit, count-start)]
 		}
-		if more {
-			where += " AND NOT EXISTS (SELECT 1 FROM book_tags excluded WHERE excluded.book_id=shelf.id AND excluded.tag=?)"
-		} else {
-			where += " AND shelf.id NOT IN (SELECT book_id FROM book_tags WHERE tag=?)"
-		}
-		args = append(args, tag)
 	}
-	return shelfQuery{clause: from + " WHERE " + scope + where, args: args, librariesOnly: where == ""}, nil
+	if len(slots) == 0 {
+		return shelfQuery{clause: from + " WHERE " + scope + where + " AND 0", args: args, tagTotal: total}, nil
+	}
+	from = " FROM (SELECT value AS candidate_id FROM json_each(?) LIMIT -1) candidates CROSS JOIN" + strings.TrimPrefix(from, " FROM")
+	args = append([]any{idx.ids(slots)}, args...)
+	return shelfQuery{clause: from + " WHERE shelf.id=candidate_id AND " + scope + where, args: args, tagTotal: total}, nil
 }
 
 func (s *Tags) ShelfCreators(ctx context.Context, libraries []string, series string) ([]archive.Creator, error) {
@@ -807,82 +765,6 @@ type TagPage struct {
 	Counts  map[string]int    `json:"counts"`
 	Aliases map[string]string `json:"aliases,omitempty"`
 	HasMore bool              `json:"hasMore"`
-}
-
-func tagScope(libraries []string, series string) (string, []any) {
-	scope, libraryArgs := libraryFilter(libraries)
-	if series != "" {
-		scope += " AND series=?"
-		libraryArgs = append(libraryArgs, series)
-	}
-	return scope, libraryArgs
-}
-
-func (s *Tags) PopularTags(ctx context.Context, libraries []string, series, after string, limit int) (TagPage, error) {
-	scope, args := tagScope(libraries, series)
-	// Count visible memberships first. The cursor must use this same scope,
-	// even when a tag has a different rank in another library.
-	query := `WITH visible AS MATERIALIZED (
- SELECT t.tag, count(*) AS books FROM shelf CROSS JOIN book_tags t ON t.book_id=shelf.id
- WHERE ` + scope + ` GROUP BY t.tag
- ) SELECT tag,books FROM visible`
-	if after != "" {
-		query += " WHERE (-books,tag) > (SELECT -books,tag FROM visible WHERE tag=?)"
-		args = append(args, after)
-	}
-	return s.tagPage(ctx, query+" ORDER BY books DESC,tag", args, limit)
-}
-
-func (s *Tags) ShelfTags(ctx context.Context, libraries []string, series, search, after string, limit int) (TagPage, error) {
-	scope, libraryArgs := tagScope(libraries, series)
-	// Search each distinct name once, even when thousands of volumes share it.
-	query := "SELECT names.tag, (SELECT count(*) FROM book_tags member CROSS JOIN shelf ON id=member.book_id WHERE member.tag=names.tag AND " + scope + ") AS books FROM (SELECT DISTINCT tag FROM book_tags WHERE tag>? ORDER BY tag LIMIT -1) names WHERE "
-	search = strings.TrimSpace(search)
-	args := append(libraryArgs, after)
-	if search != "" {
-		// Case conversion cannot change a match consisting only of Han or kana.
-		if strings.IndexFunc(search, func(r rune) bool {
-			return !unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana)
-		}) == -1 {
-			query += "instr(tag,?)>0 AND "
-		} else {
-			// One byte per character means the UTF-8 tag is ASCII.
-			query += "(instr(CASE WHEN length(CAST(tag AS BLOB))=length(tag) THEN lower(tag) ELSE unicode_lower(tag) END,?)>0 OR EXISTS (SELECT 1 FROM tag_aliases a WHERE a.tag=names.tag AND instr(a.alias,?)>0)) AND "
-			args = append(args, strings.ToLower(search))
-			search = aliasKey(search)
-		}
-		args = append(args, strings.ToLower(search))
-	}
-	return s.tagPage(ctx, query+"books>0 ORDER BY tag", args, limit)
-}
-
-func (s *Tags) tagPage(ctx context.Context, query string, args []any, limit int) (TagPage, error) {
-	page := TagPage{Items: []string{}, Counts: make(map[string]int), Aliases: make(map[string]string)}
-	if limit < 1 || limit > 100 {
-		return page, errors.New("invalid tag limit")
-	}
-	rows, err := s.db.QueryContext(ctx, "SELECT tags.tag,tags.books,"+tagAliases+" FROM ("+query+" LIMIT ?) tags", append(args, limit+1)...)
-	if err != nil {
-		return page, err
-	}
-	defer rows.Close()
-	for rows.Next() {
-		if len(page.Items) == limit {
-			page.HasMore = true
-			break
-		}
-		var tag, aliases string
-		var count int
-		if err := rows.Scan(&tag, &count, &aliases); err != nil {
-			return page, err
-		}
-		page.Counts[tag] = count
-		if aliases != "" {
-			page.Aliases[tag] = aliases
-		}
-		page.Items = append(page.Items, tag)
-	}
-	return page, rows.Err()
 }
 
 func (lib *Library) BookCards(ids []string, canRead func(string) bool) []ShelfItem {

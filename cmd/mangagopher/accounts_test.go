@@ -20,7 +20,12 @@ func TestRequestReadsDuringDatabaseWrite(t *testing.T) {
 	}
 	defer db.Close()
 	db.SetMaxOpenConns(1)
-	lib, err := catalog.Open(t.TempDir(), db)
+	accounts, reads, err := openAccounts(db, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reads.Close()
+	lib, err := catalog.OpenWithReader(t.TempDir(), db, reads)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -28,11 +33,7 @@ func TestRequestReadsDuringDatabaseWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	accounts, reads, err := openAccounts(db, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reads.Close()
+
 	jobs, err := scan.NewJobs(db, reads, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -56,6 +57,19 @@ func TestRequestReadsDuringDatabaseWrite(t *testing.T) {
 	defer tx.Rollback()
 	if _, err := tx.Exec("UPDATE users SET download=0 WHERE email=?", email); err != nil {
 		t.Fatal(err)
+	}
+	scope := make(chan bool, 1)
+	go func() {
+		current, err := lib.Sources()
+		scope <- err == nil && len(current) == 1 && current[0].ID == sources[0].ID
+	}()
+	select {
+	case ok := <-scope:
+		if !ok {
+			t.Fatal("committed library scope unavailable")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("shelf scope waited for the write transaction")
 	}
 	resolved := make(chan bool, 1)
 	go func() {

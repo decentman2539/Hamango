@@ -42,7 +42,8 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `web/src/cancelImage.ts` | 移除未加载的图片时取消请求 | PageThumbnail、Webtoon、Reader 的双页视图共用，单页由 ComicPage 管理预取和取消 |
 | `internal/httpapi/transfer.go` | 协商 JS、CSS 和 JSON 的传输编码 | Vite 在 writeBundle 中预压缩最终资源，Go 按需压缩书架、详情、首页和页面尺寸表。 |
 | `web/src/bookDetail.ts`、`BookPreviews.vue` | 详情和阅读器共用卷册格式和带版本的页面地址。BookPreviews 按可用宽度排列内页，最多展示三行，滚动时只渲染可见行和相邻行 | Detail 通过路由状态把选中页交给 Reader，Reader 初始化后消费一次，后续照常续读。 |
-| `internal/catalog/recommendation*.go` | 根据有效标题、创作者和分类标签维护内存倒排索引，按可读范围排序、合并版本，批量读取当前账号的完成状态 | cmd 在启动扫描后运行 Tags.RunRecommendations。书目发布和元数据、标签编辑唤醒后台刷新。Detail 通过 `GET /api/books/{id}/recommendations` 调用 Tags.Recommendations，与后台共用构建入口。 |
+| `internal/catalog/tag_index.go`、`tag_options.go` | 从在线书架和标签关联构建有序倒排索引，按可见书库、系列统计候选及执行包含、任选和排除。SQLite 同事务登记每卷最新变化 | Tags.RunIndexes 与推荐共用书目通知。Shelf、FilteredSeriesPage、PopularTags、ShelfTags 在同一读事务校验版本。OpenWithReader 复用 WAL 只读连接查询书库范围。 |
+| `internal/catalog/recommendation*.go` | 根据有效标题、创作者和分类标签维护内存倒排索引，按可读范围排序、合并版本，批量读取当前账号的完成状态 | cmd 在启动扫描后运行 Tags.RunIndexes。书目发布和元数据、标签编辑唤醒后台刷新。Detail 通过 `GET /api/books/{id}/recommendations` 调用 Tags.Recommendations，与后台共用构建入口。 |
 | `web/src/PageExplorer.vue`、`PageThumbnail.vue` | PageExplorer 管理阅读器选页弹窗的网格和分组，每张图由 PageThumbnail 管理重试和取消 | BookPreviews 和 PageExplorer 共用 PageThumbnail。浏览缩略图不写进度 |
 | `web/src/ShelfSort.vue`、`CatalogPagination.vue` | 系列与卷册排序、上下分页、跳页和键盘导航 | 排序值由页面写入路由，分页保留已有查询参数，历史记录用 hasNext |
 | `web/src/ReadBadge.vue`、`readStatus.ts` | 封面已读角标、读取进度、等待进度写入 | 书架和首页由 catalog 在列表中返回当前账号的完成状态，详情以 overview=1 一并获取当前用户进度和下载权限 |

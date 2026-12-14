@@ -126,7 +126,7 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 			if filter.Sort == "name-desc" {
 				order = "title DESC,id"
 			}
-			books, err := shelfPage(ctx, tx, filter, order)
+			books, err := s.shelfPage(ctx, tx, filter, order)
 			if err != nil {
 				return page, err
 			}
@@ -138,7 +138,7 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 			return page, nil
 		}
 	}
-	selection, err := shelfSelection(ctx, tx, filter)
+	selection, err := s.shelfSelection(ctx, tx, filter, "")
 	if err != nil {
 		return page, err
 	}

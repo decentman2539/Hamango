@@ -52,7 +52,7 @@ func runIndex(t *testing.T, s *Tags, lib *Library, report func(error)) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.RunRecommendations(ctx, lib, report)
+		s.RunIndexes(ctx, lib, report)
 	}()
 	t.Cleanup(func() {
 		cancel()

@@ -73,7 +73,7 @@ type Source struct {
 
 func (lib *Library) Sources() ([]Source, error) {
 	sources := []Source{}
-	rows, err := lib.db.Query("SELECT id,name,path,scan_hours,is_primary FROM library_roots ORDER BY is_primary DESC,name")
+	rows, err := lib.sourceReader.Query("SELECT id,name,path,scan_hours,is_primary FROM library_roots ORDER BY is_primary DESC,name")
 	if err != nil {
 		return nil, err
 	}

@@ -57,6 +57,7 @@ type Library struct {
 	invalidZIP     map[string]scan.File          // Previous scan, guarded by scanMu.
 	restoredIndex  map[string]restoredShelfEntry // Released after the startup scan reconciles the on-disk index.
 	db             *sql.DB
+	sourceReader   *sql.DB
 	scanMu         sync.Mutex
 	mu             sync.RWMutex
 	books          []Book
@@ -86,6 +87,12 @@ func LoadWithReport(root string, db *sql.DB) (*Library, scan.Report, error) {
 
 // Open initializes the catalog and restores its index before scanning the files.
 func Open(root string, db *sql.DB) (*Library, error) {
+	return OpenWithReader(root, db, db)
+}
+
+// OpenWithReader allows the server to look up the committed library scope
+// through its WAL reader while a scan owns the write connection.
+func OpenWithReader(root string, db, reads *sql.DB) (*Library, error) {
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return nil, err
@@ -125,11 +132,14 @@ func Open(root string, db *sql.DB) (*Library, error) {
 		}
 	}
 
+	if _, err := db.Exec("CREATE INDEX IF NOT EXISTS shelf_release_years ON shelf(library_id,series,release_date) WHERE release_date<>''"); err != nil {
+		return nil, err
+	}
 	primary, err := openPrimaryLibrary(db, root)
 	if err != nil {
 		return nil, err
 	}
-	lib := &Library{db: db, primaryID: primary}
+	lib := &Library{db: db, sourceReader: reads, primaryID: primary}
 	if lib.imported, err = readSourceMetadata(db); err != nil {
 		return nil, err
 	}

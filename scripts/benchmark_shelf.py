@@ -88,6 +88,8 @@ with tempfile.TemporaryDirectory() as directory:
         db.close()
         if not args.scan_sample:
             names = sorted([popular, frequent] + tag_names)
+            counts = {tag: len(range(i, 50_000, len(tag_names))) for i, tag in enumerate(tag_names)}
+            counts.update({popular: 25_000, frequent: 16_667})
             queries = [("", ""), ("", names[23]), ("139", "")]
             if args.mixed_tags:
                 queries.extend([("推理", ""), ("マンガ", ""), ("校园café", ""), ("悬疑", "")])
@@ -99,7 +101,8 @@ with tempfile.TemporaryDirectory() as directory:
                     with client.open(base + "/shelf/tags?" + urlencode({"q": term, "after": after})) as response:
                         result = json.load(response)
                     elapsed.append((time.perf_counter_ns() - start) / 1e6)
-                    assert result == {"items": expected[:24], "hasMore": len(expected) > 24}
+                    assert result == {"items": expected[:24], "counts": {tag: counts[tag] for tag in expected[:24]},
+                                      "hasMore": len(expected) > 24}
                 warm = sorted(elapsed[1:])
                 print(f"tags q={term!r} after={after!r} p50={statistics.median(warm):.2f}"
                       f" p95={warm[math.ceil(len(warm)*.95)-1]:.2f} ms", flush=True)

@@ -32,7 +32,7 @@ docker logs --since 2h MangaGopher 2>&1 |
 
 ```sh
 journalctl --user -u mangagopher.service --since '1 hour ago' -o cat |
-  jq -Rc 'fromjson? | select(.msg=="scan.finish" or .msg=="index.recommendations" or .msg=="covers.warm")'
+  jq -Rc 'fromjson? | select(.msg=="scan.finish" or .msg=="index.tags" or .msg=="index.recommendations" or .msg=="covers.warm")'
 journalctl --user -u mangagopher.service --since '1 hour ago' -o cat |
   jq -Rc --arg run '替换为运行号' 'fromjson? | select(.run_id==$run)'
 ```
@@ -56,6 +56,7 @@ docker logs --since 1h MangaGopher 2>&1 |
 | 现象 | 先查什么 |
 | --- | --- |
 | 启动或扫描变慢 | `catalog.restore` 看恢复规模和时间。`scan.start`、`scan.progress`、`scan.retry` 和 `scan.finish` 按任务号查。查看 `opened`、`open_reasons`、`warnings` 及 `state`。按运行号查看 `scan.walk`、`scan.archive`、`scan.file_error`、`index.shelf`。文件相对路径的 SHA-256 前 16 个十六进制字符用于比对 `file_ref`，管理员可在任务历史看具体失败文件。 |
+| 标签筛选慢或未更新 | 先看 `index.tags` 的 `revision`、`initial`、`changed`、`books`、`tags` 和 `duration_ms`。卷册与系列的 `http.request` 中，`tag_match_ms` 包含版本检查、必要的刷新和求交，`tag_candidates` 为其他 SQL 条件生效前的候选数。两者都不记录标签内容。 |
 | 编辑后推荐没有更新 | `index.recommendations` 给出修订号、首次构建、是否重建、变更数、书目和倒排键数量。后台合并多次编辑，一次刷新可能对应多个请求。错误时查同名事件后续重试结果。 |
 | 新书已上架但还不能查重或同步 | `scan.deferred` 按书库记录本轮延后计算的卷数。后台按分钟输出 `catalog.digest_progress`，结束时输出 `catalog.digests`，查看本次启动的 `total`、`checked`、`failed` 和已完整读取的 `bytes`。被新扫描替换或移除的卷会跳过。失败按 `catalog.digest_error` 的卷册和书库 ID 定位。 |
 | 书架、详情慢 | `http.request` 看模板路由、`query_ms` 或 `detail_ms`、`json_ms`、`first_write_ms`、`duration_ms` 和 `encoding`。JSON 耗时包含写出，阶段可能重叠。 |

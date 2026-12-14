@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"time"
 )
 
@@ -16,9 +17,9 @@ func (lib *Library) booksChanged(id string) {
 	}
 }
 
-// RunRecommendations owns the server's single subscription. A buffered wake
+// RunIndexes owns the server's single subscription. A buffered wake
 // signal coalesces bursts; the actual work is tracked by revision and ID.
-func (s *Tags) RunRecommendations(ctx context.Context, lib *Library, report func(error)) {
+func (s *Tags) RunIndexes(ctx context.Context, lib *Library, report func(error)) {
 	idx := &s.recommendations
 	wake := make(chan struct{}, 1)
 	lib.mu.Lock()
@@ -38,7 +39,9 @@ func (s *Tags) RunRecommendations(ctx context.Context, lib *Library, report func
 	const coalesce = 25 * time.Millisecond
 	retry := time.Second
 	for ctx.Err() == nil {
-		err := s.WarmRecommendations(ctx, lib)
+		// Both indexes follow the same scan and metadata change notifications.
+		// Keep retries independent: a failure must not prevent the other refresh.
+		err := errors.Join(s.WarmTagIndex(ctx), s.WarmRecommendations(ctx, lib))
 		if ctx.Err() != nil {
 			return
 		}
