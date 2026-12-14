@@ -42,6 +42,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 	registerReadLists(mux, lists, lib)
 	registerCollections(mux, collections, lib)
 	registerCovers(mux, lib, covers)
+	registerImageCache(mux, lib, covers)
 	registerSeriesCover(mux, lib, tags, covers)
 	mux.HandleFunc("GET /api/readers", func(w http.ResponseWriter, r *http.Request) {
 		if !currentUser(r).Admin {
@@ -652,6 +653,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		}
 		variant := ""
 		mode := "original"
+		var reading *reader.ReadingPage
 		switch {
 		case thumbnail:
 			variant = thumbnailVariant
@@ -659,9 +661,33 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		case convertPNG:
 			variant = "-png-v1"
 			mode = "png"
-		case (ext == ".cbz" || ext == ".zip") && query.Get("quality") == "save" && !strings.HasPrefix(r.URL.Path, "/api/v1/"):
-			variant = readingVariant
-			mode = "save"
+		case (ext == ".cbz" || ext == ".zip") && !strings.HasPrefix(r.URL.Path, "/api/v1/"):
+			quality := query.Get("quality")
+			if quality == "large" || quality == "save" {
+				reading = &reader.ReadingPage{Path: book.Path, Number: n}
+				defer reading.Close()
+			}
+			if quality == "large" {
+				// Resolve to the same cache key as the selected representation.
+				// Small pages keep the open archive for streaming.
+				source, lookupErr := reading.Source(r.Context())
+				if lookupErr != nil {
+					if errors.Is(lookupErr, archive.ErrPageMissing) {
+						http.NotFound(w, r)
+					} else {
+						obs.Fail(w, lookupErr, "cannot open page", 500)
+					}
+					return
+				}
+				if reader.LargeReadingImage(source) {
+					quality = "save"
+				}
+				obs.Note(r.Context(), slog.Bool("large_only", true))
+			}
+			if quality == "save" {
+				variant = readingVariant
+				mode = "save"
+			}
 		}
 		obs.Note(r.Context(), slog.String("variant", mode))
 		validator := pageValidator(book, n, stamp, variant)
@@ -673,7 +699,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			return
 		}
 		if variant == readingVariant {
-			data, err := covers.ReadingImage(r.Context(), book.Path, n, validator)
+			data, err := covers.ReadingImage(reader.WithCacheBook(r.Context(), book.ID), reading, validator)
 			if r.Context().Err() != nil {
 				return
 			}
@@ -706,6 +732,13 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			if errors.Is(err, reader.ErrPageConversion) {
 				http.Error(w, "cannot convert page image", http.StatusUnprocessableEntity)
 				return
+			}
+		} else if reading != nil {
+			var file *archive.PageSource
+			file, err = reading.Source(r.Context())
+			if err == nil {
+				stream, err = file.Open()
+				kind = file.Kind
 			}
 		} else {
 			stream, kind, err = archive.OpenPage(r.Context(), book.Path, n)
@@ -750,6 +783,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 }
 
 func pageThumbnail(ctx context.Context, covers *reader.Covers, book catalog.Book, page int, stamp, key string, warm bool) ([]byte, error) {
+	ctx = reader.WithCacheBook(ctx, book.ID)
 	// Match the current file, even if it changed since the last catalog scan.
 	if page == 1 && stamp != "" {
 		data, err := covers.FirstPreview(ctx, book.ID, book.Path, catalog.StampedVersion(archive.AnalysisVersion(book.Path), stamp))

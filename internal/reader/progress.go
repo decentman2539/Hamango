@@ -6,9 +6,14 @@ import (
 	"time"
 )
 
-type Progress struct{ db *sql.DB }
+type Progress struct{ db, reads *sql.DB }
 
 func New(db *sql.DB) (*Progress, error) {
+	return NewWithReader(db, db)
+}
+
+// NewWithReader lets HTTP reads see the last committed state while a scan writes.
+func NewWithReader(db, reads *sql.DB) (*Progress, error) {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS progress(user_id INTEGER NOT NULL, book_id TEXT NOT NULL, page INTEGER NOT NULL CHECK(page>0), PRIMARY KEY(user_id,book_id)) WITHOUT ROWID`)
 	if err != nil {
 		return nil, err
@@ -106,7 +111,7 @@ func New(db *sql.DB) (*Progress, error) {
 			_, err = db.Exec("ALTER TABLE reader_preferences ADD COLUMN " + column + " INTEGER NOT NULL DEFAULT 0")
 		}
 	}
-	return &Progress{db}, err
+	return &Progress{db: db, reads: reads}, err
 }
 func (p *Progress) Page(user int64, book string) (int, error) {
 	page, err := p.RecordedPage(user, book)
@@ -116,7 +121,7 @@ func (p *Progress) Page(user int64, book string) (int, error) {
 // RecordedPage returns zero when this account has not read the book.
 func (p *Progress) RecordedPage(user int64, book string) (int, error) {
 	var page int
-	err := p.db.QueryRow("SELECT page FROM progress WHERE user_id=? AND book_id=?", user, book).Scan(&page)
+	err := p.reads.QueryRow("SELECT page FROM progress WHERE user_id=? AND book_id=?", user, book).Scan(&page)
 	if err == sql.ErrNoRows {
 		return 0, nil
 	}
@@ -145,7 +150,7 @@ func (pos Location) WithinPages(total int) Location {
 
 func (p *Progress) Location(user int64, book string) (Location, error) {
 	var pos Location
-	err := p.db.QueryRow("SELECT page,block FROM progress WHERE user_id=? AND book_id=?", user, book).Scan(&pos.Page, &pos.Block)
+	err := p.reads.QueryRow("SELECT page,block FROM progress WHERE user_id=? AND book_id=?", user, book).Scan(&pos.Page, &pos.Block)
 	if err == sql.ErrNoRows {
 		return Location{Page: 1}, nil
 	}
@@ -169,7 +174,7 @@ func (p *Progress) DeviceLocation(user int64, book string) (Location, Device, ti
 	var readAt int64
 	var raw string
 	var device Device
-	err := p.db.QueryRow("SELECT page,block,device,read_at FROM progress WHERE user_id=? AND book_id=?", user, book).Scan(&pos.Page, &pos.Block, &raw, &readAt)
+	err := p.reads.QueryRow("SELECT page,block,device,read_at FROM progress WHERE user_id=? AND book_id=?", user, book).Scan(&pos.Page, &pos.Block, &raw, &readAt)
 	if err == nil {
 		err = json.Unmarshal([]byte(raw), &device)
 	}
@@ -203,7 +208,7 @@ type HistoryEntry struct {
 }
 
 func (p *Progress) History(user int64) ([]HistoryEntry, error) {
-	rows, err := p.db.Query("SELECT book_id,page,read_at FROM progress WHERE user_id=? ORDER BY read_at DESC,book_id", user)
+	rows, err := p.reads.Query("SELECT book_id,page,read_at FROM progress WHERE user_id=? ORDER BY read_at DESC,book_id", user)
 	if err != nil {
 		return nil, err
 	}

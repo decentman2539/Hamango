@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
+	"image/png"
 	"io"
 	"math/rand"
 	"net/http"
@@ -31,6 +32,19 @@ func TestReadingVariants(t *testing.T) {
 	}
 	z := zip.NewWriter(&data)
 	for i := 1; i <= 100; i++ {
+		if i == 4 {
+			f, err := z.Create("4.png")
+			if err != nil {
+				t.Fatal(err)
+			}
+			// A mostly white page can have a small transfer and a huge decode.
+			img := image.NewGray(image.Rect(0, 0, 3600, 4800))
+			rand.New(rand.NewSource(50)).Read(img.Pix[:350000])
+			if err := png.Encode(f, img); err != nil {
+				t.Fatal(err)
+			}
+			continue
+		}
 		f, err := z.Create(fmt.Sprintf("%d.jpg", i))
 		if err != nil {
 			t.Fatal(err)
@@ -38,6 +52,8 @@ func TestReadingVariants(t *testing.T) {
 		src := small.Bytes()
 		if i == 1 {
 			src = large.Bytes()
+		} else if i == 3 {
+			src = append(bytes.Clone(large.Bytes()), make([]byte, 4<<20)...)
 		}
 		if _, err = f.Write(src); err != nil {
 			t.Fatal(err)
@@ -86,6 +102,31 @@ func TestReadingVariants(t *testing.T) {
 		thumb := get(save+"&thumbnail=1", tag, secret, "")
 		if c, err := jpeg.DecodeConfig(thumb.Body); err != nil || c.Width > 320 {
 			t.Fatal("thumbnail variant lost")
+		}
+	})
+	t.Run("large-only", func(t *testing.T) {
+		// An ordinary page stays original even when a smaller version is cached.
+		if w := get("/pages/1?quality=large", "", secret, ""); !bytes.Equal(w.Body.Bytes(), large.Bytes()) {
+			t.Fatal("ordinary image was reduced")
+		}
+		w := get("/pages/3?quality=large", "", secret, "")
+		cfg, err := jpeg.DecodeConfig(w.Body)
+		if err != nil || cfg.Width != 1200 || w.Body.Len() >= large.Len() {
+			t.Fatalf("large-only width=%d: %v", cfg.Width, err)
+		}
+		if tag := w.Header().Get("ETag"); tag != "" && get("/pages/3", tag, secret, "").Code != 200 {
+			t.Fatal("large-only validator reused for original")
+		}
+	})
+	t.Run("high-resolution-png", func(t *testing.T) {
+		raw := get("/pages/4", "", secret, "")
+		if raw.Body.Len() >= 1<<20 || raw.Body.Len() < 256<<10 {
+			t.Fatalf("fixture size %d", raw.Body.Len())
+		}
+		w := get("/pages/4?quality=large", raw.Header().Get("ETag"), secret, "")
+		cfg, _, err := image.DecodeConfig(w.Body)
+		if err != nil || cfg.Width != 1200 || cfg.Height != 1600 {
+			t.Fatalf("high resolution page: %d %dx%d %v", w.Code, cfg.Width, cfg.Height, err)
 		}
 	})
 	t.Run("dimensions", func(t *testing.T) {

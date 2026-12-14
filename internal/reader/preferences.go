@@ -23,7 +23,7 @@ var ErrPreferences = errors.New("无效的阅读设置")
 
 func (p *Progress) Preferences(user int64) (Preferences, error) {
 	var value Preferences
-	err := p.db.QueryRow("SELECT direction,scale,swipe,background,layout,paged_layout,continuous_scale,page_gap,side_padding,animate,always_fullscreen FROM reader_preferences WHERE user_id=?", user).Scan(&value.Direction, &value.Scale, &value.Swipe, &value.Background, &value.Layout, &value.PagedLayout, &value.ContinuousScale, &value.PageGap, &value.SidePadding, &value.Animate, &value.AlwaysFullscreen)
+	err := p.reads.QueryRow("SELECT direction,scale,swipe,background,layout,paged_layout,continuous_scale,page_gap,side_padding,animate,always_fullscreen FROM reader_preferences WHERE user_id=?", user).Scan(&value.Direction, &value.Scale, &value.Swipe, &value.Background, &value.Layout, &value.PagedLayout, &value.ContinuousScale, &value.PageGap, &value.SidePadding, &value.Animate, &value.AlwaysFullscreen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Preferences{Direction: "ltr", Scale: "screen", Background: "black", Layout: "single", PagedLayout: "single", ContinuousScale: "width"}, nil
 	}

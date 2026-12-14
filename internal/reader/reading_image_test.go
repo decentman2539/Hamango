@@ -16,12 +16,18 @@ import (
 	"time"
 )
 
+func readTestImage(c *Covers, ctx context.Context, path string, n int, version string) ([]byte, error) {
+	page := ReadingPage{Path: path, Number: n}
+	defer page.Close()
+	return c.ReadingImage(ctx, &page, version)
+}
+
 func TestSmallReadingPageSkipsBusyRenderer(t *testing.T) {
 	c := testCovers(t)
 	c.budget = newRenderBudget(0)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	if data, err := c.ReadingImage(ctx, "testdata/jpeg-orientation.cbz", 1, "small"); err != nil || data != nil {
+	if data, err := readTestImage(c, ctx, "testdata/jpeg-orientation.cbz", 1, "small"); err != nil || data != nil {
 		t.Fatalf("expected immediate original fallback while renderer is full, got %d bytes and %v", len(data), err)
 	}
 }
@@ -67,29 +73,29 @@ func TestReadingCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	data, err := c.ReadingImage(ctx, path, 1, "a")
+	data, err := readTestImage(c, ctx, path, 1, "a")
 	cfg, decodeErr := jpeg.DecodeConfig(bytes.NewReader(data))
 	if err != nil || decodeErr != nil || cfg.Width != 1800 || cfg.Height != 1200 {
 		t.Fatalf("%+v: %v, %v", cfg, err, decodeErr)
 	}
 	for page := 2; page <= 5; page++ {
-		if data, _ := c.ReadingImage(ctx, path, page, ""); data != nil {
+		if data, _ := readTestImage(c, ctx, path, page, ""); data != nil {
 			t.Fatalf("unexpected conversion of page %d", page)
 		}
 	}
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	hit, err := c.ReadingImage(ctx, path, 1, "a")
+	hit, err := readTestImage(c, ctx, path, 1, "a")
 	if err != nil || !bytes.Equal(hit, data) {
 		t.Fatalf("cache missed: %v", err)
 	}
-	if miss, _ := c.ReadingImage(ctx, path, 1, "b"); miss != nil {
+	if miss, _ := readTestImage(c, ctx, path, 1, "b"); miss != nil {
 		t.Fatal("file version not checked")
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := c.ReadingImage(canceled, path, 1, "a"); !errors.Is(err, context.Canceled) {
+	if _, err := readTestImage(c, canceled, path, 1, "a"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("unexpected error %v", err)
 	}
 }
@@ -148,19 +154,28 @@ func TestReadingCacheRestart(t *testing.T) {
 	if err := errors.Join(z.Close(), f.Close()); err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
-	want, err := c.ReadingImage(ctx, path, 1, "first")
+	ctx := WithCacheBook(context.Background(), "reading-book")
+	want, err := readTestImage(c, ctx, path, 1, "first")
 	if err != nil || len(want) == 0 {
 		t.Fatalf("initial conversion: %v", err)
+	}
+	var id string
+	if err := c.reads.QueryRow("SELECT book_id FROM reading_images WHERE version='first'").Scan(&id); err != nil || id != "reading-book" {
+		t.Fatalf("reading cache owner: %q, %v", id, err)
+	}
+	c.clearPageMemory()
+	if _, ok := c.reading.get("first"); ok {
+		t.Fatal("retained in-memory reading copy after clearing")
 	}
 	restarted, err := NewCovers(c.db)
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { restarted.Close() })
 	restarted.budget = newRenderBudget(0)
 	for _, version := range []string{"first", "replaced", ""} {
 		short, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
-		got, err := restarted.ReadingImage(short, path, 1, version)
+		got, err := readTestImage(restarted, short, path, 1, version)
 		cancel()
 		if version == "first" {
 			if err != nil || !bytes.Equal(got, want) {
@@ -170,19 +185,10 @@ func TestReadingCacheRestart(t *testing.T) {
 			t.Fatalf("stale hit for %q: %v", version, err)
 		}
 	}
-	for i := range 65 {
-		if _, err := c.db.Exec("INSERT INTO reading_images VALUES (?,?)", fmt.Sprint(i), []byte{1}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var count, stale int
-	if err := c.db.QueryRow("SELECT count(*), sum(version='first') FROM reading_images").Scan(&count, &stale); err != nil || count != 64 || stale != 0 {
-		t.Fatalf("eviction: %d entries, %d stale, %v", count, stale, err)
-	}
-	if _, err := c.db.Exec("DROP TABLE reading_images"); err != nil {
+	if _, err := c.cache.Exec("DROP TABLE reading_images"); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := c.ReadingImage(ctx, path, 1, "new"); err != nil || !bytes.Equal(got, want) {
+	if got, err := readTestImage(c, ctx, path, 1, "new"); err != nil || !bytes.Equal(got, want) {
 		t.Fatalf("broken cache prevented delivery: %v", err)
 	}
 }

@@ -19,6 +19,7 @@ func TestCoverCandidates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer store.Close()
 	ctx := context.Background()
 	for _, n := range []int{20, 30} {
 		var imageBytes bytes.Buffer

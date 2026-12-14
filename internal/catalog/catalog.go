@@ -643,11 +643,7 @@ func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChang
 				continue
 			}
 			if pending == nil {
-				select {
-				case pending = <-lib.fileChanges:
-				default:
-					pending = make(map[string]struct{})
-				}
+				pending = lib.pendingChanges()
 			}
 			pending[b.ID] = struct{}{}
 		}
@@ -673,16 +669,50 @@ func (lib *Library) FileChanges() <-chan map[string]struct{} {
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
 	if lib.fileChanges == nil {
-		lib.fileChanges = make(chan map[string]struct{}, 1)
-		if len(lib.books) > 0 {
-			ids := make(map[string]struct{}, len(lib.books))
-			for id := range lib.byID {
-				ids[id] = struct{}{}
-			}
-			lib.fileChanges <- ids
-		}
+		lib.queueWarm("")
 	}
 	return lib.fileChanges
+}
+
+// QueueCoverWarm coalesces manual requests with the scan worker's pending IDs.
+func (lib *Library) QueueCoverWarm(library string) error {
+	lib.scanMu.Lock()
+	defer lib.scanMu.Unlock()
+	if library != "" {
+		var id string
+		if err := lib.sourceReader.QueryRow("SELECT id FROM library_roots WHERE id=?", library).Scan(&id); err != nil {
+			return err
+		}
+	}
+	lib.queueWarm(library)
+	return nil
+}
+
+// All producers hold scanMu. A manual request can race the initial subscription.
+func (lib *Library) queueWarm(library string) {
+	if lib.fileChanges == nil {
+		lib.fileChanges = make(chan map[string]struct{}, 1)
+		library = ""
+	}
+	pending := lib.pendingChanges()
+	for i := range lib.books {
+		b := &lib.books[i]
+		if library == "" || b.LibraryID == library {
+			pending[b.ID] = struct{}{}
+		}
+	}
+	if len(pending) > 0 {
+		lib.fileChanges <- pending
+	}
+}
+
+func (lib *Library) pendingChanges() map[string]struct{} {
+	select {
+	case pending := <-lib.fileChanges:
+		return pending
+	default:
+		return make(map[string]struct{})
+	}
 }
 
 func (lib *Library) matchesScan(source Source, files []scan.File, edits map[string]MetadataEdit) bool {

@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
-	"database/sql"
 	"errors"
 	"image"
 	"image/color"
@@ -16,7 +15,6 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"time"
 
@@ -27,47 +25,16 @@ import (
 	obs "mangagopher/internal/observability"
 )
 
-type Covers struct {
-	db      *sql.DB
-	budget  *renderBudget
-	reading readingCache
-	cards   readingCache
-}
-
-func NewCovers(db *sql.DB) (*Covers, error) {
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS covers (
- book_id TEXT PRIMARY KEY, page INTEGER NOT NULL DEFAULT 1,
- version TEXT NOT NULL DEFAULT '', thumbnail BLOB, card BLOB, first_preview BLOB) WITHOUT ROWID;
- CREATE TABLE IF NOT EXISTS page_previews (version TEXT UNIQUE NOT NULL, thumbnail BLOB NOT NULL);
- CREATE TABLE IF NOT EXISTS reading_images (version TEXT UNIQUE NOT NULL, image BLOB NOT NULL CHECK(length(image) BETWEEN 1 AND 1048576));
- CREATE TRIGGER IF NOT EXISTS trim_reading_images AFTER INSERT ON reading_images BEGIN
-   DELETE FROM reading_images WHERE rowid <= NEW.rowid - 64;
- END;
- CREATE TABLE IF NOT EXISTS cover_candidates(id INTEGER PRIMARY KEY AUTOINCREMENT, book_id TEXT NOT NULL, thumbnail BLOB NOT NULL, UNIQUE(book_id,thumbnail));
- INSERT OR IGNORE INTO cover_candidates(book_id,thumbnail) SELECT book_id,thumbnail FROM covers WHERE version='uploaded';`)
-	if err != nil {
-		return nil, err
-	}
-	for _, column := range []string{"card", "first_preview"} {
-		var exists bool
-		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('covers') WHERE name=?)", column).Scan(&exists); err != nil {
-			return nil, err
-		}
-		if !exists {
-			if _, err := db.Exec("ALTER TABLE covers ADD COLUMN " + column + " BLOB"); err != nil {
-				return nil, err
-			}
-		}
-	}
-	return &Covers{db: db, budget: newRenderBudget(renderCores())}, nil
-}
-
 func (c *Covers) Select(id string, page, total int) error {
 	if page < 1 || page > total {
 		return errors.New("封面页码超出范围")
 	}
-	_, err := c.db.Exec(`INSERT INTO covers(book_id,page) VALUES(?,?) ON CONFLICT(book_id)
- DO UPDATE SET page=excluded.page,thumbnail=NULL,card=NULL,first_preview=NULL,version='' WHERE covers.page<>excluded.page OR covers.version='uploaded'`, id, page)
+	if page == 1 {
+		_, err := c.db.Exec("DELETE FROM cover_choices WHERE book_id=?", id)
+		return err
+	}
+	_, err := c.db.Exec(`INSERT INTO cover_choices(book_id,page) VALUES(?,?) ON CONFLICT(book_id)
+ DO UPDATE SET page=excluded.page,candidate_id=NULL`, id, page)
 	return err
 }
 
@@ -76,50 +43,6 @@ func coverVersion(path, version string) string {
 		return "epub-cover-2:" + version
 	}
 	return "cover-5:" + version
-}
-
-func (c *Covers) Image(ctx context.Context, id, path, version string, total int) ([]byte, error) {
-	return c.image(ctx, id, path, coverVersion(path, version), total, foreground)
-}
-
-// BookCard reads only the required variant. A zero-length BLOB reuses the
-// regular cover, while NULL means that the card still needs to be prepared.
-func (c *Covers) BookCard(ctx context.Context, id, path, version string, total int) ([]byte, error) {
-	version = coverVersion(path, version)
-	var card []byte
-	err := c.db.QueryRowContext(ctx, `SELECT CASE WHEN length(card)=0 THEN thumbnail ELSE card END
- FROM covers WHERE book_id=? AND (version=? OR version='uploaded') AND card IS NOT NULL`, id, version).Scan(&card)
-	if errors.Is(err, sql.ErrNoRows) {
-		return c.prepareCard(ctx, id, path, version, total, foreground)
-	}
-	if err == nil {
-		noteCache(ctx, true)
-		obs.Note(ctx, slog.String("card_cache", "stored"))
-	}
-	return card, err
-}
-
-func (c *Covers) prepareCard(ctx context.Context, id, path, version string, total int, priority renderPriority) ([]byte, error) {
-	cover, err := c.image(ctx, id, path, version, total, priority)
-	if err != nil {
-		return nil, err
-	}
-	card, err := c.cardImage(ctx, cover, priority)
-	if err == nil {
-		// Never attach an old card to a cover replaced during resize.
-		start := time.Now()
-		_, err = c.db.ExecContext(ctx, "UPDATE covers SET card=? WHERE book_id=? AND card IS NULL AND thumbnail=?", card, id, cover)
-		if err != nil && ctx.Err() == nil {
-			obs.Event(ctx, "cache.card_write", start, err, slog.String("book_id", id))
-		}
-	}
-	if err != nil && (priority == backfill || ctx.Err() != nil) {
-		return nil, err
-	}
-	if len(card) == 0 {
-		return cover, nil
-	}
-	return card, nil
 }
 
 // Series artwork is independent of any one volume. Cache it by content.
@@ -190,167 +113,12 @@ func (c *Covers) cardImage(ctx context.Context, cover []byte, priority renderPri
 // when a render is needed so a sampled failure can be traced to its source.
 type warmBookKey struct{}
 
-// WarmCover returns true if all required variants were already present.
-// A normal restart only checks metadata, without reading the stored JPEGs.
-func (c *Covers) WarmCover(ctx context.Context, id, path, version string, total int) (bool, error) {
-	version = coverVersion(path, version)
-	var cardReady, missingFirst bool
-	err := c.db.QueryRowContext(ctx, `SELECT card IS NOT NULL, page=1 AND version<>'uploaded' AND first_preview IS NULL
- FROM covers WHERE book_id=? AND (version=? OR version='uploaded') AND thumbnail IS NOT NULL`, id, version).Scan(&cardReady, &missingFirst)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return false, err
-	}
-	if !cardReady || missingFirst {
-		ctx = context.WithValue(ctx, warmBookKey{}, id)
-	}
-	if !cardReady {
-		if _, err := c.prepareCard(ctx, id, path, version, total, backfill); err != nil {
-			return false, err
-		}
-	}
-	if missingFirst && !strings.EqualFold(filepath.Ext(path), ".epub") {
-		// A cached cover alone cannot tell us whether it was cropped. Keep
-		// serving it while recovering the full first page, once, when idle.
-		_, err := c.budget.run(ctx, "", backfill, func() ([]byte, error) {
-			var first []byte
-			if _, err := c.budget.renderThumbnail(ctx, path, 1, backfill, &first); err != nil {
-				return nil, err
-			}
-			_, err := c.db.ExecContext(ctx, `UPDATE covers SET first_preview=? WHERE book_id=? AND page=1
- AND version=? AND first_preview IS NULL`, first, id, version)
-			return nil, err
-		})
-		return false, err
-	}
-	return cardReady, nil
-}
-
-func (c *Covers) image(ctx context.Context, id, path, version string, total int, priority renderPriority) ([]byte, error) {
-	selected, thumbnail, err := c.cached(ctx, id, version)
-	if err == nil {
-		noteCache(ctx, len(thumbnail) > 0)
-	}
-	if err != nil || len(thumbnail) > 0 {
-		return thumbnail, err
-	}
-	key := "cover:" + id + ":" + version + ":" + strconv.Itoa(selected)
-	return c.budget.run(ctx, key, priority, func() ([]byte, error) {
-		selected, thumbnail, err := c.cached(ctx, id, version)
-		if err != nil || len(thumbnail) > 0 {
-			return thumbnail, err
-		}
-		page := selected
-		if page > total {
-			page = 1
-		}
-		var first []byte
-		var preview *[]byte
-		if page == 1 {
-			preview = &first
-		}
-		data, err := c.budget.renderThumbnail(ctx, path, page, priority, preview)
-		if err != nil {
-			return nil, err
-		}
-		// The worker may have been rendering while the library was removed.
-		query := `INSERT INTO covers(book_id,page,version,thumbnail,first_preview) SELECT ?1,?2,?3,?4,?5`
-		if priority == backfill {
-			query += ` WHERE EXISTS(SELECT 1 FROM shelf WHERE id=?1)`
-		}
-		_, err = c.db.ExecContext(ctx, query+`
- ON CONFLICT(book_id) DO UPDATE SET version=excluded.version,thumbnail=excluded.thumbnail,first_preview=excluded.first_preview,card=NULL
- WHERE covers.page=excluded.page AND covers.version<>'uploaded'`, id, selected, version, data, first)
-		return data, err
-	})
-}
-
 func noteCache(ctx context.Context, hit bool) {
 	state := "miss"
 	if hit {
 		state = "hit"
 	}
 	obs.Note(ctx, slog.String("cache", state))
-}
-
-func (c *Covers) cached(ctx context.Context, id, version string) (int, []byte, error) {
-	var page int
-	var thumbnail []byte
-	err := c.db.QueryRowContext(ctx, "SELECT page, CASE WHEN version=? OR version='uploaded' THEN thumbnail END FROM covers WHERE book_id=?", version, id).Scan(&page, &thumbnail)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 1, nil, nil
-	}
-	return page, thumbnail, err
-}
-
-func (c *Covers) FirstPreview(ctx context.Context, id, path, version string) ([]byte, error) {
-	var data []byte
-	err := c.db.QueryRowContext(ctx, `SELECT CASE WHEN length(first_preview)=0 THEN thumbnail ELSE first_preview END
- FROM covers WHERE book_id=? AND version=? AND page=1 AND first_preview IS NOT NULL`, id, coverVersion(path, version)).Scan(&data)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err == nil {
-		noteCache(ctx, true)
-	}
-	return data, err
-}
-
-func (c *Covers) Preview(ctx context.Context, path string, page int, version string) ([]byte, error) {
-	return c.preview(ctx, path, page, version, foreground)
-}
-
-// WarmPreview never waits behind a foreground render or transfers the JPEG.
-func (c *Covers) WarmPreview(ctx context.Context, path string, page int, version string) error {
-	if version == "" {
-		return nil
-	}
-	// Adjacent windows overlap. An index lookup avoids loading cached JPEGs.
-	var ready bool
-	err := c.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM page_previews WHERE version=?)", version).Scan(&ready)
-	if err != nil || ready {
-		return err
-	}
-	_, err = c.preview(ctx, path, page, version, speculative)
-	return err
-}
-
-func (c *Covers) preview(ctx context.Context, path string, page int, version string, priority renderPriority) ([]byte, error) {
-	cached := func() ([]byte, error) {
-		if version == "" {
-			return nil, nil
-		}
-		var data []byte
-		err := c.db.QueryRowContext(ctx, "SELECT thumbnail FROM page_previews WHERE version=?", version).Scan(&data)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
-		}
-		return data, err
-	}
-	if priority == foreground {
-		hit, err := cached()
-		if err == nil {
-			noteCache(ctx, hit != nil)
-		}
-		if err != nil || hit != nil {
-			return hit, err
-		}
-	}
-	return c.budget.run(ctx, version, priority, func() ([]byte, error) {
-		if hit, err := cached(); err != nil || hit != nil {
-			return hit, err
-		}
-		data, err := c.budget.renderThumbnail(ctx, path, page, priority, nil)
-		if err == nil && version != "" {
-			// A failed cache write need not fail an online image.
-			saved := time.Now()
-			_, writeErr := c.db.ExecContext(ctx, `INSERT OR IGNORE INTO page_previews VALUES(?,?);
- DELETE FROM page_previews WHERE rowid <= (SELECT max(rowid)-2048 FROM page_previews)`, version, data)
-			if writeErr != nil {
-				obs.Event(ctx, "cache.preview_write", saved, writeErr)
-			}
-		}
-		return data, err
-	})
 }
 
 // For an automatic front cover, firstPreview receives the uncropped page
@@ -428,7 +196,7 @@ func (c *Covers) Upload(ctx context.Context, id string, image []byte) error {
 	if _, err := tx.ExecContext(ctx, "INSERT OR IGNORE INTO cover_candidates(book_id,thumbnail) VALUES(?,?)", id, thumbnail); err != nil {
 		return err
 	}
-	if err := selectUploadedCover(ctx, tx, id, thumbnail); err != nil {
+	if _, err := tx.ExecContext(ctx, chooseUpload+"thumbnail=?"+replaceChoice, id, thumbnail); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -734,14 +502,4 @@ func thumbnailSize(w, h, orientation int, firstCover bool) (int, int, bool) {
 		return h, w, cropLeft
 	}
 	return w, h, cropLeft
-}
-
-func (c *Covers) RemoveLibraryCovers(tx *sql.Tx, id string) error {
-	_, err := tx.Exec("DELETE FROM covers WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?); DELETE FROM cover_candidates WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?)", id, id)
-	return err
-}
-
-func (c *Covers) RemoveOfflineCovers(tx *sql.Tx, ids string) error {
-	_, err := tx.Exec("DELETE FROM covers WHERE book_id IN (SELECT value FROM json_each(?)); DELETE FROM cover_candidates WHERE book_id IN (SELECT value FROM json_each(?))", ids, ids)
-	return err
 }

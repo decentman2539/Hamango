@@ -16,6 +16,11 @@ import (
 
 func init() {
 	sql.Register("catalog-sqlite3", &sqlite3.SQLiteDriver{ConnectHook: func(conn *sqlite3.SQLiteConn) error {
+		// mmap_size is per connection. This caps the mapped address range,
+		// not resident memory, and lets readers share the OS page cache.
+		if _, err := conn.Exec("PRAGMA mmap_size=2147483648", nil); err != nil {
+			return err
+		}
 		if err := conn.RegisterFunc("unicode_lower", strings.ToLower, true); err != nil {
 			return err
 		}
@@ -32,7 +37,7 @@ func init() {
 }
 
 type Tags struct {
-	db              *sql.DB
+	db, reads       *sql.DB
 	recommendations recommendationIndex
 	filter          atomic.Pointer[tagIndex]
 }
@@ -57,14 +62,18 @@ func openDatabase(path, options string) (*sql.DB, error) {
 }
 
 func OpenTags(path string) (*Tags, error) {
+	return OpenTagsWithReader(path, nil)
+}
+
+// OpenTagsWithReader borrows the service's WAL pool for short interactive
+// queries. Large shelf queries and tag index builds use the catalog connection.
+func OpenTagsWithReader(path string, reads *sql.DB) (*Tags, error) {
 	db, err := OpenDatabase(path)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	// Scattered shelf lookups on the NAS otherwise pay for a read through
-	// the filesystem per SQLite page. This caps the address range, not RAM.
-	_, err = db.Exec(`PRAGMA mmap_size=2147483648;
+	_, err = db.Exec(`
  CREATE TABLE IF NOT EXISTS book_tags (
  book_id TEXT NOT NULL, tag TEXT NOT NULL,
  PRIMARY KEY(book_id,tag)
@@ -90,7 +99,10 @@ func OpenTags(path string) (*Tags, error) {
 		db.Close()
 		return nil, err
 	}
-	return &Tags{db: db}, nil
+	if reads == nil {
+		reads = db
+	}
+	return &Tags{db: db, reads: reads}, nil
 }
 
 func (s *Tags) Close() error { return s.db.Close() }

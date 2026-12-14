@@ -186,6 +186,7 @@ func TestAVIFConcurrentPreviews(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer covers.Close()
 	const path = "testdata/colors-avif.cbz"
 	ctx := context.Background()
 	var wg sync.WaitGroup
@@ -284,18 +285,20 @@ func TestSpreadFirstPageOnlyCropsGeneratedCover(t *testing.T) {
 	}
 	preview, err := store.Preview(ctx, path, 1, "preview")
 	check(false, preview, err)
-	if _, err := store.db.Exec("INSERT INTO covers(book_id,page,version,thumbnail) VALUES('book',1,'cover-4:v1',?)", preview); err != nil {
+	if _, err := store.cache.Exec("INSERT INTO cover_state(book_id,page,version,thumbnail) VALUES('book',1,'cover-4:v1',?); INSERT INTO cover_images VALUES('book',0,?)", len(preview), preview); err != nil {
 		t.Fatal(err)
 	}
 	cover, err := store.Image(ctx, "book", path, "v1", 2)
 	check(true, cover, err)
-	var first []byte
-	err = store.db.QueryRow("SELECT first_preview FROM covers WHERE book_id='book'").Scan(&first)
+	first, err := store.FirstPreview(ctx, "book", path, "v1")
 	check(false, first, err)
 	hit, err := store.Image(ctx, "book", "missing.cbz", "v1", 2)
 	check(true, hit, err)
 	// A cover created before first_preview existed could be a cropped spread.
-	if _, err := store.db.Exec("CREATE TABLE shelf(id TEXT PRIMARY KEY); INSERT INTO shelf VALUES('book'); UPDATE covers SET first_preview=NULL,card=x''"); err != nil {
+	if _, err := store.db.Exec("CREATE TABLE shelf(id TEXT PRIMARY KEY); INSERT INTO shelf VALUES('book')"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.cache.Exec("UPDATE cover_state SET first_preview=NULL,card=0; DELETE FROM cover_images WHERE kind=2"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.WarmCover(ctx, "book", path, "v1", 2); err != nil {
@@ -311,7 +314,7 @@ func TestSpreadFirstPageOnlyCropsGeneratedCover(t *testing.T) {
 	}
 	selected, err := store.Image(ctx, "book", path, "v1", 2)
 	check(false, selected, err)
-	if err := store.db.QueryRow("SELECT first_preview FROM covers WHERE book_id='book'").Scan(&first); err != nil || first != nil {
+	if first, err := store.FirstPreview(ctx, "book", path, "v1"); err != nil || first != nil {
 		t.Fatal("selected cover is not a first page preview", err)
 	}
 	uploaded, err := store.UploadThumbnail(ctx, raw.Bytes())
@@ -340,34 +343,36 @@ func TestCardBackfillFromStoredCover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer store.Close()
 	if _, err := store.WarmCover(ctx, "book", "missing.cbz", "v", 2); err != nil {
 		t.Fatal(err)
 	}
 	var card []byte
-	if err := db.QueryRow("SELECT card FROM covers WHERE book_id='book' AND page=2").Scan(&card); err != nil || len(card) == 0 || len(card) >= buf.Len() {
+	if err := store.cache.QueryRow("SELECT data FROM cover_images WHERE book_id='book' AND kind=1").Scan(&card); err != nil || len(card) == 0 || len(card) >= buf.Len() {
 		t.Fatal("card was not persisted from existing JPEG", len(card), err)
 	}
-	if _, err := db.Exec("CREATE TRIGGER prevent_rewrite BEFORE UPDATE ON covers BEGIN SELECT RAISE(ABORT,'unexpected rewrite'); END"); err != nil {
+	if _, err := store.cache.Exec("CREATE TRIGGER prevent_rewrite BEFORE UPDATE ON cover_state BEGIN SELECT RAISE(ABORT,'unexpected rewrite'); END"); err != nil {
 		t.Fatal(err)
 	}
 	store, err = NewCovers(db)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer store.Close()
 	if hit, err := store.WarmCover(ctx, "book", "missing.cbz", "v", 2); err != nil || !hit {
 		t.Fatal("restart should find the stored card", err)
 	}
 	if read, err := store.BookCard(ctx, "book", "missing.cbz", "v", 2); err != nil || !bytes.Equal(read, card) {
 		t.Fatal("stored card changed on read", err)
 	}
-	if _, err := db.Exec("DROP TRIGGER prevent_rewrite"); err != nil {
+	if _, err := store.cache.Exec("DROP TRIGGER prevent_rewrite"); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Select("book", 1, 2); err != nil {
 		t.Fatal(err)
 	}
-	if err := db.QueryRow("SELECT card FROM covers WHERE book_id='book'").Scan(&card); err != nil || card != nil {
-		t.Fatal("stale card after selection", err)
+	if _, err := store.BookCard(ctx, "book", "missing.cbz", "v", 2); err == nil {
+		t.Fatal("stale card after selection")
 	}
 }
 
@@ -382,6 +387,7 @@ func TestCoverSelectionAndCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer store.Close()
 	path := filepath.Join(t.TempDir(), "book.cbz")
 	file, err := os.Create(path)
 	if err != nil {
@@ -417,6 +423,7 @@ func TestCoverSelectionAndCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer reopened.Close()
 	if hit, err := reopened.Preview(context.Background(), "missing", 1, "v1"); err != nil || !bytes.Equal(hit, preview) {
 		t.Fatal("preview not reused", err)
 	}
@@ -562,6 +569,7 @@ func TestCachedCoverAvailableWhileGenerating(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer store.Close()
 	path := "testdata/jpeg-orientation.cbz"
 	want, err := store.Image(context.Background(), "cached", path, "v1", 8)
 	if err != nil {
@@ -599,6 +607,7 @@ func TestCanceledPreviewLeavesBusyQueue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer covers.Close()
 	covers.budget = newRenderBudget(0)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
 	defer cancel()
@@ -674,6 +683,7 @@ func TestUploadedCoverSurvivesVersionAndPageSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer store.Close()
 	var picture bytes.Buffer
 	if err := png.Encode(&picture, image.NewRGBA(image.Rect(0, 0, 640, 960))); err != nil {
 		t.Fatal(err)
@@ -686,6 +696,7 @@ func TestUploadedCoverSurvivesVersionAndPageSelection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer reopened.Close()
 	data, err := reopened.Image(ctx, "book", "missing.cbz", "new-version", 3)
 	if err != nil {
 		t.Fatal(err)

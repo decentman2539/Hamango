@@ -71,7 +71,7 @@ func TestMetadataFollowsArchiveExceptLockedFields(t *testing.T) {
 	if err != nil || book.Colorist != colorist || book.Edits.Inker == nil || book.Inker != "" {
 		t.Fatalf("creator overrides: %+v %v", book, err)
 	}
-	store := &Tags{db: db}
+	store := &Tags{db: db, reads: db}
 	for _, scope := range []string{lib.primaryID, testOtherLibrary} {
 		creators, err := store.ShelfCreators(context.Background(), []string{scope}, "")
 		if err != nil || (scope == lib.primaryID && len(creators) != 3) || (scope == testOtherLibrary && len(creators) != 0) {

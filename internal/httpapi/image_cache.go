@@ -1,0 +1,108 @@
+package httpapi
+
+import (
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"mangagopher/internal/catalog"
+	obs "mangagopher/internal/observability"
+	"mangagopher/internal/reader"
+)
+
+func registerImageCache(mux routes, lib *catalog.Library, covers *reader.Covers) {
+	mux.HandleFunc("GET /api/admin/image-cache", func(w http.ResponseWriter, r *http.Request) {
+		if !currentUser(r).Admin {
+			http.Error(w, "需要管理员权限", http.StatusForbidden)
+			return
+		}
+		stats, err := covers.CacheStats(r.Context())
+		if err != nil {
+			obs.Fail(w, err, "无法读取缓存统计", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		encodeJSON(w, stats)
+	})
+	// withAccounts already restricts both mutations to administrators.
+	for _, action := range []string{"clear", "warm"} {
+		mux.HandleFunc("POST /api/admin/image-cache/"+action, func(w http.ResponseWriter, r *http.Request) {
+			start := time.Now()
+			kind, library, ok := cacheRequest(http.MaxBytesReader(w, r.Body, 256), action)
+			if !ok || r.URL.RawQuery != "" {
+				http.Error(w, "无效的缓存类型或书库", http.StatusBadRequest)
+				return
+			}
+			// QueueCoverWarm verifies the source under the scan lock.
+			if action == "clear" && library != "" {
+				allowed, err := visibleLibraries(lib, r, library)
+				if err != nil {
+					obs.Fail(w, err, "无法读取书库", http.StatusInternalServerError)
+					return
+				}
+				if len(allowed) == 0 {
+					http.NotFound(w, r)
+					return
+				}
+			}
+			fields := []slog.Attr{slog.String("action", action), slog.String("kind", kind), slog.String("library_id", library)}
+			obs.Note(r.Context(), fields...)
+			var err error
+			if action == "clear" {
+				err = covers.ClearCache(r.Context(), kind, library)
+			} else {
+				err = lib.QueueCoverWarm(library)
+			}
+			switch {
+			case errors.Is(err, sql.ErrNoRows):
+				http.NotFound(w, r)
+			case err != nil:
+				obs.Fail(w, err, "无法维护图片缓存", http.StatusInternalServerError)
+			default:
+				obs.Event(r.Context(), "cache.admin", start, nil, fields...)
+				w.WriteHeader(http.StatusNoContent)
+			}
+		})
+	}
+}
+
+// Only an omitted library means all libraries. Reject duplicate keys, typos,
+// empty values and trailing content before passing a scope to a mutation.
+func cacheRequest(body io.Reader, action string) (kind, library string, ok bool) {
+	d := json.NewDecoder(body)
+	if token, err := d.Token(); err != nil || token != json.Delim('{') {
+		return "", "", false
+	}
+	for d.More() {
+		key, err := d.Token()
+		var value string
+		if err != nil || d.Decode(&value) != nil || value == "" {
+			return "", "", false
+		}
+		switch key {
+		case "library":
+			if library != "" || !catalog.ValidLibraryID(value) {
+				return "", "", false
+			}
+			library = value
+		case "kind":
+			if kind != "" || action != "clear" {
+				return "", "", false
+			}
+			switch value {
+			case "covers", "previews", "reading", "all":
+				kind = value
+			default:
+				return "", "", false
+			}
+		default:
+			return "", "", false
+		}
+	}
+	end, err := d.Token()
+	return kind, library, err == nil && end == json.Delim('}') && d.Decode(new(any)) == io.EOF && (kind != "" || action == "warm")
+}

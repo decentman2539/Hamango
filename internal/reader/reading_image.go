@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"errors"
+	"image/png"
 	"log/slog"
 	"sync"
 	"time"
@@ -14,29 +15,74 @@ import (
 	obs "mangagopher/internal/observability"
 )
 
+// ReadingPage owns at most one open archive for selection, rendering and
+// original fallback. An explicit save request may hit memory without opening it.
+type ReadingPage struct {
+	Path   string
+	Number int
+	source *archive.PageSource
+}
+
+func (p *ReadingPage) Source(ctx context.Context) (*archive.PageSource, error) {
+	if p.source == nil {
+		file, err := archive.LookupPage(ctx, p.Path, p.Number)
+		if err != nil {
+			return nil, err
+		}
+		p.source = &file
+	}
+	return p.source, nil
+}
+
+func (p *ReadingPage) Close() {
+	if p.source != nil {
+		p.source.Close()
+		p.source = nil
+	}
+}
+
+// LargeReadingImage also catches sparse scans that cost much more to decode
+// than their compressed byte count suggests. DecodeConfig reads only the PNG header.
+func LargeReadingImage(file *archive.PageSource) bool {
+	if file.Kind != "image/png" && file.Kind != "image/jpeg" {
+		return false
+	}
+	size := file.ImageBytes()
+	if size >= 4<<20 {
+		return true
+	}
+	if size < minReadingBytes || file.Kind != "image/png" {
+		return false
+	}
+	r, err := file.Open()
+	if err != nil {
+		return false
+	}
+	defer r.Close()
+	cfg, err := png.DecodeConfig(r)
+	return err == nil && int64(cfg.Width)*int64(cfg.Height) >= 16_000_000
+}
+
 // ReadingImage returns a smaller JPEG or WebP, or nil to stream the original.
 // The version includes the page, source file identity and output variant.
-func (c *Covers) ReadingImage(ctx context.Context, path string, page int, version string) ([]byte, error) {
+func (c *Covers) ReadingImage(ctx context.Context, page *ReadingPage, version string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	epoch := c.epoch.Load()
 	if data, ok := c.reading.get(version); ok {
+		c.readingCounts.record(true)
 		obs.Note(ctx, slog.String("cache", "memory"))
 		return data, nil
 	}
 	obs.Note(ctx, slog.String("cache", "bypass"))
 	// Only work that might decode pixels needs to queue behind a renderer.
-	volume, err := archive.OpenForReading(ctx, path)
+	file, err := page.Source(ctx)
 	if err != nil {
 		return nil, err
 	}
-	defer volume.Close()
-	if page < 1 || page > len(volume.Pages) {
-		return nil, archive.ErrPageMissing
-	}
-	file := volume.Pages[page-1]
 	size := file.ImageBytes()
-	kind := archive.ImageType(file.Name)
+	kind := file.Kind
 	if size < minReadingBytes || (kind != "image/jpeg" && kind != "image/png") {
 		return nil, nil
 	}
@@ -46,13 +92,26 @@ func (c *Covers) ReadingImage(ctx context.Context, path string, page int, versio
 	if persist {
 		start := time.Now()
 		var hit []byte
-		if err := c.db.QueryRowContext(ctx, "SELECT image FROM reading_images WHERE version=?", version).Scan(&hit); err == nil {
+		if err := c.reads.QueryRowContext(ctx, "SELECT image FROM reading_images WHERE version=?", version).Scan(&hit); err == nil {
+			c.readingCounts.record(true)
 			obs.Note(ctx, slog.String("cache", "disk"))
-			c.reading.put(version, hit)
+			if !c.cacheMu.TryRLock() {
+				return hit, nil
+			}
+			if c.epoch.Load() == epoch {
+				c.reading.put(version, hit)
+			}
+			c.cacheMu.RUnlock()
 			return hit, nil
 		} else if !errors.Is(err, sql.ErrNoRows) {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			obs.Event(ctx, "cache.reading_read", start, err)
 		}
+	}
+	if version != "" {
+		c.readingCounts.record(false)
 	}
 	noteCache(ctx, false)
 	return c.budget.run(ctx, version, readingPage, func() ([]byte, error) {
@@ -69,16 +128,23 @@ func (c *Covers) ReadingImage(ctx context.Context, path string, page int, versio
 		if uint64(len(data)) > readingByteLimit(size) {
 			data = nil
 		}
+		if !c.cacheMu.TryRLock() {
+			return data, ctx.Err()
+		}
+		defer c.cacheMu.RUnlock()
+		if c.epoch.Load() != epoch {
+			return data, ctx.Err()
+		}
 		c.reading.put(version, data)
 		if persist && len(data) > 0 && len(data) <= 1<<20 {
 			// Cache failures must not turn a successful conversion into an
 			// original download. The insert trigger bounds the FIFO atomically.
 			start := time.Now()
-			if _, err := c.db.ExecContext(ctx, "INSERT OR IGNORE INTO reading_images VALUES(?,?)", version, data); err != nil {
+			if _, err := c.cache.ExecContext(ctx, "INSERT OR IGNORE INTO reading_images(version,book_id,image) VALUES(?,?,?)", version, cacheBook(ctx), data); err != nil {
 				obs.Event(ctx, "cache.reading_write", start, err)
 			}
 		}
-		return data, nil
+		return data, ctx.Err()
 	})
 }
 
@@ -133,6 +199,15 @@ type readingCache struct {
 	originals map[string]struct{}
 	order     []string
 	next      int
+}
+
+func (c *Covers) clearPageMemory() { c.reading.clear() }
+
+func (c *readingCache) clear() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries, c.originals, c.order = nil, nil, nil
+	c.bytes, c.next = 0, 0
 }
 
 func (c *readingCache) get(version string) ([]byte, bool) {

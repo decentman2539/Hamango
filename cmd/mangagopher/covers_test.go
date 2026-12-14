@@ -22,6 +22,7 @@ func TestWarmCoversOnStartupAndAdd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer covers.Close()
 	makeLibrary := func() string {
 		dir := t.TempDir()
 		data, err := os.ReadFile("../../internal/reader/testdata/jpeg-orientation.cbz")
@@ -48,11 +49,12 @@ func TestWarmCoversOnStartupAndAdd(t *testing.T) {
 	wait := func(want int) {
 		t.Helper()
 		for {
-			var count int
-			if err := db.QueryRow("SELECT count(*) FROM covers WHERE thumbnail IS NOT NULL AND card IS NOT NULL").Scan(&count); err != nil {
+			s, err := covers.CacheStats(ctx)
+			count := int(s.Covers.Count)
+			if err != nil {
 				t.Fatal(err)
 			}
-			if count == want {
+			if count == want && !s.Warm.Running {
 				return
 			}
 			select {
@@ -64,7 +66,7 @@ func TestWarmCoversOnStartupAndAdd(t *testing.T) {
 	}
 	wait(1)
 	var page int
-	if err := db.QueryRow("SELECT page FROM covers WHERE book_id=?", book.ID).Scan(&page); err != nil || page != 2 {
+	if err := db.QueryRow("SELECT page FROM cover_choices WHERE book_id=?", book.ID).Scan(&page); err != nil || page != 2 {
 		t.Fatal("lost selected page", page, err)
 	}
 	added, err := lib.AddLibrary("extra", makeLibrary())
@@ -72,11 +74,18 @@ func TestWarmCoversOnStartupAndAdd(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait(2)
-	var previews int
-	if err := db.QueryRow("SELECT count(*) FROM covers WHERE page=1 AND length(first_preview)=0").Scan(&previews); err != nil || previews != 1 {
-		t.Fatal("ordinary first page should reuse its cover", previews, err)
-	}
 	removed := lib.List()[1]
+	if img, err := covers.FirstPreview(ctx, removed.ID, removed.Path, removed.FileVersion()); err != nil || len(img) == 0 {
+		t.Fatal("missing first preview", err)
+	}
+	if err := covers.ClearCache(ctx, "covers", added.ID); err != nil {
+		t.Fatal(err)
+	}
+	wait(1)
+	if err := lib.QueueCoverWarm(added.ID); err != nil {
+		t.Fatal(err)
+	}
+	wait(2)
 	if err := lib.RemoveLibrary(added.ID, covers.RemoveLibraryCovers); err != nil {
 		t.Fatal(err)
 	}

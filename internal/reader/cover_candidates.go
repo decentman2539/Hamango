@@ -11,8 +11,8 @@ type CoverCandidate struct {
 }
 
 func (c *Covers) Candidates(ctx context.Context, book string) ([]CoverCandidate, error) {
-	rows, err := c.db.QueryContext(ctx, `SELECT a.id,coalesce(c.version='uploaded' AND c.thumbnail=a.thumbnail,0)
- FROM cover_candidates a LEFT JOIN covers c ON c.book_id=a.book_id WHERE a.book_id=? ORDER BY a.id DESC`, book)
+	rows, err := c.catalogReads.QueryContext(ctx, `SELECT a.id,coalesce(c.candidate_id=a.id,0)
+ FROM cover_candidates a LEFT JOIN cover_choices c ON c.book_id=a.book_id WHERE a.book_id=? ORDER BY a.id DESC`, book)
 	if err != nil {
 		return nil, err
 	}
@@ -30,30 +30,25 @@ func (c *Covers) Candidates(ctx context.Context, book string) ([]CoverCandidate,
 
 func (c *Covers) CandidateImage(ctx context.Context, book string, id int64) ([]byte, error) {
 	var image []byte
-	err := c.db.QueryRowContext(ctx, "SELECT thumbnail FROM cover_candidates WHERE book_id=? AND id=?", book, id).Scan(&image)
+	err := c.catalogReads.QueryRowContext(ctx, "SELECT thumbnail FROM cover_candidates WHERE book_id=? AND id=?", book, id).Scan(&image)
 	return image, err
 }
 
-func selectUploadedCover(ctx context.Context, tx *sql.Tx, book string, image []byte) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO covers(book_id,page,version,thumbnail) VALUES(?,1,'uploaded',?)
- ON CONFLICT(book_id) DO UPDATE SET page=1,version=excluded.version,thumbnail=excluded.thumbnail,card=NULL,first_preview=NULL`, book, image)
-	return err
-}
+const chooseUpload = `INSERT INTO cover_choices(book_id,page,candidate_id) SELECT book_id,1,id FROM cover_candidates
+ WHERE book_id=? AND `
+const replaceChoice = ` ON CONFLICT(book_id) DO UPDATE SET page=1,candidate_id=excluded.candidate_id`
 
 func (c *Covers) SelectCandidate(ctx context.Context, book string, id int64) error {
-	tx, err := c.db.BeginTx(ctx, nil)
+	result, err := c.db.ExecContext(ctx, chooseUpload+"id=?"+replaceChoice, book, id)
 	if err != nil {
 		return err
 	}
-	defer tx.Rollback()
-	var image []byte
-	if err := tx.QueryRowContext(ctx, "SELECT thumbnail FROM cover_candidates WHERE book_id=? AND id=?", book, id).Scan(&image); err != nil {
+	if n, err := result.RowsAffected(); err != nil {
 		return err
+	} else if n == 0 {
+		return sql.ErrNoRows
 	}
-	if err := selectUploadedCover(ctx, tx, book, image); err != nil {
-		return err
-	}
-	return tx.Commit()
+	return nil
 }
 
 func (c *Covers) DeleteCandidate(ctx context.Context, book string, id int64) error {
@@ -62,11 +57,10 @@ func (c *Covers) DeleteCandidate(ctx context.Context, book string, id int64) err
 		return err
 	}
 	defer tx.Rollback()
-	var image []byte
-	if err := tx.QueryRowContext(ctx, "DELETE FROM cover_candidates WHERE book_id=? AND id=? RETURNING thumbnail", book, id).Scan(&image); err != nil {
+	if err := tx.QueryRowContext(ctx, "DELETE FROM cover_candidates WHERE book_id=? AND id=? RETURNING id", book, id).Scan(&id); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM covers WHERE book_id=? AND version='uploaded' AND thumbnail=?", book, image); err != nil {
+	if _, err := tx.ExecContext(ctx, "DELETE FROM cover_choices WHERE book_id=? AND candidate_id=?", book, id); err != nil {
 		return err
 	}
 	return tx.Commit()

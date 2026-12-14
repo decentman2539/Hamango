@@ -45,11 +45,6 @@ func run() int {
 	if err := os.MkdirAll(filepath.Dir(*state), 0700); err != nil {
 		return failed("state_directory", err)
 	}
-	tags, err := catalog.OpenTags(*state)
-	if err != nil {
-		return failed("tags", err)
-	}
-	defer tags.Close()
 	db, err := catalog.OpenDatabase(*state)
 	if err != nil {
 		return failed("database", err)
@@ -61,14 +56,20 @@ func run() int {
 		return failed("accounts", err)
 	}
 	defer reads.Close()
-	progress, err := reader.New(db)
+	tags, err := catalog.OpenTagsWithReader(*state, reads)
+	if err != nil {
+		return failed("tags", err)
+	}
+	defer tags.Close()
+	progress, err := reader.NewWithReader(db, reads)
 	if err != nil {
 		return failed("progress", err)
 	}
-	covers, err := reader.NewCovers(db)
+	covers, err := reader.NewCoversWithReader(db, reads)
 	if err != nil {
 		return failed("covers", err)
 	}
+	defer covers.Close()
 	lists, err := catalog.NewReadLists(db)
 	if err != nil {
 		return failed("read_lists", err)
@@ -82,6 +83,13 @@ func run() int {
 	if err != nil {
 		return failed("catalog", err)
 	}
+	covers.BindCoverSource(func(id string) (string, string) {
+		book, ok := lib.Lookup(id)
+		if !ok {
+			return "", ""
+		}
+		return book.Path, book.FileVersion()
+	})
 	if err := tags.EnableShelfRevisions(); err != nil {
 		return failed("revisions", err)
 	}
@@ -218,31 +226,13 @@ func warmCovers(ctx context.Context, lib *catalog.Library, covers *reader.Covers
 		case <-ctx.Done():
 			return
 		case ids := <-changes:
-			warmStart := time.Now()
-			var failed, checked, ready int
-			var firstErr error
-			var firstBook string
-			for id := range ids {
-				if ctx.Err() != nil {
-					return
-				}
+			covers.WarmBatch(ctx, ids, func(id string) (string, string, int) {
 				b, ok := lib.Lookup(id)
-				if !ok || b.Pages == 0 {
-					continue
+				if !ok {
+					return "", "", 0
 				}
-				checked++
-				hit, err := covers.WarmCover(ctx, b.ID, b.Path, b.FileVersion(), b.Pages)
-				if err != nil {
-					if failed == 0 {
-						firstErr = err
-						firstBook = b.ID
-					}
-					failed++
-				} else if hit {
-					ready++
-				}
-			}
-			obs.Event(ctx, "covers.warm", warmStart, firstErr, slog.String("first_failed_book", firstBook), slog.Int("queued", len(ids)), slog.Int("checked", checked), slog.Int("ready", ready), slog.Int("failed", failed))
+				return b.Path, b.FileVersion(), b.Pages
+			})
 		}
 	}
 }

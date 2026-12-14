@@ -23,7 +23,7 @@ func TestPreviewDiagnostics(t *testing.T) {
 	var ids []string
 	for i := 0; i < 3; i++ {
 		if i == 2 {
-			if _, err := db.Exec("DROP TABLE page_previews"); err != nil {
+			if _, err := testImageCache(t, db).Exec("DROP TABLE page_previews"); err != nil {
 				stop()
 				t.Fatal(err)
 			}
@@ -33,7 +33,7 @@ func TestPreviewDiagnostics(t *testing.T) {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
 		ids = append(ids, w.Header().Get("X-Request-ID"))
-		if (i < 2 && w.Code != 200) || (i == 2 && w.Code != 500) {
+		if w.Code != 200 {
 			stop()
 			t.Fatal(w.Code)
 		}
@@ -43,7 +43,7 @@ func TestPreviewDiagnostics(t *testing.T) {
 	if strings.Contains(log, secret) || strings.Contains(log, "private") || strings.Contains(log, "book.cbz") {
 		t.Fatal("leaked private data")
 	}
-	var n, codecs int
+	var n, codecs, failures int
 	for _, line := range strings.Split(strings.TrimSpace(log), "\n") {
 		var m map[string]any
 		if err := json.Unmarshal([]byte(line), &m); err != nil {
@@ -51,21 +51,26 @@ func TestPreviewDiagnostics(t *testing.T) {
 		}
 		switch m["msg"] {
 		case "image.codec":
-			if m["request_id"] != ids[0] || m["format"] != "jpeg" || m["output_bytes"].(float64) <= 0 {
+			if (m["request_id"] != ids[0] && m["request_id"] != ids[2]) || m["format"] != "jpeg" || m["output_bytes"].(float64) <= 0 {
 				t.Fatal(line)
 			}
 			codecs++
+		case "cache.preview_read":
+			if m["request_id"] != ids[2] || m["stack"] == nil || !strings.Contains(m["error"].(string), "sqlite") {
+				t.Fatal(line)
+			}
+			failures++
 		case "http.request":
 			if m["route"] != "GET /api/books/{id}/pages/{page}" || m["request_id"] != ids[n] || m["page"] != float64(1) || m["variant"] != "thumbnail" {
 				t.Fatal(line)
 			}
-			if n == 0 && m["cache"] != "miss" || n == 1 && m["cache"] != "hit" || n == 2 && (m["stack"] == nil || !strings.Contains(m["error"].(string), "sqlite")) {
+			if n == 0 && m["cache"] != "miss" || n == 1 && m["cache"] != "hit" {
 				t.Fatal(line)
 			}
 			n++
 		}
 	}
-	if n != 3 || codecs != 1 {
+	if n != 3 || codecs != 2 || failures == 0 {
 		t.Fatal(log)
 	}
 }

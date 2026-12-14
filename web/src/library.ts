@@ -28,6 +28,11 @@ export interface Book extends VolumeMetadata {
 }
 export interface LibrarySource { id:string; primary:boolean; name:string; scanHours:number }
 export const libraries=ref<LibrarySource[]>([])
+export function formatBytes(bytes: number) {
+  if (bytes < 1024) return bytes + ' B'
+  const unit = bytes >= 2**40 ? 4 : bytes >= 2**30 ? 3 : bytes >= 2**20 ? 2 : 1
+  return (bytes / 1024**unit).toFixed(1) + ' ' + ['B', 'KiB', 'MiB', 'GiB', 'TiB'][unit]
+}
 export function libraryPath(id: string) {
   return '/library/' + id
 }

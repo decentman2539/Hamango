@@ -3,6 +3,7 @@ package main
 import (
 	"database/sql"
 	"fmt"
+	"runtime"
 
 	"mangagopher/internal/access"
 	"mangagopher/internal/catalog"
@@ -20,7 +21,10 @@ func openAccounts(db *sql.DB, path string) (*access.Accounts, *sql.DB, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	reads.SetMaxOpenConns(4)
+	// Hold enough readers for concurrent metadata, progress and cover requests.
+	readers := min(8, max(2, runtime.GOMAXPROCS(0)))
+	reads.SetMaxOpenConns(readers)
+	reads.SetMaxIdleConns(readers)
 	accounts, err := access.NewWithCredentialReader(db, reads)
 	if err != nil {
 		reads.Close()

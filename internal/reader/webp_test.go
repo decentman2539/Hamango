@@ -106,7 +106,7 @@ func TestAnimatedWebPVariants(t *testing.T) {
 			}
 		})
 	}
-	if got, err := c.ReadingImage(ctx, path, 1, "read"); err != nil || got != nil {
+	if got, err := readTestImage(c, ctx, path, 1, "read"); err != nil || got != nil {
 		t.Fatalf("animated original replaced: %v", err)
 	}
 	r, kind, err := archive.OpenPage(ctx, path, 1)

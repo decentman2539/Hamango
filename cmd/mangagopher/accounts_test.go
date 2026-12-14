@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"mangagopher/internal/catalog"
+	"mangagopher/internal/reader"
 	"mangagopher/internal/scan"
 )
 
@@ -50,6 +51,13 @@ func TestRequestReadsDuringDatabaseWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	progress, err := reader.NewWithReader(db, reads)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := progress.Save(1, "current", 5); err != nil {
+		t.Fatal(err)
+	}
 	tx, err := db.Begin()
 	if err != nil {
 		t.Fatal(err)
@@ -57,6 +65,26 @@ func TestRequestReadsDuringDatabaseWrite(t *testing.T) {
 	defer tx.Rollback()
 	if _, err := tx.Exec("UPDATE users SET download=0 WHERE email=?", email); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := tx.Exec("UPDATE progress SET page=6"); err != nil {
+		t.Fatal(err)
+	}
+	page := make(chan int, 1)
+	go func() {
+		position, err := progress.Location(1, "current")
+		if err != nil {
+			page <- -1
+			return
+		}
+		page <- position.Page
+	}()
+	select {
+	case n := <-page:
+		if n != 5 {
+			t.Fatalf("resume read uncommitted progress: %d", n)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("resume waited for the scan writer")
 	}
 	scope := make(chan bool, 1)
 	go func() {

@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import LoadingIndicator from './LoadingIndicator.vue'
 import AdminDialog from './AdminDialog.vue'
-import {Plus, Folder, Pencil, Clock} from '@lucide/vue'
+import ImageCacheDialog from './ImageCacheDialog.vue'
+import {Plus, Folder, Pencil, Clock, Images} from '@lucide/vue'
 import {computed, nextTick, ref, watch} from 'vue'
 import {useRouter} from 'vue-router'
 import {useVolumeImport} from './volumeImport'
@@ -9,6 +10,7 @@ import {user} from './session'
 import {completedScan, libraries, scan, scanning, type LibrarySource} from './library'
 
 const router = useRouter()
+const cacheScope = ref<string>()
 
 // Multi-select state for contextual top action bar
 const selectedIds = ref<string[]>([])
@@ -131,7 +133,16 @@ const renameError = ref('')
 const renaming = ref(false)
 const nameInputs = ref<HTMLInputElement[]>([])
 
-async function editName(library: LibrarySource) {
+let renameTrigger: HTMLButtonElement | undefined
+function closeRename() {
+  editing.value = undefined
+  renameTrigger?.focus()
+  renameTrigger = undefined
+}
+
+async function editName(library: LibrarySource, event: Event) {
+  if (renaming.value) return
+  renameTrigger = event.currentTarget as HTMLButtonElement
   editing.value = library.id
   draft.value = library.name
   renameError.value = ''
@@ -154,7 +165,7 @@ async function saveName(id: string) {
     const updated = await response.json()
     if (user.value !== editor) return
     libraries.value = libraries.value.map(source => source.id === id ? updated : source)
-    editing.value = undefined
+    closeRename()
   } catch (e) {
     renameError.value = e instanceof Error ? e.message : '无法保存书库名称'
   } finally {
@@ -271,6 +282,7 @@ async function addLibrary() {
           <button type="button" class="btn-xs" :disabled="scanning" @click="runBatchScan('metadata')">刷新元数据</button>
           <button type="button" class="btn-xs" :disabled="scanning" @click="runBatchScan('analysis')">分析书库</button>
           <button v-if="singleSelected" type="button" class="btn-xs" @click="checkOffline(singleSelected.id)">检查离线</button>
+          <button v-if="singleSelected" type="button" class="btn-xs" @click="cacheScope = singleSelected.id">图片缓存</button>
           <label v-if="singleSelected" class="btn-xs upload-btn">
             导入卷册
             <input type="file" multiple accept=".cbz,.zip,.pdf,.epub" :disabled="!!importing" @change="importVolume(singleSelected.id, $event)" hidden>
@@ -289,6 +301,7 @@ async function addLibrary() {
           <span v-else class="libs-count">0 个书库</span>
         </div>
         <div class="libs-toolbar-actions">
+          <button type="button" @click="cacheScope = ''"><Images :size="15" aria-hidden="true"/>图片缓存</button>
           <RouterLink to="/manage/duplicates" class="btn-secondary">重复卷册</RouterLink>
           <button type="button" :disabled="scanning" @click="scan()">
             {{ scanning ? '扫描中…' : '扫描全部' }}
@@ -328,7 +341,7 @@ async function addLibrary() {
               </div>
             </div>
             <div class="lib-head-icons" @click.stop>
-              <button type="button" class="icon-btn" title="重命名" aria-label="重命名书库" @click="editName(lib)">
+              <button type="button" class="icon-btn" title="重命名" aria-label="重命名书库" @click="editName(lib, $event)">
                 <Pencil :size="15" aria-hidden="true"/>
               </button>
               <button type="button" class="icon-btn" title="定时扫描" aria-label="设置定时扫描" @click="editSchedule(lib)">
@@ -338,10 +351,10 @@ async function addLibrary() {
           </div>
 
           <!-- Inline rename form -->
-          <form v-if="editing === lib.id" class="inline-subform" @click.stop @submit.prevent="saveName(lib.id)">
+          <form v-if="editing === lib.id" class="inline-subform" @click.stop @keydown.esc.stop="!renaming && closeRename()" @submit.prevent="saveName(lib.id)">
             <input ref="nameInputs" v-model="draft" required aria-label="书库名称" placeholder="书库名称">
             <button type="submit" class="primary btn-xs" :disabled="renaming">保存</button>
-            <button type="button" class="btn-xs" :disabled="renaming" @click="editing = undefined">取消</button>
+            <button type="button" class="btn-xs" :disabled="renaming" @click="closeRename">取消</button>
             <span v-if="renameError" role="alert" class="sub-error">{{ renameError }}</span>
           </form>
 
@@ -371,6 +384,9 @@ async function addLibrary() {
           </div>
         </article>
       </div>
+      <Teleport to="body">
+        <ImageCacheDialog v-if="cacheScope !== undefined" :initial-library="cacheScope" @dismiss="cacheScope = undefined"/>
+      </Teleport>
     </template>
 
     <!-- Add Library Modal with Directory Path Autocomplete -->
@@ -511,6 +527,7 @@ async function addLibrary() {
 }
 
 .lib-card {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -732,7 +749,7 @@ async function addLibrary() {
 
 @media (max-width: 600px) {
   .lib-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 </style>

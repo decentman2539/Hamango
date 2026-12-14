@@ -65,4 +65,16 @@ func TestFileChanges(t *testing.T) {
 	if _, ok := next()[original.ID]; !ok {
 		t.Fatal("missed changed file")
 	}
+
+	for range 2 {
+		if err := lib.QueueCoverWarm(original.LibraryID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if pending := next(); len(pending) != 2 {
+		t.Fatal("duplicate or unscoped manual request", pending)
+	}
+	if err := lib.QueueCoverWarm("unknown"); err == nil {
+		t.Fatal("queued unknown library")
+	}
 }

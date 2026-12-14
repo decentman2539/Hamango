@@ -41,7 +41,8 @@ func TestCardCoverVariant(t *testing.T) {
 		if err := jpeg.Encode(&src, img, nil); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := db.Exec("INSERT OR REPLACE INTO covers(book_id,version,thumbnail) VALUES(?,'uploaded',?)", strings.TrimPrefix(prefix, "/api/books/"), src.Bytes()); err != nil {
+		id := strings.TrimPrefix(prefix, "/api/books/")
+		if _, err := db.Exec("INSERT INTO cover_candidates(book_id,thumbnail) VALUES(?,?); INSERT OR REPLACE INTO cover_choices VALUES(?,1,last_insert_rowid())", id, src.Bytes(), id); err != nil {
 			t.Fatal(err)
 		}
 		return src.Bytes()
@@ -104,8 +105,23 @@ func namedPageFixture(t *testing.T, name string, data []byte) (*sql.DB, http.Han
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { covers.Close() })
 	app := Handler(lib, nil, accounts, nil, nil, nil, nil, covers)
 	return db, app, "/api/books/" + lib.List()[0].ID, key.Secret
+}
+
+func testImageCache(t *testing.T, db *sql.DB) *sql.DB {
+	t.Helper()
+	var path string
+	if err := db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path); err != nil {
+		t.Fatal(err)
+	}
+	cache, err := sql.Open("sqlite3", filepath.Join(path+".cache", "images.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cache.Close() })
+	return cache
 }
 
 func TestArchivePageRevalidation(t *testing.T) {
@@ -158,6 +174,7 @@ func TestWarmNearbyPreviews(t *testing.T) {
 		t.Fatal(err)
 	}
 	db, app, prefix, secret := pageFixture(t, data)
+	cache := testImageCache(t, db)
 	get := func(path string, login bool) *httptest.ResponseRecorder {
 		r := httptest.NewRequest(http.MethodGet, prefix+path, nil)
 		if login {
@@ -169,7 +186,7 @@ func TestWarmNearbyPreviews(t *testing.T) {
 	}
 	count := func(want int) {
 		var got int
-		if err := db.QueryRow("SELECT count(*) FROM page_previews").Scan(&got); err != nil || got != want {
+		if err := cache.QueryRow("SELECT count(*) FROM page_previews").Scan(&got); err != nil || got != want {
 			t.Fatalf("got %d rows, want %d: %v", got, want, err)
 		}
 	}
@@ -204,6 +221,7 @@ func TestPageAndPickerReuseScannedFirstPreview(t *testing.T) {
 		t.Fatal(err)
 	}
 	db, app, prefix, secret := pageFixture(t, data)
+	cache := testImageCache(t, db)
 	get := func(suffix string) []byte {
 		t.Helper()
 		r := httptest.NewRequest(http.MethodGet, prefix+suffix, nil)
@@ -217,7 +235,7 @@ func TestPageAndPickerReuseScannedFirstPreview(t *testing.T) {
 	}
 	cover := get("/cover")
 	// A prewarmed ordinary page should work even if the rolling cache is unavailable.
-	if _, err := db.Exec("DROP TABLE page_previews"); err != nil {
+	if _, err := cache.Exec("DROP TABLE page_previews"); err != nil {
 		t.Fatal(err)
 	}
 	for _, suffix := range []string{"/pages/1?thumbnail=1", "/cover?page=1"} {

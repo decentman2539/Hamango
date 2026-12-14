@@ -19,7 +19,7 @@ func BenchmarkPreviewBatch(b *testing.B) {
 // Use an archive whose first 48 pages qualify for the saving mode.
 // An original-image fallback would otherwise make a regression look faster.
 func BenchmarkReadingBatch(b *testing.B) {
-	benchmarkPageBatch(b, 48, (*Covers).ReadingImage)
+	benchmarkPageBatch(b, 48, readTestImage)
 }
 
 func benchmarkPageBatch(b *testing.B, pages int, render func(*Covers, context.Context, string, int, string) ([]byte, error)) {
@@ -37,6 +37,7 @@ func benchmarkPageBatch(b *testing.B, pages int, render func(*Covers, context.Co
 	if err != nil {
 		b.Fatal(err)
 	}
+	defer c.Close()
 	batch := func(round int) time.Duration {
 		var wg sync.WaitGroup
 		start := time.Now()
