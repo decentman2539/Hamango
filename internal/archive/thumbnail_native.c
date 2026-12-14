@@ -56,6 +56,52 @@ static void jpeg_skip(j_decompress_ptr d, long n) {
     d->src->bytes_in_buffer -= n;
 }
 
+static void start_jpeg(j_decompress_ptr d, jpeg_stream *s) {
+    jpeg_create_decompress(d);
+    s->src.init_source = noop;
+    s->src.term_source = noop;
+    s->src.fill_input_buffer = jpeg_fill;
+    s->src.skip_input_data = jpeg_skip;
+    s->src.resync_to_restart = jpeg_resync_to_restart;
+    d->src = &s->src;
+    jpeg_read_header(d, TRUE);
+}
+
+static int read_dimensions(j_decompress_ptr d, uintptr_t input, int *w, int *h) {
+    jpeg_failure failure;
+    d->err = jpeg_std_error(&failure.err);
+    failure.err.error_exit = jpeg_fail;
+    failure.err.emit_message = jpeg_message;
+    if (setjmp(failure.jump)) return 0;
+    jpeg_stream s = {.input = input};
+    start_jpeg(d, &s);
+    if (d->num_components != 3 || d->data_precision != 8) return 0;
+    *w = d->image_width;
+    *h = d->image_height;
+    return 1;
+}
+
+int mgJPEGDimensions(uintptr_t input, int *w, int *h) {
+    struct jpeg_decompress_struct d = {0};
+    int ok = read_dimensions(&d, input, w, h);
+    jpeg_destroy_decompress(&d);
+    return ok;
+}
+
+static int read_rgba(j_decompress_ptr d, JSAMPROW row) {
+    if (jpeg_read_scanlines(d, &row, 1) != 1) return 0;
+    if (d->out_color_space == JCS_CMYK) {
+        // Assume Adobe's inverted channels even without APP14, as Pillow
+        // does. Convert before averaging RGB rows.
+        for (JDIMENSION x = 0; x < d->output_width; ++x, row += 4) {
+            for (int c = 0; c < 3; ++c)
+                row[c] = (row[c] * row[3] + 127) / 255;
+            row[3] = 255;
+        }
+    }
+    return 1;
+}
+
 // For a reduction of at most 2:1, a box covers one or two pixel centers
 // per axis. Include exact boundary ties, as in imaging.Box.
 typedef struct { int first, last; } span;
@@ -125,7 +171,7 @@ static int resize_jpeg(j_decompress_ptr d, j_compress_ptr c, uint8_t *pixels, in
         span ys = contributors(y, (double)sh / height, sh);
         while (d->output_scanline <= ys.last) {
             JSAMPROW out = rows[d->output_scanline % 2];
-            if (jpeg_read_scanlines(d, rows + 2, 1) != 1) return 0;
+            if (!read_rgba(d, rows[2])) return 0;
             for (int x = 0; x < width; ++x) {
                 const uint8_t *a = rows[2] + cols[x].first * 4;
                 const uint8_t *b = rows[2] + cols[x].last * 4;
@@ -166,22 +212,15 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
         case 2: return 2;
         default: return 0;
     }
-    jpeg_create_decompress(d);
     jpeg_stream s = {.input = input};
-    s.src.init_source = noop;
-    s.src.term_source = noop;
-    s.src.fill_input_buffer = jpeg_fill;
-    s.src.skip_input_data = jpeg_skip;
-    s.src.resync_to_restart = jpeg_resync_to_restart;
-    d->src = &s.src;
-    jpeg_read_header(d, TRUE);
+    start_jpeg(d, &s);
     if (d->image_width != w || d->image_height != h) return 0;
     if (singleScan && jpeg_has_multiple_scans(d)) return 0;
     d->scale_num = 1;
     d->scale_denom = denom;
-    d->out_color_space = JCS_EXT_RGBA;
+    d->out_color_space = d->num_components == 4 ? JCS_CMYK : JCS_EXT_RGBA;
     jpeg_calc_output_dimensions(d);
-    int64_t cost = (int64_t)w * h * 6;
+    int64_t cost = (int64_t)w * h * (d->num_components == 4 ? 8 : 6);
     if (compact_blocks(d)) {
         d->mem->request_virt_barray = request_blocks;
         d->mem->access_virt_barray = access_blocks;
@@ -222,7 +261,7 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
     } else {
         if (c) pixels = d->mem->alloc_sarray((j_common_ptr)d, JPOOL_IMAGE, width * 4, 1)[0];
         while (d->output_scanline < d->output_height) {
-            if (jpeg_read_scanlines(d, &pixels, 1) != 1) return 0;
+            if (!read_rgba(d, pixels)) return 0;
             if (c) {
                 if (jpeg_write_scanlines(c, &pixels, 1) != 1) return 0;
             } else {

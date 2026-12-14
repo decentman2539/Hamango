@@ -7,6 +7,7 @@ package archive
 #include <stdint.h>
 #include <stdlib.h>
 #include <jmorecfg.h>
+int mgJPEGDimensions(uintptr_t input, int *w, int *h);
 unsigned long mgEncodeJPEG(uint8_t *pixels, int w, int h, int stride, int quality, uint8_t **output);
 unsigned long mgJPEG(uintptr_t input, uint64_t size, uint8_t *pixels, int w, int h, int width, int height, int denom, int singleScan, int quality, uint8_t **output, uint64_t limit);
 int mgPNG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height);
@@ -27,8 +28,42 @@ import (
 
 type thumbnailInput struct {
 	io.Reader
-	opts DecodeOptions
-	err  error
+	opts      DecodeOptions
+	err       error
+	readErr   error
+	readBytes uint64
+}
+
+// ReadFull can discard the final error when a ZIP reader supplies its
+// checksum together with the last bytes. Keep it across codec callbacks.
+func (in *thumbnailInput) Read(p []byte) (int, error) {
+	if in.readErr != nil {
+		return 0, in.readErr
+	}
+	n, err := in.Reader.Read(p)
+	in.readBytes += uint64(n)
+	in.readErr = err
+	return n, err
+}
+
+func (in *thumbnailInput) result(complete bool) error {
+	if in.err != nil {
+		return in.err
+	}
+	if complete && in.opts.Size > 0 && in.readErr == nil {
+		// Some ZIP streams report their checksum only on the next read.
+		// A page may also carry padding after its end marker.
+		if in.readBytes <= in.opts.Size && in.opts.Size-in.readBytes <= MaxEncodedImageBytes {
+			_, _ = io.Copy(io.Discard, io.LimitReader(in, int64(in.opts.Size-in.readBytes)+1))
+		}
+	}
+	if in.readErr != nil && in.readErr != io.EOF {
+		return in.readErr
+	}
+	if complete && in.opts.Size > 0 && in.readBytes != in.opts.Size {
+		return errors.New("encoded image size mismatch")
+	}
+	return nil
 }
 
 // Only libjpeg knows the scan type and sampling factors of this stream.
@@ -70,8 +105,11 @@ func mgReadImage(input C.uintptr_t, buf *C.uint8_t, size C.size_t) C.size_t {
 	return C.size_t(n)
 }
 
-// MaxScaledPagePixels is for reduced single-scan JPEG, row-scaled PNG and opaque lossy WebP.
+// MaxScaledPagePixels bounds reduced JPEG, row-scaled PNG and opaque lossy WebP.
 const MaxScaledPagePixels = 128_000_000
+
+// Above the multi-scan ceiling libjpeg must use the scanline path.
+const MaxScaledJPEGPixels = 192_000_000
 
 // Both native encoders borrow a four-byte pixel buffer. A subimage can
 // retain its parent's stride without padding after the last visible row.
@@ -103,7 +141,18 @@ func jpegScale(w, h, width, height int) (denom, sw, sh int) {
 }
 
 func fullFrameJPEG(cfg image.Config) bool {
-	return cfg.ColorModel == color.CMYKModel || cfg.Width > C.JPEG_MAX_DIMENSION || cfg.Height > C.JPEG_MAX_DIMENSION
+	return cfg.Width > C.JPEG_MAX_DIMENSION || cfg.Height > C.JPEG_MAX_DIMENSION
+}
+
+// libjpeg supports sampling layouts that image/jpeg cannot represent.
+func jpegDimensions(r io.Reader) (image.Config, bool) {
+	input := cgo.NewHandle(r)
+	defer input.Delete()
+	var w, h C.int
+	if C.mgJPEGDimensions(C.uintptr_t(input), &w, &h) == 0 {
+		return image.Config{}, false
+	}
+	return image.Config{Width: int(w), Height: int(h), ColorModel: color.YCbCrModel}, true
 }
 
 // TranscodeJPEG returns nil without consuming the input if row-wise
@@ -111,7 +160,7 @@ func fullFrameJPEG(cfg image.Config) bool {
 // and header checks as DecodeThumbnail.
 func TranscodeJPEG(r io.Reader, cfg image.Config, width, height, quality int, opts DecodeOptions) ([]byte, error) {
 	w, h := cfg.Width, cfg.Height
-	if width < 1 || height < 1 || width > 1800 || height > 1800 || w < width || h < height || w > MaxScaledPagePixels/h || fullFrameJPEG(cfg) {
+	if width < 1 || height < 1 || width > 1800 || height > 1800 || w < width || h < height || w > MaxScaledJPEGPixels/h || fullFrameJPEG(cfg) {
 		return nil, nil
 	}
 	denom, sw, sh := jpegScale(w, h, width, height)
@@ -119,10 +168,10 @@ func TranscodeJPEG(r io.Reader, cfg image.Config, width, height, quality int, op
 		return nil, nil
 	}
 	var singleScan C.int
-	if w > MaxThumbnailPixels/h {
-		if denom < 4 {
-			return nil, nil
-		}
+	if w > MaxThumbnailPixels/h && denom < 4 {
+		return nil, nil
+	}
+	if w > MaxScaledPagePixels/h {
 		singleScan = 1
 	}
 	in := &thumbnailInput{Reader: r, opts: opts}
@@ -131,10 +180,11 @@ func TranscodeJPEG(r io.Reader, cfg image.Config, width, height, quality int, op
 	var output *C.uint8_t
 	n := C.mgJPEG(C.uintptr_t(input), C.uint64_t(opts.Size), nil, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), singleScan, C.int(quality), &output, C.uint64_t(opts.MaxJPEGBytes))
 	defer C.free(unsafe.Pointer(output))
-	if in.err != nil {
-		return nil, in.err
+	exceeded := opts.MaxJPEGBytes != 0 && uint64(n) > opts.MaxJPEGBytes
+	if err := in.result(n != 0 && !exceeded); err != nil {
+		return nil, err
 	}
-	if opts.MaxJPEGBytes != 0 && uint64(n) > opts.MaxJPEGBytes {
+	if exceeded {
 		return nil, ErrJPEGOutputLimit
 	}
 	if n == 0 || n > 1<<31-1 {
@@ -147,18 +197,19 @@ func TranscodeJPEG(r io.Reader, cfg image.Config, width, height, quality int, op
 // as rows arrive. The reader handles larger residual reductions.
 func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height int, opts DecodeOptions) (image.Image, error) {
 	w, h := cfg.Width, cfg.Height
-	if width < 1 || height < 1 || w < width || h < height || w > MaxScaledPagePixels/h {
+	if width < 1 || height < 1 || w < width || h < height || w > MaxScaledJPEGPixels/h || (format != "jpeg" && w > MaxScaledPagePixels/h) {
 		return nil, errors.New("invalid thumbnail dimensions")
 	}
 	var singleScan C.int
 	fullJPEG := fullFrameJPEG(cfg)
 	if w > MaxThumbnailPixels/h && format != "png" {
-		// Large pages must never fall back to a full frame or require a
-		// full coefficient buffer. Verify the scan count in libjpeg.
+		// Keep the output reduced even when the coefficient store is compact.
 		if format != "jpeg" || w/4 < width || h/4 < height || fullJPEG {
 			return nil, errors.New("image too large for full-frame decoding")
 		}
-		singleScan = 1
+		if w > MaxScaledPagePixels/h {
+			singleScan = 1
+		}
 	}
 	denom := 1
 	switch format {
@@ -220,11 +271,11 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 	var ok C.int
 	if format == "jpeg" {
 		ok = C.int(C.mgJPEG(C.uintptr_t(input), C.uint64_t(opts.Size), pixels, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), singleScan, 0, nil, 0))
-		if in.err != nil {
-			return nil, in.err
-		}
 	} else {
 		ok = C.mgPNG(C.uintptr_t(input), pixels, C.int(w), C.int(h), C.int(width), C.int(height))
+	}
+	if err := in.result(ok != 0); err != nil {
+		return nil, err
 	}
 	if ok == 0 {
 		return nil, errors.New("cannot decode " + format + " thumbnail")

@@ -6,6 +6,7 @@ package observability
 import (
 	"archive/zip"
 	"bytes"
+	"compress/flate"
 	"context"
 	"database/sql"
 	"errors"
@@ -267,6 +268,7 @@ func record(ctx context.Context, name string, start time.Time, err error, hot bo
 func failure(err error, frames string) []slog.Attr {
 	cause := "internal"
 	var errno syscall.Errno
+	var corrupt flate.CorruptInputError
 	var db sqlite3.Error
 	var exit *exec.ExitError
 	switch {
@@ -288,6 +290,8 @@ func failure(err error, frames string) []slog.Attr {
 		cause = "invalid_archive"
 	case errors.Is(err, zip.ErrChecksum):
 		cause = "archive_checksum"
+	case errors.As(err, &corrupt):
+		cause = "corrupt_deflate"
 	case errors.Is(err, image.ErrFormat):
 		cause = "invalid_image"
 	case errors.Is(err, exec.ErrNotFound):

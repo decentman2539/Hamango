@@ -2,6 +2,7 @@ package observability
 
 import (
 	"bytes"
+	"compress/flate"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,6 +30,16 @@ func records(t *testing.T, buf *bytes.Buffer, event string) []map[string]any {
 		}
 	}
 	return result
+}
+
+func TestCorruptDeflateCause(t *testing.T) {
+	var out bytes.Buffer
+	stop := Start(&out, "debug")
+	Measure(context.Background(), "image.codec", time.Now(), flate.CorruptInputError(42))
+	stop()
+	if logs := records(t, &out, "image.codec"); len(logs) != 1 || logs[0]["error"] != "corrupt_deflate" {
+		t.Fatal(out.String())
+	}
 }
 
 func TestHTTPTrace(t *testing.T) {

@@ -47,6 +47,11 @@ func (opts DecodeOptions) ImageHeader(r *bufio.Reader) (cfg image.Config, format
 		if orientation == 0 && peekErr == nil {
 			cfg, orientation, consumed, err = longJPEGHeader(r)
 		}
+		if _, unsupported := err.(jpeg.UnsupportedError); unsupported && !consumed {
+			if native, ok := jpegDimensions(r); ok {
+				return native, format, orientation, true, nil
+			}
+		}
 		return
 	}
 	if err != nil {

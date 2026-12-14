@@ -16,11 +16,11 @@ static avifResult prefixRead(avifIO *io, uint32_t flags, uint64_t offset, size_t
     return AVIF_RESULT_OK;
 }
 
-static avifDecoder *newDecoder(void) {
+static avifDecoder *newDecoder(uint32_t limit) {
     avifDecoder *d = avifDecoderCreate();
     if (d) {
         d->maxThreads = 1;
-        d->imageSizeLimit = 32000000;
+        d->imageSizeLimit = limit;
         d->ignoreExif = AVIF_TRUE;
         d->ignoreXMP = AVIF_TRUE;
         d->strictFlags = 0;
@@ -33,10 +33,10 @@ typedef struct {
     int compact;
 } avif_header;
 
-static int prefixSize(const uint8_t *bytes, size_t len, size_t limit, avif_header *header) {
+static int prefixSize(const uint8_t *bytes, size_t len, size_t limit, uint32_t pixels, avif_header *header) {
     avifROData data = {bytes, len};
     avifIO io = {.read = prefixRead, .sizeHint = limit, .persistent = AVIF_TRUE, .data = &data};
-    avifDecoder *d = newDecoder();
+    avifDecoder *d = newDecoder(pixels);
     if (!d) return 0;
     avifDecoderSetIO(d, &io);
     int ok = avifDecoderParse(d) == AVIF_RESULT_OK;
@@ -67,12 +67,57 @@ import "C"
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"image"
 	"image/color"
 	"io"
 	"runtime"
 )
+
+// YUV is decoded before scaling. Keep this below the limits for row codecs.
+const MaxScaledAVIFPixels = 40_000_000
+
+// Some encoders write an empty, optional PixelInformationProperty. libavif
+// rejects zero planes even when av1C and the bitstream are valid. Treat only
+// that exact property as unknown; keep box lengths and associations intact.
+// Never search compressed data or change the caller's buffered input.
+func avifProperties(data []byte, borrowed bool) []byte {
+	boxes := data
+	pos := 0
+	for _, name := range []string{"meta", "iprp", "ipco", "pixi"} {
+		for {
+			if len(boxes) < 8 {
+				return data
+			}
+			n := int(binary.BigEndian.Uint32(boxes))
+			if n < 8 || n > len(boxes) {
+				return data
+			}
+			if string(boxes[4:8]) == name {
+				pos += 8
+				boxes = boxes[8:n]
+				break
+			}
+			pos += n
+			boxes = boxes[n:]
+		}
+		if name == "meta" {
+			if len(boxes) < 4 {
+				return data
+			}
+			pos += 4
+			boxes = boxes[4:]
+		}
+	}
+	if len(boxes) == 5 && binary.BigEndian.Uint32(boxes) == 0 && boxes[4] == 0 {
+		if borrowed {
+			data = bytes.Clone(data)
+		}
+		copy(data[pos-4:pos], "free")
+	}
+	return data
+}
 
 func init() {
 	decode := func(r io.Reader) (image.Image, error) { return DecodeAVIF(r, 0, 0, 0, 1) }
@@ -103,7 +148,8 @@ func avifHeader(r *bufio.Reader, size int) (C.avif_header, bool) {
 	if len(data) == 0 || (err != nil && err != io.EOF) {
 		return header, false
 	}
-	ok := C.prefixSize((*C.uint8_t)(&data[0]), C.size_t(len(data)), MaxEncodedImageBytes, &header)
+	data = avifProperties(data, true)
+	ok := C.prefixSize((*C.uint8_t)(&data[0]), C.size_t(len(data)), MaxEncodedImageBytes, MaxScaledAVIFPixels, &header)
 	return header, ok != 0
 }
 
@@ -150,11 +196,12 @@ func readAVIF(r io.Reader, configOnly bool, width, height int, size uint64, thre
 	if err != nil {
 		return nil, cfg, err
 	}
+	data = avifProperties(data, false)
 	// avifDecoderSetIOMemory borrows data until the decoder is destroyed.
 	var pinned runtime.Pinner
 	pinned.Pin(&data[0])
 	defer pinned.Unpin()
-	d := C.newDecoder()
+	d := C.newDecoder(MaxScaledAVIFPixels)
 	if d == nil {
 		return nil, cfg, errors.New("cannot allocate AVIF decoder")
 	}
@@ -166,6 +213,10 @@ func readAVIF(r io.Reader, configOnly bool, width, height int, size uint64, thre
 	cfg = image.Config{ColorModel: color.RGBAModel, Width: int(d.image.width), Height: int(d.image.height)}
 	if configOnly {
 		return nil, cfg, nil
+	}
+	if cfg.Height < 1 || (cfg.Width > MaxThumbnailPixels/cfg.Height &&
+		(width < 1 || height < 1 || width > 1800 || height > 1800 || width > cfg.Width || height > cfg.Height)) {
+		return nil, cfg, errors.New("image too large for full-frame decoding")
 	}
 	if C.avifDecoderNextImage(d) != C.AVIF_RESULT_OK {
 		return nil, cfg, errors.New("cannot decode AVIF frame")

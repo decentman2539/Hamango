@@ -16,6 +16,8 @@ import (
 func configureReading(*zip.Reader) {}
 
 const MaxScaledPagePixels = MaxThumbnailPixels
+const MaxScaledAVIFPixels = MaxThumbnailPixels
+const MaxScaledJPEGPixels = MaxThumbnailPixels
 
 const CanEncodeWebP = false
 
@@ -24,6 +26,8 @@ func EncodeWebP(*image.NRGBA) ([]byte, error) { return nil, nil }
 func encodeRGBA(img *image.RGBA, quality int) ([]byte, error) { return encodeGoJPEG(img, quality) }
 
 func CompactAVIF(*bufio.Reader) bool { return false }
+
+func jpegDimensions(io.Reader) (image.Config, bool) { return image.Config{}, false }
 
 func TranscodeJPEG(io.Reader, image.Config, int, int, int, DecodeOptions) ([]byte, error) {
 	return nil, nil

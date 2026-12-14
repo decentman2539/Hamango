@@ -541,8 +541,15 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 		return nil, nil
 	}
 	limit := archive.MaxThumbnailPixels
-	if format == "jpeg" || format == "png" || format == "webp" {
-		limit = scaledLimit
+	if scaledLimit > archive.MaxThumbnailPixels {
+		switch format {
+		case "jpeg":
+			limit = archive.MaxScaledJPEGPixels
+		case "avif":
+			limit = archive.MaxScaledAVIFPixels
+		case "png", "webp":
+			limit = scaledLimit
+		}
 	}
 	if config.Width < 1 || config.Height < 1 || config.Width > limit/config.Height {
 		stream.Close()

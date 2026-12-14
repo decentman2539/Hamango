@@ -3,6 +3,7 @@
 package archive
 
 import (
+	"archive/zip"
 	"bufio"
 	"bytes"
 	"context"
@@ -75,6 +76,136 @@ func TestAVIFConfigOnlyUsesHeader(t *testing.T) {
 		if got := CompactAVIF(bufio.NewReader(bytes.NewReader(sample.data))); got != sample.compact {
 			t.Fatalf("compact AVIF = %v for %d bytes", got, len(sample.data))
 		}
+	}
+}
+
+func TestAVIFEmptyPixelInformation(t *testing.T) {
+	v, err := Open("../reader/testdata/colors-avif.cbz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	f, err := v.Pages[0].Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := DecodeAVIF(bytes.NewReader(data), 160, 100, uint64(len(data)), 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Remove the three depths from this nonessential property, preserving
+	// the AV1 payload and fixing the enclosing lengths and item offset.
+	for _, name := range []string{"meta", "iprp", "ipco", "pixi"} {
+		size := data[bytes.Index(data, []byte(name))-4:]
+		binary.BigEndian.PutUint32(size, binary.BigEndian.Uint32(size)-3)
+	}
+	i := bytes.Index(data, []byte("pixi")) + 8
+	data[i] = 0
+	data = append(data[:i+1], data[i+4:]...)
+	offset := bytes.Index(data, []byte("iloc")) + 18
+	binary.BigEndian.PutUint32(data[offset:], uint32(bytes.Index(data, []byte("mdat"))+4))
+	before := bytes.Clone(data)
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width != 512 || cfg.Height != 320 {
+		t.Fatalf("header %+v: %v", cfg, err)
+	}
+	got, err := DecodeAVIF(bytes.NewReader(data), 160, 100, uint64(len(data)), 1)
+	if err != nil || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) || !bytes.Equal(before, data) {
+		t.Fatalf("empty pixi changed image or input: %v", err)
+	}
+	if _, err := DecodeAVIF(bytes.NewReader(data[:len(data)-20]), 160, 100, 0, 1); err == nil {
+		t.Fatal("accepted truncated image")
+	}
+}
+
+func TestUnusualJPEGComponents(t *testing.T) {
+	// Constant 8x8 image. One MCU with zero-valued DC and EOB symbols.
+	for _, components := range [][]byte{
+		{1, 0x22, 0, 2, 0x11, 0, 3, 0x22, 0},
+		{'C', 0x11, 0, 'M', 0x11, 0, 'Y', 0x11, 0, 'K', 0x11, 0},
+	} {
+		n := byte(len(components) / 3)
+		data := []byte{0xff, 0xd8, 0xff, 0xdb, 0, 67, 0}
+		data = append(data, bytes.Repeat([]byte{1}, 64)...)
+		data = append(data, 0xff, 0xc0, 0, 8+3*n, 8, 0, 8, 0, 8, n)
+		data = append(data, components...)
+		for _, table := range []byte{0, 0x10} {
+			data = append(data, 0xff, 0xc4, 0, 20, table, 1)
+			data = append(data, make([]byte, 16)...)
+		}
+		data = append(data, 0xff, 0xda, 0, 6+2*n, n)
+		for i := 0; i < len(components); i += 3 {
+			data = append(data, components[i], 0)
+		}
+		data = append(data, 0, 63, 0, 0)
+		want := uint8(64)
+		if n == 3 {
+			data = append(data, 0, 0x3f)
+			want = 128
+		}
+		data = append(data, 0xff, 0xd9)
+		cfg, format, _, _, err := ImageHeader(bufio.NewReader(bytes.NewReader(data)))
+		if err != nil {
+			t.Errorf("%d components: %v", n, err)
+			continue
+		}
+		img, err := DecodeThumbnail(bytes.NewReader(data), format, cfg, 8, 8, DecodeOptions{})
+		if err != nil || img.At(0, 0) != (color.RGBA{want, want, want, 255}) {
+			t.Errorf("%d components: %v", n, err)
+		}
+	}
+}
+
+func TestThumbnailPreservesArchiveError(t *testing.T) {
+	img := image.NewGray(image.Rect(0, 0, 64, 64))
+	for _, format := range []string{"jpeg", "png"} {
+		var data bytes.Buffer
+		if format == "jpeg" {
+			if err := jpeg.Encode(&data, img, nil); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := png.Encode(&data, img); err != nil {
+			t.Fatal(err)
+		}
+		cfg := image.Config{ColorModel: color.GrayModel, Width: 64, Height: 64}
+		r := io.MultiReader(&data, iotest.ErrReader(zip.ErrChecksum))
+		if _, err := DecodeThumbnail(r, format, cfg, 32, 32, DecodeOptions{Size: uint64(data.Len())}); !errors.Is(err, zip.ErrChecksum) {
+			t.Errorf("%s lost checksum error: %v", format, err)
+		}
+	}
+}
+
+func TestLargeProgressiveJPEG(t *testing.T) {
+	// Constant gray, one zero-bit Huffman code per block in each scan.
+	const side = 5760
+	data := []byte{0xff, 0xd8, 0xff, 0xdb, 0, 67, 0}
+	data = append(data, bytes.Repeat([]byte{1}, 64)...)
+	data = append(data, 0xff, 0xc2, 0, 11, 8, side>>8, side&255, side>>8, side&255, 1, 1, 0x11, 0)
+	for _, table := range []byte{0, 0x10} {
+		data = append(data, 0xff, 0xc4, 0, 20, table, 1)
+		data = append(data, make([]byte, 16)...)
+	}
+	for _, band := range [][2]byte{{0, 0}, {1, 63}} {
+		data = append(data, 0xff, 0xda, 0, 8, 1, 1, 0, band[0], band[1], 0)
+		data = append(data, make([]byte, side*side/64/8)...)
+	}
+	data = append(data, 0xff, 0xd9)
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := DecodeOptions{Size: uint64(len(data))}
+	img, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, 320, 320, opts)
+	if err != nil || img.At(1, 1) != (color.RGBA{128, 128, 128, 255}) {
+		t.Fatalf("large progressive preview: %v", err)
+	}
+	if _, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, side, side, opts); err == nil {
+		t.Fatal("accepted full-size output")
 	}
 }
 
