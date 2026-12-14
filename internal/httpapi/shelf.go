@@ -126,8 +126,8 @@ func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags) {
 			response, err = store.ShelfLanguages(r.Context(), allowed, query.Get("series"))
 		case "/api/shelf/tags":
 			w.Header().Set("Cache-Control", "private, no-store")
-			if query.Get("order") == "popular" && strings.TrimSpace(query.Get("q")) == "" {
-				response, err = store.PopularTags(r.Context(), allowed, query.Get("series"), query.Get("after"), 24)
+			if query.Get("order") == "popular" {
+				response, err = store.PopularTags(r.Context(), allowed, query.Get("series"), query.Get("q"), query.Get("after"), 24)
 			} else {
 				response, err = store.ShelfTags(r.Context(), allowed, query.Get("series"), query.Get("q"), query.Get("after"), 24)
 			}

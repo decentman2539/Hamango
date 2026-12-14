@@ -7,6 +7,54 @@ import (
 	"testing"
 )
 
+func TestTagCompletionAndMixedSearch(t *testing.T) {
+	s, err := OpenTags(filepath.Join(t.TempDir(), "search.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	_, err = s.db.Exec(shelfSchema + `
+ INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES
+ ('a','A0000001','S','第1回 星图','第1回 星图',1,''),
+ ('b','A0000001','S','第2回','第2回',1,''),
+ ('c','A0000001','T','星图','星图',1,''),
+ ('d','B0000002','T','星图','星图',1,'');
+ INSERT INTO book_tags VALUES ('a','角色:小巨人'),('a','蓝'),('b','角色:小巨人'),('b','其它:巨大'),('c','蓝'),('d','角色:巨像');
+ INSERT INTO tag_aliases VALUES ('character:little giant','角色:小巨人');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	libs := []string{testLibrary}
+	first, err := s.PopularTags(ctx, libs, "", "巨", "", 1)
+	if err != nil || !slices.Equal(first.Items, []string{"角色:小巨人"}) || first.Counts["角色:小巨人"] != 2 || !first.HasMore || first.Aliases["角色:小巨人"] != "character:little giant" {
+		t.Fatalf("%+v %v", first, err)
+	}
+	next, err := s.PopularTags(ctx, libs, "", "巨", first.Items[0], 1)
+	if err != nil || !slices.Equal(next.Items, []string{"其它:巨大"}) || next.HasMore {
+		t.Fatalf("%+v %v", next, err)
+	}
+	en, err := s.PopularTags(ctx, libs, "S", "TLE_GI", "", 24)
+	if err != nil || !slices.Equal(en.Items, first.Items) {
+		t.Fatalf("%+v %v", en, err)
+	}
+	invalid, err := s.PopularTags(ctx, libs, "", "巨", "蓝", 24)
+	if err != nil || len(invalid.Items) != 0 {
+		t.Fatalf("cursor outside search: %+v %v", invalid, err)
+	}
+	q := ShelfFilter{Libraries: libs, Search: "星图", Tags: []string{"蓝", "角色:小巨人"}, ExcludedTags: []string{"其它:巨大"}, Limit: 24}
+	p, err := s.Shelf(ctx, q)
+	if err != nil || p.Total != 1 || len(p.Items) != 1 || p.Items[0].ID != "a" {
+		t.Fatalf("%+v %v", p, err)
+	}
+	q.Tags = []string{"其它:巨大"}
+	q.ExcludedTags = nil
+	series, err := s.FilteredSeriesPage(ctx, q)
+	if err != nil || series.Total != 0 {
+		t.Fatalf("terms on different volumes: %+v %v", series, err)
+	}
+}
+
 func TestTagFilterSnapshot(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "catalog.db")
 	s, err := OpenTags(path)
@@ -69,15 +117,15 @@ func TestTagFilterSnapshot(t *testing.T) {
 	check(3, "b", "a", "c")
 	popular := func(n int) {
 		t.Helper()
-		p, e := s.PopularTags(ctx, q.Libraries, "", "", 1)
+		p, e := s.PopularTags(ctx, q.Libraries, "", "", "", 1)
 		if e != nil || !slices.Equal(p.Items, []string{"A"}) || p.Counts["A"] != n || !p.HasMore {
 			t.Fatalf("popular %+v %v", p, e)
 		}
-		next, e := s.PopularTags(ctx, q.Libraries, "", "A", 1)
+		next, e := s.PopularTags(ctx, q.Libraries, "", "", "A", 1)
 		if e != nil || !slices.Equal(next.Items, []string{"B"}) || next.HasMore {
 			t.Fatalf("cursor %+v %v", next, e)
 		}
-		hidden, e := s.PopularTags(ctx, q.Libraries, "", "secret", 1)
+		hidden, e := s.PopularTags(ctx, q.Libraries, "", "", "secret", 1)
 		if e != nil || len(hidden.Items) != 0 {
 			t.Fatalf("hidden cursor %+v %v", hidden, e)
 		}
@@ -116,7 +164,7 @@ func TestWarmTagQueriesReuseMemberships(t *testing.T) {
 	}
 	ctx := context.Background()
 	scope := []string{testLibrary}
-	if _, err := s.PopularTags(ctx, scope, "", "", 24); err != nil {
+	if _, err := s.PopularTags(ctx, scope, "", "", "", 24); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.db.Exec("ALTER TABLE book_tags RENAME TO unavailable"); err != nil {

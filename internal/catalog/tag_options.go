@@ -11,8 +11,8 @@ import (
 	"unicode"
 )
 
-func (s *Tags) PopularTags(ctx context.Context, libraries []string, series, after string, limit int) (TagPage, error) {
-	return s.tagPage(ctx, libraries, series, "", after, limit, true)
+func (s *Tags) PopularTags(ctx context.Context, libraries []string, series, search, after string, limit int) (TagPage, error) {
+	return s.tagPage(ctx, libraries, series, strings.TrimSpace(search), after, limit, true)
 }
 
 func (s *Tags) ShelfTags(ctx context.Context, libraries []string, series, search, after string, limit int) (TagPage, error) {
@@ -62,6 +62,9 @@ func (s *Tags) tagPage(ctx context.Context, libraries []string, series, search, 
 		return page, err
 	}
 	term := strings.ToLower(search)
+	matches := func(name string) bool {
+		return term == "" || aliases[name] || strings.Contains(strings.ToLower(name), term)
+	}
 	type option struct {
 		name  string
 		count int
@@ -82,14 +85,14 @@ func (s *Tags) tagPage(ctx context.Context, libraries []string, series, search, 
 	cursor := option{name: after}
 	if popular && after != "" {
 		cursor.count = count(idx.postings[after])
-		if cursor.count == 0 {
+		if cursor.count == 0 || !matches(after) {
 			return page, nil
 		}
 	}
 	// Retain only the best page and one lookahead, even for broad searches.
 	best := make([]option, 0, limit+2)
 	for name, slots := range idx.postings {
-		if term != "" && !aliases[name] && !strings.Contains(strings.ToLower(name), term) {
+		if !matches(name) {
 			continue
 		}
 		item := option{name, count(slots)}

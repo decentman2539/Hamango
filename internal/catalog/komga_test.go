@@ -97,11 +97,11 @@ func TestKomgaImportAndTags(t *testing.T) {
 	if err = store.Replace(lib.List()[1].ID, []string{"本地"}); err != nil {
 		t.Fatal(err)
 	}
-	popular, err := store.PopularTags(ctx, []string{lib.primaryID}, "S", "", 1)
+	popular, err := store.PopularTags(ctx, []string{lib.primaryID}, "S", "", "", 1)
 	if err != nil || !popular.HasMore || !slices.Equal(popular.Items, []string{"本地"}) || popular.Counts["本地"] != 2 {
 		t.Fatalf("popular %+v %v", popular, err)
 	}
-	next, err := store.PopularTags(ctx, []string{lib.primaryID}, "S", "本地", 2)
+	next, err := store.PopularTags(ctx, []string{lib.primaryID}, "S", "", "本地", 2)
 	if err != nil || !next.HasMore || !slices.Equal(next.Items, []string{"unknown:chinese", "其他:中式"}) {
 		t.Fatalf("popular next %+v %v", next, err)
 	}
