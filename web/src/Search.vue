@@ -8,7 +8,7 @@ const positions = historyPositions<Record<string, SearchPosition>>()
 import LoadingIndicator from './LoadingIndicator.vue'
 import {computed, nextTick, ref, watch} from 'vue'
 import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute} from 'vue-router'
-import {completedScan, cardSeries,seriesCoverURL,coverURL, cardSubtitles, seriesPath} from './library'
+import {completedScan, workRevision, cardSeries,seriesCoverURL,coverURL, cardSubtitles, seriesPath} from './library'
 
 import {collectionCount} from './CollectionData'
 import {appendShelfFilters, filterValues} from './shelfFilters'
@@ -20,10 +20,11 @@ import ReadBadge from './ReadBadge.vue'
 import VolumeActions from './VolumeActions.vue'
 
 interface Card {source?:string; libraryId?:string; book?:{id:string;pages:number;completed?:boolean}; title:string; path:string; image?:string; subtitle?:string}
+const workEndpoint = '/api/work-series'
 const bookGroups=[
   {name:'系列',endpoint:'/api/series'},
   {name:'卷册',endpoint:'/api/shelf'},
-  {name:'系列合集',endpoint:'/api/work-series'},
+  {name:'系列合集',endpoint:workEndpoint},
   {name:'手动合集',endpoint:'/api/manual-series'},
   {name:'目录合集',endpoint:'/api/search/collections'}
 ]
@@ -67,9 +68,8 @@ onBeforeRouteUpdate(remember)
 
 const selected=ref<string[]>([])
 const saving=ref(false)
-async function load(row:Row) {
+async function load(row:Row, request = signal) {
   if(row.loading)return
-  const request=signal
   row.loading=true
   row.failed=false
   try{
@@ -125,6 +125,28 @@ async function loadResults(row: Row) {
   }
   row.restore = undefined
 }
+// Replace just this row once its previously visible pages are ready. Keep
+// the volume selection and the other carousels mounted during matching.
+watch(workRevision, async (_, __, cleanup) => {
+  const row = rows.value.find(item => item.endpoint === workEndpoint)
+  if (!row || !hasQuery.value) return
+  const controller = new AbortController()
+  cleanup(() => controller.abort())
+  const request = AbortSignal.any([signal, controller.signal])
+  const next: Row = {name:row.name, endpoint:row.endpoint, cards:[], page:1, more:false, loading:false, failed:false}
+  const pages = row.restore?.pages ?? row.page - 1
+  do {
+    await load(next, request)
+    if (request.aborted) return
+  } while (!next.failed && next.more && next.page <= pages)
+  const index = rows.value.indexOf(row)
+  if (index < 0) return
+  const left = row.restore?.left ?? carousel(row.endpoint)?.scrollLeft ?? 0
+  rows.value[index] = next
+  await nextTick()
+  const element = carousel(next.endpoint)
+  if (!request.aborted && element) element.scrollLeft = left
+})
 const refresh = ref(0)
 const scanRevision = ref(completedScan.value)
 watch([completedScan, saving], ([revision, busy]) => {

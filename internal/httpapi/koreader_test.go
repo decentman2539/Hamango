@@ -137,7 +137,7 @@ func TestKOReaderEPUBProgress(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mux := withAccounts(http.NotFoundHandler(), accounts, progress, lib)
+	mux := withAccounts(http.NotFoundHandler(), accounts, progress, lib, nil)
 	want, _, err := archive.EncodeEPUBPosition(filename, book.Pages, 0)
 	if err != nil {
 		t.Fatal(err)

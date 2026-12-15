@@ -460,7 +460,7 @@ func (s *Tags) matchEditions(ctx context.Context, revision uint64, pass *workCac
 	if idx.matchRevision == revision && ctx.Err() == nil {
 		idx.editions = links
 		pass.families, pass.editions = next, links
-		idx.workLists = nil
+		idx.invalidateWorkLists()
 		published = true
 	}
 	idx.mu.Unlock()

@@ -124,8 +124,9 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 	mux.HandleFunc("GET /api/library/version", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		encodeJSON(w, struct {
-			Version string `json:"version"`
-		}{lib.Version()})
+			Version     string `json:"version"`
+			WorkVersion uint64 `json:"workVersion"`
+		}{lib.Version(), tags.WorkVersion()})
 	})
 	mux.HandleFunc("GET /api/filesystem", func(w http.ResponseWriter, r *http.Request) {
 		if !currentUser(r).Admin {
@@ -791,7 +792,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		http.ServeFile(w, r, book.Path)
 	})
 	mux.Handle("GET /", staticFiles(http.Dir("web/dist")))
-	return withAccounts(mux, accounts, progress, lib)
+	return withAccounts(mux, accounts, progress, lib, tags)
 }
 
 func pageThumbnail(ctx context.Context, covers *reader.Covers, book catalog.Book, page int, stamp, key string, warm bool) ([]byte, error) {

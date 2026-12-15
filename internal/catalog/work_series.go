@@ -12,6 +12,23 @@ import (
 	"unicode/utf8"
 )
 
+// The catalog can stay unchanged while the matcher publishes aliases or
+// editions. Publish a separate generation under the same lock as the lists.
+func (idx *recommendationIndex) invalidateWorkLists() {
+	idx.workLists = nil
+	idx.workVersion++
+}
+
+func (s *Tags) WorkVersion() uint64 {
+	if s == nil {
+		return 0
+	}
+	idx := &s.recommendations
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	return idx.workVersion
+}
+
 // A directory or a shared artist alone never implies a work. Prefer credited
 // artists, then groups, then the release prefix when credits are absent.
 func (b *indexedBook) indexWork(title, prefix string) {

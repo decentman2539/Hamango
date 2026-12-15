@@ -11,7 +11,7 @@ import {collectionPageSize as pageSize, collectionCount, folderCover, folderName
 import LoadingIndicator from './LoadingIndicator.vue'
 import ReadBadge from './ReadBadge.vue'
 import {waitForLibraryWrites} from './bookEdits'
-import {cardSeries, cardSubtitles, completedScan, coverURL, message, seriesPath} from './library'
+import {cardSeries, cardSubtitles, completedScan, workRevision, coverURL, message, seriesPath} from './library'
 import {vNearbyCover} from './nearbyCover'
 import {routePage} from './pagination'
 import {user} from './session'
@@ -75,7 +75,7 @@ const endpoint = computed(() => {
   if (allEditions.value) params.set('editions','all')
   return root + (id.value ? '/' + encodeURIComponent(id.value) : '') + '?' + params
 })
-watch([endpoint, user, retry, completedScan], async ([url, owner], previous, cleanup) => {
+watch([endpoint, user, retry, completedScan, () => tab.value === 'auto' && workRevision.value], async ([url, owner], previous, cleanup) => {
   const controller = new AbortController()
   const {signal} = controller
   cleanup(() => controller.abort())

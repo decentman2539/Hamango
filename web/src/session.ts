@@ -7,7 +7,7 @@ export const claim=ref(false)
 export async function refreshSession(){
  const response=await fetch('/api/session?catalog=1')
  if(!response.ok)throw Error('无法读取登录状态')
- const state: {user?:User; claim:boolean; libraries?:LibrarySource[]; version?:string}=await response.json()
+ const state: {user?:User; claim:boolean; libraries?:LibrarySource[]; version?:string; workVersion?:number}=await response.json()
  user.value=state.user
  claim.value=state.claim
  return state

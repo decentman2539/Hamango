@@ -158,21 +158,23 @@ export async function recentTasks(retryTransient = false, signal?: AbortSignal):
  return recentTasks(false, signal)
 }
 
-let catalogVersion: string | undefined
+interface CatalogVersion {version:string; workVersion:number}
+let catalog: CatalogVersion | undefined
+export const workRevision = ref(0)
 
-export function initializeLibraries(sources: LibrarySource[], version: string) {
+export function initializeLibraries(sources: LibrarySource[], version: string, workVersion: number) {
  libraries.value=sources
- catalogVersion=version
+ catalog={version, workVersion}
  libraryLoadFailed.value=false
  loading.value=false
 }
 
-async function readCatalogVersion(signal?: AbortSignal): Promise<string> {
+async function readCatalogVersion(signal?: AbortSignal): Promise<CatalogVersion> {
  const response = await fetch('/api/library/version', {signal})
  if (!response.ok) throw Error('无法读取书目版本')
- const {version} = await response.json()
- if (typeof version !== 'string') throw Error('无效的书目版本')
- return version
+ const {version, workVersion} = await response.json()
+ if (typeof version !== 'string' || !Number.isSafeInteger(workVersion)) throw Error('无效的书目版本')
+ return {version, workVersion}
 }
 
 export async function checkCatalogVersion(signal?: AbortSignal) {
@@ -181,10 +183,17 @@ export async function checkCatalogVersion(signal?: AbortSignal) {
 
 async function refreshCatalogVersion(signal?: AbortSignal) {
  const owner = user.value
- const version = await readCatalogVersion(signal)
- if (signal?.aborted || owner !== user.value || version === catalogVersion) return
+ const next = await readCatalogVersion(signal)
+ if (signal?.aborted || owner !== user.value) return
+ if (next.version === catalog?.version) {
+  if (next.workVersion !== catalog.workVersion) {
+   catalog = next
+   workRevision.value++
+  }
+  return
+ }
  if (!await load(signal) || signal?.aborted || owner !== user.value) return
- catalogVersion = version
+ catalog = next
  coverScanRevision.value++
  completedScan.value++
 }
@@ -192,12 +201,12 @@ async function refreshCatalogVersion(signal?: AbortSignal) {
 export async function initializeCatalogVersion() {
  const owner = user.value
  const version = await readCatalogVersion().catch(() => undefined)
- if (owner === user.value) catalogVersion = version
+ if (owner === user.value) catalog = version
 }
 
 watch(user, () => {
  scanning.value = false
- catalogVersion = undefined
+ catalog = undefined
 }, {flush:'sync'})
 
 export async function scan(retryFailed = false, libraryId?: string, kind?: MaintenanceKind){

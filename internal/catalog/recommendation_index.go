@@ -90,6 +90,7 @@ type recommendationIndex struct {
 	editions      editionLinks
 	matchWake     chan struct{}
 	matchRevision uint64
+	workVersion   uint64
 	listMu        sync.Mutex // serialize cold list builds before taking read locks
 	workLists     []*workList
 
@@ -249,7 +250,7 @@ func (idx *recommendationIndex) publish(ctx context.Context, updates, retained [
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
 	if rebuild || len(updates) > 0 {
-		idx.workLists = nil
+		idx.invalidateWorkLists()
 	}
 	for _, b := range labels {
 		old := idx.books[b.id]

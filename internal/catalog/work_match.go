@@ -717,7 +717,7 @@ func (s *Tags) matchAliases(ctx context.Context, revision uint64, groups map[str
 		idx.mu.Lock()
 		if revision == idx.matchRevision && ctx.Err() == nil {
 			idx.links = graph
-			idx.workLists = nil
+			idx.invalidateWorkLists()
 			published = final
 		}
 		idx.mu.Unlock()

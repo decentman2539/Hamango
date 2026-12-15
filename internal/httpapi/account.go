@@ -39,7 +39,7 @@ func sessionToken(r *http.Request) string {
 	return cookie.Value
 }
 
-func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.Progress, lib *catalog.Library) http.Handler {
+func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.Progress, lib *catalog.Library, tags *catalog.Tags) http.Handler {
 	mux := obs.NewMux()
 	registerAPIKeys(mux, accounts)
 	registerMarks(mux, accounts, lib)
@@ -58,6 +58,7 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 			state["user"] = u
 			if r.URL.Query().Get("catalog") == "1" {
 				state["version"] = lib.Version()
+				state["workVersion"] = tags.WorkVersion()
 				sources, err := readableSources(lib, u)
 				if err != nil {
 					obs.Fail(w, err, "无法读取书库", 500)

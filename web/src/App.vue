@@ -58,8 +58,8 @@ async function init() {
     const [state] = await Promise.all([refreshSession(), router.isReady()])
     if (user.value) {
       message.value = ''
-      if (!state.libraries || !state.version) throw Error()
-      initializeLibraries(state.libraries, state.version)
+      if (!state.libraries || !state.version || state.workVersion === undefined) throw Error()
+      initializeLibraries(state.libraries, state.version, state.workVersion)
     }
     startup.value = 'ready'
   } catch {

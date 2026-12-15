@@ -116,8 +116,12 @@ func TestWorkAliasRefresh(t *testing.T) {
 		if err := s.WarmRecommendations(ctx, lib); err != nil {
 			t.Fatal(err)
 		}
+		before, catalog := s.WorkVersion(), lib.Version()
 		if err := s.matchWorks(ctx, lib, testWorkPages(preview), &cache); err != nil {
 			t.Fatal(err)
+		}
+		if s.WorkVersion() < before+2 || lib.Version() != catalog {
+			t.Fatal("alias and edition publications must notify open collections independently of scans")
 		}
 	}
 	refresh()

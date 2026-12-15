@@ -1935,9 +1935,20 @@ with ZipFile('.local/library/Long Strip.cbz', 'w') as book:
 `], {cwd:temp})
     }
     if (process.argv.includes('--personal-shelves')) {
-      for (const name of ['Aurora 1','Aurora 2','Aurora 3']) {
-        fs.copyFileSync(path.join(temp,'.local/library/Fern Valley.cbz'),path.join(temp,'.local/library',name+'.cbz'))
-      }
+      // Byte-identical copies are a single edition, even under different titles.
+      execFileSync('python3', ['-c', `
+from io import BytesIO
+from zipfile import ZipFile
+from PIL import Image
+from random import Random
+for volume in range(1, 4):
+    rng = Random(volume)
+    with ZipFile(f'.local/library/Aurora {volume}.cbz', 'w') as book:
+        for page in range(1, 6):
+            data = BytesIO()
+            Image.frombytes('L', (16, 16), rng.randbytes(256)).resize((128, 128)).save(data, 'PNG')
+            book.writestr(f'{page}.png', data.getvalue())
+`], {cwd:temp})
     }
     if (detailPreviews) {
       const library = path.join(temp, '.local/library')
@@ -4789,6 +4800,42 @@ for i in range(24):
       assert((await reader.request.post(base + '/api/login', {data:credentials})).ok())
       assert.equal((await reader.request.get(base + '/api/duplicates')).status(), 403)
       await reader.close()
+      return
+    }
+    if (process.argv.includes('--work-publication')) {
+      await admin.locator('main .card').first().waitFor()
+      const initial = await (await admin.request.get(base + '/api/library/version')).json()
+      let workVersion = initial.workVersion ?? 0
+      let libraryReads = 0, shelfReads = 0
+      await admin.route('**/api/library/version', r => r.fulfill({json:{...initial,workVersion}}))
+      admin.on('request', req => {
+        const route = new URL(req.url()).pathname
+        if (route === '/api/libraries') libraryReads++
+        if (route === '/api/shelf') shelfReads++
+      })
+      const summary = {name:'Moon',id:'aMoon',items:[],total:27,editions:32}
+      await admin.route('**/api/work-series/aMoon?*', r => r.fulfill({json:summary}))
+      await admin.goto(base+'/#/collections/aMoon')
+      await admin.getByText('27 种 · 32 本').waitFor({timeout:5000})
+      summary.total = 17
+      summary.editions = 68
+      workVersion++
+      await admin.getByText('17 种 · 68 本').waitFor({timeout:5500})
+      await admin.route('**/api/work-series?*', r => r.fulfill({json:{
+        items:[{...summary,count:summary.total}], total:1
+      }}))
+      await admin.goto(base+'/#/search?q=Moon')
+      const row = admin.locator('[data-results="/api/work-series"]')
+      await row.getByText('17 种 · 68 本').waitFor({timeout:5000})
+      const selected = admin.getByRole('checkbox',{name:/选择 Moon Atlas/})
+      await selected.check()
+      const before = shelfReads
+      summary.editions++
+      workVersion++
+      await row.getByText('17 种 · 69 本').waitFor({timeout:5500})
+      assert(await selected.isChecked())
+      assert.equal(shelfReads, before)
+      assert.equal(libraryReads, 0)
       return
     }
     if (process.argv.includes('--external-scan-collection-refresh')) {

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {vImagePlaceholder, vNearbyCover} from './nearbyCover'
-import {libraryPath, creatorFields, cardSeries, isStandalone, coverURL, seriesPath, formatBytes} from './library'
+import {libraryPath, workRevision, creatorFields, cardSeries, isStandalone, coverURL, seriesPath, formatBytes} from './library'
 import {ArrowLeft, BookOpen, ChevronLeft, ChevronRight, Download, EyeOff, Pencil, Play, X} from '@lucide/vue'
 import BookTagEditor from './BookTagEditor.vue'
 import type {ShelfCard} from './shelfPages'
@@ -102,7 +102,7 @@ onUnmounted(() => document.removeEventListener('keydown', onKeydown))
 watch(error, failure => {
   if (failure && !book.value) restoreShelfScroll(route.fullPath)
 }, {flush:'post'})
-watch(book, (current, previous, cleanup) => {
+watch([book, workRevision], ([current], [previous], cleanup) => {
   if (current?.id !== previous?.id) {
     showManage.value = false
     recommendations.value = []

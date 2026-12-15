@@ -28,7 +28,7 @@ func TestRememberMeControlsCookiePersistence(t *testing.T) {
 	if err = accounts.Create("reader@example.test", "test password", false); err != nil {
 		t.Fatal(err)
 	}
-	app := withAccounts(http.NotFoundHandler(), accounts, nil, nil)
+	app := withAccounts(http.NotFoundHandler(), accounts, nil, nil, nil)
 	for _, tc := range []struct {
 		field string
 		age   int

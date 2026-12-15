@@ -71,6 +71,34 @@ func runIndex(t *testing.T, s *Tags, lib *Library, report func(error)) {
 	})
 }
 
+func TestRecommendationRequestDuringTagWarmup(t *testing.T) {
+	s, lib, _, _, _ := recommendationFixture(t)
+	conn, err := s.db.Conn(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	waits := s.db.Stats().WaitCount
+	runIndex(t, s, lib, nil)
+	awaitIndex(t, func() bool { return s.db.Stats().WaitCount > waits })
+	// A cancelled request must join the in-flight warmup without queuing a
+	// competing read of the tag table or interrupting the background job.
+	waits = s.db.Stats().WaitCount
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	err = s.WarmRecommendations(ctx, lib)
+	if err != context.DeadlineExceeded || s.db.Stats().WaitCount != waits {
+		t.Errorf("cold request queued an independent query: %v, waits=%d", err, s.db.Stats().WaitCount-waits)
+	}
+	conn.Close()
+	awaitIndex(t, func() bool {
+		idx := &s.recommendations
+		idx.work.Lock()
+		defer idx.work.Unlock()
+		return idx.library == lib && idx.building == nil
+	})
+}
+
 func TestRecommendationStartupTagSnapshot(t *testing.T) {
 	for _, change := range []bool{false, true} {
 		t.Run(fmt.Sprint("changed=", change), func(t *testing.T) {

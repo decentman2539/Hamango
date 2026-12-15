@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -67,11 +68,23 @@ func TestPublicLibraryScope(t *testing.T) {
 	}
 	initial := request("/api/session?catalog=1")
 	var state struct {
-		Libraries []catalog.Source
-		Version   string
+		Libraries   []catalog.Source
+		Version     string
+		WorkVersion *uint64
 	}
 	if err = json.Unmarshal(initial.Body.Bytes(), &state); err != nil || len(state.Libraries) != 1 || state.Libraries[0].ID == "" || state.Version != lib.Version() || strings.Contains(initial.Body.String(), hidden.ID) {
 		t.Fatalf("scope: %+v, %v", state, err)
+	}
+	if err = store.WarmRecommendations(context.Background(), lib); err != nil {
+		t.Fatal(err)
+	}
+	var updated struct {
+		Version     string
+		WorkVersion *uint64
+	}
+	if err = json.Unmarshal(request("/api/library/version").Body.Bytes(), &updated); err != nil ||
+		updated.Version != state.Version || updated.WorkVersion == nil || state.WorkVersion == nil || *state.WorkVersion == *updated.WorkVersion {
+		t.Fatalf("expected an independent work update: %+v -> %+v, %v", state, updated, err)
 	}
 	key := state.Libraries[0].ID
 	if _, err = db.Exec("INSERT INTO shelf(id,library_id,series,title,search,pages,modified,loose) VALUES('a',?,'X','A','',1,'',1),('b',?,'Y','B','',1,'',1)", key, hidden.ID); err != nil {

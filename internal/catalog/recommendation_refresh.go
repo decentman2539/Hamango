@@ -25,6 +25,12 @@ func (s *Tags) RunIndexes(ctx context.Context, lib *Library, report func(error))
 	lib.mu.Lock()
 	idx.work.Lock()
 	idx.wake = wake
+	// Reserve the first build while loading tags. A request arriving during
+	// this read should join it instead of starting a second full table read.
+	reserved := idx.library == nil && idx.building == nil
+	if reserved {
+		idx.building = make(chan struct{})
+	}
 	lib.onBooksChanged = func(id string) { idx.enqueue(id, false) }
 	idx.work.Unlock()
 	lib.mu.Unlock()
@@ -38,10 +44,18 @@ func (s *Tags) RunIndexes(ctx context.Context, lib *Library, report func(error))
 	}()
 	const coalesce = 25 * time.Millisecond
 	retry := time.Second
-	for ctx.Err() == nil {
+	for {
 		// Both indexes follow the same scan and metadata change notifications.
 		// Keep retries independent: a failure must not prevent the other refresh.
-		err := errors.Join(s.WarmTagIndex(ctx), s.WarmRecommendations(ctx, lib))
+		tagErr := s.WarmTagIndex(ctx)
+		if reserved {
+			idx.work.Lock()
+			close(idx.building)
+			idx.building = nil
+			idx.work.Unlock()
+			reserved = false
+		}
+		err := errors.Join(tagErr, s.WarmRecommendations(ctx, lib))
 		if ctx.Err() != nil {
 			return
 		}
