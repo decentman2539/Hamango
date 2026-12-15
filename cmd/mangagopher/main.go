@@ -141,14 +141,16 @@ func run() int {
 	indexesDone := make(chan struct{})
 	go func() {
 		defer close(indexesDone)
-		select {
-		case <-startupDone:
-		case <-stopping.Done():
-			return
-		}
+		// Warm the restored catalog while the filesystem scan runs. Wait
+		// for its final snapshot before starting any image sampling.
 		matchesDone := make(chan struct{})
 		go func() {
 			defer close(matchesDone)
+			select {
+			case <-startupDone:
+			case <-stopping.Done():
+				return
+			}
 			tags.RunWorkMatching(stopping, lib, func(b catalog.Book, stamp string) catalog.WorkPreviews {
 				return covers.IndexPreviews(b.ID, b.Path, b.FileVersion(), stamp)
 			})

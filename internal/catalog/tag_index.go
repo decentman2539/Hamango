@@ -79,9 +79,11 @@ func (s *Tags) WarmTagIndex(ctx context.Context) error {
 	return err
 }
 
+const tagRevisionQuery = "SELECT coalesce(max(revision),0) FROM tag_filter_changes"
+
 func (s *Tags) filterIndex(ctx context.Context, tx *sql.Tx) (*tagIndex, error) {
 	var rev int64
-	if err := tx.QueryRowContext(ctx, "SELECT coalesce(max(revision),0) FROM tag_filter_changes").Scan(&rev); err != nil {
+	if err := tx.QueryRowContext(ctx, tagRevisionQuery).Scan(&rev); err != nil {
 		return nil, err
 	}
 	old := s.filter.Load()

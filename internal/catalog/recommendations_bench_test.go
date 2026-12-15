@@ -65,6 +65,19 @@ func BenchmarkRecommendations50k(b *testing.B) {
 			}
 		}
 	})
+	b.Run("after-tags", func(b *testing.B) {
+		if err := store.WarmTagIndex(ctx); err != nil {
+			b.Fatal(err)
+		}
+		b.ResetTimer()
+		for i := 0; i < b.N; i++ {
+			cold := Tags{db: store.db, reads: store.reads}
+			cold.filter.Store(store.filter.Load())
+			if err := cold.WarmRecommendations(ctx, lib); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
 	if err := store.WarmRecommendations(ctx, lib); err != nil {
 		b.Fatal(err)
 	}

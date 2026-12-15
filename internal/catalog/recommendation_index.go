@@ -295,9 +295,26 @@ func (s *Tags) buildRecommendations(ctx context.Context, lib *Library, reset boo
 	started := time.Now()
 	idx := &s.recommendations
 	revision, changed, retained, rebuild := idx.changes(lib, reset, dirty)
+	reused := 0
 	defer func() {
-		obs.Event(ctx, "index.recommendations", started, resultErr, slog.Uint64("revision", revision), slog.Bool("initial", reset), slog.Bool("rebuild", rebuild), slog.Int("changed", len(changed)), slog.Int("books", len(idx.books)), slog.Int("postings", len(idx.postings)))
+		obs.Event(ctx, "index.recommendations", started, resultErr, slog.Uint64("revision", revision), slog.Bool("initial", reset), slog.Bool("rebuild", rebuild), slog.Int("changed", len(changed)), slog.Int("reused_tag_sets", reused), slog.Int("books", len(idx.books)), slog.Int("postings", len(idx.postings)))
 	}()
+	// The startup tag index already owns immutable, interned labels. Keep
+	// this lookup only during initial construction. Missing books and stale
+	// snapshots use the regular batched query below.
+	var labels map[string][]string
+	if snapshot := s.filter.Load(); reset && snapshot != nil {
+		var tagRevision int64
+		if err := s.db.QueryRowContext(ctx, tagRevisionQuery).Scan(&tagRevision); err != nil {
+			return revision, err
+		}
+		if snapshot.revision == tagRevision {
+			labels = make(map[string][]string, len(snapshot.books))
+			for _, b := range snapshot.books {
+				labels[b.id] = b.tags
+			}
+		}
+	}
 	const batch = 1024
 	updates := make([]*indexedBook, len(changed))
 	for offset := 0; offset < len(changed); offset += batch {
@@ -307,6 +324,11 @@ func (s *Tags) buildRecommendations(ctx context.Context, lib *Library, reset boo
 		group := changed[offset:min(offset+batch, len(changed))]
 		var ids []string
 		for i, in := range group {
+			if tags, ok := labels[in.id]; ok {
+				updates[offset+i] = indexRecommendation(in, tags)
+				reused++
+				continue
+			}
 			old := idx.books[in.id]
 			if reset || old == nil || dirty[in.id] || old.writer != in.writer || old.penciller != in.penciller {
 				if ids == nil {

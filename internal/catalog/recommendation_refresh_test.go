@@ -71,6 +71,40 @@ func runIndex(t *testing.T, s *Tags, lib *Library, report func(error)) {
 	})
 }
 
+func TestRecommendationStartupTagSnapshot(t *testing.T) {
+	for _, change := range []bool{false, true} {
+		t.Run(fmt.Sprint("changed=", change), func(t *testing.T) {
+			s, lib, _, a, b := recommendationFixture(t)
+			ctx := context.Background()
+			for _, id := range []string{a, b} {
+				if err := s.Replace(id, []string{"团队:Sky"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.WarmTagIndex(ctx); err != nil {
+				t.Fatal(err)
+			}
+			if change {
+				if err := s.Replace(b, nil); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				// With a current snapshot no second read of the tag table is needed.
+				if _, err := s.db.Exec("ALTER TABLE book_tags RENAME TO unavailable"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := s.WarmRecommendations(ctx, lib); err != nil {
+				t.Fatal(err)
+			}
+			got, err := s.recommendations.rank(ctx, a, func(string) bool { return true }, 8)
+			if err != nil || change && len(got) != 0 || !change && (len(got) != 1 || got[0].id != b || got[0].reason != "creator") {
+				t.Fatalf("startup recommendations: %v, %v", got, err)
+			}
+		})
+	}
+}
+
 func TestRecommendationBackgroundRefresh(t *testing.T) {
 	s, lib, root, a, b := recommendationFixture(t)
 	// Editing two of ten books exercises incremental updates. Later removal
