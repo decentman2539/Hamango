@@ -14,7 +14,11 @@ var conventionOnly = regexp.MustCompile(`^\(c[0-9]+\)$`)
 const volumeSuffix = `(?i)(?:第|vol(?:ume)?\.?)?\s*([0-9]+(?:\.[0-9]+)?)(?:\s*[-+~〜–—]\s*([0-9]+(?:\.[0-9]+)?))?\s*[巻卷話话册]?`
 
 // Edition notes occur both before and after a volume range.
-var editionSuffix = regexp.MustCompile(`(?i)(?:\s+(?:soushuuhen|[总總総]集[篇編编]?|[无無]修(?:正)?|整理合集)|\s*\((?:オリジナル|原创|原創)\))+$`)
+const compilation = `(?:soushuuhen|[总總総]集[篇編编]?|整理合集)`
+
+var editionSuffix = regexp.MustCompile(`(?i)(?:\s+(?:` + compilation + `|[无無]修(?:正)?)|\s*\((?:オリジナル|原创|原創)\))+$`)
+var collectionEnd = regexp.MustCompile(`(?i)\s+` + compilation + `$`)
+var releaseCredit = regexp.MustCompile(`(?i)[])]\s+(?:x[0-9]{3,5}|[^\s()\[\]]{0,16}(?:[汉漢]化[组組]|[無无]修正化))$`)
 var rangeNotes = regexp.MustCompile(`([0-9]+\s*[-+~〜–—]\s*[0-9]+)(?:全|\+[^0-9].*|[無无]修.*)$`)
 
 var bareVolume = regexp.MustCompile("^" + volumeSuffix + "$")
@@ -46,6 +50,10 @@ func splitRecommendationTitle(raw string) (title, prefix string) {
 	for len(title) > 0 {
 		last := title[len(title)-1]
 		if last != ']' && last != ')' {
+			if at := releaseCredit.FindStringIndex(title); at != nil {
+				title = title[:at[0]+1]
+				continue
+			}
 			break
 		}
 		start := strings.LastIndexByte(title, '[')
@@ -84,7 +92,19 @@ func splitRecommendationTitle(raw string) (title, prefix string) {
 		title = strings.TrimSpace(title[end+1:])
 	}
 	title = strings.TrimSpace(strings.TrimLeft(title, "_"))
+	// Only drop a translation when both halves identify the same
+	// volume or both explicitly say this is an omnibus.
+	if left, right, ok := strings.Cut(title, " - "); ok && strings.ContainsFunc(right, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {
+		a, b := seriesNumber.FindStringSubmatch(left), seriesNumber.FindStringSubmatch(right)
+		if len(a) > 0 && len(b) > 0 && a[1] == b[1] && a[2] == b[2] ||
+			collectionEnd.MatchString(left) && collectionEnd.MatchString(right) {
+			title = left
+		}
+	}
 	title = editionSuffix.ReplaceAllString(title, "")
+	if base, ok := strings.CutSuffix(title, "合集"); ok && utf8.RuneCountInString(strings.TrimSpace(base)) >= 3 {
+		title = strings.TrimSpace(base)
+	}
 	title = rangeNotes.ReplaceAllString(title, "$1")
 	return title, prefix
 }

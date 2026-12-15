@@ -117,6 +117,15 @@ func plausible(a, b *indexedBook) bool {
 
 type editionSamples map[workWindow]*workPrint
 
+func (s editionSamples) page(b *indexedBook, page int) (pagePrint, bool) {
+	for offset := 0; offset < 5 && offset < page; offset++ {
+		if p := s[workWindow{b, page - offset}]; p != nil {
+			return p[offset], true
+		}
+	}
+	return pagePrint{}, false
+}
+
 // Sorted lengths give a monotone upper bound for the possible partners.
 // The same ranges drive sample requests and sequence preparation. A book
 // near 20 pages may need both forms if it has short and long neighbours.

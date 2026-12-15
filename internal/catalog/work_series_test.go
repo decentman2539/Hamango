@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 )
 
@@ -166,6 +167,28 @@ func TestWorkReleaseNames(t *testing.T) {
 	}
 }
 
+func TestWorkTranslatedReleaseNames(t *testing.T) {
+	for _, tt := range []struct{ raw, want string }{
+		{"星の海 2 (オリジナル) [翻訳] [DL版] x3200 [123456]", "星の海 2"},
+		{"星の海 4 [中国翻訳] [無修正] 白杨汉化组 [archive]", "星の海 4"},
+		{"星の海 3 [翻訳] 阿聰無修正化", "星の海 3"},
+		{"星の海 5 - 星之海 5", "星の海 5"},
+		{"A Voyage 5 - 星之海5 (decensored)", "A Voyage 5"},
+		{"A Voyage Soushuuhen - 星之海 總集篇", "A Voyage"},
+		{"Voyage 1 - 新标题2", "Voyage 1 - 新标题2"},
+		{"Voyage 1 - Chapter 1", "Voyage 1 - Chapter 1"},
+		{"Voyage X3200", "Voyage X3200"},
+		{"星の海合集（无修正）", "星の海"},
+		{"星の海 総集編2", "星の海 2"},
+	} {
+		got := indexRecommendation(recommendationInput{title: tt.raw}, nil)
+		want := indexRecommendation(recommendationInput{title: tt.want}, nil)
+		if got.workID != want.workID || got.workOrder != want.workOrder {
+			t.Errorf("%s => %s (%s), want %s (%s)", tt.raw, got.workName, got.workOrder, want.workName, want.workOrder)
+		}
+	}
+}
+
 func TestWorkAnonymousNames(t *testing.T) {
 	ctx := context.Background()
 	var idx recommendationIndex
@@ -184,6 +207,27 @@ func TestWorkAnonymousNames(t *testing.T) {
 		if len(f.books) != 2 || f.id != named.workID {
 			t.Fatalf("anonymous volume should join by pages only: %+v", f)
 		}
+	}
+}
+
+func TestWorkShortNamesNeedPageEvidence(t *testing.T) {
+	ctx := context.Background()
+	var idx recommendationIndex
+	a := indexRecommendation(recommendationInput{id: "a", title: "夏"}, nil)
+	b := indexRecommendation(recommendationInput{id: "b", title: "夏"}, nil)
+	c := indexRecommendation(recommendationInput{id: "c", title: "Summer"}, nil)
+	if err := idx.publish(ctx, []*indexedBook{a, b, c}, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	_, groups, candidates := idx.workCandidates()
+	if len(candidates) != 3 || a.workID == b.workID {
+		t.Fatal("short names must remain independent page candidates")
+	}
+	p := &workPrint{{1}, {255, 255, 255, 255, 255, 255, 255, 255, 255}}
+	idx.links, _, _ = matchGroups(ctx, groups, map[string]*workPrint{"a": p, "c": p}, nil, nil)
+	f := idx.family(a.workID, func(string) bool { return true })
+	if f.id != c.workID || len(f.books) != 2 || slices.Contains(f.books, b) {
+		t.Fatal("only the copy with matching pages should join the named work")
 	}
 }
 

@@ -1,6 +1,7 @@
 package reader
 
 import (
+	"archive/zip"
 	"bufio"
 	"bytes"
 	"context"
@@ -187,6 +188,9 @@ func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, pri
 		}
 	}
 	size, memory := file.PreviewBytes()
+	if window != nil {
+		ctx = context.WithValue(ctx, warmBookKey{}, window.id)
+	}
 	return b.withDecode(ctx, priority, size, memory, func(opts archive.DecodeOptions) ([]byte, error) {
 		return b.decodeImage(file.Open, archive.MaxScaledPagePixels, priority, opts, firstPreview)
 	})
@@ -309,9 +313,22 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 		return nil, err
 	}
 	buffered := bufio.NewReader(pageInput{ctx, stream})
+	// A broken image can make a codec stop before archive/zip reports
+	// the CRC. Only drain bounded background reads, never a live request,
+	// a canceled job or a decode being restarted for a larger reservation.
+	checkFailure := func(r io.Reader, cause error) error {
+		if priority == backfill && size > 0 && size <= archive.MaxEncodedImageBytes && ctx.Err() == nil &&
+			!errors.Is(cause, errDecodeGrowth) && !errors.Is(cause, archive.ErrFullFrameLimit) && !errors.Is(cause, zip.ErrChecksum) {
+			if _, readErr := io.Copy(io.Discard, io.LimitReader(r, int64(size)+1)); errors.Is(readErr, zip.ErrChecksum) {
+				return readErr
+			}
+		}
+		return cause
+	}
 	stage = "header"
 	config, format, orientation, reopen, err := opts.ImageHeader(buffered)
 	if err != nil {
+		err = checkFailure(buffered, err)
 		stream.Close()
 		return nil, err
 	}
@@ -415,6 +432,9 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 			// A GIF's first frame can occupy only part of its logical screen.
 			w, h, cropLeft = thumbnailSize(source.Bounds().Dx(), source.Bounds().Dy(), orientation, firstPreview != nil)
 		}
+	}
+	if err != nil {
+		err = checkFailure(pixels, err)
 	}
 	decode = time.Since(decodeStart)
 	stream.Close()

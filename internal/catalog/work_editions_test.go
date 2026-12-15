@@ -390,3 +390,28 @@ func TestWorkIdenticalCopiesNeedNoInteriorPages(t *testing.T) {
 		t.Fatalf("decoded %d redundant windows", calls.Load())
 	}
 }
+
+func TestWorkOverlappingSamples(t *testing.T) {
+	s, lib, _, a, b := recommendationFixture(t)
+	for i := range lib.books {
+		lib.books[i].Title = "Orbit"
+		lib.books[i].Pages = 22
+	}
+	ctx := context.Background()
+	if err := s.WarmRecommendations(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	var reads atomic.Int64
+	preview := testWorkPages(func(_ context.Context, book Book, page int) ([]byte, error) {
+		reads.Add(1)
+		return workImage(33*page, 4, false), nil
+	})
+	var cache workCache
+	if err := s.matchWorks(ctx, lib, preview, &cache); err != nil {
+		t.Fatal(err)
+	}
+	idx := &s.recommendations
+	if !idx.editions[idx.books[a]][idx.books[b]] || reads.Load() != 44 {
+		t.Fatalf("expected a verified pair with one decode per page, got %d reads", reads.Load())
+	}
+}

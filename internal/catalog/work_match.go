@@ -556,8 +556,10 @@ func (c *workCache) take(candidates map[string]*indexedBook) workCache {
 func (s *Tags) matchWorks(ctx context.Context, lib *Library, preview workPreview, cache *workCache) error {
 	idx := &s.recommendations
 	revision, groups, candidates := idx.workCandidates()
+	pass := cache.take(candidates)
 	var failed atomic.Int64
 	var incomplete atomic.Bool
+	var reusedPages atomic.Int64
 	sample := func(b *indexedBook, first int) (*workPrint, error) {
 		book, ok := lib.Lookup(b.id)
 		if !ok || recommendationFields(&book) != b.recommendationInput {
@@ -581,6 +583,15 @@ func (s *Tags) matchWorks(ctx context.Context, lib *Library, preview workPreview
 		var p workPrint
 		retry := false
 		for i := 0; i < min(len(p), book.Pages-first+1); i++ {
+			// Body and extended samples can straddle a previously read
+			// window. Only completed batches are visible to the workers.
+			if first > 1 {
+				if prev, ok := pass.windows.page(b, first+i); ok {
+					p[i] = prev
+					reusedPages.Add(1)
+					continue
+				}
+			}
 			pageStart := time.Now()
 			data, err := pages.Page(ctx, first+i)
 			if err == nil {
@@ -618,17 +629,17 @@ func (s *Tags) matchWorks(ctx context.Context, lib *Library, preview workPreview
 		}
 		checked += len(batch)
 		if time.Since(last) >= time.Minute {
-			obs.Event(ctx, "index.work_progress", started, nil, slog.Uint64("revision", revision), slog.String("phase", phase), slog.Int("checked_windows", checked), slog.Int64("failed_pages", failed.Load()))
+			obs.Event(ctx, "index.work_progress", started, nil, slog.Uint64("revision", revision), slog.String("phase", phase), slog.Int("checked_windows", checked), slog.Int64("failed_pages", failed.Load()), slog.Int64("reused_pages", reusedPages.Load()))
 			last = time.Now()
 		}
 		return nil
 	}}
-	pass := cache.take(candidates)
 	used := make(map[workWindow]bool)
 	if err := s.matchAliases(ctx, revision, groups, candidates, &pass, used, read, &failed); err != nil {
 		return err
 	}
 	phase, started, checked = "editions", time.Now(), 0
+	reusedPages.Store(0)
 	last = started
 	if err := s.matchEditions(ctx, revision, &pass, used, read, &failed); err != nil {
 		return err

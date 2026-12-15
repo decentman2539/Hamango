@@ -1,6 +1,8 @@
 package reader
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -208,5 +210,37 @@ func TestIndexPreviewSharesOpenWindow(t *testing.T) {
 	}
 	if count, _, err := c.pageStats(ctx, "page_previews"); err != nil || count != 0 {
 		t.Fatalf("polluted preview cache: %d %v", count, err)
+	}
+}
+
+func TestIndexPreviewEarlyDecodeFailure(t *testing.T) {
+	c := testCovers(t)
+	var raw bytes.Buffer
+	z := zip.NewWriter(&raw)
+	for _, name := range []string{"1.jpg", "2.jpg"} {
+		w, err := z.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(bytes.Repeat([]byte("invalid image"), 8192)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Both headers are unreadable, but only the first member has a bad CRC.
+	raw.Bytes()[bytes.Index(raw.Bytes(), []byte("invalid image"))+65536] ^= 1
+	path := filepath.Join(t.TempDir(), "sample.cbz")
+	if err := os.WriteFile(path, raw.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	window := c.IndexPreviews("book", path, "version", "stamp")
+	defer window.Close()
+	for page := 1; page <= 2; page++ {
+		_, err := window.Page(context.Background(), page)
+		if err == nil || errors.Is(err, zip.ErrChecksum) != (page == 1) {
+			t.Fatalf("page %d: %v", page, err)
+		}
 	}
 }

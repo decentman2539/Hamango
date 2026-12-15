@@ -16,13 +16,10 @@ import (
 // artists, then groups, then the release prefix when credits are absent.
 func (b *indexedBook) indexWork(title, prefix string) {
 	b.workID, b.workName = "", ""
-	if b.stem == "" {
-		return
-	}
 	// Placeholder names from personal archives and metadata tools cannot
 	// identify a series. A named copy may still identify them by its pages.
 	switch b.stem {
-	case "自用", "未命名", "无标题", "無標題", "untitled", "ehtagtranslationdatabasedependent":
+	case "", "自用", "未命名", "无标题", "無標題", "untitled", "ehtagtranslationdatabasedependent":
 		b.workID = "p" + b.id
 		b.key, b.stem, b.pairs = "", "", nil
 		return
