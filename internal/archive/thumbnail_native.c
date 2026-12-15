@@ -343,7 +343,7 @@ static void png_input(png_structp p, png_bytep bytes, size_t n) {
     if (mgReadImage(input, bytes, n) != n) png_error(p, "incomplete image");
 }
 
-// Accumulate one row of premultiplied RGBA. JPEG ignores the alpha byte,
+// Accumulate premultiplied RGBA. JPEG ignores the alpha byte,
 // while transparent reading pages need it to recover straight RGB.
 typedef struct {
     uint64_t red, green, blue, alpha;
@@ -351,7 +351,7 @@ typedef struct {
 } box;
 
 static int read_png(png_structp p, png_infop info, uintptr_t input, uint8_t *pixels,
-                    int w, int h, int width, int height, uint8_t *row, box *sums) {
+                    int w, int h, int width, int height, int interlaced, uint8_t *row, box *sums) {
     if (setjmp(png_jmpbuf(p))) return 0;
     png_set_read_fn(p, &input, png_input);
     png_set_user_limits(p, w, h);
@@ -360,7 +360,7 @@ static int read_png(png_structp p, png_infop info, uintptr_t input, uint8_t *pix
     png_set_keep_unknown_chunks(p, PNG_HANDLE_CHUNK_NEVER, NULL, -1);
     png_read_info(p, info);
     if (png_get_image_width(p, info) != w || png_get_image_height(p, info) != h ||
-        png_get_interlace_type(p, info) != PNG_INTERLACE_NONE) return 0;
+        png_get_interlace_type(p, info) != interlaced) return 0;
     png_set_expand(p);
     png_set_strip_16(p);
     png_read_update_info(p, info);
@@ -368,56 +368,68 @@ static int read_png(png_structp p, png_infop info, uintptr_t input, uint8_t *pix
     if (channels < 1 || channels > 4 || png_get_rowbytes(p, info) != w * channels) return 0;
     for (int x = 0; x < width; x++)
         sums[x].end = ((int64_t)(x + 1) * w + width / 2) / width;
-    int y0 = 0;
-    for (int y = 0; y < height; y++) {
-        int y1 = ((int64_t)(y + 1) * h + height / 2) / height;
-        for (int sy = y0; sy < y1; sy++) {
-            png_read_row(p, row, NULL);
-            int sx = 0;
-            for (int x = 0; x < width; x++) {
-                box *b = &sums[x];
-                if (channels == 1) {
-                    for (; sx < b->end; sx++) b->red += row[sx];
-                } else {
-                    for (; sx < b->end; sx++) {
-                        uint8_t *v = row + sx * channels;
-                        int a = channels % 2 == 0 ? v[channels - 1] : 255;
-                        b->alpha += a;
-                        b->red += v[0] * a;
-                        if (channels >= 3) {
-                            b->green += v[1] * a;
-                            b->blue += v[2] * a;
+    // Read compact Adam7 subimages without expanding them to full frames.
+    // Partition each pass at exactly the same box boundaries as normal rows.
+    const int passes = interlaced ? PNG_INTERLACE_ADAM7_PASSES : 1;
+    for (int pass = 0; pass < passes; pass++) {
+        int sy = interlaced ? PNG_PASS_START_ROW(pass) : 0;
+        int dy = interlaced ? PNG_PASS_ROW_OFFSET(pass) : 1;
+        int start = interlaced ? PNG_PASS_START_COL(pass) : 0;
+        int dx = interlaced ? PNG_PASS_COL_OFFSET(pass) : 1;
+        if (start >= w) continue;
+        int y0 = 0;
+        for (int y = 0; y < height; y++) {
+            int y1 = ((int64_t)(y + 1) * h + height / 2) / height;
+            box *bins = interlaced ? sums + (size_t)y * width : sums;
+            for (; sy < y1; sy += dy) {
+                png_read_row(p, row, NULL);
+                int sx = start, col = 0;
+                for (int x = 0; x < width; x++) {
+                    box *b = &bins[x];
+                    if (channels == 1) {
+                        for (; sx < sums[x].end; sx += dx) b->red += row[col++];
+                    } else {
+                        for (; sx < sums[x].end; sx += dx) {
+                            uint8_t *v = row + col++ * channels;
+                            int a = channels % 2 == 0 ? v[channels - 1] : 255;
+                            b->alpha += a;
+                            b->red += v[0] * a;
+                            if (channels >= 3) {
+                                b->green += v[1] * a;
+                                b->blue += v[2] * a;
+                            }
                         }
                     }
                 }
             }
+            if (pass + 1 < passes) continue;
+            int x0 = 0;
+            for (int x = 0; x < width; x++) {
+                box *b = &bins[x];
+                uint64_t area = (uint64_t)(sums[x].end - x0) * (y1 - y0);
+                uint64_t count = area * (channels == 1 ? 1 : 255);
+                pixels[0] = (b->red + count / 2) / count;
+                pixels[1] = channels < 3 ? pixels[0] : (b->green + count / 2) / count;
+                pixels[2] = channels < 3 ? pixels[0] : (b->blue + count / 2) / count;
+                pixels[3] = channels % 2 == 0 ? (b->alpha + area / 2) / area : 255;
+                pixels += 4;
+                b->red = b->green = b->blue = b->alpha = 0;
+                x0 = sums[x].end;
+            }
+            y0 = y1;
         }
-        int x0 = 0;
-        for (int x = 0; x < width; x++) {
-            box *b = &sums[x];
-            uint64_t area = (uint64_t)(b->end - x0) * (y1 - y0);
-            uint64_t count = area * (channels == 1 ? 1 : 255);
-            pixels[0] = (b->red + count / 2) / count;
-            pixels[1] = channels < 3 ? pixels[0] : (b->green + count / 2) / count;
-            pixels[2] = channels < 3 ? pixels[0] : (b->blue + count / 2) / count;
-            pixels[3] = channels % 2 == 0 ? (b->alpha + area / 2) / area : 255;
-            pixels += 4;
-            b->red = b->green = b->blue = b->alpha = 0;
-            x0 = b->end;
-        }
-        y0 = y1;
     }
     png_read_end(p, NULL);
     return 1;
 }
 
-int mgPNG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height) {
+int mgPNG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height, int interlaced) {
     png_structp p = png_create_read_struct(PNG_LIBPNG_VER_STRING, NULL, png_fail, silent_png);
     if (!p) return 0;
     png_infop info = png_create_info_struct(p);
     uint8_t *row = malloc((size_t)w * 4);
-    box *sums = calloc(width, sizeof(box));
-    int ok = info && row && sums && read_png(p, info, input, pixels, w, h, width, height, row, sums);
+    box *sums = calloc((size_t)width * (interlaced ? height : 1), sizeof(box));
+    int ok = info && row && sums && read_png(p, info, input, pixels, w, h, width, height, interlaced, row, sums);
     free(row);
     free(sums);
     png_destroy_read_struct(&p, &info, NULL);

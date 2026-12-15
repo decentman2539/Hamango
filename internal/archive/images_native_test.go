@@ -6,6 +6,7 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"compress/zlib"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
@@ -242,6 +243,58 @@ func TestPNGThumbnailWithTransparencyAndMetadata(t *testing.T) {
 	r, g, b, _ := got.At(1, 1).RGBA()
 	if r != 0 || g>>8 != 128 || b != 0 {
 		t.Fatalf("palette transparency and averaging: %v, %v, %v", r, g, b)
+	}
+}
+
+func TestAdam7Thumbnail(t *testing.T) {
+	// Encode unfiltered Adam7 rows, including dimensions with empty passes.
+	for _, size := range []image.Point{{37, 29}, {1, 37}, {37, 1}} {
+		w, h := size.X, size.Y
+		src := image.NewNRGBA(image.Rect(0, 0, w, h))
+		rand.New(rand.NewSource(123)).Read(src.Pix)
+		var plain, interlaced, compressed bytes.Buffer
+		if err := png.Encode(&plain, src); err != nil {
+			t.Fatal(err)
+		}
+		z := zlib.NewWriter(&compressed)
+		for _, pass := range [][4]int{{0, 0, 8, 8}, {4, 0, 8, 8}, {0, 4, 4, 8}, {2, 0, 4, 4}, {0, 2, 2, 4}, {1, 0, 2, 2}, {0, 1, 1, 2}} {
+			for y := pass[1]; y < h && pass[0] < w; y += pass[3] {
+				z.Write([]byte{0})
+				for x := pass[0]; x < w; x += pass[2] {
+					i := src.PixOffset(x, y)
+					z.Write(src.Pix[i : i+4])
+				}
+			}
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		interlaced.Write(plain.Bytes()[:8])
+		chunk := func(name string, data []byte) {
+			binary.Write(&interlaced, binary.BigEndian, uint32(len(data)))
+			block := append([]byte(name), data...)
+			interlaced.Write(block)
+			binary.Write(&interlaced, binary.BigEndian, crc32.ChecksumIEEE(block))
+		}
+		header := bytes.Clone(plain.Bytes()[16:29])
+		header[12] = 1
+		chunk("IHDR", header)
+		chunk("IDAT", compressed.Bytes())
+		chunk("IEND", nil)
+		if _, err := png.Decode(bytes.NewReader(interlaced.Bytes())); err != nil {
+			t.Fatal(err)
+		}
+		decode := func(input *bytes.Buffer) []byte {
+			cfg := image.Config{Width: w, Height: h}
+			img, err := DecodeThumbnail(input, "png", cfg, max(1, w/6), max(1, h/6), DecodeOptions{})
+			if err != nil {
+				t.Fatal(size, err)
+			}
+			return img.(*image.RGBA).Pix
+		}
+		if !bytes.Equal(decode(&plain), decode(&interlaced)) {
+			t.Fatalf("%v: different RGBA values", size)
+		}
 	}
 }
 

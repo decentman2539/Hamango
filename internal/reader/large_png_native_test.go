@@ -5,6 +5,7 @@ package reader
 import (
 	"bytes"
 	"context"
+	"errors"
 	"image"
 	"image/jpeg"
 	"image/png"
@@ -47,11 +48,21 @@ func TestLargePNGUsesBoundedRows(t *testing.T) {
 	if _, err := archive.DecodeThumbnail(bytes.NewReader(src), "png", cfg, 320, 480, opts); err != nil || reserved <= 0 || reserved > 3<<20 {
 		t.Fatalf("row decode reserved %d: %v", reserved, err)
 	}
+	// Adam7 needs all output bins, but must honor cancellation before
+	// allocating them or trying to read the first compressed row.
+	header := bytes.Clone(src[:33])
+	header[28] = 1
+	_, err := archive.DecodeThumbnail(bytes.NewReader(header), "png", cfg, 320, 480, archive.DecodeOptions{
+		Reserve: func(n int64) error { reserved = n; return context.Canceled },
+	})
+	if !errors.Is(err, context.Canceled) || reserved < 320*480*36 || reserved > 9<<20 {
+		t.Fatalf("Adam7 reserved %d: %v", reserved, err)
+	}
 	for _, tc := range []struct {
 		w, h      int
 		interlace byte
 	}{
-		{4724, 7087, 1}, {4724, 7087, 0}, {16000, 16000, 0},
+		{4724, 7087, 2}, {4724, 7087, 0}, {16000, 16000, 0},
 	} {
 		header := bytes.Clone(src[:33])
 		header[28] = tc.interlace

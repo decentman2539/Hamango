@@ -10,7 +10,7 @@ package archive
 int mgJPEGDimensions(uintptr_t input, int *w, int *h);
 unsigned long mgEncodeJPEG(uint8_t *pixels, int w, int h, int stride, int quality, uint8_t **output);
 unsigned long mgJPEG(uintptr_t input, uint64_t size, uint8_t *pixels, int w, int h, int width, int height, int denom, int singleScan, int quality, uint8_t **output, uint64_t limit);
-int mgPNG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height);
+int mgPNG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height, int interlaced);
 */
 import "C"
 
@@ -211,6 +211,7 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 			singleScan = 1
 		}
 	}
+	var interlaced C.int
 	denom := 1
 	switch format {
 	case "jpeg":
@@ -240,15 +241,22 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 		if err != nil {
 			return nil, err
 		}
-		// Adam7 revisits each row across passes. The Go fallback can hold
-		// a full 16-bit RGBA frame. libpng needs the scaled output, input
-		// rows and one row of box accumulators.
-		fullPNG := header[28] != 0 || w > 1000000 || h > 1000000
+		// Each Adam7 pass fills disjoint pixels across multiple output
+		// rows. Keep sums for the scaled image, never the large source.
+		interlaced = C.int(header[28])
+		if interlaced > 1 {
+			return nil, errors.New("invalid PNG interlace method")
+		}
+		rows := 1
+		if interlaced != 0 {
+			rows = height
+		}
+		fullPNG := w > 1000000 || h > 1000000 || interlaced != 0 && int64(width)*int64(height)*5 >= int64(w)*int64(h)
 		if w > MaxThumbnailPixels/h && (fullPNG || width > 1800 || height > 1800) {
 			return nil, errors.New("large PNG requires row scaling")
 		}
 		if opts.Reserve != nil {
-			cost := int64(width)*int64(height)*4 + int64(w)*16 + int64(width)*40 + (1 << 20)
+			cost := int64(width)*int64(height)*4 + int64(w)*16 + int64(width)*int64(rows)*40 + (1 << 20)
 			if fullPNG {
 				cost = int64(w) * int64(h) * 8
 			}
@@ -272,7 +280,7 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 	if format == "jpeg" {
 		ok = C.int(C.mgJPEG(C.uintptr_t(input), C.uint64_t(opts.Size), pixels, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), singleScan, 0, nil, 0))
 	} else {
-		ok = C.mgPNG(C.uintptr_t(input), pixels, C.int(w), C.int(h), C.int(width), C.int(height))
+		ok = C.mgPNG(C.uintptr_t(input), pixels, C.int(w), C.int(h), C.int(width), C.int(height), interlaced)
 	}
 	if err := in.result(ok != 0); err != nil {
 		return nil, err
