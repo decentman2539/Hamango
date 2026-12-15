@@ -183,7 +183,7 @@ func TestThumbnailPreservesArchiveError(t *testing.T) {
 
 func TestLargeProgressiveJPEG(t *testing.T) {
 	// Constant gray, one zero-bit Huffman code per block in each scan.
-	const side = 5760
+	const side = 12032
 	data := []byte{0xff, 0xd8, 0xff, 0xdb, 0, 67, 0}
 	data = append(data, bytes.Repeat([]byte{1}, 64)...)
 	data = append(data, 0xff, 0xc2, 0, 11, 8, side>>8, side&255, side>>8, side&255, 1, 1, 0x11, 0)
@@ -200,10 +200,24 @@ func TestLargeProgressiveJPEG(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	opts := DecodeOptions{Size: uint64(len(data))}
+	var peak int64
+	opts := DecodeOptions{Size: uint64(len(data)), Reserve: func(n int64) error {
+		peak = max(peak, n)
+		if n > 16<<20 {
+			return errors.New("excessive progressive workspace")
+		}
+		return nil
+	}}
 	img, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, 320, 320, opts)
 	if err != nil || img.At(1, 1) != (color.RGBA{128, 128, 128, 255}) {
 		t.Fatalf("large progressive preview: %v", err)
+	}
+	if peak < int64(len(data)) {
+		t.Fatal("missing row workspace reservation")
+	}
+	opts.Size = 0
+	if _, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, 320, 320, opts); !errors.Is(err, ErrFullFrameLimit) {
+		t.Fatalf("unknown input length must not fall back to a full coefficient frame: %v", err)
 	}
 	if _, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, side, side, opts); err == nil {
 		t.Fatal("accepted full-size output")

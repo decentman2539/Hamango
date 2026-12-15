@@ -201,7 +201,7 @@ static int resize_jpeg(j_decompress_ptr d, j_compress_ptr c, uint8_t *pixels, in
 
 static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
                      uintptr_t input, uint64_t size, uint8_t *pixels,
-                     int w, int h, int width, int height, int denom, int singleScan,
+                     int w, int h, int width, int height, int denom, int rowsOnly,
                      j_compress_ptr c, int quality, uint8_t **output, unsigned long *length, uint64_t limit) {
     jpeg_failure failure;
     d->err = jpeg_std_error(&failure.err);
@@ -215,7 +215,6 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
     jpeg_stream s = {.input = input};
     start_jpeg(d, &s);
     if (d->image_width != w || d->image_height != h) return 0;
-    if (singleScan && jpeg_has_multiple_scans(d)) return 0;
     d->scale_num = 1;
     d->scale_denom = denom;
     d->out_color_space = d->num_components == 4 ? JCS_CMYK : JCS_EXT_RGBA;
@@ -246,6 +245,12 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
     }
     int rows = prepare_rows(d, scans, &s, size, &cost, c ? 0 : (int64_t)width * height * 4);
     if (!rows) {
+        // A progressive page above the frame limit is safe only when
+        // prepare_rows validated its scans and reserved row buffers.
+        if (rowsOnly && jpeg_has_multiple_scans(d)) {
+            mgJPEGFrameLimit(input);
+            return 0;
+        }
         if (!mgReserveJPEG(input, cost)) return 0;
         jpeg_start_decompress(d);
     }
@@ -284,14 +289,14 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
 }
 
 unsigned long mgJPEG(uintptr_t input, uint64_t size, uint8_t *pixels, int w, int h, int width, int height,
-                     int denom, int singleScan, int quality, uint8_t **output, uint64_t limit) {
+                     int denom, int rowsOnly, int quality, uint8_t **output, uint64_t limit) {
     struct jpeg_decompress_struct d = {0};
     struct jpeg_compress_struct c = {0};
     block_store store = {0};
     row_scans scans = {0};
     d.client_data = &store;
     unsigned long length = 1;
-    int ok = read_jpeg(&d, &scans, input, size, pixels, w, h, width, height, denom, singleScan,
+    int ok = read_jpeg(&d, &scans, input, size, pixels, w, h, width, height, denom, rowsOnly,
                        output ? &c : NULL, quality, output, &length, limit);
     if (output) {
         // Only the growing destination can have replaced the output pointer.

@@ -9,7 +9,7 @@ package archive
 #include <jmorecfg.h>
 int mgJPEGDimensions(uintptr_t input, int *w, int *h);
 unsigned long mgEncodeJPEG(uint8_t *pixels, int w, int h, int stride, int quality, uint8_t **output);
-unsigned long mgJPEG(uintptr_t input, uint64_t size, uint8_t *pixels, int w, int h, int width, int height, int denom, int singleScan, int quality, uint8_t **output, uint64_t limit);
+unsigned long mgJPEG(uintptr_t input, uint64_t size, uint8_t *pixels, int w, int h, int width, int height, int denom, int rowsOnly, int quality, uint8_t **output, uint64_t limit);
 int mgPNG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height, int interlaced);
 */
 import "C"
@@ -81,6 +81,11 @@ func mgReserveJPEG(input C.uintptr_t, bytes C.int64_t) C.int {
 	return 1
 }
 
+//export mgJPEGFrameLimit
+func mgJPEGFrameLimit(input C.uintptr_t) {
+	cgo.Handle(input).Value().(*thumbnailInput).err = ErrFullFrameLimit
+}
+
 // Buffered progressive scans no longer call Read while decoding each row.
 //
 //export mgJPEGActive
@@ -105,10 +110,10 @@ func mgReadImage(input C.uintptr_t, buf *C.uint8_t, size C.size_t) C.size_t {
 	return C.size_t(n)
 }
 
-// MaxScaledPagePixels bounds multi-scan JPEG and opaque lossy WebP.
+// MaxScaledPagePixels bounds JPEG with full-frame coefficients and opaque lossy WebP.
 const MaxScaledPagePixels = 128_000_000
 
-// MaxScanlinePixels allows larger PNG and single-scan JPEG on bounded paths.
+// MaxScanlinePixels allows larger PNG and JPEG on bounded row paths.
 const MaxScanlinePixels = 192_000_000
 
 // Both native encoders borrow a four-byte pixel buffer. A subimage can
@@ -167,18 +172,18 @@ func TranscodeJPEG(r io.Reader, cfg image.Config, width, height, quality int, op
 	if sw > 2*width || sh > 2*height {
 		return nil, nil
 	}
-	var singleScan C.int
+	var rowsOnly C.int
 	if w > MaxThumbnailPixels/h && denom < 4 {
 		return nil, nil
 	}
 	if w > MaxScaledPagePixels/h {
-		singleScan = 1
+		rowsOnly = 1
 	}
 	in := &thumbnailInput{Reader: r, opts: opts}
 	input := cgo.NewHandle(in)
 	defer input.Delete()
 	var output *C.uint8_t
-	n := C.mgJPEG(C.uintptr_t(input), C.uint64_t(opts.Size), nil, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), singleScan, C.int(quality), &output, C.uint64_t(opts.MaxJPEGBytes))
+	n := C.mgJPEG(C.uintptr_t(input), C.uint64_t(opts.Size), nil, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), rowsOnly, C.int(quality), &output, C.uint64_t(opts.MaxJPEGBytes))
 	defer C.free(unsafe.Pointer(output))
 	exceeded := opts.MaxJPEGBytes != 0 && uint64(n) > opts.MaxJPEGBytes
 	if err := in.result(n != 0 && !exceeded); err != nil {
@@ -200,7 +205,7 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 	if width < 1 || height < 1 || w < width || h < height || w > MaxScanlinePixels/h {
 		return nil, errors.New("invalid thumbnail dimensions")
 	}
-	var singleScan C.int
+	var rowsOnly C.int
 	fullJPEG := fullFrameJPEG(cfg)
 	if w > MaxThumbnailPixels/h && format != "png" {
 		// Keep the output reduced even when the coefficient store is compact.
@@ -208,7 +213,7 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 			return nil, ErrFullFrameLimit
 		}
 		if w > MaxScaledPagePixels/h {
-			singleScan = 1
+			rowsOnly = 1
 		}
 	}
 	var interlaced C.int
@@ -278,7 +283,7 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 	pixels := (*C.uint8_t)(&out.Pix[0])
 	var ok C.int
 	if format == "jpeg" {
-		ok = C.int(C.mgJPEG(C.uintptr_t(input), C.uint64_t(opts.Size), pixels, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), singleScan, 0, nil, 0))
+		ok = C.int(C.mgJPEG(C.uintptr_t(input), C.uint64_t(opts.Size), pixels, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), rowsOnly, 0, nil, 0))
 	} else {
 		ok = C.mgPNG(C.uintptr_t(input), pixels, C.int(w), C.int(h), C.int(width), C.int(height), interlaced)
 	}
