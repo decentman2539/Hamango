@@ -105,11 +105,11 @@ func mgReadImage(input C.uintptr_t, buf *C.uint8_t, size C.size_t) C.size_t {
 	return C.size_t(n)
 }
 
-// MaxScaledPagePixels bounds reduced JPEG, row-scaled PNG and opaque lossy WebP.
+// MaxScaledPagePixels bounds multi-scan JPEG and opaque lossy WebP.
 const MaxScaledPagePixels = 128_000_000
 
-// Above the multi-scan ceiling libjpeg must use the scanline path.
-const MaxScaledJPEGPixels = 192_000_000
+// MaxScanlinePixels allows larger PNG and single-scan JPEG on bounded paths.
+const MaxScanlinePixels = 192_000_000
 
 // Both native encoders borrow a four-byte pixel buffer. A subimage can
 // retain its parent's stride without padding after the last visible row.
@@ -160,7 +160,7 @@ func jpegDimensions(r io.Reader) (image.Config, bool) {
 // and header checks as DecodeThumbnail.
 func TranscodeJPEG(r io.Reader, cfg image.Config, width, height, quality int, opts DecodeOptions) ([]byte, error) {
 	w, h := cfg.Width, cfg.Height
-	if width < 1 || height < 1 || width > 1800 || height > 1800 || w < width || h < height || w > MaxScaledJPEGPixels/h || fullFrameJPEG(cfg) {
+	if width < 1 || height < 1 || width > 1800 || height > 1800 || w < width || h < height || w > MaxScanlinePixels/h || fullFrameJPEG(cfg) {
 		return nil, nil
 	}
 	denom, sw, sh := jpegScale(w, h, width, height)
@@ -197,7 +197,7 @@ func TranscodeJPEG(r io.Reader, cfg image.Config, width, height, quality int, op
 // as rows arrive. The reader handles larger residual reductions.
 func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height int, opts DecodeOptions) (image.Image, error) {
 	w, h := cfg.Width, cfg.Height
-	if width < 1 || height < 1 || w < width || h < height || w > MaxScaledJPEGPixels/h || (format != "jpeg" && w > MaxScaledPagePixels/h) {
+	if width < 1 || height < 1 || w < width || h < height || w > MaxScanlinePixels/h {
 		return nil, errors.New("invalid thumbnail dimensions")
 	}
 	var singleScan C.int
@@ -253,7 +253,7 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 		}
 		fullPNG := w > 1000000 || h > 1000000 || interlaced != 0 && int64(width)*int64(height)*5 >= int64(w)*int64(h)
 		if w > MaxThumbnailPixels/h && (fullPNG || width > 1800 || height > 1800) {
-			return nil, errors.New("large PNG requires row scaling")
+			return nil, ErrFullFrameLimit
 		}
 		if opts.Reserve != nil {
 			cost := int64(width)*int64(height)*4 + int64(w)*16 + int64(width)*int64(rows)*40 + (1 << 20)

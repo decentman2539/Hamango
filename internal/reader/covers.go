@@ -189,6 +189,9 @@ func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, pri
 		}
 	}
 	size, memory := file.PreviewBytes()
+	if window != nil && file.EmptyZIP() {
+		return nil, archive.ErrIncompleteImage
+	}
 	if window != nil {
 		ctx = context.WithValue(ctx, warmBookKey{}, window.id)
 	}
@@ -207,15 +210,39 @@ func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, pri
 		return nil, err
 	}
 	defer src.Close()
-	_, check := io.Copy(io.Discard, io.LimitReader(pageInput{ctx, src}, int64(size)+1))
+	input := bufio.NewReader(io.LimitReader(pageInput{ctx, src}, int64(size)+1))
+	header, _ := input.Peek(2)
+	isJPEG := bytes.Equal(header, []byte{0xff, 0xd8})
+	var end jpegEndMarker
+	var dst io.Writer = io.Discard
+	if isJPEG {
+		dst = &end
+	}
+	n, check := io.Copy(dst, input)
 	var corrupt flate.CorruptInputError
 	switch {
 	case errors.Is(check, zip.ErrChecksum), errors.Is(check, zip.ErrFormat):
 		return nil, check
 	case errors.Is(check, io.ErrUnexpectedEOF), errors.As(check, &corrupt):
 		return nil, errors.Join(zip.ErrFormat, check)
+	case check == nil && uint64(n) == size && isJPEG && !end.found:
+		return nil, archive.ErrIncompleteImage
 	}
 	return nil, err
+}
+
+// A truncated download can have a valid ZIP checksum. Search the whole
+// failed JPEG, including across buffer boundaries and before padding.
+type jpegEndMarker struct {
+	ff, found bool
+}
+
+func (m *jpegEndMarker) Write(p []byte) (int, error) {
+	if len(p) > 0 && !m.found {
+		m.found = m.ff && p[0] == 0xd9 || bytes.Contains(p, []byte{0xff, 0xd9})
+		m.ff = p[len(p)-1] == 0xff
+	}
+	return len(p), nil
 }
 
 var ErrInvalidCover = errors.New("无效的封面图片")
@@ -348,17 +375,17 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 	limit := archive.MaxThumbnailPixels
 	if scaledLimit > archive.MaxThumbnailPixels {
 		switch format {
-		case "jpeg":
-			limit = archive.MaxScaledJPEGPixels
+		case "jpeg", "png":
+			limit = archive.MaxScanlinePixels
 		case "avif":
 			limit = archive.MaxScaledAVIFPixels
-		case "png", "webp":
+		case "webp":
 			limit = scaledLimit
 		}
 	}
 	if config.Width < 1 || config.Height < 1 || config.Width > limit/config.Height {
 		stream.Close()
-		return nil, errors.New("封面图像尺寸过大")
+		return nil, archive.ErrFullFrameLimit
 	}
 	var pixels io.Reader = buffered
 	if reopen {

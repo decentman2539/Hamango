@@ -33,6 +33,15 @@ func (m member) ImageBytes() uint64 {
 	return 0
 }
 
+// EmptyZIP distinguishes an actual empty member from an unknown length.
+func (m member) EmptyZIP() bool {
+	f, ok := m.memberSource.(*zip.File)
+	return ok && f.UncompressedSize64 == 0
+}
+
+// ErrIncompleteImage is reported only for independently confirmed missing data.
+var ErrIncompleteImage = errors.New("incomplete image")
+
 type Volume struct {
 	dimensions  *pageDimensions
 	bookInfo    ComicInfo

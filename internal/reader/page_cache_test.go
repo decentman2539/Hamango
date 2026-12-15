@@ -6,10 +6,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"mangagopher/internal/archive"
 )
 
 func TestPageCacheIndependentOfCatalog(t *testing.T) {
@@ -253,5 +257,49 @@ func TestIndexPreviewEarlyDecodeFailure(t *testing.T) {
 	}
 	if _, err := window.Page(context.Background(), 3); !errors.Is(err, zip.ErrFormat) {
 		t.Fatalf("truncated ZIP member: %v", err)
+	}
+}
+
+func TestIndexPreviewTruncatedImage(t *testing.T) {
+	var imageData, raw bytes.Buffer
+	if err := jpeg.Encode(&imageData, image.NewGray(image.Rect(0, 0, 256, 256)), nil); err != nil {
+		t.Fatal(err)
+	}
+	z := zip.NewWriter(&raw)
+	for i, data := range [][]byte{nil, imageData.Bytes()[:imageData.Len()-32], imageData.Bytes()} {
+		w, err := z.Create(fmt.Sprintf("%d.jpg", i))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = w.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "incomplete.cbz")
+	if err := os.WriteFile(path, raw.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	window := testCovers(t).IndexPreviews("book", path, "version", "stamp")
+	defer window.Close()
+	for page := 1; page <= 2; page++ {
+		if _, err := window.Page(context.Background(), page); !errors.Is(err, archive.ErrIncompleteImage) {
+			t.Errorf("page %d: %v", page, err)
+		}
+	}
+	if data, err := window.Page(context.Background(), 3); err != nil || len(data) == 0 {
+		t.Fatal("valid neighbor", err)
+	}
+}
+
+func TestJPEGEndAcrossReads(t *testing.T) {
+	var end jpegEndMarker
+	end.Write([]byte{0xff, 0xd8, 0xff})
+	end.Write(nil)
+	end.Write([]byte{0xd9, 0x00, 0x00})
+	if !end.found {
+		t.Fatal("missed split JPEG end before padding")
 	}
 }

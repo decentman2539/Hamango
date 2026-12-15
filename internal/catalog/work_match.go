@@ -603,7 +603,7 @@ func (s *Tags) matchWorks(ctx context.Context, lib *Library, preview workPreview
 				}
 				// A malformed ZIP entry or a known decode limit remains bad
 				// until this file changes. Keep the other four page votes.
-				if !errors.Is(err, archive.ErrFullFrameLimit) && !errors.Is(err, zip.ErrFormat) && !errors.Is(err, zip.ErrChecksum) {
+				if !errors.Is(err, archive.ErrFullFrameLimit) && !errors.Is(err, archive.ErrIncompleteImage) && !errors.Is(err, zip.ErrFormat) && !errors.Is(err, zip.ErrChecksum) {
 					retry = true
 				}
 				recordFailure(pageStart, first+i, err)

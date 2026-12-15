@@ -58,6 +58,13 @@ func TestLargePNGUsesBoundedRows(t *testing.T) {
 	if !errors.Is(err, context.Canceled) || reserved < 320*480*36 || reserved > 9<<20 {
 		t.Fatalf("Adam7 reserved %d: %v", reserved, err)
 	}
+	// A scanline-sized budget also admits very large non-interlaced pages.
+	_, err = archive.DecodeThumbnail(bytes.NewReader(src), "png", image.Config{Width: 13244, Height: 10000}, 320, 242, archive.DecodeOptions{
+		Reserve: func(n int64) error { reserved = n; return context.Canceled },
+	})
+	if !errors.Is(err, context.Canceled) || reserved > 3<<20 {
+		t.Fatalf("large PNG scanline budget %d: %v", reserved, err)
+	}
 	for _, tc := range []struct {
 		w, h      int
 		interlace byte
