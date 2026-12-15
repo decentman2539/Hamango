@@ -32,7 +32,7 @@ docker logs --since 2h MangaGopher 2>&1 |
 
 ```sh
 journalctl --user -u mangagopher.service --since '1 hour ago' -o cat |
-  jq -Rc 'fromjson? | select(.msg=="scan.finish" or .msg=="index.tags" or .msg=="index.recommendations" or .msg=="covers.warm")'
+  jq -Rc 'fromjson? | select(.msg=="scan.finish" or .msg=="index.tags" or .msg=="index.recommendations" or .msg=="index.work_aliases" or .msg=="index.work_editions" or .msg=="index.work_retry" or .msg=="index.work_page" or .msg=="covers.warm")'
 journalctl --user -u mangagopher.service --since '1 hour ago' -o cat |
   jq -Rc --arg run '替换为运行号' 'fromjson? | select(.run_id==$run)'
 ```
@@ -57,7 +57,11 @@ docker logs --since 1h MangaGopher 2>&1 |
 | --- | --- |
 | 启动或扫描变慢 | `catalog.restore` 看恢复规模和时间。`scan.start`、`scan.progress`、`scan.retry` 和 `scan.finish` 按任务号查。查看 `opened`、`open_reasons`、`warnings` 及 `state`。按运行号查看 `scan.walk`、`scan.archive`、`scan.file_error`、`index.shelf`。文件相对路径的 SHA-256 前 16 个十六进制字符用于比对 `file_ref`，管理员可在任务历史看具体失败文件。 |
 | 标签筛选慢或未更新 | 先看 `index.tags` 的 `revision`、`initial`、`changed`、`books`、`tags` 和 `duration_ms`。卷册与系列的 `http.request` 中，`tag_match_ms` 包含版本检查、必要的刷新和求交，`tag_candidates` 为其他 SQL 条件生效前的候选数。两者都不记录标签内容。 |
-| 编辑后推荐没有更新 | `index.recommendations` 给出修订号、首次构建、是否重建、变更数、书目和倒排键数量。后台合并多次编辑，一次刷新可能对应多个请求。错误时查同名事件后续重试结果。 |
+| 收藏、稍后阅读或合集不符 | 查 `/api/me/marks/{kind}`、`/api/work-series`、`/api/manual-series` 以及成员路由的 `http.summary` 和 `http.request`。列表查 `query_ms`，合集另有 `items`，手动保存查 `save_ms` 和 409 版本冲突。个人标记成功写入返回 204。先核对当前账号可读范围和卷册是否在线。日志不记录搜索词、集合名及成员列表。 |
+| 自动合集的版本合并异常 | 在同轮 `index.work_aliases` 后查 `index.work_editions`。`families` 为包含至少两本的候选作品组数，`reused_families` 和 `reused_matches` 分别统计整组复用的组数和其中的直接相似对数。其余数量只计算重新比较的组。`pairs` 是其中页数接近的候选对数。`filtered_families` 统计完成指纹筛选的大组，`pruned_pairs` 是其中排除的书对数。`filter_fallbacks` 记录因指纹碰撞或候选过多而恢复完整比较的组数。小组直接比较，不计为回退。发布成功时，`pairs` 减去 `pruned_pairs` 是进入有序对齐的书对数。`verified` 是进入最终核对的对数，`matches` 统计直接相似的书籍对。`cached` 和 `generated` 统计本阶段复用与新取的五页采样块，包含复用开头的指纹。`published` 表示本轮是否发布。检查 `duration_ms`、`failed_pages` 和同阶段第一条 `index.work_page`。 |
+| 采样失败后跟踪重试 | 查同时间的 index.work_page、阶段汇总和 index.work_retry。attempt 从 1 开始，delay 为下一次尝试的等待时间。普通页面失败仅重试两次，数据库故障退避上限五分钟。新一轮书目变更可以打断等待。普通标签增量更新不再触发图片匹配。 |
+| 多语言作品仍分散 | 在 `index.recommendations` 发布后查 `index.work_aliases`。`revision` 是本进程的匹配轮次，`cached` 和 `generated` 记录复用与新处理的本数，`candidates` 为候选书数。`memory_hit` 表示本轮从内存复用指纹，`bands_hit` 表示复用涉及无署名书的候选对。未命中时仍可复用 SQLite 的采样。`excerpt_cached`、`excerpt_generated` 分别记录复用和新增的合订本内页采样组数，每组最多五页。`excerpt_matches` 是通过内页复核的书籍对数，可能有多个版本指向同一作品。`pairs` 是最后一次匹配开头指纹的比较次数，`links` 是标题、开头和内页证据按作品和书库对去重后的关联数，`published` 表示该轮最终结果已发布。若为 false，检查取消、失败或后续轮次。`failed_pages` 非零时按同轮首条 `index.work_page` 的 `book_id`、`page` 排查。重启复用已跳过超限页的指纹时不重复计错。不要记录原图、指纹、搜索词、标题或标签内容。 |
+| 编辑后推荐或自动合集没有更新 | `index.recommendations` 给出修订号、首次构建、是否重建、变更数、书目和倒排键数量。后台合并多次编辑，一次刷新可能对应多个请求。错误时查同名事件后续重试结果。 |
 | 个别封面预热失败 | 对照 `covers.warm`、`stage.summary` 和限流后的 `image.codec`。按 `book_id` 检查卷册，`corrupt_deflate` 表示压缩流异常，`archive_checksum` 表示 ZIP 校验失败。遇到 `unexpected_eof` 先核对解压长度，再检查图像本身。单条明细不能代表失败总量。 |
 | 新书已上架但还不能查重或同步 | `scan.deferred` 按书库记录本轮延后计算的卷数。后台按分钟输出 `catalog.digest_progress`，结束时输出 `catalog.digests`，查看本次启动的 `total`、`checked`、`failed` 和已完整读取的 `bytes`。被新扫描替换或移除的卷会跳过。失败按 `catalog.digest_error` 的卷册和书库 ID 定位。 |
 | 书架、详情慢 | `http.request` 看模板路由、`query_ms` 或 `detail_ms`、`json_ms`、`first_write_ms`、`duration_ms` 和 `encoding`。JSON 耗时包含写出，阶段可能重叠。 |
@@ -67,7 +71,7 @@ docker logs --since 1h MangaGopher 2>&1 |
 | 清理后文件仍大 | `cache.admin` 记录成功的 `action`、`kind` 和 `library_id`，空库号代表全库。预热受理后另查 `covers.warm`。失败按请求号查 HTTP 错误。清理后查看 `cache.reclaim` 的回收页数 `pages` 与 `busy`，读者占用时 WAL 可能暂未截断。迁移后主库收缩看 `cache.compact` 的 `stage=measure/vacuum` 和 `free_bytes`，收缩失败不影响已提交的数据。 |
 | WebP 封面缺失 | 后台补图的 `image.codec` 失败明细含 `book_id`。按 `format=webp` 查 `stage`、尺寸和输入长度。`invalid WebP animation` 表示动画头、帧边界或尺寸异常。`unexpected_eof`、`archive_checksum`、`invalid_archive` 需先核实归档条目的长度和 CRC。用 `stage.summary` 的 `failed` 统计次数，明细受限流影响。 |
 | 点击后要等很久 | 先看 `http.summary` 的请求数、慢请求与字节，再对照浏览器请求开始时间、Server-Timing、长任务和可见图解码完成时间。列表条件请求的 304 记为 `cache=validated`，不会再有独立的版本请求。系列位置走内存索引时可对照 `index.tags` 的发布时间。 |
-| 自动画质与图片体积 | `large_only=true` 表示自动档只考虑大图。结合 `variant` 看实际分支，`original_fallback` 表示进入转码后仍返回原图。常规快速请求仅计入汇总，逐次排查时临时开启 debug。 |
+| 自动画质与图片体积 | `large_only=true` 表示自动档只考虑大图。结合 `variant` 看实际分支，`original_fallback=true` 表示进入转码后仍返回原图。省流图与内页预览响应的 `output_type` 记录实际图片类型，缓存命中也有该字段。304 和原图直传不经过此步骤。`image.codec` 的 `format` 是输入格式。常规快速请求仅计入汇总，逐次排查时临时开启 debug。 |
 | 翻页或预览慢 | 对照 `variant`、`archive_hit`、`cache`、`queue_ms`、`codec_ms` 和 `original_fallback`。用相同请求号找 `image.codec`、`image.pdf`、`image.card`、`page.fallback`、`cache.*`。查看格式、宽高、输入输出字节、`decode_us` 和 `encode_us`。原生合并转码的 `stage=transcode` 将整段工作计入 decode，无法拆分。解码可能含解压、读取和预算等待。 |
 | 服务端很快但浏览器很慢 | 服务端 `bytes` 是 ResponseWriter 接受的正文大小，`first_write_ms` 是首次提交响应的时间。浏览器 `browser.load` 中 `server_ms` 来自 Server-Timing，`wait_ms` 从资源请求开始到响应开始，`transfer_ms` 为接收正文时间，`ready_ms` 为资源总时间或分页阅读中单张图片完成 decode 的时间。双页分别采样，PDF 包含等待渲染和下载的时间。预取完成后的等待和翻页动效不计入解码采样。不能用相减结果当作精确网络延迟或纯解码耗时。 |
 | 返回 200 但图片不完整 | 同时检查 `result=aborted/failed/panic` 和 `operation`。响应头发出后无法修改状态码。已取消请求计入 `canceled`。内部错误用 `error`、`error_type` 和 `stack` 定位处理位置。普通 Go 错误栈从记录错误的位置开始，panic 包含发生处，外部进程仅能提供退出状态。 |

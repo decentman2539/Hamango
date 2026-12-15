@@ -19,6 +19,7 @@ const {book,detail,isEpub,fileVersion,imageURL,error,refresh}=useBookDetail()
 const pageURL = computed(() => imageURL(n.value))
 const privateMode=computed(()=>route.query.incognito==='true')
 const returnShelf = useShelfReturn()
+const returnShelfLabel = computed(() => returnShelf.value && (router.resolve(returnShelf.value).meta.returnLabel || '返回书架'))
 const readingQuery = computed(() => ({...route.query, shelf: returnShelf.value}))
 const returnDashboard = computed(() => {
   if (route.query.from === 'home') return {location: {path: '/'}, label: '返回主页'}
@@ -247,16 +248,16 @@ async function readPreferences() {
 
 const isPDF = computed(() => detail.value?.format === 'pdf')
 const continuous = computed(() => !isEpub.value && readingLayout.value === 'webtoon')
-const {quality, save, largeOnly, limited, prefetch} = useReadingQuality(pageURL)
+const largeBook = computed(() => !!book.value?.pages && book.value.bytes >= book.value.pages * 4 * 1024 * 1024)
+const {quality, current, next, limited, prefetch} = useReadingQuality(pageURL, largeBook)
 const supportsQuality = computed(() => detail.value?.format === 'zip')
 const originalScale = computed(() => (continuous.value ? preferences.value.continuousScale : preferences.value.scale) === 'original')
-const reduced = computed(() => supportsQuality.value && !originalScale.value && save.value)
-const variant = computed(() => {
-  if (!supportsQuality.value || originalScale.value) return ''
-  if (reduced.value) return '&quality=save'
-  return largeOnly.value ? '&quality=large' : ''
-})
-const readingURL = (page:number) => imageURL(page) + variant.value
+function qualityQuery(mode:typeof current.value) {
+  if (!supportsQuality.value || originalScale.value || mode === 'original') return ''
+  return '&quality=' + mode
+}
+const variant = computed(() => qualityQuery(current.value))
+const readingURL = (page:number, preload = false) => imageURL(page) + (preload ? qualityQuery(next.value) : variant.value)
 watch(variant, () => { pageFailed.value = false })
 const vertical = computed(() => !isEpub.value && !continuous.value && readingDirection.value === 'vertical')
 const horizontalDirection = computed(() => readingDirection.value === 'rtl' ? 'rtl' : 'ltr')
@@ -713,7 +714,7 @@ onUnmounted(() => {
       <ComicPage v-else-if="canRender" :key="book.id+':'+fileVersion+':'+readingLayout"
         :pages="displayedPages" :spread="doublePage" :count="book.pages" :url="readingURL" :pdf="isPDF"
         :direction="readingDirection" :animate="preferences.animate"
-        :prefetch="!doublePage && !isPDF && prefetch && visible && !explorerOpen && (!limited || reduced)"
+        :prefetch="!doublePage && !isPDF && prefetch && visible && !explorerOpen && (!limited || !!qualityQuery(next))"
         @load="record()" @error="pageFailed=true"/>
     </div>
     <p v-if="boundaryBook" class="reader-message boundary-prompt" role="status">{{boundaryBook === 'next' ? '再按一次阅读下一本' : '再按一次阅读上一本'}}</p>
@@ -732,7 +733,7 @@ onUnmounted(() => {
     <button ref="controlsButton" class="show-controls" v-if="!controls" aria-keyshortcuts="M" @click="toggleControls">显示工具栏</button>
     <template v-if="controls">
       <nav ref="toolbar" class="reader-top" aria-label="阅读工具栏">
-        <RouterLink v-if="returnShelf" :to="returnShelf"><span aria-hidden="true">← </span>{{returnShelf.startsWith('/search?') ? '返回搜索' : '返回书架'}}</RouterLink>
+        <RouterLink v-if="returnShelf" :to="returnShelf"><span aria-hidden="true">← </span>{{returnShelfLabel}}</RouterLink>
         <RouterLink v-else-if="list && returnList" :to="returnList" custom v-slot="{href, navigate}">
           <a :href="href" :title="list.name" @click="returnToOrigin($event, returnList, navigate)">← {{list.name}}</a>
         </RouterLink>

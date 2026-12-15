@@ -105,7 +105,7 @@ func registerCovers(mux routes, lib *catalog.Library, covers *reader.Covers) {
 				return
 			}
 			stamp := pageStamp(book.Path)
-			data, err = pageThumbnail(r.Context(), covers, book, page, stamp, pageValidator(book, page, stamp, thumbnailVariant), false)
+			data, err = pageThumbnail(r.Context(), covers, book, page, stamp, reader.PageValidator(book.ID, book.Path, page, stamp, reader.ThumbnailVariant), false)
 		} else {
 			data, err = bookCover(r, covers, book)
 		}

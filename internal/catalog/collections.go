@@ -3,6 +3,7 @@ package catalog
 import (
 	"database/sql"
 	"encoding/json"
+	"sync"
 	"time"
 )
 
@@ -11,17 +12,31 @@ type SeriesRef struct {
 	Series    string `json:"series"`
 }
 type Collection struct {
+	Tags     []string    `json:"tags,omitempty"`
 	ID       int64       `json:"id"`
 	Revision int64       `json:"revision"`
 	Name     string      `json:"name"`
 	Series   []SeriesRef `json:"series"`
 }
 
-type Collections struct{ rows *ReadLists }
+type Collections struct {
+	rows, works *ReadLists
+	manualMu    sync.Mutex
+	manual      []ReadList // immutable once published, in display order
+}
 
 func NewCollections(db *sql.DB) (*Collections, error) {
 	rows, err := newListStore(db, "collections")
-	return &Collections{rows}, err
+	if err != nil {
+		return nil, err
+	}
+	works, err := newListStore(db, "manual_series")
+	if err != nil {
+		return nil, err
+	}
+	c := &Collections{rows: rows, works: works}
+	c.manual, err = works.All()
+	return c, err
 }
 func (s *Collections) Save(c *Collection) error {
 	row := ReadList{ID: c.ID, Revision: c.Revision, Name: c.Name}

@@ -11,16 +11,18 @@ import (
 
 type Recommendation struct {
 	ShelfItem
-	Reason string `json:"reason"`
+	Reason       string `json:"reason"`
+	CollectionID string `json:"collectionId,omitempty"`
 }
 
 type relatedBook struct {
 	*indexedBook
-	reason   string
-	distance int
-	score    float64
-	creators int
-	overlap  float64
+	reason       string
+	collectionID string
+	distance     int
+	score        float64
+	creators     int
+	overlap      float64
 }
 
 func compareRelated(a, b relatedBook) int {
@@ -37,12 +39,6 @@ func compareRelated(a, b relatedBook) int {
 		return cmp.Compare(b.overlap, a.overlap)
 	}
 	return cmp.Compare(a.id, b.id)
-}
-
-// Keep different numbered volumes even if their metadata uses the series
-// title. A title alone isn't enough to merge books by unrelated creators.
-func sameEdition(a, b *indexedBook) bool {
-	return a == b || (a.key != "" && a.key == b.key && a.number == b.number && sharedKeys(a.creators, b.creators) > 0)
 }
 
 func sharedKeys(a, b []string) int {
@@ -92,12 +88,58 @@ func (idx *recommendationIndex) rank(ctx context.Context, id string, canRead fun
 	if src == nil || !canRead(src.library) {
 		return nil, sql.ErrNoRows
 	}
+	family := idx.family(src.workID, canRead)
+	visible := make([]*indexedBook, 0, len(family.books))
+	for _, b := range family.books {
+		if canRead(b.library) {
+			visible = append(visible, b)
+		}
+	}
+	group, heads := family.editions.cluster(visible)
+	head := func(b *indexedBook) *indexedBook {
+		if h := heads[b]; h != nil {
+			return h
+		}
+		return b
+	}
+	duplicate := func(a, b *indexedBook) bool { return head(a) == head(b) }
+	result := make([]relatedBook, 0, limit+1)
+	addSeries := func(b *indexedBook, collection string, manual bool) bool {
+		// A curator can distinguish volumes with identical or missing metadata.
+		duplicates := func(other *indexedBook) bool {
+			return b == other || !manual && duplicate(other, b)
+		}
+		if b == nil || !canRead(b.library) || duplicates(src) || slices.ContainsFunc(result, func(r relatedBook) bool { return duplicates(r.indexedBook) }) {
+			return false
+		}
+		result = append(result, relatedBook{indexedBook: b, reason: "series", collectionID: collection})
+		return len(result) == limit
+	}
+	for _, group := range idx.manual[id] {
+		for _, candidate := range group.Books {
+			if addSeries(idx.books[candidate], group.ID, true) {
+				return result, ctx.Err()
+			}
+		}
+	}
+	// Walk outward from the current volume. Prefer the next volume in a tie
+	// and stop before allocating hit counters when the series fills the row.
+	if len(group) > 1 {
+		at := slices.Index(group, head(src))
+		for i := 1; at+i < len(group) || at >= i; i++ {
+			if at+i < len(group) && addSeries(group[at+i], family.id, false) {
+				return result, ctx.Err()
+			}
+			if at >= i && addSeries(group[at-i], family.id, false) {
+				return result, ctx.Err()
+			}
+		}
+	}
 	hits := hitPool.Get().(*recommendationHits)
 	defer func() { hits.reset(); hitPool.Put(hits) }()
 	if len(hits.counts) < len(idx.books) {
 		hits.counts = make([]int, len(idx.books))
 	}
-	result := make([]relatedBook, 0, limit+1)
 	for _, tier := range []struct {
 		reason string
 		keys   []string
@@ -123,7 +165,7 @@ func (idx *recommendationIndex) rank(ctx context.Context, id string, canRead fun
 				return nil, ctx.Err()
 			}
 			count := hits.counts[b.slot]
-			if !canRead(b.library) || sameEdition(src, b) {
+			if !canRead(b.library) || duplicate(src, b) {
 				continue
 			}
 			item := relatedBook{indexedBook: b, reason: tier.reason}
@@ -151,7 +193,7 @@ func (idx *recommendationIndex) rank(ctx context.Context, id string, canRead fun
 			if len(result) == limit && compareRelated(item, result[limit-1]) >= 0 {
 				continue
 			}
-			if previous := slices.IndexFunc(result, func(r relatedBook) bool { return sameEdition(r.indexedBook, b) }); previous >= 0 {
+			if previous := slices.IndexFunc(result, func(r relatedBook) bool { return duplicate(r.indexedBook, b) }); previous >= 0 {
 				if previous < start || compareRelated(item, result[previous]) >= 0 {
 					continue
 				}
@@ -184,15 +226,29 @@ func (s *Tags) Recommendations(ctx context.Context, lib *Library, id string, use
 		return nil, err
 	}
 	ids := make([]string, len(ranked))
-	reasons := make(map[string]string, len(ranked))
+	reasons := make(map[string]int, len(ranked))
 	for i, r := range ranked {
 		ids[i] = r.id
-		reasons[r.id] = r.reason
+		reasons[r.id] = i
 	}
-	cards := lib.BookCards(ids, canRead)
+	cards, err := s.SeriesCards(ctx, lib, ids, user, canRead)
+	if err != nil {
+		return nil, err
+	}
 	result := make([]Recommendation, len(cards))
+	for i, c := range cards {
+		r := ranked[reasons[c.ID]]
+		result[i] = Recommendation{ShelfItem: c, Reason: r.reason, CollectionID: r.collectionID}
+	}
+	return result, nil
+}
+
+// SeriesCards rechecks live availability and access before adding the current
+// reader's progress in one query. It preserves the supplied volume order.
+func (s *Tags) SeriesCards(ctx context.Context, lib *Library, ids []string, user int64, canRead func(string) bool) ([]ShelfItem, error) {
+	cards := lib.BookCards(ids, canRead)
 	if len(cards) == 0 {
-		return result, nil
+		return cards, nil
 	}
 	encoded, err := json.Marshal(ids)
 	if err != nil {
@@ -211,9 +267,8 @@ func (s *Tags) Recommendations(ctx context.Context, lib *Library, id string, use
 		}
 		completed[bookID] = true
 	}
-	for i, c := range cards {
-		c.Completed = completed[c.ID]
-		result[i] = Recommendation{c, reasons[c.ID]}
+	for i := range cards {
+		cards[i].Completed = completed[cards[i].ID]
 	}
-	return result, rows.Err()
+	return cards, rows.Err()
 }

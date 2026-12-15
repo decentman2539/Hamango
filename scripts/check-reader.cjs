@@ -542,7 +542,7 @@ updated.replace(p)
 }
 
 async function verifyListNavigation(page, base) {
-  await page.goto(base + '/#/readlists')
+  await page.goto(base + '/#/shared-lists')
   await page.getByRole('button', {name:'新建列表'}).click()
   await page.getByLabel('列表名称').fill('稍后查看')
   let resume, markStored
@@ -564,7 +564,7 @@ async function verifyListNavigation(page, base) {
   await finished
   await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
   assert.equal(new URL(page.url()).hash, '#/library', '书单保存完成后应保留当前页面')
-  await page.goto(base + '/#/readlists')
+  await page.goto(base + '/#/shared-lists')
   await page.getByRole('link', {name:'稍后查看 · 0 本书'}).waitFor()
   const listName = '周末阅读'.repeat(12)
   const response = await page.request.post(base + '/api/readlists', {
@@ -1267,7 +1267,7 @@ async function verifyOPDSCollectionPages(admin, reader, base, temp, primary, pri
     await reader.getByRole('link', {name:/下一卷/}).click()
     await reader.getByRole('heading', {name:title, exact:true}).waitFor()
   }
-  await admin.goto(base + '/#/collections')
+  await admin.goto(base + '/#/collections?tab=folders')
   await admin.getByRole('button', {name:'创建合集'}).click()
   await admin.getByLabel('合集名称').fill('键盘选系列')
   await admin.getByLabel('搜索系列').fill('星 & 海')
@@ -1372,7 +1372,7 @@ updated.replace(volume)
   await page.getByAltText('第 1 页', {exact:true}).evaluate(image => image.decode())
   await page.goto(base + '/#/book/' + primary.id + '/read')
   await page.getByAltText('第 2 页', {exact:true}).evaluate(image => image.decode())
-  await page.goto(base + '/#/collections')
+  await page.goto(base + '/#/collections?tab=folders')
   await page.getByRole('button', {name:'创建合集'}).click()
   await page.getByLabel('合集名称').fill('跨库验收')
   await page.getByLabel('搜索系列').fill(primary.series)
@@ -1482,8 +1482,8 @@ updated.replace(volume)
   assert((await readerLinks.first().getAttribute('href')).includes('/library/' + primaryKey + '/series/'))
   await page.goto(base + '/' + collectionPath)
   await page.getByRole('button', {name:'编辑合集'}).click()
-  const removedMember = page.locator('.list-editor .chip').filter({hasText:'第二书库'})
-  await removedMember.getByRole('button', {name:'×'}).click()
+  await page.getByRole('button',{name:'已选 2'}).click()
+  await page.getByRole('checkbox',{name:/第二书库/}).uncheck()
   await page.getByRole('button', {name:'保存合集'}).click()
   await page.getByRole('heading', {name:'跨库新版'}).waitFor()
   assert.equal(await links.count(), 1)
@@ -1934,6 +1934,11 @@ with ZipFile('.local/library/Long Strip.cbz', 'w') as book:
             book.writestr(f'{page}.png', image.getvalue())
 `], {cwd:temp})
     }
+    if (process.argv.includes('--personal-shelves')) {
+      for (const name of ['Aurora 1','Aurora 2','Aurora 3']) {
+        fs.copyFileSync(path.join(temp,'.local/library/Fern Valley.cbz'),path.join(temp,'.local/library',name+'.cbz'))
+      }
+    }
     if (detailPreviews) {
       const library = path.join(temp, '.local/library')
       fs.copyFileSync(path.join(library, 'Fern Valley.cbz'), path.join(library, '[Studio] Long Strip 2 [123456].cbz'))
@@ -2036,6 +2041,86 @@ with ZipFile(sys.argv[1], 'a') as book:
     await admin.getByLabel('邮箱').fill('admin@example.test')
     await admin.getByLabel('密码', {exact: true}).fill('test-reader')
     await admin.getByText('创建并登录').click()
+    if (process.argv.includes('--personal-shelves')) {
+      admin.setDefaultTimeout(4500)
+      const button = name => admin.getByRole('button', {name,exact:true})
+      const link = name => admin.getByRole('link', {name,exact:true})
+      const title = name => admin.getByRole('heading', {name,exact:true}).waitFor()
+      const card = name => admin.locator('main .card').filter({hasText:name})
+      await card('Moon Atlas').click()
+      const moon = admin.url()
+      const moonId = new URL(moon).hash.split('/')[2].split('?')[0]
+      assert((await admin.request.patch(base+'/api/books/'+moonId+'/tags',{data:{add:['原作:航海','角色:小星星']}})).ok())
+      await button('收藏').click()
+      await button('取消收藏').waitFor()
+      await button('稍后阅读').click()
+      await link('稍后阅读').click()
+      await title('稍后阅读')
+      await card('Moon Atlas').click()
+      await button('移出稍后阅读').waitFor()
+      await link('无痕阅读').click()
+      const toolbar = button('显示工具栏')
+      const backToLater = link('返回稍后阅读')
+      await backToLater.or(toolbar).first().waitFor()
+      if (await toolbar.isVisible()) await toolbar.press('m')
+      await backToLater.click()
+      await card('Moon Atlas').click()
+      await link('返回').click()
+      await button('移出稍后阅读 Moon Atlas').click()
+      await admin.getByText('暂无稍后阅读的漫画').waitFor()
+      await link('我的收藏').click()
+      await card('Moon Atlas').click()
+      await button('稍后阅读').waitFor()
+      await admin.route('**/api/me/marks/favorite/*', r=>r.fulfill({status:503}),{times:1})
+      await button('取消收藏').click()
+      await admin.getByRole('alert').filter({hasText:'收藏'}).waitFor()
+      await button('取消收藏').click()
+      await button('收藏').waitFor()
+      await link('系列合集').click()
+      await card(/Aurora/i).first().click()
+      await card('Aurora 1').click()
+      await link('查看合集').click()
+      await card('Aurora 2').waitFor()
+      await admin.goto(base+'/#/collections')
+      await button('创建合集').click()
+      const modal=admin.getByRole('dialog')
+      await modal.getByLabel('合集名称').fill('周末星空')
+      for (const name of ['Moon Atlas','Fern Valley']) {
+        await modal.getByLabel('搜索卷册').fill(name)
+        await modal.getByRole('checkbox',{name:new RegExp(name)}).check()
+      }
+      await button('保存合集').click()
+      await title('周末星空')
+      await link('原作:航海').click()
+      const collectionSearch=admin.getByLabel('搜索合集',{exact:true})
+      await collectionSearch.fill('周末 小星')
+      const suggestion=admin.getByRole('option',{name:/小星星/})
+      await suggestion.waitFor()
+      await admin.waitForURL(u=>decodeURIComponent(u.hash).includes('小星') && !decodeURIComponent(u.hash).includes('小星星'))
+      await collectionSearch.press('ArrowDown')
+      await collectionSearch.press('Enter')
+      await card('周末星空').click()
+      await link('返回系列合集').click()
+      await card('周末星空').waitFor()
+      assert.equal(await collectionSearch.inputValue(),'周末')
+      assert.equal(await admin.locator('.collection-search .tokens button').count(),2)
+      await admin.goto(moon)
+      await link('查看合集').click()
+      await title('周末星空')
+      await admin.setViewportSize({width:360,height:760})
+      await button('编辑合集').click()
+      await modal.getByRole('button',{name:'已选 2'}).click()
+      await modal.getByText('Moon Atlas',{exact:true}).first().waitFor()
+      assert(await admin.evaluate(()=>document.documentElement.scrollWidth<=innerWidth && document.querySelector('dialog').scrollWidth<=innerWidth))
+      await button('删除合集').click()
+      await button('确认删除').click()
+      await title('系列合集')
+      await admin.goto(moon)
+      await button('收藏').waitFor()
+      assert(await admin.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+      console.log('通过个人清单、自动系列、手动选书、同系列推荐和窄屏操作')
+      return
+    }
     if (process.argv.includes('--mixed-search')) {
       admin.setDefaultTimeout(5000)
       await admin.locator('.shelf-ready .card').first().waitFor()
@@ -2339,12 +2424,16 @@ with ZipFile(sys.argv[1], 'a') as book:
       test.setDefaultTimeout(5000)
       await test.addInitScript(() => {
         localStorage.removeItem('reader.quality')
+        const scenario = JSON.parse(sessionStorage.getItem('networkCase') || 'null')
         Object.defineProperty(navigator, 'connection', {
-          value: Object.assign(new EventTarget(), {effectiveType:'4g', downlink:2})
+          value: Object.assign(new EventTarget(), {effectiveType:'4g', downlink:scenario?.downlink ?? 2})
         })
         let now = 50000
         performance.now = () => now
-        performance.getEntriesByType = () => sessionStorage.getItem('bundle') ? [{
+        performance.getEntriesByType = () => scenario ? scenario.entries : sessionStorage.getItem('bundle') === 'small' ? [{
+          name:location.origin+'/assets/reader.js', initiatorType:'script', startTime:49000, requestStart:49001,
+          responseStart:49002, responseEnd:49003, encodedBodySize:15000, transferSize:15300
+        }] : sessionStorage.getItem('bundle') ? [{
           name:location.origin+'/assets/main.js', startTime:49000, requestStart:49001,
           responseStart:49071, responseEnd:49121, encodedBodySize:100000, transferSize:100300
         }] : [{
@@ -2353,13 +2442,13 @@ with ZipFile(sys.argv[1], 'a') as book:
         }]
         window.PerformanceObserver = class {
           constructor(callback) {
-            window.sample = (speed, suffix='', interval=1500) => {
+            window.sample = (speed, suffix='', interval=1500, fields={}) => {
               now += speed ? interval : 31000
               if (!speed) return
               const entry = {
                 name:location.origin+'/api/books/test/pages/1?v=1'+suffix, initiatorType:'img',
-                startTime:now-1100, responseStart:now-1000, responseEnd:now-1000+800/speed,
-                encodedBodySize:100000, transferSize:100300
+                startTime:now-1031, requestStart:now-1030, responseStart:now-1000, responseEnd:now-1000+800/speed,
+                encodedBodySize:100000, transferSize:100300, ...fields
               }
               callback({getEntries:() => [entry]})
             }
@@ -2375,7 +2464,7 @@ with ZipFile(sys.argv[1], 'a') as book:
         assert.equal(new URL(src, base).searchParams.has('quality'), save, '自动画质 '+n)
       }
       await checkAuto(1, true) // A short API response cannot establish bandwidth.
-      await test.evaluate(() => { sample(16); sample(16) })
+      await test.evaluate(() => { sample(80); sample(80) })
       await checkAuto(2, false, 'ArrowRight')
       await test.evaluate(() => { sample(2, '&thumbnail=1'); sample(2, '&thumbnail=1') })
       await checkAuto(3, false, 'ArrowRight')
@@ -2383,7 +2472,7 @@ with ZipFile(sys.argv[1], 'a') as book:
       await checkAuto(4, false, 'ArrowRight')
       await test.evaluate(() => sample(2))
       await checkAuto(3, true, 'ArrowLeft')
-      await test.evaluate(() => { sample(16); sample(16) })
+      await test.evaluate(() => { sample(80); sample(80) })
       await checkAuto(2, false, 'ArrowLeft')
       await test.evaluate(() => sample(0))
       await checkAuto(1, true, 'ArrowLeft')
@@ -2395,6 +2484,122 @@ with ZipFile(sys.argv[1], 'a') as book:
       await checkAuto(2, true, 'ArrowRight')
       await test.evaluate(() => sample(80))
       await checkAuto(3, false, 'ArrowRight')
+      // Low first-byte latency does not guarantee a fast body. The 3–5 Mbps
+      // range must also protect a large page when the bundle was cached.
+      await test.evaluate(() => {
+        sessionStorage.removeItem('bundle')
+        navigator.connection.downlink = 10
+        navigator.connection.dispatchEvent(new Event('change'))
+        sample(4.8)
+      })
+      await checkAuto(2, true, 'ArrowLeft')
+      await test.locator('.comic-frame img[src*="quality=large"]').waitFor()
+      await test.evaluate(() => {
+        navigator.connection.downlink = 9
+        navigator.connection.dispatchEvent(new Event('change'))
+      })
+      await checkAuto(1, true, 'ArrowLeft')
+      await test.evaluate(() => { sample(80); sample(80) })
+      await checkAuto(2, false, 'ArrowRight')
+      await test.evaluate(() => { sample(6); sample(6) })
+      await checkAuto(3, true, 'ArrowRight')
+      await test.locator('.comic-frame img[src*="quality=large"]').waitFor()
+      await test.evaluate(() => sessionStorage.setItem('bundle','small'))
+      await test.reload()
+      await checkAuto(1, false)
+      // Reading a detailed page can take longer than the sample lifetime.
+      // Do not discard a prefetched reduced page and fetch the original.
+      await test.route(base+'/api/books/'+book.id, async route => {
+        const response = await route.fetch()
+        const json = await response.json()
+        json.book.bytes = json.book.pages * 8 * 1024 * 1024
+        await route.fulfill({response, json})
+      })
+      await test.evaluate(() => sessionStorage.setItem('bundle','1'))
+      await test.reload()
+      await checkAuto(1, true)
+      await test.evaluate(() => {
+        navigator.connection.downlink = 10
+        navigator.connection.dispatchEvent(new Event('change'))
+        sample(4.8)
+        sample(0)
+      })
+      await checkAuto(2, true, 'ArrowRight')
+      await test.evaluate(() => sample(80))
+      await checkAuto(3, false, 'ArrowRight')
+      // Drive the production reader through network transitions and check
+      // the actual displayed URL. Timing inputs never touch a user's library.
+      const mismatches = []
+      async function networkCase(name, expected, run, downlink=10, entries=[]) {
+        await test.evaluate(config => sessionStorage.setItem('networkCase', JSON.stringify(config)), {downlink,entries})
+        await test.reload()
+        const shown = n => test.locator('.comic-frame:not([inert]) img[alt="第 '+n+' 页"]').getAttribute('src')
+        let src = await shown(1)
+        if (run) {
+          await test.evaluate(run)
+          await test.keyboard.press('ArrowRight')
+          src = await shown(2)
+        }
+        const actual = new URL(src, base).searchParams.get('quality') || 'original'
+        if (actual !== expected) mismatches.push({name, expected, actual})
+      }
+      const script = {name:base+'/assets/reader.js', initiatorType:'script', startTime:49000,
+        requestStart:49001, responseStart:49006, responseEnd:49037, encodedBodySize:15272, transferSize:15572}
+      const delayed = startTime => ({name:base+'/api/session', initiatorType:'fetch', startTime,
+        requestStart:startTime+1, responseStart:startTime+101, responseEnd:startTime+103,
+        encodedBodySize:200, transferSize:500, serverTiming:[{name:'mg',duration:1}]})
+      await networkCase('慢网低延迟', 'large', null, 4.3, [script])
+      await networkCase('快网高延迟', 'original', null, 10, [
+        delayed(48000), delayed(48500), {...script, responseStart:49101, responseEnd:49106}])
+      await networkCase('非完整响应和本地缓存', 'original', () => {
+        for (const fields of [{responseStatus:206}, {responseStatus:503}, {responseStatus:0}, {transferSize:0},
+          {workerStart:1}, {transferSize:300}, {responseStart:0}]) {
+          sample(2,'',1500,fields)
+          sample(2,'',1500,fields)
+        }
+      })
+      await networkCase('两组双页各分到 24 Mbps', 'original', () => {
+        sample(80)
+        for (let i=0;i<2;i++) { sample(24); sample(24,'',3) }
+      })
+      await networkCase('3 Mbps 附近小幅波动', 'large', () => { sample(5); sample(2.9); sample(2.9) })
+      await networkCase('32 Mbps 附近小幅波动', 'original', () => { sample(60); sample(31); sample(31) })
+      await networkCase('浏览器估算跨过 3 Mbps', 'original', () => {
+        sample(80)
+        navigator.connection.downlink = 2.9
+        navigator.connection.dispatchEvent(new Event('change'))
+      }, 3.1)
+      await networkCase('同为 4g 的大幅变化', 'large', () => {
+        sample(80)
+        navigator.connection.downlink = 4
+        navigator.connection.dispatchEvent(new Event('change'))
+        sample(5)
+      }, 10)
+      await networkCase('切换接入方式但估算下行不变', 'large', () => {
+        sample(80)
+        navigator.connection.type = 'cellular'
+        navigator.connection.dispatchEvent(new Event('change'))
+        sample(5)
+      })
+      await networkCase('重连后旧请求才完成', 'original', () => {
+        sample(2)
+        window.dispatchEvent(new Event('online'))
+        sample(2,'',100)
+      })
+      await networkCase('快网阅读大卷停留后保留预取的原图', 'original', () => {
+        sample(80)
+        sample(0)
+      }, 1.75)
+      await networkCase('小脚本缓存不覆盖正文实测', 'original', () => sample(80), 1.75,
+        [{...script, transferSize:0}])
+      await networkCase('同一批并发完成的首组双页', 'original', null, 2, [0,1].map(i => ({
+        name:base+'/api/books/test/pages/'+(i+1), initiatorType:'img', startTime:49000+i,
+        responseStart:49100+i, responseEnd:49133-i, encodedBodySize:100000, transferSize:100300
+      })))
+      await networkCase('首字节很慢也不覆盖实际快速下载', 'original', () => {
+        sample(80,'',1500,{requestStart:48500, startTime:48499})
+      }, 2)
+      assert.deepEqual(mismatches, [])
       await test.close()
       await admin.addInitScript(() => Object.defineProperty(navigator, 'connection', {
         value: Object.assign(new EventTarget(), {effectiveType:'4g', downlink:16, saveData:false})
@@ -3741,26 +3946,25 @@ with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
       const [current, removed, remaining] = ['Moon Atlas','Fern Valley','Chapter Study']
         .map(title => books.find(book => book.title === title))
       const created = await admin.request.post(base + '/api/readlists', {data:{
-        name:'扫描时阅读', books:[current.id,removed.id]
+        name:'扫描时阅读', books:[current.id,removed.id,remaining.id]
       }})
       assert(created.ok())
       const list = await created.json()
-      for (const expected of ['已向书单添加 1 卷', '所选卷册已在书单中']) {
+      for (const kind of ['later','favorite']) {
         for (const book of [current, remaining]) {
           await admin.getByRole('checkbox', {name:'选择 ' + book.title, exact:true}).check()
         }
-        await admin.getByRole('button', {name:'加入阅读列表'}).click()
-        const dialog = admin.getByRole('dialog', {name:'加入阅读列表'})
-        await dialog.getByLabel('目标书单').selectOption(String(list.id))
-        await dialog.getByRole('button', {name:'确认添加'}).click()
-        await admin.getByText(expected, {exact:true}).waitFor({timeout:2500})
+        await admin.getByRole('button', {name:kind==='later'?'稍后阅读':'收藏',exact:true}).click()
+        await admin.getByRole('status').filter({hasText:kind==='later'?'已加入稍后阅读':'已加入我的收藏'}).waitFor({timeout:2500})
+        const marked = await (await admin.request.get(base+'/api/me/marks/'+kind)).json()
+        assert.deepEqual(marked.items.map(book=>book.id).sort(),[current.id,remaining.id].sort())
       }
       const members = await admin.request.get(base + '/api/readlists/' + list.id + '/members?page=1')
       assert.deepEqual((await members.json()).ids, [current.id,removed.id,remaining.id])
       const summary = await admin.request.get(base + '/api/readlists/summaries?id=' + list.id)
       const [savedList] = await summary.json()
       assert.equal(savedList.count, 3)
-      assert.equal(savedList.revision, list.revision + 1)
+      assert.equal(savedList.revision, list.revision)
       const releaseScan = await startDelayedScan(admin)
       await admin.evaluate(hash => { location.hash = hash }, '/book/' + current.id + '/read?list=' + list.id)
       await admin.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
@@ -3784,10 +3988,10 @@ with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
         assert((await admin.request.patch(`${base}/api/books/${volume.id}/metadata`, {data:{number:'7.5',releaseDate:`${1990 + index * 15}-01-01`}})).ok())
       }
       const [, chosen, next] = volumes
-      await admin.goto(base + '/#/readlists')
+      await admin.goto(base + '/#/shared-lists')
+      await admin.getByRole('button',{name:'导入 CBL'}).click()
       const longListName = 'ComicRackMigration'.repeat(5)
       const cbl = `<ReadingList><Name>${longListName}</Name><Books><Book Series="Published Series" Number="7.50"/><Book><FileName>Missing.cbz</FileName></Book><Book/><Book Series="CBL Series" Number="7.5"><FileName>D:\\Comics\\NEXT.ZIP</FileName></Book></Books></ReadingList>`
-      await admin.getByRole('button',{name:'导入 CBL'}).click()
       const upload = admin.getByLabel('导入 ComicRack 书单')
       const validFile = {name:'list.cbl',mimeType:'application/xml',buffer:Buffer.from(cbl)}
       const credentials = {email:'cbl-reader@example.test', password:'reader-check'}
@@ -3797,8 +4001,8 @@ with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
         assert((await ordinaryReader.request.post(base + '/api/login', {data:credentials})).ok())
         const forbidden = await ordinaryReader.request.post(base + '/api/readlists/cbl-preview', {data:cbl})
         assert.equal(forbidden.status(), 403)
-        await ordinaryReader.goto(base + '/#/readlists')
-        await ordinaryReader.getByRole('heading', {name:'阅读列表', exact:true}).waitFor()
+        await ordinaryReader.goto(base + '/#/shared-lists')
+        await ordinaryReader.getByRole('heading', {name:'共享书单', exact:true}).waitFor()
         assert.equal(await ordinaryReader.getByLabel('导入 ComicRack 书单').count(), 0)
       } finally {
         await ordinaryReader.context().close()
@@ -3826,7 +4030,8 @@ with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
       const filenameMembers = await admin.request.get(`${base}/api/readlists/${filenameListId}/members?page=1`)
       assert(filenameMembers.ok())
       assert.deepEqual((await filenameMembers.json()).ids, [chosen.id])
-      await admin.goto(base + '/#/readlists')
+      await admin.goto(base + '/#/shared-lists')
+      await admin.getByRole('button',{name:'导入 CBL'}).click()
       const missingRows = '<Book><FileName>Absent.cbz</FileName></Book>'.repeat(49)
       const pagedCBL = `<ReadingList><Name>分页导入</Name><Books><Book><FileName>Copy.cbz</FileName></Book>${missingRows}<Book><FileName>Next.cbz</FileName></Book><Book><FileName>Copy.cbz</FileName></Book><Book Series="Published Series" Number="7.5"/></Books></ReadingList>`
       await upload.setInputFiles({...validFile, buffer:Buffer.from(pagedCBL)})
@@ -3852,7 +4057,8 @@ with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
       await admin.getByRole('heading', {name:'分页导入', exact:true}).waitFor()
       const pagedID = new URL(admin.url()).hash.split('/').at(-1)
       assert.deepEqual((await (await admin.request.get(`${base}/api/readlists/${pagedID}/members?page=1`)).json()).ids, [chosen.id, next.id])
-      await admin.goto(base + '/#/readlists')
+      await admin.goto(base + '/#/shared-lists')
+      await admin.getByRole('button',{name:'导入 CBL'}).click()
       const yearOnly = '<ReadingList><Name>按年份导入</Name><Books><Book Series="CBL Series" Number="7.5" Year="2020"/></Books></ReadingList>'
       await upload.setInputFiles({...validFile, buffer:Buffer.from(yearOnly)})
       assert.equal(await admin.getByRole('combobox', {name:'CBL Series 7.5', exact:true}).inputValue(), next.id)
@@ -3862,7 +4068,8 @@ with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
       const yearMembers = await admin.request.get(`${base}/api/readlists/${yearListId}/members?page=1`)
       assert(yearMembers.ok())
       assert.deepEqual((await yearMembers.json()).ids, [next.id])
-      await admin.goto(base + '/#/readlists')
+      await admin.goto(base + '/#/shared-lists')
+      await admin.getByRole('button',{name:'导入 CBL'}).click()
       await upload.setInputFiles(validFile)
       await admin.setViewportSize({width:320,height:720})
       const ambiguous = admin.getByRole('combobox', {name:'Published Series 7.50', exact:true})
@@ -3893,7 +4100,7 @@ with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
       assert.equal(await repeatedVolume.getAttribute('aria-invalid'), null)
       await admin.route('**/api/readlists', route => route.fulfill({status:503}), {times:1})
       await createList.click()
-      await admin.getByRole('alert').filter({hasText:'无法保存阅读列表'}).waitFor({timeout:3000})
+      await admin.getByRole('alert').filter({hasText:'无法保存共享书单'}).waitFor({timeout:3000})
       assert.equal(await ambiguous.inputValue(), chosen.id)
       assert.equal(await admin.getByLabel('导入名称').inputValue(), longListName)
       const [removed] = volumes
@@ -3937,7 +4144,8 @@ with ZipFile(sys.argv[1]) as original, ZipFile(sys.argv[2], 'w') as shorter:
       ])
       assert.match(exported.suggestedFilename(), /\.cbl$/)
       const exportPath = await exported.path()
-      await admin.goto(base + '/#/readlists')
+      await admin.goto(base + '/#/shared-lists')
+      await admin.getByRole('button',{name:'导入 CBL'}).click()
       await upload.setInputFiles(exportPath)
       const exportedChoices = admin.locator('.import-preview select')
       assert.equal(await exportedChoices.nth(0).inputValue(), chosen.id)
@@ -4584,7 +4792,7 @@ for i in range(24):
       return
     }
     if (process.argv.includes('--external-scan-collection-refresh')) {
-      await admin.goto(base + '/#/collections')
+      await admin.goto(base + '/#/collections?tab=folders')
       await admin.getByRole('button', {name:'创建合集'}).click()
       await admin.getByLabel('合集名称').fill('扫描期间的合集草稿')
       await admin.getByLabel('搜索系列').fill('新增测试系列')

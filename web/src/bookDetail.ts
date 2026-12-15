@@ -5,8 +5,11 @@ import {completedScan, type Book} from './library'
 import {waitForProgress} from './readStatus'
 import {user} from './session'
 import {waitForBookEdits} from './bookEdits'
+import {markKinds, waitForMarks} from './bookMarks'
 
 interface Detail {
+  favorite?: boolean
+  later?: boolean
   recordedPage?: number
   download?: boolean
   tagAliases?: Record<string, string>
@@ -31,8 +34,9 @@ export function useBookDetail(overview = false) {
     if (detail.value?.book.id !== id) detail.value = undefined
     error.value = ''
     try {
-      await Promise.all([waitForBookEdits(String(id)), overview && waitForProgress(String(id))])
+      await Promise.all([waitForBookEdits(String(id)), overview && waitForProgress(String(id)), overview && waitForMarks(undefined,String(id))])
       if (request.signal.aborted) return
+      const prior = overview && detail.value ? {favorite:detail.value.favorite, later:detail.value.later} : undefined
       const response = await fetch('/api/books/' + encodeURIComponent(String(id)) + (overview ? '?overview=1' : ''), {signal: request.signal})
       if (!response.ok) {
         if (!request.signal.aborted) {
@@ -43,6 +47,12 @@ export function useBookDetail(overview = false) {
       }
       const result: Detail = await response.json()
       if (!request.signal.aborted) {
+        // A background refresh may have started before the reader saved a mark.
+        if (prior && detail.value) {
+          for (const kind of markKinds) {
+            if (detail.value[kind] !== prior[kind]) result[kind] = detail.value[kind]
+          }
+        }
         detail.value = result
         if (user.value && typeof result.download === 'boolean') user.value.download = result.download
       }

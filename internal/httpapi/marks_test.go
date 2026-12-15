@@ -1,0 +1,246 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"mangagopher/internal/access"
+	"mangagopher/internal/catalog"
+	obs "mangagopher/internal/observability"
+	"mangagopher/internal/reader"
+)
+
+func TestMarkQueryDiagnostics(t *testing.T) {
+	data, err := os.ReadFile("../reader/testdata/jpeg-orientation.cbz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, app, _, key := pageFixture(t, data)
+	if _, err := reader.New(db); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	stop := obs.Start(&out, "debug")
+	handler := obs.HTTP(app)
+	for _, outcome := range []string{"ok", "canceled", "failed"} {
+		req := httptest.NewRequest("GET", "/api/me/marks/favorite?q=private-title", nil)
+		req.Header.Set("X-API-Key", key)
+		if outcome == "canceled" {
+			ctx, cancel := context.WithCancel(req.Context())
+			cancel()
+			req = req.WithContext(ctx)
+		}
+		if outcome == "failed" {
+			if _, err := db.Exec("DROP TABLE book_marks"); err != nil {
+				stop()
+				t.Fatal(err)
+			}
+		}
+		handler.ServeHTTP(httptest.NewRecorder(), req)
+	}
+	stop()
+	if strings.Contains(out.String(), "private-title") || strings.Contains(out.String(), key) {
+		t.Fatal("private query or credentials leaked")
+	}
+	seen := map[any]bool{}
+	for _, line := range strings.Split(strings.TrimSpace(out.String()), "\n") {
+		var event map[string]any
+		if err := json.Unmarshal([]byte(line), &event); err != nil {
+			t.Fatal(err)
+		}
+		if event["msg"] != "http.request" {
+			continue
+		}
+		if event["route"] != "GET /api/me/marks/{kind}" || event["query_ms"] == nil || event["result"] == "failed" && event["stack"] == nil {
+			t.Fatal(line)
+		}
+		seen[event["result"]] = true
+	}
+	if !seen["ok"] || !seen["failed"] || !seen["canceled"] {
+		t.Fatal(out.String())
+	}
+}
+
+func TestPersonalMarks(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "test.db")
+	db, err := catalog.OpenDatabase(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	store, err := catalog.OpenTags(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	progress, err := reader.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, extra := t.TempDir(), t.TempDir()
+	data, err := os.ReadFile("../reader/testdata/jpeg-orientation.cbz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{root, extra} {
+		if err := os.WriteFile(filepath.Join(dir, "book.cbz"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lib, err := catalog.Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book := lib.List()[0]
+	other, err := lib.AddLibrary("Hidden", extra)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var hidden string
+	for _, b := range lib.List() {
+		if b.LibraryID == other.ID {
+			hidden = b.ID
+		}
+	}
+	if hidden == "" {
+		t.Fatal("missing second volume")
+	}
+	accounts, err := access.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := func(id int64) string {
+		t.Helper()
+		if err := accounts.Create(fmt.Sprintf("reader%d@example.test", id), "test password", false); err != nil {
+			t.Fatal(err)
+		}
+		token, err := accounts.CreateKey(id, "test")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return token.Secret
+	}
+	first, second := key(1), key(2)
+	app := Handler(lib, store, accounts, progress, nil, nil, nil, nil)
+	request := func(token, method, url, body string, status int) []byte {
+		t.Helper()
+		r := httptest.NewRequest(method, url, strings.NewReader(body))
+		r.Header.Set("X-API-Key", token)
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("%s %s: got %d, want %d: %s", method, url, w.Code, status, w.Body)
+		}
+		return w.Body.Bytes()
+	}
+	overview := func(token string, favorite, later bool) {
+		t.Helper()
+		body := request(token, "GET", "/api/books/"+book.ID+"?overview=1", "", 200)
+		var state struct{ Favorite, Later *bool }
+		if err := json.Unmarshal(body, &state); err != nil || state.Favorite == nil || *state.Favorite != favorite || state.Later == nil || *state.Later != later {
+			t.Fatalf("want favorite=%v, later=%v: %s", favorite, later, body)
+		}
+	}
+	list := func(token, kind string, total int) []catalog.ShelfItem {
+		t.Helper()
+		body := request(token, "GET", "/api/me/marks/"+kind, "", 200)
+		var page catalog.ShelfPage
+		if err := json.Unmarshal(body, &page); err != nil || page.Total != total || page.Items == nil || len(page.Items) != total {
+			t.Fatalf("want %d items: %s", total, body)
+		}
+		return page.Items
+	}
+	const favorite = "/api/me/marks/favorite"
+	const later = "/api/me/marks/later"
+	request("", "GET", favorite, "", 401)
+	request("", "PUT", favorite+"/"+book.ID, "", 401)
+	request(first, "PUT", "/api/books/"+book.ID+"/metadata", "{}", 403)
+	request(first, "GET", "/api/me/marks/unknown", "", 404)
+	request(first, "GET", later+"?page=0", "", 400)
+	request(first, "PUT", later, `{"books":[]}`, 400)
+	request(first, "PUT", later, `{"books":["missing"]}`, 404)
+	request(first, "PUT", later+"/"+hidden, "", 404)
+	mixed := fmt.Sprintf(`{"books":[%q,%q,%q]}`, book.ID, hidden, book.ID)
+	request(first, "PUT", favorite, mixed, 404)
+	list(first, "favorite", 0)
+	overview(first, false, false)
+	request(first, "PUT", later+"/"+book.ID, "", 204)
+	overview(first, false, true)
+	if err := accounts.SetPermission(1, other.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	request(first, "PUT", favorite, mixed, 204)
+	request(first, "PUT", favorite, mixed, 204)
+	list(first, "favorite", 2)
+	overview(first, true, true)
+	overview(second, false, false)
+	list(second, "favorite", 0)
+	request(second, "DELETE", later+"/"+book.ID, "", 204)
+	request(first, "PUT", "/api/books/"+book.ID+"/progress", fmt.Sprint(book.Pages), 204)
+	if card := list(first, "later", 1)[0]; card.ID != book.ID || !card.Completed {
+		t.Fatal(card)
+	}
+	if err := accounts.SetPermission(1, other.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	if card := list(first, "favorite", 1)[0]; card.ID != book.ID {
+		t.Fatal(card)
+	}
+	request(first, "DELETE", favorite+"/"+hidden, "", 404)
+	request(first, "GET", "/api/books/"+hidden+"?overview=1", "", 404)
+	request(first, "DELETE", favorite+"/"+book.ID, "", 204)
+	request(first, "DELETE", favorite+"/"+book.ID, "", 204)
+	overview(first, false, true)
+	if err := accounts.SetPermission(1, other.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if card := list(first, "favorite", 1)[0]; card.ID != hidden {
+		t.Fatal(card)
+	}
+
+	// A retry must not move the first book ahead of the newer batch.
+	var batch []string
+	for i := 0; i < 24; i++ {
+		name := fmt.Sprintf("Moon %02d.cbz", i)
+		if err := os.WriteFile(filepath.Join(root, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := lib.ScanLibrary(book.LibraryID, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range lib.List() {
+		if strings.HasPrefix(b.Source, "Moon ") {
+			batch = append(batch, b.ID)
+		}
+	}
+	payload, err := json.Marshal(map[string][]string{"books": batch})
+	if err != nil {
+		t.Fatal(err)
+	}
+	request(first, "PUT", later, string(payload), 204)
+	request(first, "PUT", later+"/"+book.ID, "", 204)
+	for _, tc := range []struct {
+		query         string
+		total, length int
+	}{
+		{"?page=1", 25, 24},
+		{"?page=2", 25, 1},
+		{"?page=3", 25, 0},
+		{"?q=mOOn+0", 10, 10},
+		{"?q=%25", 0, 0},
+	} {
+		body := request(first, "GET", later+tc.query, "", 200)
+		var page catalog.ShelfPage
+		if err := json.Unmarshal(body, &page); err != nil || page.Total != tc.total || page.Items == nil || len(page.Items) != tc.length || tc.query == "?page=2" && page.Items[0].ID != book.ID {
+			t.Fatalf("%s: %s", tc.query, body)
+		}
+	}
+}

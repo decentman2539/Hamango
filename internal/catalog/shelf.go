@@ -45,7 +45,7 @@ const shelfTotalsSchema = `
 
 // Legacy series links can address root books. A directory takes precedence
 // only when both names exist, independently of the current shelf filters.
-const shelfSchema = identitySchema + sourceMetadataSchema + `CREATE TABLE IF NOT EXISTS shelf (
+const shelfSchema = identitySchema + sourceMetadataSchema + markSchema + `CREATE TABLE IF NOT EXISTS shelf (
  id TEXT PRIMARY KEY, library_id TEXT NOT NULL, series TEXT NOT NULL,
  title TEXT NOT NULL, search TEXT NOT NULL, pages INTEGER NOT NULL, modified TEXT NOT NULL, volume_key TEXT, writer_key TEXT NOT NULL DEFAULT '', release_date TEXT NOT NULL DEFAULT '', loose INTEGER NOT NULL DEFAULT 0
  ) WITHOUT ROWID;
@@ -349,11 +349,15 @@ func (s *Tags) Shelf(ctx context.Context, q ShelfFilter) (ShelfPage, error) {
 }
 
 func (s *Tags) shelfPage(ctx context.Context, tx *sql.Tx, q ShelfFilter, order string) (ShelfPage, error) {
-	result := ShelfPage{Items: []ShelfItem{}}
 	selection, err := s.shelfSelection(ctx, tx, q, order)
 	if err != nil {
-		return result, err
+		return ShelfPage{Items: []ShelfItem{}}, err
 	}
+	return queryShelfPage(ctx, tx, q, selection, order)
+}
+
+func queryShelfPage(ctx context.Context, tx *sql.Tx, q ShelfFilter, selection shelfQuery, order string) (ShelfPage, error) {
+	result := ShelfPage{Items: []ShelfItem{}}
 	var total *sql.Row
 	if selection.tagTotal != nil {
 		result.Total = *selection.tagTotal

@@ -11,6 +11,9 @@ import (
 	"io"
 )
 
+// ErrFullFrameLimit is deterministic for a given file and decoder version.
+var ErrFullFrameLimit = errors.New("image too large for full-frame decoding")
+
 // MaxThumbnailPixels limits uploaded images and decoders that may need a full frame.
 const MaxThumbnailPixels = 32_000_000
 

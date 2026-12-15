@@ -165,6 +165,9 @@ func TestRecommendationEditions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	idx.editions = editionLinks{}
+	idx.editions.connect(idx.books["src"], idx.books["reprint"])
+	idx.editions.connect(idx.books["edition"], idx.books["next"])
 	rank := func(limit int) []string {
 		t.Helper()
 		results, err := idx.rank(context.Background(), "src", func(string) bool { return true }, limit)

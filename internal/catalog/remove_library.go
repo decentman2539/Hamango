@@ -30,6 +30,7 @@ func (lib *Library) RemoveLibrary(id string, cleanup ...func(*sql.Tx, string) er
 		"DELETE FROM metadata_edits WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?)",
 		"DELETE FROM source_metadata WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?)",
 		"DELETE FROM discovery WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?)",
+		"DELETE FROM book_marks WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?)",
 	} {
 		if _, err := tx.Exec(statement, id); err != nil {
 			return err

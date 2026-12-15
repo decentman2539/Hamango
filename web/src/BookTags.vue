@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import {computed} from 'vue'
-import {libraryPath, type Book} from './library'
+import type {LocationQueryRaw} from 'vue-router'
 
-const props = defineProps<{book: Book; aliases?: Record<string, string>}>()
+const props = defineProps<{tags:string[]; path:string; query?:LocationQueryRaw; aliases?: Record<string, string>}>()
 const categories = [
   {label:'作者 / 团队', prefixes:['艺术家','作者','画师','团队','社团','artist','group']},
   {label:'角色 / 原作', prefixes:['角色','原作','character','parody']},
@@ -12,7 +12,7 @@ const categories = [
 ]
 const groups = computed(() => {
   const rows = categories.map(({label}) => ({label, items:[] as {tag:string; text:string; title:string}[]}))
-  for (const tag of props.book.tags) {
+  for (const tag of props.tags) {
     const separator = tag.search(/[:：]/)
     const prefix = separator > 0 ? tag.slice(0, separator).trim().toLowerCase() : ''
     const index = categories.findIndex(group => group.prefixes.includes(prefix))
@@ -31,7 +31,7 @@ const groups = computed(() => {
       <dt>{{group.label}}</dt>
       <dd>
         <RouterLink v-for="{tag,text,title} in group.items" :key="tag" class="tag-pill" :title="title"
-          :aria-label="tag" :to="{path:libraryPath(book.libraryId),query:{tag}}">{{text}}</RouterLink>
+          :aria-label="tag" :to="{path,query:{...query,tag}}">{{text}}</RouterLink>
       </dd>
     </div>
   </dl>

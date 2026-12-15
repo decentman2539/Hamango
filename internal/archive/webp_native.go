@@ -7,6 +7,23 @@ package archive
 #include <webp/decode.h>
 #include <webp/encode.h>
 
+// The default method (4) spends more time optimizing the bitstream than
+// it saves on the wire for an interactive, screen-sized page.
+static int encodePage(const uint8_t *pixels, int width, int height, int stride, WebPMemoryWriter *writer) {
+    WebPConfig cfg;
+    WebPPicture pic;
+    if (!WebPConfigInit(&cfg) || !WebPPictureInit(&pic)) return 0;
+    cfg.quality = 75;
+    cfg.method = 1;
+    pic.width = width;
+    pic.height = height;
+    pic.writer = WebPMemoryWrite;
+    pic.custom_ptr = writer;
+    int ok = WebPPictureImportRGBA(&pic, pixels, stride) && WebPEncode(&cfg, &pic);
+    WebPPictureFree(&pic);
+    return ok;
+}
+
 static int scaledWebP(const uint8_t *data, size_t size, uint8_t *pixels, int width, int height, int full_limit, int scaled_limit) {
     WebPDecoderConfig cfg;
     if (!WebPInitDecoderConfig(&cfg) ||
@@ -48,13 +65,13 @@ func EncodeWebP(img *image.NRGBA) ([]byte, error) {
 	if !validEncodeBuffer(w, h, img.Stride, len(img.Pix)) {
 		return nil, errors.New("invalid WebP input")
 	}
-	var encoded *C.uint8_t
-	n := C.WebPEncodeRGBA((*C.uint8_t)(&img.Pix[0]), C.int(w), C.int(h), C.int(img.Stride), 80, &encoded)
-	if n == 0 {
+	var writer C.WebPMemoryWriter
+	C.WebPMemoryWriterInit(&writer)
+	defer C.WebPMemoryWriterClear(&writer)
+	if C.encodePage((*C.uint8_t)(&img.Pix[0]), C.int(w), C.int(h), C.int(img.Stride), &writer) == 0 {
 		return nil, errors.New("cannot encode WebP page")
 	}
-	defer C.WebPFree(unsafe.Pointer(encoded))
-	return C.GoBytes(unsafe.Pointer(encoded), C.int(n)), nil
+	return C.GoBytes(unsafe.Pointer(writer.mem), C.int(writer.size)), nil
 }
 
 func decodeWebPStill(r io.Reader, width, height int, size uint64) (image.Image, error) {
@@ -69,7 +86,7 @@ func decodeWebPFrame(data []byte, width, height int) (image.Image, error) {
 	out := image.NewRGBA(image.Rect(0, 0, width, height))
 	switch C.scaledWebP((*C.uint8_t)(&data[0]), C.size_t(len(data)), (*C.uint8_t)(&out.Pix[0]), C.int(width), C.int(height), MaxThumbnailPixels, MaxScaledPagePixels) {
 	case -1:
-		return nil, errors.New("image too large for full-frame decoding")
+		return nil, ErrFullFrameLimit
 	case 0:
 		return nil, errors.New("cannot decode WebP frame")
 	}

@@ -362,12 +362,8 @@ func (lib *Library) saveBackfilledDigest(ctx context.Context, b Book, ids archiv
 	if !ok || current.digest != "" || b.Path != current.Path || b.version != current.version {
 		return nil
 	}
-	info, err := os.Stat(b.Path)
-	if err != nil {
+	if _, err := b.CheckedStamp(); err != nil {
 		return err
-	}
-	if info.Size() != b.version.Size || !info.ModTime().Equal(b.version.Modified) || archive.FileVersion(info) != b.version.Stamp {
-		return fmt.Errorf("计算摘要期间文件发生变化")
 	}
 	tx, err := lib.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -396,4 +392,17 @@ func (lib *Library) saveBackfilledDigest(ctx context.Context, b Book, ids archiv
 	lib.duplicates = nil
 	lib.mu.Unlock()
 	return nil
+}
+
+// CheckedStamp rejects work on a file replaced since the last completed scan.
+// On platforms without a filesystem stamp we still verify size and mtime.
+func (b Book) CheckedStamp() (string, error) {
+	info, err := os.Stat(b.Path)
+	if err != nil {
+		return "", err
+	}
+	if !info.Mode().IsRegular() || info.Size() != b.version.Size || !info.ModTime().Equal(b.version.Modified) || archive.FileVersion(info) != b.version.Stamp {
+		return "", fmt.Errorf("书籍文件已变化")
+	}
+	return b.version.Stamp, nil
 }

@@ -1,0 +1,585 @@
+package catalog
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"image"
+	"image/jpeg"
+	"math/rand/v2"
+	"slices"
+	"sync/atomic"
+	"testing"
+)
+
+func workImage(seed, scale int, mark bool) []byte {
+	im := image.NewGray(image.Rect(0, 0, 16*scale, 16*scale))
+	for y := 0; y < im.Rect.Dy(); y++ {
+		for x := 0; x < im.Rect.Dx(); x++ {
+			a, b := x/scale, y/scale
+			c := byte((a*seed + b*37 + a*b*7) % 256)
+			if mark && a > 11 && b < 4 {
+				c = 255
+			}
+			im.Pix[y*im.Stride+x] = c
+		}
+	}
+	var out bytes.Buffer
+	jpeg.Encode(&out, im, nil)
+	return out.Bytes()
+}
+
+func TestPageEvidence(t *testing.T) {
+	sample := func(seed, scale int, mark bool) pagePrint {
+		p, err := fingerprint(workImage(seed, scale, mark))
+		if err != nil || p == (pagePrint{}) {
+			t.Fatal(err)
+		}
+		return p
+	}
+	a, b, c := sample(13, 4, false), sample(78, 5, false), sample(123, 6, false)
+	x, y := sample(13, 8, true), sample(78, 4, true)
+	if !samePages(workPrint{a, b, c}, workPrint{c, c, x, {}, y}, 50) {
+		t.Fatal("missed translated, shifted pages")
+	}
+	for _, other := range []workPrint{{a, a, x}, {b, a}, {c}, {}} {
+		if samePages(workPrint{a, b, c}, other, 50) {
+			t.Fatal("one repeated page or reversed pages are not evidence")
+		}
+	}
+}
+
+func TestWorkAliasRefresh(t *testing.T) {
+	var cache workCache
+	s, lib, root, a, b := recommendationFixture(t)
+	fixture(t, root, "Orbit 2.cbz")
+	if _, err := lib.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, book := range lib.List() {
+		title := map[string]string{a: "星の海 1", b: "Orbit 1"}[book.ID]
+		if title == "" {
+			title = "Orbit 2"
+		}
+		if _, err := lib.PatchMetadata(book.ID, map[string]*string{"title": &title}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Replace(book.ID, []string{"艺术家:A", book.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all := func(string) bool { return true }
+	var calls atomic.Int32
+	preview := func(ctx context.Context, book Book, page int) ([]byte, error) {
+		calls.Add(1)
+		if book.Title == "Orbit 2" {
+			page += 10
+		}
+		return workImage(27*page, 6, false), nil
+	}
+	lib.mu.Lock()
+	for i := range lib.books {
+		lib.books[i].Pages = 5
+	}
+	lib.mu.Unlock()
+	refresh := func() {
+		t.Helper()
+		if err := s.WarmRecommendations(ctx, lib); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.matchWorks(ctx, lib, preview, &cache); err != nil {
+			t.Fatal(err)
+		}
+	}
+	refresh()
+	if calls.Load() != 15 {
+		t.Fatal(calls.Load())
+	}
+	refresh()
+	if calls.Load() != 15 {
+		t.Fatal("redecoded cached pages", calls.Load())
+	}
+	lib.mu.Lock()
+	lib.books[lib.byID[a]].version.Stamp = "replacement"
+	lib.booksChanged("")
+	lib.mu.Unlock()
+	refresh()
+	if calls.Load() != 20 {
+		t.Fatal("expected only five pages of replacement to be rendered", calls.Load())
+	}
+	var id string
+	for _, q := range []string{"星の海", "orbit"} {
+		items, n, err := s.WorkSeriesPage(ctx, lib, all, CollectionFilter{Query: q, Tags: []string{a, b}}, 0, 24)
+		if err != nil || n != 1 || items[0].Count != 2 || id != "" && items[0].ID != id {
+			t.Fatalf("alias %q: %+v %v", q, items, err)
+		}
+		id = items[0].ID
+	}
+	rec, err := s.Recommendations(ctx, lib, a, 1, all, 8)
+	if err != nil || len(rec) != 1 || rec[0].CollectionID != id || rec[0].ID == b {
+		t.Fatal(rec, err)
+	}
+	if err := s.Replace(a, []string{"艺术家:B"}); err != nil {
+		t.Fatal(err)
+	}
+	refresh()
+	if _, n, err := s.WorkSeriesPage(ctx, lib, all, CollectionFilter{Query: "星の海"}, 0, 24); n != 0 || err != nil {
+		t.Fatal("stale alias", n, err)
+	}
+}
+
+func TestUncreditedAliasesAndHiddenBridge(t *testing.T) {
+	ctx := context.Background()
+	var idx recommendationIndex
+	a := indexRecommendation(recommendationInput{id: "a", title: "Orbit 1", library: "open", writer: "A"}, nil)
+	b := indexRecommendation(recommendationInput{id: "b", title: "旅程 2", library: "hidden"}, nil)
+	c := indexRecommendation(recommendationInput{id: "c", title: "Journey 3", library: "open", writer: "B"}, nil)
+	if err := idx.publish(ctx, []*indexedBook{a, b, c}, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	_, groups, candidates := idx.workCandidates()
+	if len(candidates) != 3 {
+		t.Fatalf("missing candidates: %d", len(candidates))
+	}
+	var p workPrint
+	for i := range p {
+		p[i], _ = fingerprint(workImage(31*(i+1), 4, false))
+	}
+	idx.links, _, _ = matchGroups(ctx, groups, map[string]*workPrint{"a": &p, "b": &p, "c": &p}, nil, nil)
+	if f := idx.family(a.workID, func(string) bool { return true }); len(f.books) != 3 {
+		t.Fatal("missed multilingual volumes", len(f.books))
+	}
+	if f := idx.family(a.workID, func(l string) bool { return l != "hidden" }); len(f.books) != 1 {
+		t.Fatal("hidden witness bridged visible works")
+	}
+}
+
+// Isolate candidate matching from archive decoding and catalog I/O.
+func BenchmarkWorkMatches50k(b *testing.B) {
+	rng := rand.New(rand.NewPCG(1, 2))
+	groups := map[string][]*indexedBook{}
+	prints := map[string]*workPrint{}
+	for i := 0; i < 50000; i++ {
+		id := fmt.Sprintf("%064x", i)
+		item := &indexedBook{workID: id, stem: id, recommendationInput: recommendationInput{id: id}}
+		groups[""] = append(groups[""], item)
+		if i%3 != 0 {
+			creator := fmt.Sprint(i / 16)
+			item.creators = []string{creator}
+			groups[creator] = append(groups[creator], item)
+		}
+		var p workPrint
+		for j := range p {
+			for k := range p[j] {
+				p[j][k] = byte(rng.Uint32())
+			}
+		}
+		prints[id] = &p
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		evidence, _ := titleEvidence(context.Background(), groups)
+		_, pairs, _ := matchGroups(context.Background(), groups, prints, evidence, nil)
+		b.ReportMetric(float64(pairs), "pairs/op")
+	}
+}
+
+func TestWorkPrintWithoutFileStamp(t *testing.T) {
+	b := Book{Bytes: 43}
+	v := recommendationFields(&b)
+	b.Bytes++
+	if v == recommendationFields(&b) {
+		t.Fatal("unstamped file replacement would reuse signatures")
+	}
+}
+
+func TestWorkLargeGroup(t *testing.T) {
+	books := make([]*indexedBook, 130)
+	prints := map[string]*workPrint{}
+	for i := range books {
+		id := fmt.Sprintf("%03d", i)
+		books[i] = &indexedBook{workID: id, stem: id, recommendationInput: recommendationInput{id: id}}
+		p := &workPrint{}
+		p[0], _ = fingerprint(workImage(51, 4, false))
+		if i == 128 || i == 129 {
+			p[1+i%2], _ = fingerprint(workImage(91, 5, i == 129))
+		}
+		prints[id] = p
+	}
+	for _, key := range []string{"artist:a", ""} {
+		var cache workCache
+		graph, pairs, n := matchGroups(context.Background(), map[string][]*indexedBook{key: books}, prints, nil, &cache)
+		if key == "" && cache.global != nil {
+			t.Fatal("retained an unbounded set of common cover collisions")
+		}
+		if n != 1 || len(graph["128"]) != 1 || graph["128"][0].to.id != "129" || pairs > len(books)*16*16+32 {
+			t.Fatalf("large group %q: links %d pairs %d", key, n, pairs)
+		}
+	}
+}
+
+func TestWorkCompilationAliasExpansion(t *testing.T) {
+	var cache workCache
+	s, lib, root, _, _ := recommendationFixture(t)
+	titles := []string{"Voyage 1-4", "星空 4", "星空 5", "夜空 4", "星空 6", "Viaje 1-4"}
+	for i := 2; i < len(titles); i++ {
+		fixture(t, root, fmt.Sprintf("new%d.cbz", i))
+	}
+	if _, err := lib.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	ids := map[string]string{}
+	for i, b := range lib.List() {
+		title := titles[i]
+		ids[title] = b.ID
+		if _, err := lib.PatchMetadata(b.ID, map[string]*string{"title": &title}); err != nil {
+			t.Fatal(err)
+		}
+		tags := []string{"艺术家:A", "团队:X"}
+		switch title {
+		case "星空 5":
+			tags = []string{"团队:X"}
+		case "星空 6":
+			tags = []string{"艺术家:B"}
+		}
+		if err := s.Replace(b.ID, tags); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lib.mu.Lock()
+	for i := range lib.books {
+		b := &lib.books[i]
+		b.Pages = 55
+		if b.Title == "Voyage 1-4" || b.Title == "Viaje 1-4" {
+			b.Pages = 191
+		}
+	}
+	lib.mu.Unlock()
+	ctx := context.Background()
+	if err := s.WarmRecommendations(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	preview := func(_ context.Context, b Book, page int) ([]byte, error) {
+		calls.Add(1)
+		seed := map[string]int{"Voyage 1-4": 1, "Viaje 1-4": 1, "星空 4": 2, "星空 5": 3, "夜空 4": 4, "星空 6": 5}[b.Title]
+		if page >= 137 && page <= 141 {
+			if b.Title == "Voyage 1-4" {
+				seed, page = 2, page-136
+			}
+		}
+		im := image.NewGray(image.Rect(0, 0, 16, 16))
+		rng := rand.New(rand.NewPCG(uint64(seed), uint64(page)))
+		for i := range im.Pix {
+			im.Pix[i] = byte(rng.Uint32())
+		}
+		var buf bytes.Buffer
+		if err := jpeg.Encode(&buf, im, nil); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes(), nil
+	}
+	check := func(want int) {
+		t.Helper()
+		if err := s.matchWorks(ctx, lib, preview, &cache); err != nil {
+			t.Fatal(err)
+		}
+		idx := &s.recommendations
+		start := idx.books[ids["Viaje 1-4"]]
+		f := idx.family(start.workID, func(string) bool { return true })
+		got := map[string]bool{}
+		for _, b := range f.books {
+			got[b.title] = true
+		}
+		if len(got) != want || got["夜空 4"] || got["星空 6"] {
+			t.Errorf("indirect titles, conflicts or extra volume: %v", got)
+		}
+	}
+	check(4)
+	if calls.Load() <= 30 || calls.Load() > 4*30+20 {
+		t.Errorf("expected bounded compilation check, got %d reads", calls.Load())
+	}
+	calls.Store(0)
+	check(4)
+	if calls.Load() != 0 {
+		t.Errorf("reread %d cached pages", calls.Load())
+	}
+	if err := s.Replace(ids["星空 4"], []string{"艺术家:Other"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WarmRecommendations(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	check(2)
+	// The previous short volume and its unrelated neighbour shared a
+	// window. Removing the latter must retire the last cached excerpt.
+	if err := s.Replace(ids["夜空 4"], []string{"艺术家:Else"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WarmRecommendations(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	check(2)
+	var n int
+	if err := s.db.QueryRow("SELECT count(*) FROM work_prints WHERE first_page=137").Scan(&n); err != nil || n != 0 {
+		t.Errorf("obsolete excerpts: %v, %v", n, err)
+	}
+}
+
+func TestWorkPrintWindowMigration(t *testing.T) {
+	path := t.TempDir() + "/index.db"
+	db, err := OpenDatabase(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec("CREATE TABLE work_prints(book_id TEXT PRIMARY KEY,version TEXT,features BLOB); INSERT INTO work_prints VALUES('sample','1:stamp',zeroblob(160))")
+	db.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := OpenTags(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var n int
+	if err := s.db.QueryRow("SELECT count(*) FROM work_prints WHERE book_id='sample' AND first_page=1 AND version='1:stamp' AND length(features)=160").Scan(&n); err != nil || n != 1 {
+		t.Fatal(n, err)
+	}
+}
+
+func TestWorkEvidenceBudgetAndConflict(t *testing.T) {
+	credits := []string{"团队:Studio"}
+	group := []*indexedBook{
+		indexRecommendation(recommendationInput{id: "range", title: "Travel 1-4", pages: 300}, credits),
+		indexRecommendation(recommendationInput{id: "team", title: "Travel 2"}, credits),
+		indexRecommendation(recommendationInput{id: "a", title: "Travel 3", writer: "A"}, credits),
+		indexRecommendation(recommendationInput{id: "b", title: "Travel 4", writer: "B"}, credits),
+	}
+	for i := 0; i < 100; i++ {
+		group = append(group, indexRecommendation(recommendationInput{id: fmt.Sprint(i), title: fmt.Sprintf("Other %d story 4", i), pages: 50 + i}, credits))
+	}
+	edges, windows := titleEvidence(context.Background(), map[string][]*indexedBook{"group:studio": group})
+	if len(edges) != 0 || len(windows) > 4 {
+		t.Fatalf("ambiguous credits linked or unbounded archive probes: %d, %d", len(edges), len(windows))
+	}
+}
+
+func TestWorkRepeatedNotices(t *testing.T) {
+	books := make([]*indexedBook, 5)
+	prints := map[string]*workPrint{}
+	rng := rand.New(rand.NewPCG(22, 3))
+	var first workPrint
+	for i := range books {
+		id := fmt.Sprint(i)
+		books[i] = indexRecommendation(recommendationInput{id: id, title: "Album " + id + " travel", writer: "Artist"}, nil)
+		p := new(workPrint)
+		for k := range p {
+			for j := range p[k] {
+				p[k][j] = byte(rng.Uint32())
+			}
+		}
+		if i == 0 {
+			first = *p
+		}
+		p[0], p[1] = first[0], first[1]
+		if i == 4 {
+			p[2], p[3] = first[2], first[3]
+		}
+		prints[id] = p
+	}
+	graph, _, n := matchGroups(context.Background(), map[string][]*indexedBook{"artist:artist": books}, prints, nil, nil)
+	if n != 1 || len(graph[books[0].workID]) != 1 || graph[books[0].workID][0].to != books[4] {
+		t.Fatalf("two repeated notices connected unrelated works: %d links", n)
+	}
+	// A third shared page still leaves only one independent vote once
+	// the two known notices are excluded. The genuine pair also shares p[3].
+	for _, p := range prints {
+		p[2] = first[2]
+	}
+	graph, _, n = matchGroups(context.Background(), map[string][]*indexedBook{"artist:artist": books}, prints, nil, nil)
+	if n != 1 || len(graph[books[0].workID]) != 1 || graph[books[0].workID][0].to != books[4] {
+		t.Fatalf("shared third page connected unrelated works: %d links", n)
+	}
+}
+
+func TestWorkLabelsDoNotRestartMatching(t *testing.T) {
+	s, lib, root, a, b := recommendationFixture(t)
+	for i := 0; i < 5; i++ {
+		fixture(t, root, fmt.Sprintf("extras%d.cbz", i))
+	}
+	if _, err := lib.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := s.WarmRecommendations(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	idx := &s.recommendations
+	before := idx.matchRevision
+	if err := s.Replace(a, []string{"女性:星"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WarmRecommendations(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	if idx.matchRevision != before || !slices.Contains(idx.books[a].labels, "女性:星") {
+		t.Error("label-only edit discarded image evidence or stale labels")
+	}
+	if err := s.Replace(b, []string{"艺术家:Changed"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WarmRecommendations(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	if idx.matchRevision == before {
+		t.Error("creator edit did not schedule matching")
+	}
+}
+
+func TestWorkRetryWithoutCatalogEdits(t *testing.T) {
+	var cache workCache
+	s, lib, _, a, _ := recommendationFixture(t)
+	ctx := context.Background()
+	if err := s.WarmRecommendations(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int64
+	preview := func(ctx context.Context, b Book, page int) ([]byte, error) {
+		if b.ID == a && page == 1 && calls.Add(1) == 1 {
+			return nil, errors.New("temporary read failure")
+		}
+		return workImage(33*page, 4, false), nil
+	}
+	if err := s.matchWorks(ctx, lib, preview, &cache); !errors.Is(err, errIncompleteSamples) || cache.heads != nil {
+		t.Fatal("partial pass was reported as complete", err)
+	}
+	if err := s.matchWorks(ctx, lib, preview, &cache); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("expected exactly one retry, got %d reads", calls.Load())
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := s.matchWorks(cancelled, lib, preview, &cache); !errors.Is(err, context.Canceled) || cache.heads != nil {
+		t.Fatal("cancelled pass retained sample state", err)
+	}
+	if err := s.matchWorks(ctx, lib, preview, &cache); err != nil || calls.Load() != 2 {
+		t.Fatal("lost committed samples after cancellation", err, calls.Load())
+	}
+}
+
+// A previously redundant pair can be the only witness after a title change.
+// Reusing a final graph would lose that edge. Reusing the old pointers would
+// also let a credit change keep an invalid link.
+func TestWorkMetadataRefreshReusesFiles(t *testing.T) {
+	s, lib, root, a, b := recommendationFixture(t)
+	for i := 0; i < 65; i++ {
+		fixture(t, root, fmt.Sprintf("extra-%d-sample.cbz", i))
+	}
+	if _, err := lib.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	for i := range lib.books {
+		book := &lib.books[i]
+		book.Pages = 5
+		if book.ID == a || book.ID == b {
+			book.Title = "Orbit 1"
+		}
+	}
+	ctx := context.Background()
+	var blank bytes.Buffer
+	if err := jpeg.Encode(&blank, image.NewGray(image.Rect(0, 0, 16, 16)), nil); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int32
+	preview := func(_ context.Context, book Book, page int) ([]byte, error) {
+		calls.Add(1)
+		if book.ID != a && book.ID != b {
+			return blank.Bytes(), nil
+		}
+		return workImage(27*page, 4, false), nil
+	}
+	var cache workCache
+	idx := &s.recommendations
+	pass := func(want bool) {
+		t.Helper()
+		if err := s.WarmRecommendations(ctx, lib); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.matchWorks(ctx, lib, preview, &cache); err != nil {
+			t.Fatal(err)
+		}
+		if got := idx.editions[idx.books[a]][idx.books[b]]; got != want {
+			t.Fatalf("edition evidence = %v, want %v", got, want)
+		}
+	}
+	pass(true)
+	if cache.global == nil {
+		t.Fatal("missing global candidates")
+	}
+	calls.Store(0)
+	original := cache.heads[a]
+	lib.books[lib.byID[a]].Title = "Elsewhere"
+	idx.enqueue(a, false)
+	pass(true)
+	if calls.Load() != 0 {
+		t.Fatal("rendered unchanged files")
+	}
+	if cache.heads[a] != original {
+		t.Fatal("unnecessary reload from SQLite")
+	}
+	for id, artist := range map[string]string{a: "A", b: "B"} {
+		if err := s.Replace(id, []string{"artist:" + artist}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pass(false)
+	if err := s.Replace(a, nil); err != nil {
+		t.Fatal(err)
+	}
+	pass(true)
+	if calls.Load() != 0 {
+		t.Fatal("rendered after a credit change")
+	}
+	lib.books[lib.byID[b]].version.Stamp = "different"
+	idx.enqueue(b, false)
+	pass(true)
+	if calls.Load() != 5 {
+		t.Fatalf("changed file: %d page reads", calls.Load())
+	}
+}
+
+// The first sixteen distinct book ordinals determine which pairs are tried.
+// Equal fragments, including repeated scans in the same book, must keep order.
+func TestWorkBandOrder(t *testing.T) {
+	rng := rand.New(rand.NewPCG(25, 81))
+	for _, width := range []int{2, 4} {
+		for _, n := range []int{0, 50, 40000} {
+			var sorter bandSorter
+			for pass := 0; pass < 3; pass++ {
+				keys := make([]uint64, n)
+				for i := range keys {
+					part := rng.Uint32()
+					if width == 2 {
+						part &= 65535
+					}
+					if i%5 < 2 {
+						part = 42
+					}
+					keys[i] = uint64(part)<<32 | uint64(i/5)
+				}
+				want := slices.Clone(keys)
+				slices.Sort(want)
+				sorter.sort(keys, width)
+				if !slices.Equal(keys, want) {
+					t.Fatal("unstable order", n, width, pass)
+				}
+			}
+		}
+	}
+}

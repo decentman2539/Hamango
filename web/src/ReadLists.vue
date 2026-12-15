@@ -185,7 +185,7 @@ async function editList(){
   })
   if(!response.ok)throw Error((await response.text()).trim())
   if (revision !== viewRevision) return
-  if (remove) await router.replace('/readlists')
+  if (remove) await router.replace('/shared-lists')
   else if (editName.value === submittedName) editMode.value = undefined
  }catch(e){
   if (revision === viewRevision) {
@@ -219,11 +219,11 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
 
 <template>
 <div class="wrap" :class="{'shelf-ready': listReady}">
-  <p v-if="loadState==='error'" role="alert">无法加载阅读列表 <button @click="refresh">重试</button></p>
-  <LoadingIndicator v-else-if="loadState==='loading'" label="正在加载阅读列表"/>
+  <p v-if="loadState==='error'" role="alert">无法加载共享书单 <button @click="refresh">重试</button></p>
+  <LoadingIndicator v-else-if="loadState==='loading'" label="正在加载共享书单"/>
   <template v-else-if="!route.params.id">
     <div class="row index-heading">
-      <h1>阅读列表</h1>
+      <h1>共享书单</h1>
       <div v-if="user?.admin" class="actions">
         <button ref="importButton" :disabled="panelBusy" :aria-expanded="panel==='import'" @click="togglePanel('import')"><Upload :size="16" aria-hidden="true"/>导入 CBL</button>
         <button ref="createButton" class="primary" :disabled="panelBusy" :aria-expanded="panel==='create'" @click="togglePanel('create')"><Plus :size="16" aria-hidden="true"/>新建列表</button>
@@ -240,10 +240,10 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
     <ul class="directory"><li v-for="list in lists" :key="list.id">
       <RouterLink :to="'/readlists/'+list.id"><List :size="19" aria-hidden="true"/>{{list.name}} <small>· {{list.count}} 本书</small></RouterLink>
     </li></ul>
-    <p v-if="!lists.length && !panel" class="empty-state">暂无阅读列表</p>
+    <p v-if="!lists.length && !panel" class="empty-state">暂无共享书单</p>
   </template>
   <template v-else-if="selected">
-    <RouterLink to="/readlists">← 阅读列表</RouterLink>
+    <RouterLink to="/shared-lists">← 共享书单</RouterLink>
     <div class="row"><h1>{{selected.name}}</h1>
       <RouterLink :to="{path:'/library', query:{readList:String(selected.id)}}">在书架浏览</RouterLink>
       <a v-if="selected.count" :href="`/api/readlists/${selected.id}/cbl`" download>导出 CBL</a><div v-if="user?.admin && !editMode" class="actions">
@@ -286,7 +286,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
     <CatalogPagination :page="memberPage" :pages="memberPages" label="书单分页"/>
     <p v-if="!selected.count">列表中暂无卷册</p>
   </template>
-  <p v-else>阅读列表不存在</p>
+  <p v-else>共享书单不存在</p>
 </div>
 </template>
 

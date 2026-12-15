@@ -115,7 +115,15 @@ func (l *ReadLists) matching(id int64) ([]ReadList, error) {
 	return lists, rows.Err()
 }
 
+type listWriter interface {
+	Exec(string, ...any) (sql.Result, error)
+}
+
 func (l *ReadLists) Save(list *ReadList) error {
+	return l.save(l.db, list)
+}
+
+func (l *ReadLists) save(db listWriter, list *ReadList) error {
 	list.Name = strings.TrimSpace(list.Name)
 	if list.Name == "" {
 		return ErrInvalidList
@@ -127,10 +135,10 @@ func (l *ReadLists) Save(list *ReadList) error {
 		}
 		seen[id] = true
 	}
-	return l.saveValidated(list)
+	return l.saveValidated(db, list)
 }
 
-func (l *ReadLists) saveValidated(list *ReadList) error {
+func (l *ReadLists) saveValidated(db listWriter, list *ReadList) error {
 	if list.Books == nil {
 		list.Books = []string{}
 	}
@@ -140,7 +148,7 @@ func (l *ReadLists) saveValidated(list *ReadList) error {
 	}
 	now := time.Now().UnixNano()
 	if list.ID == 0 {
-		result, err := l.db.Exec("INSERT INTO "+l.table+"(revision,name,books,created_at,modified_at) VALUES(1,?,?,?,?)", list.Name, string(books), now, now)
+		result, err := db.Exec("INSERT INTO "+l.table+"(revision,name,books,created_at,modified_at) VALUES(1,?,?,?,?)", list.Name, string(books), now, now)
 		if err != nil {
 			return err
 		}
@@ -149,7 +157,7 @@ func (l *ReadLists) saveValidated(list *ReadList) error {
 		list.CreatedAt, list.ModifiedAt = now, now
 		return err
 	}
-	result, err := l.db.Exec("UPDATE "+l.table+" SET revision=revision+1,name=?,books=?,modified_at=? WHERE id=? AND revision=?", list.Name, string(books), now, list.ID, list.Revision)
+	result, err := db.Exec("UPDATE "+l.table+" SET revision=revision+1,name=?,books=?,modified_at=? WHERE id=? AND revision=?", list.Name, string(books), now, list.ID, list.Revision)
 	if err := checkListRevision(result, err); err != nil {
 		return err
 	}

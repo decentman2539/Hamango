@@ -205,7 +205,7 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 	if w > MaxThumbnailPixels/h && format != "png" {
 		// Keep the output reduced even when the coefficient store is compact.
 		if format != "jpeg" || w/4 < width || h/4 < height || fullJPEG {
-			return nil, errors.New("image too large for full-frame decoding")
+			return nil, ErrFullFrameLimit
 		}
 		if w > MaxScaledPagePixels/h {
 			singleScan = 1

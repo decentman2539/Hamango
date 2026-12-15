@@ -36,6 +36,18 @@ func TestTransparentReadingPage(t *testing.T) {
 	if err := encoder.Encode(page, img); err != nil {
 		t.Fatal(err)
 	}
+	// The same page without alpha should also use the compact representation
+	// when the input exceeds the large-page threshold.
+	for i := 3; i < len(img.Pix); i += 4 {
+		img.Pix[i] = 255
+	}
+	page, err = z.CreateHeader(&zip.FileHeader{Name: "2.png", Method: zip.Store})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := encoder.Encode(page, img); err != nil {
+		t.Fatal(err)
+	}
 	if err := z.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -54,5 +66,23 @@ func TestTransparentReadingPage(t *testing.T) {
 	p := color.NRGBAModel.Convert(got.At(50, 50)).(color.NRGBA)
 	if got.Bounds().Dx() != 1200 || p.A != 128 || p.R < 205 || p.G > 75 {
 		t.Fatalf("unexpected transparent region %v at %v", p, got.Bounds())
+	}
+	r = httptest.NewRequest("GET", prefix+"/pages/2?quality=large", nil)
+	r.Header.Set("X-API-Key", secret)
+	w = httptest.NewRecorder()
+	app.ServeHTTP(w, r)
+	if w.Code != 200 || w.Header().Get("Content-Type") != "image/webp" {
+		t.Fatalf("large opaque PNG returned %d %s", w.Code, w.Header().Get("Content-Type"))
+	}
+	if cfg, err := webp.DecodeConfig(w.Body); err != nil || cfg.Width != 1200 || cfg.Height != 1600 {
+		t.Fatalf("large opaque PNG: %v %v", cfg, err)
+	}
+	r = httptest.NewRequest("GET", prefix+"/pages/2?quality=save", nil)
+	r.Header.Set("X-API-Key", secret)
+	r.Header.Set("If-None-Match", w.Header().Get("ETag"))
+	w = httptest.NewRecorder()
+	app.ServeHTTP(w, r)
+	if w.Code != 304 {
+		t.Fatalf("large and save did not share a validator: %d", w.Code)
 	}
 }

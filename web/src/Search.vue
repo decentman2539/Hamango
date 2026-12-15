@@ -10,6 +10,7 @@ import {computed, nextTick, ref, watch} from 'vue'
 import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute} from 'vue-router'
 import {completedScan, cardSeries,seriesCoverURL,coverURL, cardSubtitles, seriesPath} from './library'
 
+import {collectionCount} from './CollectionData'
 import {appendShelfFilters, filterValues} from './shelfFilters'
 import {loadShelfPage, loadSeriesPage} from './shelfPages'
 import {user} from './session'
@@ -21,12 +22,14 @@ import VolumeActions from './VolumeActions.vue'
 interface Card {source?:string; libraryId?:string; book?:{id:string;pages:number;completed?:boolean}; title:string; path:string; image?:string; subtitle?:string}
 const bookGroups=[
   {name:'系列',endpoint:'/api/series'},
-  {name:'卷册',endpoint:'/api/shelf'}
+  {name:'卷册',endpoint:'/api/shelf'},
+  {name:'系列合集',endpoint:'/api/work-series'},
+  {name:'手动合集',endpoint:'/api/manual-series'},
+  {name:'目录合集',endpoint:'/api/search/collections'}
 ]
 const groups=[
   ...bookGroups,
-  {name:'系列合集',endpoint:'/api/search/collections'},
-  {name:'阅读列表',endpoint:'/api/search/readlists'}
+  {name:'共享书单',endpoint:'/api/search/readlists'}
 ]
 interface Row {restore?:SearchPosition; name:string; endpoint:string; cards:Card[]; page:number; more:boolean; loading:boolean; failed:boolean}
 const rows=ref<Row[]>([])
@@ -93,9 +96,11 @@ async function load(row:Row) {
       const data = await response.json()
       if (request.aborted) return
       for (const item of data.items) {
-        row.cards.push({title:item.name,path:row.endpoint.replace('/api/search','')+'/'+item.id})
+        const path = row.endpoint === '/api/search/readlists' ? '/readlists/' : '/collections/'
+        row.cards.push({title:item.name,path:path+item.id,image:item.cover?.id ? coverURL(item.cover) : undefined,
+          subtitle:item.count ? collectionCount(item.count, item.editions) : undefined})
       }
-      row.more = data.more
+      row.more = data.more ?? row.cards.length < data.total
     }
     row.page++
   }catch{if(!request.aborted)row.failed=true}

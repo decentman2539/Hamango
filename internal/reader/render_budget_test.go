@@ -87,6 +87,43 @@ func TestRenderBudget(t *testing.T) {
 	wg.Wait()
 }
 
+func TestIndexBackfillYieldsToReading(t *testing.T) {
+	b := newRenderBudget(8)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	started := make(chan renderPriority, 4)
+	stop := make(chan struct{})
+	defer close(stop)
+	start := func(p renderPriority) {
+		go func() {
+			_, _ = b.run(ctx, "", p, func() ([]byte, error) {
+				started <- p
+				select {
+				case <-stop:
+				case <-ctx.Done():
+				}
+				return nil, nil
+			})
+		}()
+		select {
+		case got := <-started:
+			if got != p {
+				t.Fatalf("priority %d, want %d", got, p)
+			}
+		case <-ctx.Done():
+			t.Fatalf("unused slots for priority %d", p)
+		}
+	}
+	start(backfill)
+	start(backfill)
+	start(readingPage)
+	short, release := context.WithTimeout(ctx, 30*time.Millisecond)
+	defer release()
+	if _, err := b.run(short, "", backfill, func() ([]byte, error) { return nil, nil }); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("index work passed the reader", err)
+	}
+}
+
 func TestPreviewReusesWarmedPage(t *testing.T) {
 	c := testCovers(t)
 	ctx := context.Background()

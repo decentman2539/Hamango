@@ -13,7 +13,7 @@ const watchedCatalog = {keepMountedDuringLibraryRefresh:true, watchCatalogVersio
 const scopedShelf = {...watchedCatalog, shelfSearch:true}
 let readingShelfPosition: {path: string; left: number; top: number; focus?: string; entry?: number} | undefined
 const router=createRouter({history:createWebHashHistory(),routes:[
- {path:'/search',component:Search,meta:{...watchedCatalog, volumeShelf:true}},
+ {path:'/search',component:Search,meta:{...watchedCatalog, volumeShelf:true,returnLabel:'返回搜索'}},
  {path:'/manage/duplicates',component:()=>import('./Duplicates.vue'),meta:{...watchedCatalog,scrollList:true}},
  {path:'/account/password',name:'change-password',component:()=>import('./ChangePassword.vue'),meta:{keepMountedDuringLibraryRefresh:true}},
  {path:'/manage/readers/new',name:'add-reader',component:()=>import('./Users.vue'),meta:{keepMountedDuringLibraryRefresh:true}},
@@ -21,8 +21,11 @@ const router=createRouter({history:createWebHashHistory(),routes:[
  {path:'/browse-series',component:SeriesBrowser,meta:scopedShelf},
  {path:'/library/:library',component:SeriesBrowser,meta:{...scopedShelf, volumeShelf:true}},
  {path:'/library/:library/volumes',component:Shelf,meta:{...scopedShelf, volumeShelf:true}},
- {path:'/collections/:id?',component:()=>import('./Collections.vue'),meta:{...watchedCatalog,scrollList:true}},
- {path:'/readlists/:id?',component:()=>import('./ReadLists.vue'),meta:{...watchedCatalog,scrollList:true}},
+ {path:'/collections/:id?',component:()=>import('./Collections.vue'),meta:{...watchedCatalog,scrollList:true,volumeShelf:true,returnLabel:'返回系列合集'}},
+ {path:'/favorites',component:()=>import('./PersonalShelf.vue'),props:{kind:'favorite'},meta:{...watchedCatalog,scrollList:true,volumeShelf:true,returnLabel:'返回我的收藏'}},
+ {path:'/readlists',component:()=>import('./PersonalShelf.vue'),props:{kind:'later'},meta:{...watchedCatalog,scrollList:true,volumeShelf:true,returnLabel:'返回稍后阅读'}},
+ {path:'/shared-lists',component:()=>import('./ReadLists.vue'),meta:{...watchedCatalog,scrollList:true}},
+ {path:'/readlists/:id',component:()=>import('./ReadLists.vue'),meta:{...watchedCatalog,scrollList:true}},
  {path:'/',component:Dashboard,meta:watchedCatalog},
  {path:'/history',component:Dashboard,props:{historyOnly:true},meta:watchedCatalog},
  {path:'/manage/libraries',component:()=>import('./Libraries.vue'),meta:{keepMountedDuringLibraryRefresh:true}},

@@ -442,12 +442,17 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 	}
 	if reading && format == "png" {
 		opacity, ok := target.(interface{ Opaque() bool })
-		if !ok || !opacity.Opaque() {
+		opaque := ok && opacity.Opaque()
+		if !opaque || (archive.CanEncodeWebP && size >= largeReadingBytes) {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
 			img, ok := target.(*image.NRGBA)
-			if !ok {
+			if rgba, native := target.(*image.RGBA); native && opaque {
+				// Opaque RGBA is already straight alpha. Borrow the scaled
+				// decoder output without allocating another page of pixels.
+				img = &image.NRGBA{Pix: rgba.Pix, Stride: rgba.Stride, Rect: rgba.Rect}
+			} else if !ok {
 				img = imaging.Clone(target)
 			}
 			stage = "encode_webp"

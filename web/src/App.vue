@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import LoadingIndicator from './LoadingIndicator.vue'
+import {Heart, Bookmark, ListOrdered} from '@lucide/vue'
 import {nextTick, onMounted, onUnmounted, ref, watch} from 'vue'
-import TopbarSearch from './TopbarSearch.vue'
+import MixedSearch from './MixedSearch.vue'
 import {useRouter, useRoute} from 'vue-router'
 import AccountForm from "./AccountForm.vue"
 import {waitForLibraryWrites} from './bookEdits'
@@ -242,9 +243,13 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
           <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
           <span>系列合集</span>
         </RouterLink>
+        <RouterLink to="/favorites" class="nav-item" @click="closeSidebarOnMobile">
+          <Heart class="menu-icon" aria-hidden="true"/>
+          <span>我的收藏</span>
+        </RouterLink>
         <RouterLink to="/readlists" class="nav-item" @click="closeSidebarOnMobile">
-          <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
-          <span>阅读列表</span>
+          <Bookmark class="menu-icon" aria-hidden="true"/>
+          <span>稍后阅读</span>
         </RouterLink>
         <RouterLink to="/history" class="nav-item" @click="closeSidebarOnMobile">
           <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
@@ -254,6 +259,10 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
         <template v-if="user?.admin">
           <div class="menu-divider" role="separator"></div>
           <span class="menu-section-label">服务器</span>
+          <RouterLink to="/shared-lists" class="nav-item" @click="closeSidebarOnMobile">
+            <ListOrdered class="menu-icon" aria-hidden="true"/>
+            <span>共享书单</span>
+          </RouterLink>
           <RouterLink to="/tasks" class="nav-item" @click="closeSidebarOnMobile">
             <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
             <span>后台任务</span>
@@ -295,7 +304,7 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
           <img src="/logo.png" alt="MangaGopher" class="brand-logo">
           <span class="brand-text">MangaGopher</span>
         </RouterLink>
-        <TopbarSearch v-if="user" :key="user.id"/>
+        <MixedSearch v-if="user" :key="user.id"/>
       </header>
 
       <div role="status" v-if="message" class="notice"><span>{{message}}</span> <button @click="message=''">关闭</button></div>

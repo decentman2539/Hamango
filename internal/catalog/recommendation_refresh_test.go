@@ -99,7 +99,7 @@ func TestRecommendationBackgroundRefresh(t *testing.T) {
 	if _, err := lib.PatchMetadata(b, map[string]*string{"title": &title}); err != nil {
 		t.Fatal(err)
 	}
-	awaitIndex(t, func() bool { return match("title") })
+	awaitIndex(t, func() bool { return match("series") })
 	if err := os.Remove(filepath.Join(root, "Moon.cbz")); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +114,7 @@ func TestRecommendationBackgroundRefresh(t *testing.T) {
 	}
 	awaitIndex(t, func() bool {
 		got, err := idx.rank(context.Background(), a, func(string) bool { return true }, 8)
-		return err == nil && len(got) == 1 && got[0].id != b && got[0].reason == "title"
+		return err == nil && len(got) == 1 && got[0].id != b && got[0].reason == "series"
 	})
 }
 
@@ -132,7 +132,7 @@ func TestRecommendationSourceChangedByScan(t *testing.T) {
 		t.Fatal(err)
 	}
 	items, err := s.Recommendations(ctx, lib, a, 1, func(string) bool { return true }, 8)
-	if err != nil || len(items) != 1 || items[0].ID != b || items[0].Reason != "title" {
+	if err != nil || len(items) != 1 || items[0].ID != b || items[0].Reason != "series" {
 		t.Fatalf("stale source after rescan: %v, %v", items, err)
 	}
 }

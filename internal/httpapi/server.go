@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"log/slog"
 	"mime"
@@ -38,9 +37,10 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 	registerOPDS(mux, lib, tags)
 	registerOPDSGroups(mux, lib, lists, collections)
 	registerOPDSSearch(mux, lib, tags, lists, collections)
-	registerGroupSearch(mux, lib, lists, collections)
+	registerGroupSearch(mux, lib, lists, collections, tags)
 	registerReadLists(mux, lists, lib)
-	registerCollections(mux, collections, lib)
+	registerCollections(mux, collections, lib, tags)
+	registerManualSeries(mux, collections, lib, tags)
 	registerCovers(mux, lib, covers)
 	registerImageCache(mux, lib, covers)
 	registerSeriesCover(mux, lib, tags, covers)
@@ -194,7 +194,10 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 				http.Error(w, "无效的离线卷册确认信息", 400)
 				return
 			}
-			preview.Count, err = lib.ClearOfflineVolumes(r.Context(), id, expected, lists.RemoveOfflineMembers, progress.RemoveOfflineProgress, covers.RemoveOfflineCovers)
+			preview.Count, err = lib.ClearOfflineVolumes(r.Context(), id, expected, lists.RemoveOfflineMembers, collections.RemoveManualOffline, progress.RemoveOfflineProgress, covers.RemoveOfflineCovers)
+			if err == nil && preview.Count > 0 {
+				err = collections.RefreshManualSeries(tags)
+			}
 		} else {
 			preview, err = lib.PreviewOfflineVolumes(r.Context(), id)
 		}
@@ -325,7 +328,10 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			return
 		}
 		err := lib.RemoveLibrary(id, tags.RemoveLibraryData, lists.RemoveLibraryMembers,
-			collections.RemoveLibraryMembers, progress.RemoveLibraryProgress, covers.RemoveLibraryCovers, accounts.RemoveLibraryPermissions)
+			collections.RemoveLibraryMembers, collections.RemoveManualLibrary, progress.RemoveLibraryProgress, covers.RemoveLibraryCovers, accounts.RemoveLibraryPermissions)
+		if err == nil {
+			err = collections.RefreshManualSeries(tags)
+		}
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			http.NotFound(w, r)
@@ -413,11 +419,17 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 				obs.Fail(w, err, "无法读取进度", 500)
 				return
 			}
+			marks, err := lib.BookMarks(r.Context(), user.ID, book.ID)
+			if err != nil {
+				obs.Fail(w, err, "无法读取个人清单", 500)
+				return
+			}
 			writeJSON(w, r, struct {
 				catalog.BookDetail
+				catalog.BookMarks
 				RecordedPage int  `json:"recordedPage"`
 				Download     bool `json:"download"`
-			}{detail, min(page, book.Pages), user.Download}, true)
+			}{detail, marks, min(page, book.Pages), user.Download}, true)
 			return
 		}
 		writeJSON(w, r, detail, true)
@@ -641,7 +653,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 					if page < 1 || page > book.Pages {
 						continue
 					}
-					key := pageValidator(book, page, stamp, thumbnailVariant)
+					key := reader.PageValidator(book.ID, book.Path, page, stamp, reader.ThumbnailVariant)
 					if _, err := pageThumbnail(r.Context(), covers, book, page, stamp, key, true); err != nil {
 						obs.Note(r.Context(), slog.Bool("warm_incomplete", true))
 						break
@@ -656,7 +668,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		var reading *reader.ReadingPage
 		switch {
 		case thumbnail:
-			variant = thumbnailVariant
+			variant = reader.ThumbnailVariant
 			mode = "thumbnail"
 		case convertPNG:
 			variant = "-png-v1"
@@ -690,7 +702,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			}
 		}
 		obs.Note(r.Context(), slog.String("variant", mode))
-		validator := pageValidator(book, n, stamp, variant)
+		validator := reader.PageValidator(book.ID, book.Path, n, stamp, variant)
 		if validator != "" && r.Header.Get("If-None-Match") == validator {
 			w.Header().Set("ETag", validator)
 			w.Header().Set("Cache-Control", "private, no-cache")
@@ -809,18 +821,10 @@ func serveImage(w http.ResponseWriter, r *http.Request, data []byte, validator s
 	if validator != "" {
 		w.Header().Set("ETag", validator)
 	}
-	w.Header().Set("Content-Type", http.DetectContentType(data))
+	contentType := http.DetectContentType(data)
+	obs.Note(r.Context(), slog.String("output_type", contentType))
+	w.Header().Set("Content-Type", contentType)
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
 
-const (
-	thumbnailVariant = "-thumbnail-v1"
-	readingVariant   = "-reading-v1"
-)
-
-func pageValidator(book catalog.Book, n int, stamp, suffix string) string {
-	if stamp == "" {
-		return ""
-	}
-	return fmt.Sprintf(`W/"%s-%d-%d-%s%s"`, book.ID, archive.AnalysisVersion(book.Path), n, stamp, suffix)
-}
+const readingVariant = "-reading-v2"

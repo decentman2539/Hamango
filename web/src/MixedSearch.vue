@@ -4,8 +4,10 @@ import {useRoute, useRouter, type LocationQueryRaw} from 'vue-router'
 import {Search, Tag, X} from '@lucide/vue'
 import {filterValues, loadTagPage, tagScope, toggleTag} from './shelfFilters'
 
+const props = defineProps<{collections?:boolean}>()
+const optionId = props.collections ? 'collection-tag-' : 'tag-'
 const route = useRoute(), router = useRouter()
-const path = computed(() => route.meta.shelfSearch ? route.path : '/search')
+const path = computed(() => props.collections || route.meta.shelfSearch ? route.path : '/search')
 const query = computed(() => route.path === path.value ? route.query : {})
 const scope = computed(() => route.meta.shelfSearch ? tagScope(route.params) : '')
 const title = computed(() => typeof query.value.q === 'string' ? query.value.q : '')
@@ -25,10 +27,20 @@ const match = ref('')
 const remaining = ref('')
 
 watch([() => route.path, title], () => {
+  if (props.collections && editing.value && draft.value.trim() === title.value) return
   draft.value = title.value
   editing.value = false
 }, {immediate:true})
 
+// Keep live collection filtering while suggestions are open. A selected
+// tag replaces its typed token, even if the debounced search has already run.
+watch([draft, composing, editing], ([value, ime, active], _, cleanup) => {
+  if (!props.collections || ime || !active || value.trim() === title.value) return
+  const timer = window.setTimeout(() => {
+    router.replace({path:path.value, query:{...query.value, q:value.trim() || undefined, page:undefined}})
+  }, 280)
+  cleanup(() => clearTimeout(timer))
+})
 watch([term, scope], ([text, params], _, cleanup) => {
   active.value = -1
   choices.value = []
@@ -47,7 +59,7 @@ watch([term, scope], ([text, params], _, cleanup) => {
       }
       if (request.signal.aborted) return
       match.value = token
-      remaining.value = token === text ? title.value : text.slice(0,-token.length).trim()
+      remaining.value = token === text ? (props.collections ? '' : title.value) : text.slice(0,-token.length).trim()
       choices.value = page.items.map(name => ({name,alias:page.aliases?.[name],count:page.counts[name]}))
     } catch {
       if (!request.signal.aborted) failed.value = true
@@ -108,13 +120,13 @@ async function onKey(event: KeyboardEvent) {
     const count = options.value.length
     active.value = event.key === 'ArrowDown' ? (active.value + 1) % count : active.value <= 0 ? count - 1 : active.value - 1
     await nextTick()
-    document.getElementById('tag-option-'+active.value)?.scrollIntoView({block:'nearest'})
+    document.getElementById(optionId+'option-'+active.value)?.scrollIntoView({block:'nearest'})
   }
 }
 </script>
 
 <template>
-  <form class="topbar-search" role="search" @submit.prevent="submit">
+  <form class="mixed-search" :class="collections ? 'collection-search' : 'topbar-search'" role="search" @submit.prevent="submit">
     <button type="submit" aria-label="搜索" title="搜索"><Search :size="17"/></button>
     <div v-if="chips.length" class="tokens" ref="chipList">
       <button v-for="chip in chips" :key="chip.key+chip.name" type="button" :title="chip.name"
@@ -123,15 +135,15 @@ async function onKey(event: KeyboardEvent) {
         <span>{{chip.key==='tag' ? '' : '排除 '}}{{chip.name}}</span><X :size="13"/>
       </button>
     </div>
-    <input ref="input" v-model="draft" role="combobox" aria-label="搜索书库" aria-autocomplete="list" autocomplete="off"
-      :placeholder="chips.length ? '标题或标签' : '搜索系列、卷册、标签…'"
-      :aria-expanded="!!options.length" :aria-controls="options.length ? 'tag-options' : undefined"
-      :aria-activedescendant="options[active] ? 'tag-option-'+active : undefined"
+    <input ref="input" v-model="draft" role="combobox" :aria-label="collections ? '搜索合集' : '搜索书库'" aria-autocomplete="list" autocomplete="off"
+      :placeholder="collections ? '合集名称或标签' : chips.length ? '标题或标签' : '搜索系列、卷册、标签…'"
+      :aria-expanded="!!options.length" :aria-controls="options.length ? optionId+'options' : undefined"
+      :aria-activedescendant="options[active] ? optionId+'option-'+active : undefined"
       @input="editing=true" @focus="editing=draft!==title" @blur="onBlur" @keydown="onKey"
       @compositionstart="composing=true" @compositionend="composing=false; editing=true">
     <button v-if="draft || title" type="button" :aria-label="'清除搜索词 '+(draft || title)" @click="clear"><X :size="16"/></button>
-    <div v-if="options.length" id="tag-options" class="suggestions" role="listbox" aria-label="标签建议" @mousedown.prevent>
-      <div v-for="(item,i) in options" :key="item.name" role="option" :id="'tag-option-'+i" :aria-selected="i===active"
+    <div v-if="options.length" :id="optionId+'options'" class="suggestions" role="listbox" aria-label="标签建议" @mousedown.prevent>
+      <div v-for="(item,i) in options" :key="item.name" role="option" :id="optionId+'option-'+i" :aria-selected="i===active"
         @click="choose(item.name)">
         <Tag :size="15" aria-hidden="true"/>
         <span class="label">
@@ -147,23 +159,25 @@ async function onKey(event: KeyboardEvent) {
 </template>
 
 <style scoped>
-.topbar-search {
+.mixed-search {
   position:relative; flex:1 1 640px; min-width:0; max-width:640px;
   display:flex; align-items:center; gap:4px; padding:3px; border:1px solid var(--border-subtle);
   border-radius:10px; background:var(--bg-input); transition:border-color .16s,box-shadow .16s;
 }
-.topbar-search:focus-within {border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft)}
-.topbar-search input {min-width:0; flex:1; background:none; box-shadow:none; outline:none; border:0; padding:5px 2px}
-.topbar-search button {flex:none; padding:0; background:none; border:none; color:var(--text-secondary); display:inline-flex; justify-content:center; align-items:center}
-.topbar-search > button {height:30px; width:30px}
-.topbar-search button:hover {background:var(--bg-hover); color:var(--text-primary)}
+.mixed-search:focus-within {border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-soft)}
+.mixed-search input {min-width:0; flex:1; background:none; box-shadow:none; outline:none; border:0; padding:5px 2px}
+.mixed-search button {flex:none; padding:0; background:none; border:none; color:var(--text-secondary); display:inline-flex; justify-content:center; align-items:center}
+.mixed-search > button {height:30px; width:30px}
+.mixed-search button:hover {background:var(--bg-hover); color:var(--text-primary)}
 .tokens {display:flex; gap:4px; max-width:55%; overflow-x:auto; scrollbar-width:thin; scrollbar-color:var(--border-subtle) transparent}
 .tokens button {padding:4px 7px; gap:4px; background:var(--accent-soft); color:var(--accent-hover); font-size:13px; border-radius:6px; max-width:100%}
 .tokens button.excluded {background:rgb(239 68 68 / 14%); color:#ffaaa5}
 .tokens span {white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 .tokens svg {flex:none}
+.collection-search {margin-left:auto; max-width:440px; flex:1 1 250px}
+.collection-search .suggestions {left:auto; width:min(390px, calc(100vw - 48px))}
 .suggestions {
-  position:absolute; top:calc(100% + 7px); left:0; right:0; padding:5px;
+  z-index:15; position:absolute; top:calc(100% + 7px); left:0; right:0; padding:5px;
   background:var(--bg-elevated); border:1px solid var(--border-subtle); border-radius:10px;
   max-height:min(45dvh,380px); overflow-y:auto; overscroll-behavior:contain;
   box-shadow:var(--shadow-lg); animation:slideDownFade .12s var(--ease-out);
@@ -176,7 +190,7 @@ async function onKey(event: KeyboardEvent) {
 mark {color:var(--accent-hover); background:none; font-weight:700}
 @media(max-width:600px) {
   .suggestions {left:-42px}
-  .topbar-search input {font-size:16px}
+  .mixed-search input {font-size:16px}
   .tokens {max-width:47%}
 }
 </style>

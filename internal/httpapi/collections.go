@@ -39,7 +39,20 @@ func scopedCollections(store *catalog.Collections, lib *catalog.Library, canRead
 	return visible, nil
 }
 
-func registerCollections(mux routes, store *catalog.Collections, lib *catalog.Library) {
+func filteredFolders(r *http.Request, store *catalog.Collections, lib *catalog.Library, tags *catalog.Tags, id int64, filter catalog.CollectionFilter) ([]catalog.Collection, error) {
+	user := currentUser(r)
+	canRead := user.CanRead
+	if user.Admin {
+		canRead = nil
+	}
+	rows, err := visibleCollections(store, lib, canRead, id)
+	if err != nil {
+		return nil, err
+	}
+	return tags.FilterFolders(r.Context(), rows, user.CanRead, filter, id != 0)
+}
+
+func registerCollections(mux routes, store *catalog.Collections, lib *catalog.Library, tags *catalog.Tags) {
 	if store != nil {
 		mux.HandleFunc("GET /api/v1/collections", func(w http.ResponseWriter, r *http.Request) {
 			filtered := make(map[int64]bool)
@@ -71,11 +84,6 @@ func registerCollections(mux routes, store *catalog.Collections, lib *catalog.Li
 	}
 
 	mux.HandleFunc("GET /api/collections", func(w http.ResponseWriter, r *http.Request) {
-		user := currentUser(r)
-		canRead := user.CanRead
-		if user.Admin {
-			canRead = nil
-		}
 		var id int64
 		if r.URL.Query().Has("id") {
 			parsed, err := strconv.ParseInt(r.URL.Query().Get("id"), 10, 64)
@@ -85,7 +93,11 @@ func registerCollections(mux routes, store *catalog.Collections, lib *catalog.Li
 			}
 			id = parsed
 		}
-		rows, err := visibleCollections(store, lib, canRead, id)
+		filter, ok := collectionSearch(w, r, tags)
+		if !ok {
+			return
+		}
+		rows, err := filteredFolders(r, store, lib, tags, id, filter)
 		if err != nil {
 			obs.Fail(w, err, "无法读取合集", 500)
 			return

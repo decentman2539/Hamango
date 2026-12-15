@@ -216,7 +216,7 @@ func readAVIF(r io.Reader, configOnly bool, width, height int, size uint64, thre
 	}
 	if cfg.Height < 1 || (cfg.Width > MaxThumbnailPixels/cfg.Height &&
 		(width < 1 || height < 1 || width > 1800 || height > 1800 || width > cfg.Width || height > cfg.Height)) {
-		return nil, cfg, errors.New("image too large for full-frame decoding")
+		return nil, cfg, ErrFullFrameLimit
 	}
 	if C.avifDecoderNextImage(d) != C.AVIF_RESULT_OK {
 		return nil, cfg, errors.New("cannot decode AVIF frame")

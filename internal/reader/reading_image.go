@@ -48,7 +48,7 @@ func LargeReadingImage(file *archive.PageSource) bool {
 		return false
 	}
 	size := file.ImageBytes()
-	if size >= 4<<20 {
+	if size >= largeReadingBytes {
 		return true
 	}
 	if size < minReadingBytes || file.Kind != "image/png" {
@@ -149,6 +149,7 @@ func (c *Covers) ReadingImage(ctx context.Context, page *ReadingPage, version st
 }
 
 const minReadingBytes = 256 << 10
+const largeReadingBytes = 4 << 20
 
 func readingByteLimit(size uint64) uint64 { return size - size/5 }
 

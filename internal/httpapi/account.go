@@ -42,6 +42,7 @@ func sessionToken(r *http.Request) string {
 func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.Progress, lib *catalog.Library) http.Handler {
 	mux := obs.NewMux()
 	registerAPIKeys(mux, accounts)
+	registerMarks(mux, accounts, lib)
 	mux.HandleFunc("POST /api/me/diagnostics", browserDiagnostic(accounts))
 	registerKOReader(mux, accounts, lib, progress)
 	registerMihonProgress(mux, accounts, lib, progress)

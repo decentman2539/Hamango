@@ -16,6 +16,7 @@ import BookTags from './BookTags.vue'
 import BookPreviews from './BookPreviews.vue'
 import BookLoadStatus from './BookLoadStatus.vue'
 import {useBookDetail} from './bookDetail'
+import {marks, markKinds, isSaving, setMark, type MarkKind} from './bookMarks'
 
 const {detail, book, imageURL, isEpub, error, refresh} = useBookDetail(true)
 const route = useRoute()
@@ -73,7 +74,22 @@ function afterEdit() {
 }
 const progress = computed(() => detail.value?.recordedPage ?? 0)
 const inProgress = computed(() => !!book.value && progress.value > 0 && progress.value < book.value.pages)
-const recommendations = ref<ShelfCard[]>([])
+type Recommendation = ShelfCard & {collectionId?:string}
+const recommendations = ref<Recommendation[]>([])
+const seriesLink = computed(() => recommendations.value.find(item=>item.collectionId)?.collectionId)
+const markError = ref('')
+async function toggleMark(kind:MarkKind) {
+  const current = detail.value
+  if (!current) return
+  const id = current.book.id, enabled = !current[kind]
+  markError.value = ''
+  try {
+    await setMark(kind,id,enabled)
+    if (detail.value?.book.id === id) detail.value[kind] = enabled
+  } catch {
+    if (detail.value?.book.id === id) markError.value = '无法更新' + marks[kind].title + '，请重试'
+  }
+}
 
 function onKeydown(e: KeyboardEvent) {
   if (e.key === 'Escape' && showManage.value) showManage.value = false
@@ -90,6 +106,7 @@ watch(book, (current, previous, cleanup) => {
   if (current?.id !== previous?.id) {
     showManage.value = false
     recommendations.value = []
+    markError.value = ''
   }
   if (!current || !user.value) return
   // Let the detail request finish before competing for connections with the reader chunk.
@@ -101,7 +118,7 @@ watch(book, (current, previous, cleanup) => {
   cleanup(() => controller.abort())
   fetch('/api/books/'+encodeURIComponent(current.id)+'/recommendations', {signal}).then(async response => {
     if (!response.ok) return
-    const items: ShelfCard[] = await response.json()
+    const items: Recommendation[] = await response.json()
     if (!signal.aborted) recommendations.value = items
   }).catch(() => {}).finally(async () => {
     await nextTick()
@@ -182,12 +199,20 @@ watch(book, (current, previous, cleanup) => {
                 <EyeOff :size="18" aria-hidden="true"/>
                 无痕阅读
               </RouterLink>
+              <button v-for="kind in markKinds" :key="kind" class="secondary-btn action-btn mark-btn"
+                :class="kind" :aria-pressed="!!detail?.[kind]" :disabled="isSaving(kind,book.id)"
+                :aria-label="detail?.[kind] ? marks[kind].remove : marks[kind].action"
+                :title="detail?.[kind] ? marks[kind].remove : marks[kind].action" @click="toggleMark(kind)">
+                <component :is="marks[kind].icon" :size="17" :fill="detail?.[kind] ? 'currentColor' : 'none'" aria-hidden="true"/>
+                <span>{{detail?.[kind] ? marks[kind].active : marks[kind].action}}</span>
+              </button>
               <a v-if="user?.download" class="secondary-btn action-btn" :href="'/api/books/'+book.id+'/file'" download>
                 <Download :size="18" aria-hidden="true"/>
                 下载
               </a>
             </div>
 
+            <p v-if="markError" role="alert">{{markError}}</p>
             <p v-if="book.summary" class="book-summary">{{book.summary}}</p>
 
             <div v-if="(book.writer && cardSeries(book)) || creatorFields.some(f => book?.[f.key])" class="compact-creators">
@@ -203,7 +228,7 @@ watch(book, (current, previous, cleanup) => {
               </template>
             </div>
 
-            <BookTags :book="book" :aliases="detail?.tagAliases"/>
+            <BookTags :tags="book.tags" :path="libraryPath(book.libraryId)" :aliases="detail?.tagAliases"/>
           </div>
         </div>
       </section>
@@ -212,7 +237,9 @@ watch(book, (current, previous, cleanup) => {
         class="book-body" :count="book.pages" :url="imageURL" @select="readPage"/>
 
       <section v-if="recommendations.length" class="book-body recommendations-section">
-        <h2>推荐漫画</h2>
+        <h2>推荐漫画
+          <RouterLink v-if="seriesLink" class="series-link" :to="'/collections/'+seriesLink">查看合集<ChevronRight :size="16" aria-hidden="true"/></RouterLink>
+        </h2>
         <div class="grid">
           <RouterLink
             v-for="rec in recommendations"
@@ -222,7 +249,7 @@ watch(book, (current, previous, cleanup) => {
           >
             <div class="card-cover"><img v-nearby-cover="coverURL(rec)" alt="" fetchpriority="low"><ReadBadge v-if="rec.completed"/></div>
             <strong class="card-title" :title="rec.title">{{rec.title}}</strong>
-            <small><template v-if="cardSeries(rec)">{{rec.series}} · </template>{{rec.pages}} 页</small>
+            <small><span v-if="rec.collectionId" class="related">同系列 · </span><template v-else-if="cardSeries(rec)">{{rec.series}} · </template>{{rec.pages}} 页</small>
           </RouterLink>
         </div>
       </section>
@@ -520,6 +547,15 @@ watch(book, (current, previous, cleanup) => {
   padding-bottom: 36px;
 }
 .recommendations-section .grid {margin-top:12px}
+.series-link {display:inline-flex;align-items:center;margin-left:auto;font-size:13px}
+.related, .series-link, .mark-btn[aria-pressed="true"] {color:var(--accent)}
+.favorite[aria-pressed="true"] {color:#ff8999}
+.mark-btn span {min-width:4em}
+.favorite span {min-width:3em}
+@container (max-width: 720px) {
+  .mark-btn span {display:none}
+  .book-actions .mark-btn {padding-inline:8px}
+}
 
 .book-body :deep(h2) {
   margin: 0;

@@ -8,7 +8,7 @@ import (
 	obs "mangagopher/internal/observability"
 )
 
-func registerGroupSearch(mux routes, lib *catalog.Library, lists *catalog.ReadLists, collections *catalog.Collections) {
+func registerGroupSearch(mux routes, lib *catalog.Library, lists *catalog.ReadLists, collections *catalog.Collections, tags *catalog.Tags) {
 	mux.HandleFunc("GET /api/search/{kind}", func(w http.ResponseWriter, r *http.Request) {
 		search := lists.SearchNames
 		switch r.PathValue("kind") {
@@ -21,8 +21,27 @@ func registerGroupSearch(mux routes, lib *catalog.Library, lists *catalog.ReadLi
 		}
 		page, valid := parsePage(r.URL.Query().Get("page"), maxCatalogPage)
 		term := strings.TrimSpace(r.URL.Query().Get("q"))
-		if !valid || term == "" {
+		q := r.URL.Query()
+		byTag := r.PathValue("kind") == "collections" && (q.Has("tag") || q.Has("excludeTag"))
+		if !valid || term == "" && !byTag {
 			http.Error(w, "无效搜索条件", 400)
+			return
+		}
+		if byTag {
+			f, ok := collectionSearch(w, r, tags)
+			if !ok {
+				return
+			}
+			rows, err := filteredFolders(r, collections, lib, tags, 0, f)
+			if err != nil {
+				obs.Fail(w, err, "无法搜索合集", 500)
+				return
+			}
+			items := []catalog.NamedList{}
+			for _, row := range rows[min(len(rows), (page-1)*24):min(len(rows), page*24)] {
+				items = append(items, catalog.NamedList{ID: row.ID, Name: row.Name})
+			}
+			writeJSON(w, r, map[string]any{"items": items, "total": len(rows)}, true)
 			return
 		}
 		scope, err := visibleLibraries(lib, r, "")

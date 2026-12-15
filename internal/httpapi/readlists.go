@@ -180,7 +180,7 @@ func registerReadLists(mux routes, store *catalog.ReadLists, lib *catalog.Librar
 	mux.HandleFunc("GET /api/readlists", func(w http.ResponseWriter, r *http.Request) {
 		lists, err := store.All()
 		if err != nil {
-			obs.Fail(w, err, "无法读取阅读列表", 500)
+			obs.Fail(w, err, "无法读取共享书单", 500)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -253,7 +253,7 @@ func registerReadLists(mux routes, store *catalog.ReadLists, lib *catalog.Librar
 	mux.HandleFunc("POST /api/readlists", func(w http.ResponseWriter, r *http.Request) {
 		var list catalog.ReadList
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&list) != nil {
-			http.Error(w, "无效阅读列表", 400)
+			http.Error(w, "无效共享书单", 400)
 			return
 		}
 		for _, id := range list.Books {
@@ -269,7 +269,7 @@ func registerReadLists(mux routes, store *catalog.ReadLists, lib *catalog.Librar
 		case errors.Is(err, catalog.ErrStaleList):
 			http.Error(w, err.Error(), 409)
 		case err != nil:
-			obs.Fail(w, err, "无法保存阅读列表", 500)
+			obs.Fail(w, err, "无法保存共享书单", 500)
 		default:
 			w.Header().Set("Content-Type", "application/json")
 			encodeJSON(w, list)

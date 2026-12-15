@@ -34,12 +34,12 @@ type renderJob struct {
 }
 
 type renderBudget struct {
-	mu      sync.Mutex
-	cpu     renderQueue
-	memory  renderQueue
-	jobs    map[string]*renderJob
-	pending int
-	idle    chan struct{}
+	mu                  sync.Mutex
+	cpu                 renderQueue
+	memory              renderQueue
+	jobs                map[string]*renderJob
+	pending, background int
+	changed             chan struct{}
 }
 
 // CPU slots and decode bytes use the same priority and cancellation rules.
@@ -236,8 +236,8 @@ func (q *renderQueue) acquire(ctx context.Context, mu *sync.Mutex, priority rend
 	return nil
 }
 
-// Only online work queues for slots. Background work starts when idle,
-// one image at a time. Empty keys are unversioned and cannot share results.
+// Background renders share at most half the CPU slots (at least one job).
+// Stop admitting them as soon as any interactive work arrives.
 func (b *renderBudget) run(ctx context.Context, key string, priority renderPriority, generate func() ([]byte, error)) ([]byte, error) {
 	started := time.Now()
 	for {
@@ -245,16 +245,20 @@ func (b *renderBudget) run(ctx context.Context, key string, priority renderPrior
 			return nil, err
 		}
 		b.mu.Lock()
-		if b.pending > 0 && (priority == backfill || priority == speculative) {
-			idle := b.idle
+		if b.pending > 0 && priority == speculative {
 			b.mu.Unlock()
-			if priority == speculative {
-				return nil, errBusy
+			return nil, errBusy
+		}
+		if priority == backfill && (b.pending > b.background || b.background >= max(1, int(b.cpu.limit/(2*b.slots(backfill))))) {
+			if b.changed == nil {
+				b.changed = make(chan struct{})
 			}
+			changed := b.changed
+			b.mu.Unlock()
 			select {
 			case <-ctx.Done():
 				return nil, ctx.Err()
-			case <-idle:
+			case <-changed:
 				continue
 			}
 		}
@@ -276,8 +280,8 @@ func (b *renderBudget) run(ctx context.Context, key string, priority renderPrior
 		if key != "" {
 			b.jobs[key] = job
 		}
-		if b.pending == 0 {
-			b.idle = make(chan struct{})
+		if priority == backfill {
+			b.background++
 		}
 		b.pending++
 		job.err = b.acquireSlot(ctx, priority)
@@ -291,8 +295,12 @@ func (b *renderBudget) run(ctx context.Context, key string, priority renderPrior
 			delete(b.jobs, key)
 			close(job.done)
 			b.pending--
-			if b.pending == 0 {
-				close(b.idle)
+			if priority == backfill {
+				b.background--
+			}
+			if b.changed != nil {
+				close(b.changed)
+				b.changed = nil
 			}
 			b.mu.Unlock()
 		}()

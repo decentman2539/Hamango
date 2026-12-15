@@ -61,7 +61,8 @@ func TestPreviewDiagnostics(t *testing.T) {
 			}
 			failures++
 		case "http.request":
-			if m["route"] != "GET /api/books/{id}/pages/{page}" || m["request_id"] != ids[n] || m["page"] != float64(1) || m["variant"] != "thumbnail" {
+			if m["route"] != "GET /api/books/{id}/pages/{page}" || m["request_id"] != ids[n] || m["page"] != float64(1) ||
+				m["variant"] != "thumbnail" || m["output_type"] != "image/jpeg" {
 				t.Fatal(line)
 			}
 			if n == 0 && m["cache"] != "miss" || n == 1 && m["cache"] != "hit" {

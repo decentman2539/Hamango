@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
+	"mangagopher/internal/archive"
 	obs "mangagopher/internal/observability"
 )
 
@@ -83,6 +85,27 @@ func cacheBook(ctx context.Context) string {
 	return id
 }
 
+const ThumbnailVariant = "-thumbnail-v1"
+
+// PageValidator is both the HTTP ETag and the cache key for a page variant.
+func PageValidator(id, path string, n int, stamp, suffix string) string {
+	if stamp == "" {
+		return ""
+	}
+	return fmt.Sprintf(`W/"%s-%d-%d-%s%s"`, id, archive.AnalysisVersion(path), n, stamp, suffix)
+}
+
+// IndexPreview reuses existing uncropped images. A miss yields to readers
+// and does not populate the interactive preview cache during bulk indexing.
+func (c *Covers) IndexPreview(ctx context.Context, id, path, version string, page int, stamp string) ([]byte, error) {
+	if page == 1 {
+		if data, err := c.FirstPreview(ctx, id, path, version); err != nil || len(data) > 0 {
+			return data, err
+		}
+	}
+	return c.preview(ctx, path, page, PageValidator(id, path, page, stamp, ThumbnailVariant), backfill)
+}
+
 func (c *Covers) Preview(ctx context.Context, path string, page int, version string) ([]byte, error) {
 	return c.preview(ctx, path, page, version, foreground)
 }
@@ -148,7 +171,7 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 			}
 		}
 		data, err := c.budget.renderThumbnail(ctx, path, page, priority, nil)
-		if err != nil || version == "" {
+		if err != nil || version == "" || priority == backfill {
 			return data, err
 		}
 		if !c.cacheMu.TryRLock() {

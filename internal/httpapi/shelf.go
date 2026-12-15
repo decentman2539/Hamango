@@ -17,7 +17,10 @@ import (
 	obs "mangagopher/internal/observability"
 )
 
+const maxTagFilters = 64
+
 func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags) {
+	registerWorkSeries(mux, lib, store)
 	registerSeriesMetadata(mux, lib, store)
 	registerSeriesDownload(mux, lib, store)
 	mux.HandleFunc("GET /api/books/{id}/recommendations", func(w http.ResponseWriter, r *http.Request) {
@@ -135,7 +138,7 @@ func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags) {
 			}
 		default:
 			page, valid := catalogPage(query)
-			const maxTagFilters = 64
+
 			if len(query["tag"])+len(query["excludeTag"]) > maxTagFilters {
 				http.Error(w, fmt.Sprintf("包含和排除合计最多可选 %d 个标签", maxTagFilters), http.StatusBadRequest)
 				return

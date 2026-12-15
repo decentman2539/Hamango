@@ -20,6 +20,8 @@ parser.add_argument("--server", type=Path, required=True)
 parser.add_argument("--book", type=Path, help="use a local ZIP/CBZ with at least three pages")
 parser.add_argument("--downlink-mbps", type=float, default=0, help="Chrome download limit in Mbps (0 disables)")
 parser.add_argument("--latency-ms", type=int, default=0, help="Chrome network latency in ms")
+parser.add_argument("--cached-assets", action="store_true", help="prime the app bundle without loading any book pages")
+parser.add_argument("--quality", choices=["auto", "original", "save"], default="auto")
 parser.add_argument("--scan-sample", type=Path, help="scan 50,000 instances of this CBZ during page turns")
 parser.add_argument("--scan-copy", action="store_true",
                     help="use independent copies of the scan sample instead of hard links")
@@ -37,6 +39,7 @@ async function run() {
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN})
   try {
     const page = await browser.newPage()
+    await page.addInitScript(mode => localStorage.setItem('reader.quality', mode), process.env.MG_BENCH_QUALITY)
     const base = process.env.MG_BENCH_URL
     const claim = await page.request.post(base + '/api/claim', {data:{email:'bench@example.test',password:'benchmark-reader'}})
     if (!claim.ok()) throw Error('claim failed: ' + claim.status())
@@ -51,20 +54,48 @@ async function run() {
         offline:false, latency, downloadThroughput:mbps ? mbps * 125000 : -1, uploadThroughput:-1
       })
     }
+    if (process.env.MG_BENCH_CACHED) {
+      await page.goto(base + '/')
+      await page.locator('.topbar').waitFor()
+      await page.goto('about:blank')
+    }
+    const pageRequests = []
+    page.on('request', request => {
+      if (new URL(request.url()).pathname.startsWith('/api/books/' + book.id + '/pages/')) {
+        pageRequests.push(request.url())
+      }
+    })
     await page.goto(base + '/#/book/' + book.id + '/read', {waitUntil:'commit'})
-    async function decode(n) {
-      return page.getByAltText('第 ' + n + ' 页', {exact:true}).evaluate(async img => {
+    // Measure the first frame that can present the decoded node. Locator
+    // retries can add hundreds of milliseconds to the measured turn.
+    function decode(n) {
+      return page.evaluate(async number => {
+        const img = await new Promise((resolve, reject) => {
+          const find = () => {
+            const img = document.querySelector('.comic-frame:not([inert]) img[alt="第 '+number+' 页"]')
+            if (!img) return
+            clearTimeout(timer)
+            observer.disconnect()
+            resolve(img)
+          }
+          const observer = new MutationObserver(find)
+          const timer = setTimeout(() => {observer.disconnect(); reject(Error('page timeout: '+number))}, 45000)
+          observer.observe(document, {childList:true,subtree:true})
+          find()
+        })
         await img.decode()
+        await new Promise(requestAnimationFrame)
         return {decodedAt:performance.now(), url:img.currentSrc,
           size:[img.naturalWidth,img.naturalHeight]}
-      })
+      }, n)
     }
     const first = await decode(1)
     console.log(JSON.stringify(await page.evaluate(({url, decodedAt, size}) => {
       const assets = performance.getEntriesByType('resource').filter(e => e.name.includes('/assets/'))
       return {page:1, ms:decodedAt, size, quality:new URL(url).searchParams.get('quality') || 'original',
         transferBytes:performance.getEntriesByName(url).at(-1)?.transferSize,
-        assetBytes:assets.reduce((sum, e) => sum + e.encodedBodySize, 0)}
+        assetBytes:assets.reduce((sum, e) => sum + e.encodedBodySize, 0),
+        networkAssetBytes:assets.reduce((sum, e) => sum + e.transferSize, 0)}
     }, first)))
     const staging = process.env.MG_BENCH_SCAN
     let jobID
@@ -75,12 +106,6 @@ async function run() {
       jobID = (await response.json()).id
     }
     const windows = []
-    const pageRequests = []
-    page.on('request', request => {
-      if (new URL(request.url()).pathname.startsWith('/api/books/' + book.id + '/pages/')) {
-        pageRequests.push(request.url())
-      }
-    })
     for (const [key,n] of [['ArrowRight',2],['ArrowRight',3],['ArrowLeft',2]]) {
       const requestsBefore = pageRequests.length
       const start = await page.evaluate(() => performance.now())
@@ -90,18 +115,19 @@ async function run() {
       windows.push([wallStart, Date.now()])
       const sample = await page.evaluate(({start,n,decoded}) => {
         const entries = performance.getEntriesByName(decoded.url)
-        const entry = entries.filter(e => e.startTime >= start).pop()
+        const entry = entries.at(-1)
         return {page:n, ms:decoded.decodedAt-start, size:decoded.size,
           quality:new URL(decoded.url).searchParams.get('quality') || 'original',
           pageBytes:entries.at(-1)?.encodedBodySize,
-          transferBytes:entry?.transferSize ?? null,
+          transferBytes:entry && entry.startTime >= start ? entry.transferSize : null,
           requestStartMs:entry ? entry.requestStart-start : null,
           firstByteMs:entry ? entry.responseStart-entry.requestStart : null,
           downloadMs:entry ? entry.responseEnd-entry.responseStart : null,
-          afterDownloadMs:entry ? decoded.decodedAt-entry.responseEnd : null}
+          afterDownloadMs:entry ? decoded.decodedAt-Math.max(start, entry.responseEnd) : null}
       }, {start,n,decoded})
       const matchingRequests = pageRequests.slice(requestsBefore).filter(url => url === decoded.url)
-      console.log(JSON.stringify({...sample, browserRequests:matchingRequests.length}))
+      const totalRequests = pageRequests.filter(url => new URL(url).pathname === new URL(decoded.url).pathname).length
+      console.log(JSON.stringify({...sample, browserRequests:matchingRequests.length,totalRequests}))
     }
     if (jobID !== undefined) {
       let job
@@ -169,7 +195,8 @@ with tempfile.TemporaryDirectory() as folder:
         else:
             raise RuntimeError("service unavailable")
         subprocess.run(["node", "-e", browser_check], check=True, cwd=root,
-                       env={**os.environ, "MG_BENCH_URL": base,
+                       env={**os.environ, "MG_BENCH_URL": base, "MG_BENCH_CACHED": "1" if args.cached_assets else "",
+                            "MG_BENCH_QUALITY": args.quality,
                             "MG_BENCH_DOWNLINK": str(args.downlink_mbps), "MG_BENCH_LATENCY": str(args.latency_ms),
                             "MG_BENCH_SCAN": str(staging) if args.scan_sample else ""}, timeout=150)
     finally:

@@ -13,26 +13,34 @@ import (
 )
 
 type recommendationInput struct {
-	id, library, title, writer, penciller, number string
+	id, library, title, writer, penciller, number, stamp string
+	pages                                                int
+	bytes                                                int64
 }
 
 type indexedBook struct {
 	recommendationInput
-	slot                  int
-	key, stem             string
-	volume                int
-	pairs, creators, tags []string
+	slot                          int
+	key, stem, searchTitle        string
+	workID, workName, workOrder   string
+	volume                        int
+	pairs, creators, tags, labels []string
 }
 
 func (b *indexedBook) indexTitle() {
-	b.key = recommendationTitle(b.title)
-	b.stem, b.volume = titleStem(b.key)
+	title, prefix := splitRecommendationTitle(b.title)
+	b.key = recommendationKey(title)
+	b.stem, b.volume, b.workOrder = titleStem(title, b.key, b.number)
 	b.pairs = titlePairs(b.key)
+	b.indexWork(title, prefix)
+	b.searchTitle = strings.ToLower(b.title)
+	if b.workName != "" && !strings.Contains(b.title, b.workName) {
+		b.searchTitle += "\x00" + strings.ToLower(b.workName)
+	}
 }
 
 func indexRecommendation(input recommendationInput, tags []string) *indexedBook {
-	b := &indexedBook{recommendationInput: input}
-	b.indexTitle()
+	b := &indexedBook{recommendationInput: input, labels: tags}
 	for _, field := range []string{input.writer, input.penciller} {
 		for _, name := range strings.Split(field, ",") {
 			if name = writerKey(name); name != "" {
@@ -64,15 +72,24 @@ func indexRecommendation(input recommendationInput, tags []string) *indexedBook 
 	b.creators = slices.Compact(b.creators)
 	slices.Sort(b.tags)
 	b.tags = slices.Compact(b.tags)
+	b.indexTitle()
 	return b
 }
 
 // One builder prepares a batch from the published maps. Readers keep using
 // those maps until the short publication step. Edits only touch the queue.
 type recommendationIndex struct {
-	mu       sync.RWMutex
-	books    map[string]*indexedBook
-	postings map[string][]*indexedBook
+	mu            sync.RWMutex
+	books         map[string]*indexedBook
+	postings      map[string][]*indexedBook
+	manual        map[string][]ManualSeries
+	works         map[string][]*indexedBook
+	links         map[string][]workLink
+	editions      editionLinks
+	matchWake     chan struct{}
+	matchRevision uint64
+	listMu        sync.Mutex // serialize cold list builds before taking read locks
+	workLists     []*workList
 
 	work           sync.Mutex
 	library        *Library
@@ -102,7 +119,11 @@ func (idx *recommendationIndex) enqueue(id string, reloadTags bool) {
 }
 
 func recommendationFields(b *Book) recommendationInput {
-	return recommendationInput{b.ID, b.LibraryID, b.Title, b.Writer, b.Penciller, b.Number}
+	stamp := b.version.Stamp
+	if stamp == "" {
+		stamp = b.FileVersion()
+	}
+	return recommendationInput{b.ID, b.LibraryID, b.Title, b.Writer, b.Penciller, b.Number, stamp, b.Pages, b.Bytes}
 }
 
 // Compare only inputs used for ranking. The builder owns the maps for
@@ -170,6 +191,9 @@ func addPostings(lists map[string][]*indexedBook, b *indexedBook) {
 func (idx *recommendationIndex) publish(ctx context.Context, updates, retained []*indexedBook, rebuild bool) error {
 	books := make(map[string]*indexedBook, len(updates)+len(retained))
 	lists := make(map[string][]*indexedBook)
+	// Non-credit label changes do not affect the identity used by the matcher.
+	// Keep the book pointer and publish only its protected label fields.
+	var labels []*indexedBook
 	if rebuild {
 		// Keep consecutive records together in hot posting lists.
 		add := func(b *indexedBook) {
@@ -191,6 +215,10 @@ func (idx *recommendationIndex) publish(ctx context.Context, updates, retained [
 			books[b.id] = b
 			if old := idx.books[b.id]; old != nil {
 				b.slot = old.slot
+				if old.recommendationInput == b.recommendationInput && slices.Equal(old.creators, b.creators) {
+					labels = append(labels, b)
+					books[b.id] = old
+				}
 				for _, keys := range [][]string{old.pairs, old.creators, old.tags} {
 					for _, k := range keys {
 						lists[k] = nil
@@ -212,14 +240,40 @@ func (idx *recommendationIndex) publish(ctx context.Context, updates, retained [
 			lists[k] = kept
 		}
 	}
+	works := idx.changedWorks(books, rebuild)
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
+	if rebuild || len(updates) > 0 {
+		idx.workLists = nil
+	}
+	for _, b := range labels {
+		old := idx.books[b.id]
+		old.tags, old.labels = b.tags, b.labels
+	}
+	if rebuild || len(updates) > len(labels) {
+		idx.matchRevision++
+		select {
+		case idx.matchWake <- struct{}{}:
+		default:
+		}
+	}
 	if rebuild {
 		idx.books, idx.postings = books, lists
+		idx.works = works
 	} else {
+		if idx.works == nil {
+			idx.works = make(map[string][]*indexedBook)
+		}
+		for id, group := range works {
+			if len(group) == 0 {
+				delete(idx.works, id)
+			} else {
+				idx.works[id] = group
+			}
+		}
 		maps.Copy(idx.books, books)
 		for k, list := range lists {
 			if len(list) == 0 {
@@ -229,7 +283,7 @@ func (idx *recommendationIndex) publish(ctx context.Context, updates, retained [
 			}
 		}
 		for _, b := range updates {
-			addPostings(idx.postings, b)
+			addPostings(idx.postings, books[b.id])
 		}
 	}
 	return nil
@@ -262,7 +316,7 @@ func (s *Tags) buildRecommendations(ctx context.Context, lib *Library, reset boo
 			// A volume or title edit doesn't change normalized creators and tags.
 			b := *old
 			b.recommendationInput = in
-			if old.title != in.title {
+			if old.title != in.title || old.number != in.number {
 				b.indexTitle()
 			}
 			updates[offset+i] = &b

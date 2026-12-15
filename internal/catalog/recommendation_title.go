@@ -10,12 +10,27 @@ import (
 )
 
 var conventionOnly = regexp.MustCompile(`^\(c[0-9]+\)$`)
-var bareVolume = regexp.MustCompile("^(?:第|vol(?:ume)?)?[0-9]+[巻卷話话册]?$")
+
+const volumeSuffix = `(?i)(?:第|vol(?:ume)?\.?)?\s*([0-9]+(?:\.[0-9]+)?)(?:\s*[-+~〜–—]\s*([0-9]+(?:\.[0-9]+)?))?\s*[巻卷話话册]?`
+
+// Edition notes occur both before and after a volume range.
+var editionSuffix = regexp.MustCompile(`(?i)(?:\s+(?:soushuuhen|[总總総]集[篇編编]?|[无無]修(?:正)?|整理合集)|\s*\((?:オリジナル|原创|原創)\))+$`)
+var rangeNotes = regexp.MustCompile(`([0-9]+\s*[-+~〜–—]\s*[0-9]+)(?:全|\+[^0-9].*|[無无]修.*)$`)
+
+var bareVolume = regexp.MustCompile("^" + volumeSuffix + "$")
+var seriesNumber = regexp.MustCompile(volumeSuffix + `[)\]]?$`)
 
 // Strip only balanced edge groups. Parentheses inside the actual title still
 // participate in matching. Never change the display title or the search field.
 func recommendationTitle(raw string) string {
-	title := strings.TrimSpace(strings.Map(func(r rune) rune {
+	title, _ := splitRecommendationTitle(raw)
+	return recommendationKey(title)
+}
+
+// Keep spelling and spaces for the series heading. A release prefix can also
+// disambiguate namesakes in archives without creator metadata.
+func splitRecommendationTitle(raw string) (title, prefix string) {
+	title = strings.TrimSpace(strings.Map(func(r rune) rune {
 		switch {
 		case r >= 0xff01 && r <= 0xff5e:
 			r -= 0xfee0
@@ -24,7 +39,7 @@ func recommendationTitle(raw string) string {
 		case r == '】':
 			r = ']'
 		}
-		return unicode.ToLower(r)
+		return r
 	}, raw))
 	// Remove suffixes before the publisher/event prefix so a bracketed work
 	// name followed by an ID can still stand on its own.
@@ -43,7 +58,10 @@ func recommendationTitle(raw string) string {
 		if strings.ContainsAny(title[start+1:len(title)-1], "[]()") {
 			break
 		}
-		if last == ')' && bareVolume.MatchString(title[start+1:len(title)-1]) {
+		suffix := strings.ToLower(title[start+1 : len(title)-1])
+		// A bare [12345] is usually an archive ID. Keep bracketed volumes
+		// when the suffix contains an explicit volume marker.
+		if bareVolume.MatchString(suffix) && (last == ')' || strings.Trim(suffix, "0123456789") != "") {
 			break
 		}
 		title = strings.TrimSpace(title[:start])
@@ -60,13 +78,24 @@ func recommendationTitle(raw string) string {
 		if strings.ContainsRune(title[1:end], rune(title[0])) {
 			break
 		}
+		if close == ']' && prefix == "" {
+			prefix = writerKey(title[1:end])
+		}
 		title = strings.TrimSpace(title[end+1:])
 	}
+	title = strings.TrimSpace(strings.TrimLeft(title, "_"))
+	title = editionSuffix.ReplaceAllString(title, "")
+	title = rangeNotes.ReplaceAllString(title, "$1")
+	return title, prefix
+}
+
+func recommendationKey(title string) string {
+	title = strings.ToLower(title)
 	if conventionOnly.MatchString(title) {
 		return ""
 	}
 	key := strings.Map(func(r rune) rune {
-		if unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r) {
+		if titleRune(r) {
 			return r
 		}
 		return -1
@@ -75,6 +104,10 @@ func recommendationTitle(raw string) string {
 		return ""
 	}
 	return key
+}
+
+func titleRune(r rune) bool {
+	return unicode.IsLetter(r) || unicode.IsNumber(r) || unicode.IsMark(r)
 }
 
 // Each adjacent Unicode pair contributes one vote, even if repeated.
@@ -91,14 +124,29 @@ func titlePairs(key string) []string {
 	return slices.Compact(pairs)
 }
 
-var seriesNumber = regexp.MustCompile("(?:第|vol(?:ume)?)?([0-9]{1,5})[巻卷話话册]?$")
-
-func titleStem(key string) (string, int) {
-	if at := seriesNumber.FindStringSubmatchIndex(key); at != nil && utf8.RuneCountInString(key[:at[0]]) >= 2 {
-		n, _ := strconv.Atoi(key[at[2]:at[3]])
-		return key[:at[0]], n
+// Parse before stripping punctuation. A range sorts by its first then last
+// volume, and 4.5 is distinct from 45 even if the title-search keys match.
+func titleStem(title, key, number string) (string, int, string) {
+	if key != "" {
+		if at := seriesNumber.FindStringSubmatchIndex(title); at != nil {
+			start := title[at[2]:at[3]]
+			whole, _, _ := strings.Cut(start, ".")
+			if len(whole) <= 5 {
+				if stem := recommendationKey(editionSuffix.ReplaceAllString(title[:at[0]], "")); stem != "" {
+					n, _ := strconv.Atoi(whole)
+					order := volumeKey(start).String
+					if at[4] >= 0 {
+						order += "/" + volumeKey(title[at[4]:at[5]]).String
+					}
+					return stem, n, order
+				}
+			}
+		}
 	}
-	return key, 1
+	if order := volumeKey(number); order.Valid {
+		return key, 1, order.String
+	}
+	return key, 1, volumeKey("1").String
 }
 
 func titleSimilarity(src, other *indexedBook, shared int) float64 {

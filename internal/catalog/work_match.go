@@ -1,0 +1,918 @@
+package catalog
+
+import (
+	"bytes"
+	"context"
+	"database/sql"
+	"encoding/binary"
+	"errors"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"log/slog"
+	"math/bits"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"mangagopher/internal/archive"
+	obs "mangagopher/internal/observability"
+)
+
+const workPrintSchema = `
+ CREATE TABLE IF NOT EXISTS work_prints(
+ book_id TEXT NOT NULL,first_page INTEGER NOT NULL,version TEXT NOT NULL,features BLOB NOT NULL,
+ PRIMARY KEY(book_id,first_page)
+ ) WITHOUT ROWID;`
+
+type pagePrint [32]byte
+type workPrint [5]pagePrint
+
+// Preserve the expensive book-opening samples when adding interior windows.
+func migrateWorkPrints(db *sql.DB) error {
+	var current bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('work_prints') WHERE name='first_page')").Scan(&current); err != nil || current {
+		return err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec("ALTER TABLE work_prints RENAME TO opening_prints;" + workPrintSchema +
+		"INSERT INTO work_prints SELECT book_id,1,version,features FROM opening_prints; DROP TABLE opening_prints;"); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Average luminance in equal-area cells. Only comparisons against the page
+// mean are retained. This tolerates brightness changes and local overprinting.
+func fingerprint(data []byte) (pagePrint, error) {
+	img, err := jpeg.Decode(bytes.NewReader(data))
+	if err != nil {
+		return pagePrint{}, err
+	}
+	w, h := img.Bounds().Dx(), img.Bounds().Dy()
+	if min(w, h) < 16 {
+		return pagePrint{}, nil
+	}
+	var sums, counts [256]int
+	for y := 0; y < h; y++ {
+		row := y * 16 / h * 16
+		for x := 0; x < w; x++ {
+			i := row + x*16/w
+			// The preview decoder exposes luminance directly for grayscale and YCbCr.
+			sums[i] += int(luminance(img, x, y))
+			counts[i]++
+		}
+	}
+	var mean int
+	for i := range sums {
+		sums[i] /= counts[i]
+		mean += sums[i]
+	}
+	mean /= len(sums)
+	var out pagePrint
+	variance, light := 0, 0
+	for i, v := range sums {
+		variance += (v - mean) * (v - mean)
+		if v > mean {
+			out[i/8] |= 1 << (i % 8)
+			light++
+		}
+	}
+	// Skip blank scans, sparse credits and near-uniform separators.
+	if variance < 256*10*10 || min(light, 256-light) < 28 {
+		return pagePrint{}, nil
+	}
+	return out, nil
+}
+
+func distance(a, b pagePrint) int { return pageDistance(&a, &b) }
+
+func pageDistance(a, b *pagePrint) int {
+	return bits.OnesCount64(binary.LittleEndian.Uint64(a[:])^binary.LittleEndian.Uint64(b[:])) +
+		bits.OnesCount64(binary.LittleEndian.Uint64(a[8:])^binary.LittleEndian.Uint64(b[8:])) +
+		bits.OnesCount64(binary.LittleEndian.Uint64(a[16:])^binary.LittleEndian.Uint64(b[16:])) +
+		bits.OnesCount64(binary.LittleEndian.Uint64(a[24:])^binary.LittleEndian.Uint64(b[24:]))
+}
+
+// Require two independent, ordered correspondences. Inserting a cover or a
+// notice shifts the indices but repeating the same cover cannot cast two votes.
+func samePages(a, b workPrint, budget int) bool {
+	for i, x := range a {
+		if x == (pagePrint{}) {
+			continue
+		}
+		for j, y := range b {
+			if y == (pagePrint{}) {
+				continue
+			}
+			d := distance(x, y)
+			if d > 34 {
+				continue
+			}
+			for _, u := range a[i+1:] {
+				if u == (pagePrint{}) || distance(u, x) < 48 {
+					continue
+				}
+				for _, v := range b[j+1:] {
+					if v == (pagePrint{}) || distance(v, y) < 48 {
+						continue
+					}
+					if e := distance(u, v); e <= 34 && d+e <= budget {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+type workPreview func(context.Context, Book, int) ([]byte, error)
+
+// The matcher is independent of foreground index refreshes. Only successful
+// publications wake it, and a new publication supersedes a stale pass.
+func (s *Tags) RunWorkMatching(ctx context.Context, lib *Library, preview workPreview) {
+	idx := &s.recommendations
+	wake := make(chan struct{}, 1)
+	idx.mu.Lock()
+	idx.matchWake = wake
+	if idx.books != nil {
+		wake <- struct{}{}
+	}
+	idx.mu.Unlock()
+	defer func() { idx.mu.Lock(); idx.matchWake = nil; idx.mu.Unlock() }()
+	var cache workCache
+	var retry <-chan time.Time
+	attempts := 0
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-wake:
+			attempts = 0
+		case <-retry:
+		}
+		retry = nil
+		err := s.matchWorks(ctx, lib, preview, &cache)
+		if err == nil || ctx.Err() != nil {
+			continue
+		}
+		// Page errors can be permanent. Stop after two delayed retries until a
+		// new publication. Database failures keep backing off. New work wins.
+		if errors.Is(err, errIncompleteSamples) && attempts >= 2 {
+			continue
+		}
+		delay := min(5*time.Minute, 15*time.Second<<min(attempts, 5))
+		attempts++
+		retry = time.After(delay)
+		obs.Warn(ctx, "index.work_retry", "scheduled", slog.Int("attempt", attempts), slog.Duration("delay", delay))
+	}
+}
+
+var errIncompleteSamples = errors.New("incomplete work samples")
+
+func (idx *recommendationIndex) workCandidates() (uint64, map[string][]*indexedBook, map[string]*indexedBook) {
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	groups := make(map[string][]*indexedBook)
+	candidates := make(map[string]*indexedBook, len(idx.books))
+	uncredited := false
+	for _, b := range idx.books {
+		if b.workID == "" {
+			continue
+		}
+		candidates[b.id] = b
+		uncredited = uncredited || len(b.creators) == 0
+		groups[""] = append(groups[""], b)
+	}
+	if !uncredited {
+		delete(groups, "")
+	}
+	for key, books := range idx.postings {
+		if len(books) >= 2 && (strings.HasPrefix(key, "artist:") || strings.HasPrefix(key, "group:")) {
+			groups[key] = slices.Clone(books)
+		}
+	}
+	return idx.matchRevision, groups, candidates
+}
+
+type workWindow struct {
+	book  *indexedBook
+	first int
+}
+
+func (s *Tags) loadPrints(ctx context.Context, candidates map[string]*indexedBook, windows map[workWindow]*workPrint) (map[string]*workPrint, error) {
+	rows, err := s.reads.QueryContext(ctx, "SELECT book_id,first_page,version,features FROM work_prints")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make(map[string]*workPrint, len(candidates))
+	for rows.Next() {
+		var id, version string
+		var first int
+		var raw sql.RawBytes
+		if err := rows.Scan(&id, &first, &version, &raw); err != nil {
+			return nil, err
+		}
+		b := candidates[id]
+		if b == nil {
+			continue
+		}
+		if first != 1 {
+			windows[workWindow{b, first}] = nil
+		}
+		if version != printVersion(b) || len(raw) != 160 {
+			continue
+		}
+		var p workPrint
+		for i := range p {
+			copy(p[i][:], raw[i*32:])
+		}
+		if first == 1 {
+			out[id] = &p
+		} else {
+			windows[workWindow{b, first}] = &p
+		}
+	}
+	return out, rows.Err()
+}
+
+func printVersion(b *indexedBook) string { return "1:" + b.stamp }
+
+// Commit only after all workers in a batch have released their render slots.
+// An interrupted pass leaves at most one small batch to repeat.
+func (s *Tags) storePrints(ctx context.Context, batch []workWindow, prints []*workPrint) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	stmt, err := tx.PrepareContext(ctx, `INSERT INTO work_prints VALUES(?,?,?,?) ON CONFLICT(book_id,first_page)
+ DO UPDATE SET version=excluded.version,features=excluded.features`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	var data [160]byte
+	for i, w := range batch {
+		p := prints[i]
+		if p == nil {
+			continue
+		}
+		for j := range p {
+			copy(data[j*32:], p[j][:])
+		}
+		if _, err := stmt.ExecContext(ctx, w.book.id, w.first, printVersion(w.book), data[:]); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// Check all names in each creator posting, including those reached through
+// another language. A team-only credit can join a named artist when the
+// same title has a single artist in this team.
+func titleEvidence(ctx context.Context, groups map[string][]*indexedBook) ([]workLink, map[workWindow][]*indexedBook) {
+	var titles []workLink
+	excerpts := make(map[workWindow][]*indexedBook)
+	for creator, group := range groups {
+		if ctx.Err() != nil {
+			return nil, nil
+		}
+		if creator == "" {
+			continue
+		}
+		// Most groups already share the primary credit used by indexWork.
+		if !slices.ContainsFunc(group, func(b *indexedBook) bool {
+			return strings.Contains(b.workOrder, "/") || b.creators[0] != group[0].creators[0]
+		}) {
+			continue
+		}
+		// The order also fixes the sample budget for very prolific creators.
+		slices.SortFunc(group, func(a, b *indexedBook) int { return strings.Compare(a.id, b.id) })
+		byName := make(map[string][]*indexedBook)
+		singles := make(map[string][]*indexedBook)
+		var ranges []*indexedBook
+		for _, b := range group {
+			if b.stem == "" {
+				continue
+			}
+			// Reprints must not exhaust the distinct work/library budget.
+			same := byName[b.stem]
+			if len(same) < 16 && !slices.ContainsFunc(same, func(a *indexedBook) bool {
+				return a.workID == b.workID && a.library == b.library
+			}) {
+				byName[b.stem] = append(same, b)
+			}
+			if _, _, ok := strings.Cut(b.workOrder, "/"); ok {
+				ranges = append(ranges, b)
+			} else if b.pages >= 5 && len(singles[b.workOrder]) < 16 {
+				singles[b.workOrder] = append(singles[b.workOrder], b)
+			}
+		}
+		for _, same := range byName {
+			if len(same) < 2 {
+				continue
+			}
+			if strings.HasPrefix(creator, "group:") {
+				artist := ""
+				conflict := false
+				for _, b := range same {
+					if name := b.creators[0]; strings.HasPrefix(name, "artist:") {
+						if artist != "" && artist != name {
+							conflict = true
+							break
+						}
+						artist = name
+					}
+				}
+				if conflict {
+					continue
+				}
+			}
+			// Keep direct evidence for each pair of readable libraries.
+			for i, a := range same {
+				for _, b := range same[:i] {
+					if a.workID != b.workID {
+						titles = append(titles, workLink{a, b})
+					}
+				}
+			}
+		}
+		for _, b := range ranges {
+			_, last, _ := strings.Cut(b.workOrder, "/")
+			for _, a := range singles[last] {
+				if a.stem == b.stem || b.pages-a.pages < 5 {
+					continue
+				}
+				// The last standalone volume often starts this many pages
+				// from the end. Check actual artwork before accepting it.
+				w := workWindow{b, b.pages - a.pages + 1}
+				if !slices.Contains(excerpts[w], a) {
+					excerpts[w] = append(excerpts[w], a)
+				}
+			}
+		}
+	}
+	// Bound actual decoding across all creator postings, including anthologies
+	// with many contributors. Prefer offsets supported by similar titles.
+	type probe struct {
+		window workWindow
+		score  int
+	}
+	byBook := make(map[*indexedBook][]probe)
+	for w, singles := range excerpts {
+		score := 0
+		for _, a := range singles {
+			score = max(score, sharedKeys(a.pairs, w.book.pairs))
+		}
+		byBook[w.book] = append(byBook[w.book], probe{w, score})
+	}
+	for _, probes := range byBook {
+		if len(probes) <= 4 {
+			continue
+		}
+		slices.SortFunc(probes, func(a, b probe) int {
+			if a.score != b.score {
+				return b.score - a.score
+			}
+			return a.window.first - b.window.first
+		})
+		for _, p := range probes[4:] {
+			delete(excerpts, p.window)
+		}
+	}
+	return titles, excerpts
+}
+
+type windowReader struct {
+	sample func(*indexedBook, int) (*workPrint, error)
+	save   func([]workWindow, []*workPrint) error
+}
+
+func (idx *recommendationIndex) staleMatch(ctx context.Context, revision uint64) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	idx.mu.RLock()
+	defer idx.mu.RUnlock()
+	return revision != idx.matchRevision
+}
+
+// Work in bounded batches. IndexPreview additionally enforces the shared
+// CPU and memory budgets and stops admitting work behind a foreground read.
+func readWindows(queue []workWindow, read windowReader, stale func() bool, accept func(workWindow, *workPrint)) error {
+	for len(queue) > 0 {
+		n := min(len(queue), 128)
+		batch := queue[:n]
+		queue = queue[n:]
+		if stale() {
+			return nil
+		}
+		results := make([]*workPrint, len(batch))
+		var wg sync.WaitGroup
+		var next atomic.Int64
+		var failure atomic.Pointer[error]
+		for range min(len(batch), max(1, runtime.GOMAXPROCS(0)/2)) {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for failure.Load() == nil {
+					i := int(next.Add(1) - 1)
+					if i >= len(batch) || stale() {
+						return
+					}
+					w := batch[i]
+					p, err := read.sample(w.book, w.first)
+					if err != nil {
+						failure.CompareAndSwap(nil, &err)
+						return
+					}
+					results[i] = p
+				}
+			}()
+		}
+		wg.Wait()
+		if err := failure.Load(); err != nil {
+			return *err
+		}
+		if read.save != nil {
+			if err := read.save(batch, results); err != nil {
+				return err
+			}
+		}
+		for i, p := range results {
+			if p != nil {
+				accept(batch[i], p)
+			}
+		}
+	}
+	return nil
+}
+
+// Only the background matcher owns this cache. The graph is always rebuilt
+// from current titles, credits and library witnesses. Ordinals in global
+// refer to the entire candidate set sorted by ID, never to posting slots.
+type workCache struct {
+	heads    map[string]*workPrint
+	windows  editionSamples
+	global   [][2]uint32
+	families map[*indexedBook]*editionFamily
+	editions editionLinks
+}
+
+// Take the previous successful pass. A cancelled pass or partial read must
+// start from SQLite next time, including any batches already committed.
+func (c *workCache) take(candidates map[string]*indexedBook) workCache {
+	old := *c
+	*c = workCache{}
+	if old.heads == nil || len(old.heads) != len(candidates) {
+		return workCache{}
+	}
+	for w := range old.windows {
+		if w.first != 1 {
+			continue
+		}
+		b := candidates[w.book.id]
+		if b == nil || b.stamp != w.book.stamp || b.pages != w.book.pages {
+			return workCache{}
+		}
+		if (len(b.creators) == 0) != (len(w.book.creators) == 0) {
+			old.global = nil
+		}
+	}
+	// Redirect sample keys only. The old family snapshots keep the
+	// original pointers so any changed member forces a fresh comparison.
+	for w, p := range old.windows {
+		if b := candidates[w.book.id]; b != w.book {
+			delete(old.windows, w)
+			old.windows[workWindow{b, w.first}] = p
+		}
+	}
+	return old
+}
+
+func (s *Tags) matchWorks(ctx context.Context, lib *Library, preview workPreview, cache *workCache) error {
+	idx := &s.recommendations
+	revision, groups, candidates := idx.workCandidates()
+	var failed atomic.Int64
+	var incomplete atomic.Bool
+	sample := func(b *indexedBook, first int) (*workPrint, error) {
+		book, ok := lib.Lookup(b.id)
+		if !ok || recommendationFields(&book) != b.recommendationInput {
+			incomplete.Store(true)
+			return nil, nil
+		}
+		var p workPrint
+		retry := false
+		for i := 0; i < min(len(p), book.Pages-first+1); i++ {
+			pageStart := time.Now()
+			data, err := preview(ctx, book, first+i)
+			if err == nil {
+				p[i], err = fingerprint(data)
+			}
+			if err != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
+				retry = retry || !errors.Is(err, archive.ErrFullFrameLimit)
+				if failed.Add(1) == 1 {
+					obs.Event(ctx, "index.work_page", pageStart, err, slog.String("book_id", b.id), slog.Int("page", first+i))
+				}
+			}
+		}
+		if retry {
+			incomplete.Store(true)
+			return nil, nil
+		}
+		return &p, nil
+	}
+	read := windowReader{sample: sample, save: func(batch []workWindow, prints []*workPrint) error {
+		return s.storePrints(ctx, batch, prints)
+	}}
+	pass := cache.take(candidates)
+	used := make(map[workWindow]bool)
+	if err := s.matchAliases(ctx, revision, groups, candidates, &pass, used, read, &failed); err != nil {
+		return err
+	}
+	if err := s.matchEditions(ctx, revision, &pass, used, read, &failed); err != nil {
+		return err
+	}
+	if incomplete.Load() && ctx.Err() == nil {
+		return errIncompleteSamples
+	}
+	if !idx.staleMatch(ctx, revision) && len(pass.heads) == len(candidates) {
+		*cache = pass
+	}
+	return ctx.Err()
+}
+
+func (s *Tags) matchAliases(ctx context.Context, revision uint64, groups map[string][]*indexedBook, candidates map[string]*indexedBook, pass *workCache, used map[workWindow]bool, read windowReader, failed *atomic.Int64) (resultErr error) {
+	start := time.Now()
+	idx := &s.recommendations
+	cached, generated, pairs, links := 0, 0, 0, 0
+	published := false
+	excerptCached, excerptGenerated, excerptMatches := 0, 0, 0
+	memoryHit, bandsHit := pass.heads != nil, pass.global != nil
+	defer func() {
+		obs.Event(ctx, "index.work_aliases", start, resultErr, slog.Uint64("revision", revision), slog.Int("candidates", len(candidates)), slog.Bool("memory_hit", memoryHit), slog.Bool("bands_hit", bandsHit), slog.Int("cached", cached), slog.Int("generated", generated), slog.Int64("failed_pages", failed.Load()), slog.Int("excerpt_cached", excerptCached), slog.Int("excerpt_generated", excerptGenerated), slog.Int("excerpt_matches", excerptMatches), slog.Int("pairs", pairs), slog.Int("links", links), slog.Bool("published", published))
+	}()
+	if !memoryHit {
+		if _, err := s.db.ExecContext(ctx, "DELETE FROM work_prints WHERE NOT EXISTS (SELECT 1 FROM shelf WHERE id=book_id)"); err != nil {
+			return err
+		}
+		pass.windows = make(editionSamples)
+		var err error
+		pass.heads, err = s.loadPrints(ctx, candidates, pass.windows)
+		if err != nil {
+			return err
+		}
+	}
+	prints, windows := pass.heads, pass.windows
+	cached = len(prints)
+	evidence, excerpts := titleEvidence(ctx, groups)
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	// Presence keeps an excerpt alive. The value records whether an edition comparison also needs it.
+	for w := range excerpts {
+		used[w] = false
+	}
+	matchExcerpt := func(w workWindow, p *workPrint, singles []*indexedBook) {
+		for _, a := range singles {
+			if head := prints[a.id]; head != nil && samePages(*head, *p, 50) {
+				evidence = append(evidence, workLink{a, w.book})
+				excerptMatches++
+			}
+		}
+	}
+	// Keep existing interior matches visible during a long incremental import.
+	for w, singles := range excerpts {
+		if p := windows[w]; p != nil {
+			excerptCached++
+			matchExcerpt(w, p, singles)
+			excerpts[w] = slices.DeleteFunc(singles, func(b *indexedBook) bool { return prints[b.id] != nil })
+			if len(excerpts[w]) == 0 {
+				delete(excerpts, w)
+			}
+		}
+	}
+	publish := func(final bool) {
+		var cache *workCache
+		if final {
+			cache = pass
+		}
+		graph, n, m := matchGroups(ctx, groups, prints, evidence, cache)
+		pairs, links = n, m
+		idx.mu.Lock()
+		if revision == idx.matchRevision && ctx.Err() == nil {
+			idx.links = graph
+			idx.workLists = nil
+			published = final
+		}
+		idx.mu.Unlock()
+	}
+	stale := func() bool { return idx.staleMatch(ctx, revision) }
+	if cached > 0 && (cached < len(candidates) || len(excerpts) > 0) {
+		publish(false)
+	}
+	// Exponentially spaced updates expose early matches during large initial imports.
+	next := max(256, cached*2)
+	var queue []workWindow
+	for id, b := range candidates {
+		if prints[id] == nil {
+			queue = append(queue, workWindow{b, 1})
+		}
+	}
+	if err := readWindows(queue, read, stale, func(w workWindow, p *workPrint) {
+		prints[w.book.id] = p
+		generated++
+		if len(prints) >= next && len(prints) < len(candidates) {
+			publish(false)
+			next *= 2
+		}
+	}); err != nil {
+		return err
+	}
+	if stale() {
+		return ctx.Err()
+	}
+	queue = queue[:0]
+	for w, singles := range excerpts {
+		if p := windows[w]; p != nil {
+			matchExcerpt(w, p, singles)
+		} else {
+			queue = append(queue, w)
+		}
+	}
+	if err := readWindows(queue, read, stale, func(w workWindow, p *workPrint) {
+		windows[w] = p
+		excerptGenerated++
+		matchExcerpt(w, p, excerpts[w])
+	}); err != nil {
+		return err
+	}
+	if stale() {
+		return ctx.Err()
+	}
+	publish(true)
+	for id, p := range prints {
+		windows[workWindow{candidates[id], 1}] = p
+	}
+	return ctx.Err()
+}
+
+func luminance(img image.Image, x, y int) byte {
+	switch im := img.(type) {
+	case *image.Gray:
+		return im.GrayAt(x, y).Y
+	case *image.YCbCr:
+		return im.Y[im.YOffset(x, y)]
+	default:
+		return color.GrayModel.Convert(img.At(x, y)).(color.Gray).Y
+	}
+}
+
+// Keys arrive in book order. Stable counting passes over just the fragment
+// preserve the same tie-break as sorting the full 64-bit keys.
+type bandSorter struct {
+	tmp    []uint64
+	counts []int
+}
+
+func (s *bandSorter) sort(keys []uint64, width int) {
+	if len(keys) < 8192 {
+		slices.Sort(keys)
+		return
+	}
+	if s.counts == nil {
+		s.counts = make([]int, 1<<16)
+	}
+	if cap(s.tmp) < len(keys) {
+		s.tmp = make([]uint64, cap(keys))
+	}
+	pass := func(src, dst []uint64, shift int) {
+		clear(s.counts)
+		for _, key := range src {
+			s.counts[uint16(key>>shift)]++
+		}
+		offset := 0
+		for i, n := range s.counts {
+			s.counts[i] = offset
+			offset += n
+		}
+		for _, key := range src {
+			k := uint16(key >> shift)
+			dst[s.counts[k]] = key
+			s.counts[k]++
+		}
+	}
+	tmp := s.tmp[:len(keys)]
+	pass(keys, tmp, 32)
+	if width == 4 {
+		pass(tmp, keys, 48)
+	} else {
+		copy(keys, tmp)
+	}
+}
+
+// Compare one band at a time. Pack its value and book offset into a single
+// sortable integer, reusing the same bounded scratch space for every band.
+func bandPairs(ctx context.Context, group []*indexedBook, prints map[string]*workPrint, width int, visit func(a, b *indexedBook), cache *workCache) {
+	// Re-evaluate title-dependent decisions even on a cache hit. In particular,
+	// a pair skipped as the same work may be the only witness after a rename.
+	if cache != nil && cache.global != nil {
+		for i, pair := range cache.global {
+			if i%1024 == 0 && ctx.Err() != nil {
+				return
+			}
+			visit(group[pair[0]], group[pair[1]])
+		}
+		return
+	}
+	if cache != nil {
+		cache.global = make([][2]uint32, 0, len(group))
+	}
+	pages := make([]*workPrint, len(group))
+	for i, b := range group {
+		pages[i] = prints[b.id]
+	}
+	var sorter bandSorter
+	keys := make([]uint64, 0, len(group)*len(workPrint{}))
+	// Overlap the wider global keys so a partial edit at a band edge cannot erase two neighbouring matches.
+	for j := 0; j+width <= len(pagePrint{}); j += 2 {
+		if ctx.Err() != nil {
+			return
+		}
+		keys = keys[:0]
+		for i, p := range pages {
+			if p == nil {
+				continue
+			}
+			for k := range p {
+				part := uint32(binary.LittleEndian.Uint16(p[k][j:]))
+				if part == 0 || part == 65535 {
+					continue
+				}
+				if width == 4 {
+					part = binary.LittleEndian.Uint32(p[k][j:])
+				}
+				keys = append(keys, uint64(part)<<32|uint64(i))
+			}
+		}
+		sorter.sort(keys, width)
+		keys = slices.Compact(keys)
+		start := 0
+		for i, key := range keys {
+			if i%1024 == 0 && ctx.Err() != nil {
+				return
+			}
+			if keys[start]>>32 != key>>32 {
+				start = i
+				continue
+			}
+			for _, prev := range keys[start:min(i, start+16)] {
+				a, b := uint32(key), uint32(prev)
+				if width == 4 && len(group[a].creators) > 0 && len(group[b].creators) > 0 {
+					continue
+				}
+				if cache != nil {
+					// Highly repetitive scans can produce many collisions. Bound
+					// retained memory, never the comparisons performed.
+					if len(cache.global) >= 32*len(group) {
+						cache.global = nil
+						cache = nil
+					} else {
+						cache.global = append(cache.global, [2]uint32{a, b})
+					}
+				}
+				visit(group[a], group[b])
+			}
+		}
+	}
+}
+
+// A translation group may put the same two notices before many unrelated
+// works. Only build a prefix index if such a pair actually passed the page
+// test. Multiple reprints of a single work count once.
+type openingPair [2]pagePrint
+
+func repeatedOpenings(group []*indexedBook, prints map[string]*workPrint) map[openingPair]bool {
+	type witness struct {
+		pair openingPair
+		work string
+	}
+	seen := map[witness]bool{}
+	counts := map[openingPair]int{}
+	common := map[openingPair]bool{}
+	for _, book := range group {
+		p := prints[book.id]
+		if p == nil || p[0] == (pagePrint{}) || p[1] == (pagePrint{}) {
+			continue
+		}
+		key := openingPair{p[0], p[1]}
+		w := witness{key, book.workID}
+		if !seen[w] {
+			seen[w] = true
+			counts[key]++
+			if counts[key] >= 4 {
+				common[key] = true
+			}
+		}
+	}
+	return common
+}
+
+func matchGroups(ctx context.Context, groups map[string][]*indexedBook, prints map[string]*workPrint, evidence []workLink, cache *workCache) (map[string][]workLink, int, int) {
+	links := map[string][]workLink{}
+	type edge struct{ a, b, left, right string }
+	linked := map[edge]bool{}
+	connect := func(a, b *indexedBook) {
+		if a.workID > b.workID {
+			a, b = b, a
+		}
+		key := edge{a.workID, b.workID, a.library, b.library}
+		if linked[key] {
+			return
+		}
+		linked[key] = true
+		links[a.workID] = append(links[a.workID], workLink{a, b})
+		links[b.workID] = append(links[b.workID], workLink{b, a})
+	}
+	for _, pair := range evidence {
+		connect(pair.from, pair.to)
+	}
+	pairs := 0
+	for creator, group := range groups {
+		if ctx.Err() != nil {
+			return nil, 0, 0
+		}
+		// Stable representatives for heavily repeated artwork.
+		slices.SortFunc(group, func(a, b *indexedBook) int { return strings.Compare(a.id, b.id) })
+		var notices map[openingPair]bool
+		visit := func(a, b *indexedBook) {
+			if a.workID == b.workID || a.stem == "" && b.stem == "" {
+				return
+			}
+			budget := 50
+			if creator == "" {
+				if len(a.creators) > 0 && len(b.creators) > 0 {
+					return
+				}
+				if a.stem != b.stem {
+					budget = 24
+				}
+			}
+			if a.workID > b.workID {
+				a, b = b, a
+			}
+			key := edge{a.workID, b.workID, a.library, b.library}
+			if linked[key] {
+				return
+			}
+			x, y := prints[a.id], prints[b.id]
+			if x == nil || y == nil {
+				return
+			}
+			pairs++
+			if samePages(*x, *y, budget) {
+				if len(group) >= 4 && x[0] == y[0] && x[1] == y[1] && x[0] != (pagePrint{}) && x[1] != (pagePrint{}) {
+					if notices == nil {
+						notices = repeatedOpenings(group, prints)
+					}
+					if notices[openingPair{x[0], x[1]}] {
+						left, right := *x, *y
+						// Neither of the two known notices is independent evidence.
+						clear(left[:2])
+						clear(right[:2])
+						if !samePages(left, right, budget) {
+							return
+						}
+					}
+				}
+				connect(a, b)
+			}
+		}
+		switch {
+		case len(group) <= 64:
+			for i, a := range group {
+				for _, b := range group[:i] {
+					visit(a, b)
+				}
+			}
+		case creator == "":
+			bandPairs(ctx, group, prints, 4, visit, cache)
+		default:
+			bandPairs(ctx, group, prints, 2, visit, nil)
+		}
+	}
+	return links, pairs, len(linked)
+}

@@ -5,7 +5,7 @@ import {pageReady} from './diagnostics'
 import {renderedImage} from './renderedImage'
 
 const props = defineProps<{
-  pages:number[]; count:number; url:(page:number)=>string; prefetch:boolean
+  pages:number[]; count:number; url:(page:number, preload?:boolean)=>string; prefetch:boolean
   spread:boolean; pdf:boolean; direction:'ltr'|'rtl'|'vertical'; animate:boolean
 }>()
 const emit = defineEmits<{load:[]; error:[]}>()
@@ -18,7 +18,7 @@ function request(page:number, priority:'low'|'high') {
   image.alt = '第 '+page+' 页'
   image.fetchPriority = priority
   image.draggable = false
-  const url = props.url(page)
+  const url = props.url(page, priority === 'low')
   const started = performance.now()
   const controller = new AbortController()
   async function decode() {

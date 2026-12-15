@@ -78,7 +78,10 @@ func OpenTagsWithReader(path string, reads *sql.DB) (*Tags, error) {
  book_id TEXT NOT NULL, tag TEXT NOT NULL,
  PRIMARY KEY(book_id,tag)
  ) WITHOUT ROWID;
- CREATE INDEX IF NOT EXISTS tags_by_name ON book_tags(tag,book_id);` + tagDictionarySchema + seriesMetadataSchema + tagChanges)
+ CREATE INDEX IF NOT EXISTS tags_by_name ON book_tags(tag,book_id);` + tagDictionarySchema + seriesMetadataSchema + tagChanges + workPrintSchema)
+	if err == nil {
+		err = migrateWorkPrints(db)
+	}
 	for _, column := range []struct{ name, definition string }{
 		{"links", "TEXT NOT NULL DEFAULT '[]'"},
 		{"alternate_titles", "TEXT NOT NULL DEFAULT '[]'"},

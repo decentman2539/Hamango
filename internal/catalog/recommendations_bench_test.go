@@ -71,7 +71,7 @@ func BenchmarkRecommendations50k(b *testing.B) {
 	for _, tc := range []struct {
 		reason string
 		source int
-	}{{"title", 0}, {"tags", 10}} {
+	}{{"series", 0}, {"tags", 10}} {
 		b.Run(tc.reason, func(b *testing.B) {
 			id := fmt.Sprintf("%064x", tc.source)
 			for i := 0; i < b.N; i++ {

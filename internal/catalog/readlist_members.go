@@ -159,7 +159,7 @@ func (l *ReadLists) AppendBooks(id, revision int64, books []string) (int, error)
 	if added == 0 {
 		return 0, nil
 	}
-	if err := l.saveValidated(&list); err != nil {
+	if err := l.saveValidated(l.db, &list); err != nil {
 		return 0, err
 	}
 	return added, nil
@@ -194,5 +194,5 @@ func (l *ReadLists) ChangeMember(id, revision int64, book, action string) error 
 	default:
 		return ErrInvalidList
 	}
-	return l.saveValidated(&list)
+	return l.saveValidated(l.db, &list)
 }

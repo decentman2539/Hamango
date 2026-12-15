@@ -75,7 +75,7 @@ func TestRecommendationScope(t *testing.T) {
 			t.Fatalf("bad result %d %s", res.Code, res.Body)
 		}
 		for _, card := range cards {
-			if card.Reason != "title" || (!sample.admin && card.ID == books["[A] Moon 1"]) {
+			if card.Reason != "series" || card.CollectionID == "" || (!sample.admin && card.ID == books["[A] Moon 1"]) {
 				t.Fatal(card)
 			}
 		}

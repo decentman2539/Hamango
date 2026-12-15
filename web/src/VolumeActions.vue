@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import {onBeforeUnmount, ref} from 'vue'
-import AddToReadList from './AddToReadList.vue'
+import {marks, markKinds, setMark, type MarkKind} from './bookMarks'
 import {setVolumeReadStatuses} from './readStatus'
-import {user} from './session'
 
 const props = defineProps<{books: {id:string; pages:number}[]; selectAllLabel:string}>()
 const selected = defineModel<string[]>({required:true})
@@ -11,6 +10,21 @@ const emit = defineEmits<{changed:[]}>()
 const notice = ref('')
 let mounted = true
 onBeforeUnmount(() => { mounted = false })
+async function save(kind:MarkKind) {
+  if (saving.value) return
+  const ids = [...selected.value]
+  saving.value = true
+  notice.value = ''
+  try {
+    await setMark(kind,ids)
+    if (mounted) {
+      notice.value = '已加入' + marks[kind].title
+      selected.value = []
+    }
+  } catch {
+    if (mounted) notice.value = '无法加入' + marks[kind].title + '，请重试'
+  } finally { if (mounted) saving.value = false }
+}
 
 async function mark(completed:boolean) {
   if (saving.value) return
@@ -35,7 +49,9 @@ async function mark(completed:boolean) {
       @click="selected=books.map(book => book.id)">{{selectAllLabel}}</button>
     <button :disabled="saving" @click="mark(true)">标记已读</button>
     <button :disabled="saving" @click="mark(false)">标记未读</button>
-    <AddToReadList v-if="user?.admin" :books="selected" :disabled="saving" @saved="notice=$event;selected=[]"/>
+    <button v-for="kind in markKinds" :key="kind" :disabled="saving" @click="save(kind)">
+      <component :is="marks[kind].icon" :size="16" aria-hidden="true"/>{{marks[kind].action}}
+    </button>
     <button :disabled="saving" @click="selected=[]">取消选择</button>
   </div>
   <p v-if="notice" role="status">{{notice}}</p>
