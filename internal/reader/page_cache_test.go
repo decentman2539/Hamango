@@ -226,6 +226,14 @@ func TestIndexPreviewEarlyDecodeFailure(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The central directory promises more bytes than the member delivers.
+	w, err := z.CreateRaw(&zip.FileHeader{Name: "3.jpg", Method: zip.Store, CompressedSize64: 8192, UncompressedSize64: 16384})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(make([]byte, 8192)); err != nil {
+		t.Fatal(err)
+	}
 	if err := z.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -239,8 +247,11 @@ func TestIndexPreviewEarlyDecodeFailure(t *testing.T) {
 	defer window.Close()
 	for page := 1; page <= 2; page++ {
 		_, err := window.Page(context.Background(), page)
-		if err == nil || errors.Is(err, zip.ErrChecksum) != (page == 1) {
+		if err == nil || errors.Is(err, zip.ErrChecksum) != (page == 1) || errors.Is(err, zip.ErrFormat) {
 			t.Fatalf("page %d: %v", page, err)
 		}
+	}
+	if _, err := window.Page(context.Background(), 3); !errors.Is(err, zip.ErrFormat) {
+		t.Fatalf("truncated ZIP member: %v", err)
 	}
 }
