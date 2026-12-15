@@ -395,6 +395,37 @@ func TestWorkEvidenceBudgetAndConflict(t *testing.T) {
 	}
 }
 
+func TestWorkPeriodicalExtract(t *testing.T) {
+	var opening workPrint
+	for i := range opening {
+		opening[i], _ = fingerprint(workImage(10+i, 4, false))
+	}
+	for _, tc := range []struct {
+		long, short string
+		pages       int
+		link        bool
+	}{
+		{"コミック 青空 08 [DL版]", "[森] 星の旅 (コミック 青空 08)", 18, false},
+		{"COMIC Sky 2025年6月号", "星の旅", 160, false},
+		{"COMIC Sky 2025年6月号", "星の旅", 420, false},
+		{"COMIC Sky 2025年6月号", "コミック 青空 08", 160, true},
+		{"コミック 青空 08", "Sky magazine", 560, true},
+		{"星の旅 1-6", "Journey 1", 55, true},
+		{"Comic Journey 1-6", "星の旅 1", 55, true},
+		{"Comic Journey", "星の旅 1", 55, true},
+	} {
+		t.Run(tc.long+" / "+tc.short, func(t *testing.T) {
+			a := indexRecommendation(recommendationInput{id: "a", title: tc.long, pages: 600}, nil)
+			b := indexRecommendation(recommendationInput{id: "b", title: tc.short, pages: tc.pages}, nil)
+			groups := map[string][]*indexedBook{"": {a, b}}
+			_, stats := matchGroups(context.Background(), groups, map[string]*workPrint{"a": &opening, "b": &opening}, nil, nil)
+			if (stats.links == 1) != tc.link {
+				t.Fatalf("got %d links, want link=%t", stats.links, tc.link)
+			}
+		})
+	}
+}
+
 func TestWorkShiftedNotices(t *testing.T) {
 	books := make([]*indexedBook, 6)
 	prints := map[string]*workPrint{}

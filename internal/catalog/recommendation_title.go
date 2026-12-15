@@ -169,6 +169,26 @@ func titleStem(title, key, number string) (string, int, string) {
 	return key, 1, volumeKey("1").String
 }
 
+var publicationPrefix = regexp.MustCompile(`(?i)^(?:comic\s|magazine\s|コミック|月刊|週刊|周刊|季刊|雑誌|杂志|雜誌)`)
+var monthlyIssue = regexp.MustCompile(`(?i)((?:19|20)[0-9]{2})(?:年|-)(0?[1-9]|1[012])(?:月[号號])?(?:\s*vol\.?\s*[0-9]+)?$`)
+
+// Contributors change between issues. Keep the full credits for search and
+// recommendations, and use the publication and issue for series identity.
+func (b *indexedBook) indexPeriodical(title string) bool {
+	if b.pages < 150 || !publicationPrefix.MatchString(title) {
+		return false
+	}
+	if date := monthlyIssue.FindStringSubmatch(title); date != nil {
+		year, _ := strconv.Atoi(date[1])
+		month, _ := strconv.Atoi(date[2])
+		b.stem = recommendationKey(strings.TrimSuffix(title, date[0]))
+		b.volume = year*100 + month
+		b.workOrder = volumeKey(strconv.Itoa(b.volume)).String
+		return true
+	}
+	return b.key != b.stem && !strings.Contains(b.workOrder, "/")
+}
+
 func titleSimilarity(src, other *indexedBook, shared int) float64 {
 	a, b := src.key, other.key
 	total := len(src.pairs) + len(other.pairs)

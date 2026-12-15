@@ -21,6 +21,7 @@ type recommendationInput struct {
 type indexedBook struct {
 	recommendationInput
 	slot                          int
+	periodical                    bool
 	key, stem, searchTitle        string
 	workID, workName, workOrder   string
 	volume                        int
@@ -31,6 +32,7 @@ func (b *indexedBook) indexTitle() {
 	title, prefix := splitRecommendationTitle(b.title)
 	b.key = recommendationKey(title)
 	b.stem, b.volume, b.workOrder = titleStem(title, b.key, b.number)
+	b.periodical = b.indexPeriodical(title)
 	b.pairs = titlePairs(b.key)
 	b.indexWork(title, prefix)
 	b.searchTitle = strings.ToLower(b.title)
@@ -316,7 +318,7 @@ func (s *Tags) buildRecommendations(ctx context.Context, lib *Library, reset boo
 			// A volume or title edit doesn't change normalized creators and tags.
 			b := *old
 			b.recommendationInput = in
-			if old.title != in.title || old.number != in.number {
+			if old.title != in.title || old.number != in.number || old.pages != in.pages {
 				b.indexTitle()
 			}
 			updates[offset+i] = &b

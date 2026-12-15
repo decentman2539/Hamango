@@ -189,6 +189,31 @@ func TestWorkTranslatedReleaseNames(t *testing.T) {
 	}
 }
 
+func TestWorkPeriodicalIssues(t *testing.T) {
+	issue := func(title, writer string, pages int) *indexedBook {
+		return indexRecommendation(recommendationInput{title: title, writer: writer, pages: pages}, nil)
+	}
+	early := issue("COMIC Sky 2025年2月号 [DL版]", "A", 302)
+	late := issue("COMIC Sky 2025年11月号", "B", 370)
+	if early.workID != late.workID || early.workName != "COMIC Sky" || compareVolume(early, late) >= 0 || early.creators[0] == late.creators[0] {
+		t.Error("monthly issues need one title, chronological order and distinct credits")
+	}
+	if alt := issue("COMIC Sky 2025-02", "C", 303); alt.workID != early.workID || alt.workOrder != early.workOrder {
+		t.Error("ISO issue month was interpreted as a volume range")
+	}
+	if issue("コミック 青空 08", "A", 600).workID != issue("コミック 青空 09", "B", 622).workID {
+		t.Error("numbered issues split by contributor")
+	}
+	for _, name := range []string{"星の旅 12", "Comic Journey 1-6", "COMIC Sky 2025年15月号"} {
+		if issue(name, "A", 600).workID == issue(name, "B", 600).workID {
+			t.Errorf("ignored authors for %q", name)
+		}
+	}
+	if issue("Comic Journey 1", "A", 40).workID == issue("Comic Journey 1", "B", 40).workID {
+		t.Error("short titles should retain artist identity")
+	}
+}
+
 func TestWorkAnonymousNames(t *testing.T) {
 	ctx := context.Background()
 	var idx recommendationIndex

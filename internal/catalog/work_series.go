@@ -25,7 +25,9 @@ func (b *indexedBook) indexWork(title, prefix string) {
 		return
 	}
 	creator := prefix
-	if len(b.creators) > 0 {
+	if b.periodical {
+		creator = "periodical:"
+	} else if len(b.creators) > 0 {
 		creator = b.creators[0]
 	} else if prefix != "" {
 		// [Circle (Artist)] is common in untagged files. Match the same

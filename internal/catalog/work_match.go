@@ -310,7 +310,9 @@ func titleEvidence(ctx context.Context, groups map[string][]*indexedBook) ([]wor
 		singles := make(map[string][]*indexedBook)
 		var ranges []*indexedBook
 		for _, b := range group {
-			if b.stem == "" {
+			// Issues already share a publication key. A contributor's
+			// separately released story is not another issue or a volume.
+			if b.stem == "" || b.periodical {
 				continue
 			}
 			// Reprints must not exhaust the distinct work/library budget.
@@ -662,7 +664,7 @@ func (s *Tags) matchAliases(ctx context.Context, revision uint64, groups map[str
 	excerptCached, excerptGenerated, excerptMatches := 0, 0, 0
 	memoryHit, bandsHit := pass.heads != nil, pass.global != nil
 	defer func() {
-		obs.Event(ctx, "index.work_aliases", start, resultErr, slog.Uint64("revision", revision), slog.Int("candidates", len(candidates)), slog.Bool("memory_hit", memoryHit), slog.Bool("bands_hit", bandsHit), slog.Int("cached", cached), slog.Int("generated", generated), slog.Int64("failed_pages", failed.Load()), slog.Int("excerpt_cached", excerptCached), slog.Int("excerpt_generated", excerptGenerated), slog.Int("excerpt_matches", excerptMatches), slog.Int("pairs", stats.pairs), slog.Int("notice_rejections", stats.rejected), slog.Int("links", stats.links), slog.Bool("published", published))
+		obs.Event(ctx, "index.work_aliases", start, resultErr, slog.Uint64("revision", revision), slog.Int("candidates", len(candidates)), slog.Bool("memory_hit", memoryHit), slog.Bool("bands_hit", bandsHit), slog.Int("cached", cached), slog.Int("generated", generated), slog.Int64("failed_pages", failed.Load()), slog.Int("excerpt_cached", excerptCached), slog.Int("excerpt_generated", excerptGenerated), slog.Int("excerpt_matches", excerptMatches), slog.Int("pairs", stats.pairs), slog.Int("notice_rejections", stats.rejected), slog.Int("periodical_rejections", stats.periodicals), slog.Int("links", stats.links), slog.Bool("published", published))
 	}()
 	if !memoryHit {
 		if _, err := s.db.ExecContext(ctx, "DELETE FROM work_prints WHERE NOT EXISTS (SELECT 1 FROM shelf WHERE id=book_id)"); err != nil {
@@ -1014,7 +1016,7 @@ search:
 }
 
 type aliasStats struct {
-	pairs, rejected, links int
+	pairs, rejected, periodicals, links int
 }
 
 func matchGroups(ctx context.Context, groups map[string][]*indexedBook, prints map[string]*workPrint, evidence []workLink, cache *workCache) (map[string][]workLink, aliasStats) {
@@ -1070,6 +1072,16 @@ func matchGroups(ctx context.Context, groups map[string][]*indexedBook, prints m
 			}
 			stats.pairs++
 			if samePages(*x, *y, budget) {
+				// A separately archived story may be the first pages of
+				// an entire issue. Do not let it connect other stories.
+				short, long := a, b
+				if short.pages > long.pages {
+					short, long = long, short
+				}
+				if long.periodical && !short.periodical && !plausible(short, long) {
+					stats.periodicals++
+					return
+				}
 				if len(group) >= 4 {
 					if notices == nil {
 						notices = newNoticeIndex(group, prints)
