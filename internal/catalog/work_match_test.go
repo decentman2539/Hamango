@@ -174,7 +174,7 @@ func TestUncreditedAliasesAndHiddenBridge(t *testing.T) {
 	for i := range p {
 		p[i], _ = fingerprint(workImage(31*(i+1), 4, false))
 	}
-	idx.links, _, _ = matchGroups(ctx, groups, map[string]*workPrint{"a": &p, "b": &p, "c": &p}, nil, nil)
+	idx.links, _ = matchGroups(ctx, groups, map[string]*workPrint{"a": &p, "b": &p, "c": &p}, nil, nil)
 	if f := idx.family(a.workID, func(string) bool { return true }); len(f.books) != 3 {
 		t.Fatal("missed multilingual volumes", len(f.books))
 	}
@@ -209,8 +209,8 @@ func BenchmarkWorkMatches50k(b *testing.B) {
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {
 		evidence, _ := titleEvidence(context.Background(), groups)
-		_, pairs, _ := matchGroups(context.Background(), groups, prints, evidence, nil)
-		b.ReportMetric(float64(pairs), "pairs/op")
+		_, stats := matchGroups(context.Background(), groups, prints, evidence, nil)
+		b.ReportMetric(float64(stats.pairs), "pairs/op")
 	}
 }
 
@@ -238,12 +238,12 @@ func TestWorkLargeGroup(t *testing.T) {
 	}
 	for _, key := range []string{"artist:a", ""} {
 		var cache workCache
-		graph, pairs, n := matchGroups(context.Background(), map[string][]*indexedBook{key: books}, prints, nil, &cache)
+		graph, stats := matchGroups(context.Background(), map[string][]*indexedBook{key: books}, prints, nil, &cache)
 		if key == "" && cache.global != nil {
 			t.Fatal("retained an unbounded set of common cover collisions")
 		}
-		if n != 1 || len(graph["128"]) != 1 || graph["128"][0].to.id != "129" || pairs > len(books)*16*16+32 {
-			t.Fatalf("large group %q: links %d pairs %d", key, n, pairs)
+		if stats.links != 1 || len(graph["128"]) != 1 || graph["128"][0].to.id != "129" || stats.pairs > len(books)*16*16+32 {
+			t.Fatalf("large group %q: links %d pairs %d", key, stats.links, stats.pairs)
 		}
 	}
 }
@@ -395,6 +395,47 @@ func TestWorkEvidenceBudgetAndConflict(t *testing.T) {
 	}
 }
 
+func TestWorkShiftedNotices(t *testing.T) {
+	books := make([]*indexedBook, 6)
+	prints := map[string]*workPrint{}
+	first, _ := fingerprint(workImage(31, 4, false))
+	second, _ := fingerprint(workImage(57, 4, false))
+	for i := range books {
+		id := fmt.Sprint(i)
+		books[i] = indexRecommendation(recommendationInput{id: id, title: "Album " + id + " travel"}, nil)
+		p := new(workPrint)
+		offset := 1 + i%3
+		p[offset], p[offset+1] = first, second
+		p[offset][i] ^= 1
+		p[offset+1][i+10] ^= 3
+		prints[id] = p
+	}
+	// Two editions also share a cover and independent interior page.
+	for _, id := range []string{"0", "1"} {
+		prints[id][0], _ = fingerprint(workImage(12, 4, false))
+		prints[id][4], _ = fingerprint(workImage(90, 4, false))
+	}
+	graph, stats := matchGroups(context.Background(), map[string][]*indexedBook{"": books}, prints, nil, nil)
+	if stats.links != 1 || stats.rejected != 14 || len(graph[books[0].workID]) != 1 || graph[books[0].workID][0].to != books[1] {
+		t.Fatalf("shifted notice pair connected unrelated works: %d links", stats.links)
+	}
+	// A long common title corroborates re-used artwork, including a
+	// truncated title and a decomposed voiced mark on one edition.
+	books[2] = indexRecommendation(recommendationInput{id: "2", title: "夜の海をわたる星たちの物語が始まる 1"}, nil)
+	books[3] = indexRecommendation(recommendationInput{id: "3", title: "夜の海をわたる星たちの物語か\u3099始ま"}, nil)
+	graph, stats = matchGroups(context.Background(), map[string][]*indexedBook{"": books}, prints, nil, nil)
+	if stats.links != 2 || len(graph[books[2].workID]) != 1 || graph[books[2].workID][0].to != books[3] {
+		t.Fatalf("lost corroborated title: %d links", stats.links)
+	}
+	// Reprints sharing the same title should not make a page pair common.
+	for i := 2; i < len(books); i++ {
+		books[i].workID, books[i].stem = books[2].workID, books[2].stem
+	}
+	if _, stats := matchGroups(context.Background(), map[string][]*indexedBook{"": books}, prints, nil, nil); stats.links != 3 {
+		t.Fatalf("lost legitimate aliases among three titles: %d links", stats.links)
+	}
+}
+
 func TestWorkRepeatedNotices(t *testing.T) {
 	books := make([]*indexedBook, 5)
 	prints := map[string]*workPrint{}
@@ -418,18 +459,18 @@ func TestWorkRepeatedNotices(t *testing.T) {
 		}
 		prints[id] = p
 	}
-	graph, _, n := matchGroups(context.Background(), map[string][]*indexedBook{"artist:artist": books}, prints, nil, nil)
-	if n != 1 || len(graph[books[0].workID]) != 1 || graph[books[0].workID][0].to != books[4] {
-		t.Fatalf("two repeated notices connected unrelated works: %d links", n)
+	graph, stats := matchGroups(context.Background(), map[string][]*indexedBook{"artist:artist": books}, prints, nil, nil)
+	if stats.links != 1 || len(graph[books[0].workID]) != 1 || graph[books[0].workID][0].to != books[4] {
+		t.Fatalf("two repeated notices connected unrelated works: %d links", stats.links)
 	}
 	// A third shared page still leaves only one independent vote once
 	// the two known notices are excluded. The genuine pair also shares p[3].
 	for _, p := range prints {
 		p[2] = first[2]
 	}
-	graph, _, n = matchGroups(context.Background(), map[string][]*indexedBook{"artist:artist": books}, prints, nil, nil)
-	if n != 1 || len(graph[books[0].workID]) != 1 || graph[books[0].workID][0].to != books[4] {
-		t.Fatalf("shared third page connected unrelated works: %d links", n)
+	graph, stats = matchGroups(context.Background(), map[string][]*indexedBook{"artist:artist": books}, prints, nil, nil)
+	if stats.links != 1 || len(graph[books[0].workID]) != 1 || graph[books[0].workID][0].to != books[4] {
+		t.Fatalf("shared third page connected unrelated works: %d links", stats.links)
 	}
 }
 

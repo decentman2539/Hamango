@@ -656,12 +656,13 @@ func (s *Tags) matchWorks(ctx context.Context, lib *Library, preview workPreview
 func (s *Tags) matchAliases(ctx context.Context, revision uint64, groups map[string][]*indexedBook, candidates map[string]*indexedBook, pass *workCache, used map[workWindow]bool, read windowReader, failed *atomic.Int64) (resultErr error) {
 	start := time.Now()
 	idx := &s.recommendations
-	cached, generated, pairs, links := 0, 0, 0, 0
+	cached, generated := 0, 0
+	var stats aliasStats
 	published := false
 	excerptCached, excerptGenerated, excerptMatches := 0, 0, 0
 	memoryHit, bandsHit := pass.heads != nil, pass.global != nil
 	defer func() {
-		obs.Event(ctx, "index.work_aliases", start, resultErr, slog.Uint64("revision", revision), slog.Int("candidates", len(candidates)), slog.Bool("memory_hit", memoryHit), slog.Bool("bands_hit", bandsHit), slog.Int("cached", cached), slog.Int("generated", generated), slog.Int64("failed_pages", failed.Load()), slog.Int("excerpt_cached", excerptCached), slog.Int("excerpt_generated", excerptGenerated), slog.Int("excerpt_matches", excerptMatches), slog.Int("pairs", pairs), slog.Int("links", links), slog.Bool("published", published))
+		obs.Event(ctx, "index.work_aliases", start, resultErr, slog.Uint64("revision", revision), slog.Int("candidates", len(candidates)), slog.Bool("memory_hit", memoryHit), slog.Bool("bands_hit", bandsHit), slog.Int("cached", cached), slog.Int("generated", generated), slog.Int64("failed_pages", failed.Load()), slog.Int("excerpt_cached", excerptCached), slog.Int("excerpt_generated", excerptGenerated), slog.Int("excerpt_matches", excerptMatches), slog.Int("pairs", stats.pairs), slog.Int("notice_rejections", stats.rejected), slog.Int("links", stats.links), slog.Bool("published", published))
 	}()
 	if !memoryHit {
 		if _, err := s.db.ExecContext(ctx, "DELETE FROM work_prints WHERE NOT EXISTS (SELECT 1 FROM shelf WHERE id=book_id)"); err != nil {
@@ -709,8 +710,8 @@ func (s *Tags) matchAliases(ctx context.Context, revision uint64, groups map[str
 		if final {
 			cache = pass
 		}
-		graph, n, m := matchGroups(ctx, groups, prints, evidence, cache)
-		pairs, links = n, m
+		graph, summary := matchGroups(ctx, groups, prints, evidence, cache)
+		stats = summary
 		idx.mu.Lock()
 		if revision == idx.matchRevision && ctx.Err() == nil {
 			idx.links = graph
@@ -899,38 +900,124 @@ func bandPairs(ctx context.Context, group []*indexedBook, prints map[string]*wor
 	}
 }
 
-// A translation group may put the same two notices before many unrelated
-// works. Only build a prefix index if such a pair actually passed the page
-// test. Multiple reprints of a single work count once.
+// Notices can occur anywhere in the first five pages. Index four small
+// projections of each ordered pair, then verify both full fingerprints.
+// A band collision alone never removes a page.
 type openingPair [2]pagePrint
 
-func repeatedOpenings(group []*indexedBook, prints map[string]*workPrint) map[openingPair]bool {
-	type witness struct {
-		pair openingPair
-		work string
+// Sample one bit per row along four diagonals of the 16x16 grid.
+// Contiguous strips commonly consist entirely of page margins.
+func noticeKeys(p pagePrint) [4]uint16 {
+	var keys [4]uint16
+	for row := range 16 {
+		line := binary.LittleEndian.Uint16(p[row*2:])
+		for i := range keys {
+			keys[i] |= ((line >> ((row*5 + i*4) & 15)) & 1) << row
+		}
 	}
-	seen := map[witness]bool{}
-	counts := map[openingPair]int{}
-	common := map[openingPair]bool{}
-	for _, book := range group {
-		p := prints[book.id]
-		if p == nil || p[0] == (pagePrint{}) || p[1] == (pagePrint{}) {
+	return keys
+}
+
+type noticeIndex struct {
+	group   []*indexedBook
+	pages   []*workPrint
+	keys    []uint64
+	checked map[*workPrint]workPrint
+}
+
+func newNoticeIndex(group []*indexedBook, prints map[string]*workPrint) *noticeIndex {
+	n := &noticeIndex{
+		group: group, pages: make([]*workPrint, len(group)),
+		// Ten ordered pairs per five-page opening, four keys each.
+		keys: make([]uint64, 0, len(group)*40), checked: make(map[*workPrint]workPrint),
+	}
+	for i, b := range group {
+		p := prints[b.id]
+		if p == nil {
 			continue
 		}
-		key := openingPair{p[0], p[1]}
-		w := witness{key, book.workID}
-		if !seen[w] {
-			seen[w] = true
-			counts[key]++
-			if counts[key] >= 4 {
-				common[key] = true
+		n.pages[i] = p
+		var keys [5][4]uint16
+		for j, x := range p {
+			keys[j] = noticeKeys(x)
+		}
+		for a, x := range p {
+			if x == (pagePrint{}) {
+				continue
+			}
+			for c := a + 1; c < len(p); c++ {
+				if p[c] == (pagePrint{}) || distance(x, p[c]) < 48 {
+					continue
+				}
+				// High 32 bits are the projection. The low 32 hold the
+				// book index and five bits for the two page offsets.
+				for k, key := range keys[a] {
+					n.keys = append(n.keys, uint64(key)<<48|uint64(keys[c][k])<<32|uint64(i)<<5|uint64(a*5+c))
+				}
 			}
 		}
 	}
-	return common
+	var sorter bandSorter
+	sorter.sort(n.keys, 4)
+	return n
 }
 
-func matchGroups(ctx context.Context, groups map[string][]*indexedBook, prints map[string]*workPrint, evidence []workLink, cache *workCache) (map[string][]workLink, int, int) {
+func (n *noticeIndex) common(pair openingPair) bool {
+	var titles [4]string
+	count := 0
+	y := noticeKeys(pair[1])
+	for k, x := range noticeKeys(pair[0]) {
+		key := uint64(x)<<48 | uint64(y[k])<<32
+		at, _ := slices.BinarySearch(n.keys, key)
+		for _, ref := range n.keys[at:] {
+			if ref>>32 != key>>32 {
+				break
+			}
+			i, ij := uint32(ref)>>5, ref&31
+			p := n.pages[i]
+			if distance(pair[0], p[ij/5]) > 16 || distance(pair[1], p[ij%5]) > 16 {
+				continue
+			}
+			stem := n.group[i].stem
+			if slices.Contains(titles[:count], stem) {
+				continue
+			}
+			titles[count] = stem
+			count++
+			if count == len(titles) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (n *noticeIndex) content(p *workPrint) workPrint {
+	if filtered, ok := n.checked[p]; ok {
+		return filtered
+	}
+	filtered := *p
+search:
+	for i, x := range p {
+		if x == (pagePrint{}) {
+			continue
+		}
+		for j := i + 1; j < len(p); j++ {
+			if p[j] != (pagePrint{}) && distance(x, p[j]) >= 48 && n.common(openingPair{x, p[j]}) {
+				filtered[i], filtered[j] = pagePrint{}, pagePrint{}
+				break search
+			}
+		}
+	}
+	n.checked[p] = filtered
+	return filtered
+}
+
+type aliasStats struct {
+	pairs, rejected, links int
+}
+
+func matchGroups(ctx context.Context, groups map[string][]*indexedBook, prints map[string]*workPrint, evidence []workLink, cache *workCache) (map[string][]workLink, aliasStats) {
 	links := map[string][]workLink{}
 	type edge struct{ a, b, left, right string }
 	linked := map[edge]bool{}
@@ -949,14 +1036,14 @@ func matchGroups(ctx context.Context, groups map[string][]*indexedBook, prints m
 	for _, pair := range evidence {
 		connect(pair.from, pair.to)
 	}
-	pairs := 0
+	var stats aliasStats
 	for creator, group := range groups {
 		if ctx.Err() != nil {
-			return nil, 0, 0
+			return nil, aliasStats{}
 		}
 		// Stable representatives for heavily repeated artwork.
 		slices.SortFunc(group, func(a, b *indexedBook) int { return strings.Compare(a.id, b.id) })
-		var notices map[openingPair]bool
+		var notices *noticeIndex
 		visit := func(a, b *indexedBook) {
 			if a.workID == b.workID || a.stem == "" && b.stem == "" {
 				return
@@ -981,18 +1068,19 @@ func matchGroups(ctx context.Context, groups map[string][]*indexedBook, prints m
 			if x == nil || y == nil {
 				return
 			}
-			pairs++
+			stats.pairs++
 			if samePages(*x, *y, budget) {
-				if len(group) >= 4 && x[0] == y[0] && x[1] == y[1] && x[0] != (pagePrint{}) && x[1] != (pagePrint{}) {
+				if len(group) >= 4 {
 					if notices == nil {
-						notices = repeatedOpenings(group, prints)
+						notices = newNoticeIndex(group, prints)
 					}
-					if notices[openingPair{x[0], x[1]}] {
-						left, right := *x, *y
-						// Neither of the two known notices is independent evidence.
-						clear(left[:2])
-						clear(right[:2])
-						if !samePages(left, right, budget) {
+					left, right := notices.content(x), notices.content(y)
+					if (left != *x || right != *y) && !samePages(left, right, budget) {
+						// A widely reprinted opening can be real artwork.
+						// Require a substantial, independently similar title.
+						shared := sharedKeys(a.pairs, b.pairs)
+						if shared < 10 || titleSimilarity(a, b, shared) < .7 {
+							stats.rejected++
 							return
 						}
 					}
@@ -1013,5 +1101,6 @@ func matchGroups(ctx context.Context, groups map[string][]*indexedBook, prints m
 			bandPairs(ctx, group, prints, 2, visit, nil)
 		}
 	}
-	return links, pairs, len(linked)
+	stats.links = len(linked)
+	return links, stats
 }

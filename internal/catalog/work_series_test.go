@@ -224,7 +224,7 @@ func TestWorkShortNamesNeedPageEvidence(t *testing.T) {
 		t.Fatal("short names must remain independent page candidates")
 	}
 	p := &workPrint{{1}, {255, 255, 255, 255, 255, 255, 255, 255, 255}}
-	idx.links, _, _ = matchGroups(ctx, groups, map[string]*workPrint{"a": p, "c": p}, nil, nil)
+	idx.links, _ = matchGroups(ctx, groups, map[string]*workPrint{"a": p, "c": p}, nil, nil)
 	f := idx.family(a.workID, func(string) bool { return true })
 	if f.id != c.workID || len(f.books) != 2 || slices.Contains(f.books, b) {
 		t.Fatal("only the copy with matching pages should join the named work")
