@@ -95,19 +95,36 @@ func PageValidator(id, path string, n int, stamp, suffix string) string {
 	return fmt.Sprintf(`W/"%s-%d-%d-%s%s"`, id, archive.AnalysisVersion(path), n, stamp, suffix)
 }
 
-// IndexPreview reuses existing uncropped images. A miss yields to readers
-// and does not populate the interactive preview cache during bulk indexing.
-func (c *Covers) IndexPreview(ctx context.Context, id, path, version string, page int, stamp string) ([]byte, error) {
+// IndexWindow borrows one archive for a sequential run of page samples.
+// Open lazily on a cache miss, and release the render budget after every page.
+type IndexWindow struct {
+	c                        *Covers
+	id, path, version, stamp string
+	volume                   *archive.Volume
+}
+
+func (c *Covers) IndexPreviews(id, path, version, stamp string) *IndexWindow {
+	return &IndexWindow{c: c, id: id, path: path, version: version, stamp: stamp}
+}
+
+func (w *IndexWindow) Close() {
+	if w.volume != nil {
+		w.volume.Close()
+		w.volume = nil
+	}
+}
+
+func (w *IndexWindow) Page(ctx context.Context, page int) ([]byte, error) {
 	if page == 1 {
-		if data, err := c.FirstPreview(ctx, id, path, version); err != nil || len(data) > 0 {
+		if data, err := w.c.FirstPreview(ctx, w.id, w.path, w.version); err != nil || len(data) > 0 {
 			return data, err
 		}
 	}
-	return c.preview(ctx, path, page, PageValidator(id, path, page, stamp, ThumbnailVariant), backfill)
+	return w.c.preview(ctx, w.path, page, PageValidator(w.id, w.path, page, w.stamp, ThumbnailVariant), backfill, w)
 }
 
 func (c *Covers) Preview(ctx context.Context, path string, page int, version string) ([]byte, error) {
-	return c.preview(ctx, path, page, version, foreground)
+	return c.preview(ctx, path, page, version, foreground, nil)
 }
 
 // WarmPreview never waits behind a foreground render or transfers the JPEG.
@@ -115,11 +132,11 @@ func (c *Covers) WarmPreview(ctx context.Context, path string, page int, version
 	if version == "" {
 		return nil
 	}
-	_, err := c.preview(ctx, path, page, version, speculative)
+	_, err := c.preview(ctx, path, page, version, speculative, nil)
 	return err
 }
 
-func (c *Covers) preview(ctx context.Context, path string, page int, version string, priority renderPriority) ([]byte, error) {
+func (c *Covers) preview(ctx context.Context, path string, page int, version string, priority renderPriority, window *IndexWindow) ([]byte, error) {
 	epoch := c.epoch.Load()
 	cached := func() ([]byte, error) {
 		if version == "" {
@@ -170,7 +187,7 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 				return hit, err
 			}
 		}
-		data, err := c.budget.renderThumbnail(ctx, path, page, priority, nil)
+		data, err := c.budget.thumbnail(ctx, path, page, priority, nil, window)
 		if err != nil || version == "" || priority == backfill {
 			return data, err
 		}

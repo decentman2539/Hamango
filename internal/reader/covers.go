@@ -124,6 +124,10 @@ func noteCache(ctx context.Context, hit bool) {
 // For an automatic front cover, firstPreview receives the uncropped page
 // from the same decode. A nil destination requests an ordinary thumbnail.
 func (b *renderBudget) renderThumbnail(ctx context.Context, path string, page int, priority renderPriority, firstPreview *[]byte) ([]byte, error) {
+	return b.thumbnail(ctx, path, page, priority, firstPreview, nil)
+}
+
+func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, priority renderPriority, firstPreview *[]byte, window *IndexWindow) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -144,7 +148,12 @@ func (b *renderBudget) renderThumbnail(ctx context.Context, path string, page in
 	}
 	var volume *archive.Volume
 	var err error
-	if priority == backfill {
+	if window != nil {
+		if window.volume == nil {
+			window.volume, err = archive.Open(path)
+		}
+		volume = window.volume
+	} else if priority == backfill {
 		// One-off scans should not evict the reader's active books.
 		volume, err = archive.Open(path)
 	} else {
@@ -153,7 +162,9 @@ func (b *renderBudget) renderThumbnail(ctx context.Context, path string, page in
 	if err != nil {
 		return nil, err
 	}
-	defer volume.Close()
+	if window == nil {
+		defer volume.Close()
+	}
 	if page < 1 || page > len(volume.Pages) {
 		return nil, errors.New("封面页不存在")
 	}
@@ -175,8 +186,8 @@ func (b *renderBudget) renderThumbnail(ctx context.Context, path string, page in
 			return result.Bytes(), err
 		}
 	}
-	size, window := file.PreviewBytes()
-	return b.withDecode(ctx, priority, size, window, func(opts archive.DecodeOptions) ([]byte, error) {
+	size, memory := file.PreviewBytes()
+	return b.withDecode(ctx, priority, size, memory, func(opts archive.DecodeOptions) ([]byte, error) {
 		return b.decodeImage(file.Open, archive.MaxScaledPagePixels, priority, opts, firstPreview)
 	})
 }

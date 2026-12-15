@@ -1,18 +1,31 @@
 package catalog
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"image"
 	"image/jpeg"
+	"mangagopher/internal/archive"
 	"math/rand/v2"
+	"os"
 	"slices"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
+type samplePages func(context.Context, int) ([]byte, error)
+
+func (p samplePages) Page(ctx context.Context, n int) ([]byte, error) { return p(ctx, n) }
+func (p samplePages) Close()                                          {}
+func testWorkPages(preview func(context.Context, Book, int) ([]byte, error)) workPreview {
+	return func(b Book, _ string) WorkPreviews {
+		return samplePages(func(ctx context.Context, n int) ([]byte, error) { return preview(ctx, b, n) })
+	}
+}
 func workImage(seed, scale int, mark bool) []byte {
 	im := image.NewGray(image.Rect(0, 0, 16*scale, 16*scale))
 	for y := 0; y < im.Rect.Dy(); y++ {
@@ -50,10 +63,24 @@ func TestPageEvidence(t *testing.T) {
 	}
 }
 
+func touchSampleFile(t *testing.T, b *Book) {
+	t.Helper()
+	tm := b.version.Modified.Add(2 * time.Second)
+	if err := os.Chtimes(b.Path, tm, tm); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(b.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.version.Modified = info.ModTime()
+	b.version.Stamp = archive.FileVersion(info)
+}
+
 func TestWorkAliasRefresh(t *testing.T) {
 	var cache workCache
 	s, lib, root, a, b := recommendationFixture(t)
-	fixture(t, root, "Orbit 2.cbz")
+	workFixture(t, root, "Orbit 2.cbz")
 	if _, err := lib.Refresh(); err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +116,7 @@ func TestWorkAliasRefresh(t *testing.T) {
 		if err := s.WarmRecommendations(ctx, lib); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.matchWorks(ctx, lib, preview, &cache); err != nil {
+		if err := s.matchWorks(ctx, lib, testWorkPages(preview), &cache); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -102,7 +129,7 @@ func TestWorkAliasRefresh(t *testing.T) {
 		t.Fatal("redecoded cached pages", calls.Load())
 	}
 	lib.mu.Lock()
-	lib.books[lib.byID[a]].version.Stamp = "replacement"
+	touchSampleFile(t, &lib.books[lib.byID[a]])
 	lib.booksChanged("")
 	lib.mu.Unlock()
 	refresh()
@@ -226,7 +253,7 @@ func TestWorkCompilationAliasExpansion(t *testing.T) {
 	s, lib, root, _, _ := recommendationFixture(t)
 	titles := []string{"Voyage 1-4", "星空 4", "星空 5", "夜空 4", "星空 6", "Viaje 1-4"}
 	for i := 2; i < len(titles); i++ {
-		fixture(t, root, fmt.Sprintf("new%d.cbz", i))
+		workFixture(t, root, fmt.Sprintf("new%d.cbz", i))
 	}
 	if _, err := lib.Refresh(); err != nil {
 		t.Fatal(err)
@@ -284,7 +311,7 @@ func TestWorkCompilationAliasExpansion(t *testing.T) {
 	}
 	check := func(want int) {
 		t.Helper()
-		if err := s.matchWorks(ctx, lib, preview, &cache); err != nil {
+		if err := s.matchWorks(ctx, lib, testWorkPages(preview), &cache); err != nil {
 			t.Fatal(err)
 		}
 		idx := &s.recommendations
@@ -409,7 +436,7 @@ func TestWorkRepeatedNotices(t *testing.T) {
 func TestWorkLabelsDoNotRestartMatching(t *testing.T) {
 	s, lib, root, a, b := recommendationFixture(t)
 	for i := 0; i < 5; i++ {
-		fixture(t, root, fmt.Sprintf("extras%d.cbz", i))
+		workFixture(t, root, fmt.Sprintf("extras%d.cbz", i))
 	}
 	if _, err := lib.Refresh(); err != nil {
 		t.Fatal(err)
@@ -454,10 +481,10 @@ func TestWorkRetryWithoutCatalogEdits(t *testing.T) {
 		}
 		return workImage(33*page, 4, false), nil
 	}
-	if err := s.matchWorks(ctx, lib, preview, &cache); !errors.Is(err, errIncompleteSamples) || cache.heads != nil {
+	if err := s.matchWorks(ctx, lib, testWorkPages(preview), &cache); !errors.Is(err, errIncompleteSamples) || cache.heads != nil {
 		t.Fatal("partial pass was reported as complete", err)
 	}
-	if err := s.matchWorks(ctx, lib, preview, &cache); err != nil {
+	if err := s.matchWorks(ctx, lib, testWorkPages(preview), &cache); err != nil {
 		t.Fatal(err)
 	}
 	if calls.Load() != 2 {
@@ -465,10 +492,10 @@ func TestWorkRetryWithoutCatalogEdits(t *testing.T) {
 	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if err := s.matchWorks(cancelled, lib, preview, &cache); !errors.Is(err, context.Canceled) || cache.heads != nil {
+	if err := s.matchWorks(cancelled, lib, testWorkPages(preview), &cache); !errors.Is(err, context.Canceled) || cache.heads != nil {
 		t.Fatal("cancelled pass retained sample state", err)
 	}
-	if err := s.matchWorks(ctx, lib, preview, &cache); err != nil || calls.Load() != 2 {
+	if err := s.matchWorks(ctx, lib, testWorkPages(preview), &cache); err != nil || calls.Load() != 2 {
 		t.Fatal("lost committed samples after cancellation", err, calls.Load())
 	}
 }
@@ -479,7 +506,7 @@ func TestWorkRetryWithoutCatalogEdits(t *testing.T) {
 func TestWorkMetadataRefreshReusesFiles(t *testing.T) {
 	s, lib, root, a, b := recommendationFixture(t)
 	for i := 0; i < 65; i++ {
-		fixture(t, root, fmt.Sprintf("extra-%d-sample.cbz", i))
+		workFixture(t, root, fmt.Sprintf("extra-%d-sample.cbz", i))
 	}
 	if _, err := lib.Refresh(); err != nil {
 		t.Fatal(err)
@@ -511,7 +538,7 @@ func TestWorkMetadataRefreshReusesFiles(t *testing.T) {
 		if err := s.WarmRecommendations(ctx, lib); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.matchWorks(ctx, lib, preview, &cache); err != nil {
+		if err := s.matchWorks(ctx, lib, testWorkPages(preview), &cache); err != nil {
 			t.Fatal(err)
 		}
 		if got := idx.editions[idx.books[a]][idx.books[b]]; got != want {
@@ -546,7 +573,7 @@ func TestWorkMetadataRefreshReusesFiles(t *testing.T) {
 	if calls.Load() != 0 {
 		t.Fatal("rendered after a credit change")
 	}
-	lib.books[lib.byID[b]].version.Stamp = "different"
+	touchSampleFile(t, &lib.books[lib.byID[b]])
 	idx.enqueue(b, false)
 	pass(true)
 	if calls.Load() != 5 {
@@ -581,5 +608,73 @@ func TestWorkBandOrder(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestWorkDamagedEntryRetainsOtherSamples(t *testing.T) {
+	s, lib, _, a, _ := recommendationFixture(t)
+	lib.books[lib.byID[a]].Pages = 3
+	ctx := context.Background()
+	if err := s.WarmRecommendations(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	var calls atomic.Int64
+	preview := func(_ context.Context, b Book, page int) ([]byte, error) {
+		if b.ID == a && page == 2 {
+			calls.Add(1)
+			return nil, fmt.Errorf("bad member: %w", zip.ErrFormat)
+		}
+		return workImage(33*page, 4, false), nil
+	}
+	for range 2 {
+		var cache workCache
+		if err := s.matchWorks(ctx, lib, testWorkPages(preview), &cache); err != nil {
+			t.Fatal(err)
+		}
+		if p := cache.heads[a]; p == nil || p[0] == (pagePrint{}) || p[1] != (pagePrint{}) {
+			t.Fatal("lost usable page or retained broken page")
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatal("bad entry attempts", calls.Load())
+	}
+}
+
+func TestWorkIdenticalFilesWithDifferentTitles(t *testing.T) {
+	s, lib, root, a, b := recommendationFixture(t)
+	workFixture(t, root, "Forest 2.cbz")
+	if _, err := lib.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	copyBook, original := &lib.books[lib.byID[b]], &lib.books[lib.byID[a]]
+	copyBook.digest, copyBook.Bytes = original.digest, original.Bytes
+	ctx := context.Background()
+	if err := s.WarmRecommendations(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	idx := &s.recommendations
+	blank := func(_ context.Context, b Book, page int) ([]byte, error) { return workImage(14, 4, false), nil }
+	if err := s.matchWorks(ctx, lib, testWorkPages(blank), &workCache{}); err != nil {
+		t.Fatal(err)
+	}
+	all := func(string) bool { return true }
+	f := idx.family(idx.books[a].workID, all)
+	if len(f.books) != 3 {
+		t.Fatalf("missing alternate title, got %d", len(f.books))
+	}
+	h, leaders := f.editions.cluster(f.books)
+	if len(h) != 2 || leaders[idx.books[a]] == nil || leaders[idx.books[a]] != leaders[idx.books[b]] {
+		t.Fatal("exact copy needs one visible representative")
+	}
+	lib.books[lib.byID[b]].digest = ""
+	lib.booksChanged("")
+	if err := s.WarmRecommendations(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.matchWorks(ctx, lib, testWorkPages(blank), &workCache{}); err != nil {
+		t.Fatal(err)
+	}
+	if f := idx.family(idx.books[b].workID, all); len(f.books) != 1 {
+		t.Fatal("stale identity after replacement")
 	}
 }

@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"database/sql"
@@ -134,7 +135,14 @@ func samePages(a, b workPrint, budget int) bool {
 	return false
 }
 
-type workPreview func(context.Context, Book, int) ([]byte, error)
+// WorkPreviews owns one sequential sample window. Implementations must
+// yield the decoding budget between pages and release the archive on Close.
+type WorkPreviews interface {
+	Page(context.Context, int) ([]byte, error)
+	Close()
+}
+
+type workPreview func(Book, string) WorkPreviews
 
 // The matcher is independent of foreground index refreshes. Only successful
 // publications wake it, and a new publication supersedes a stale pass.
@@ -393,6 +401,51 @@ func titleEvidence(ctx context.Context, groups map[string][]*indexedBook) ([]wor
 	return titles, excerpts
 }
 
+// An exact file can have different titles and no usable opening artwork.
+// One witness per library keeps the graph connected under permission filters
+// even when the first copy belongs to a library the reader cannot access.
+func exactEvidence(candidates map[string]*indexedBook) []workLink {
+	first := make(map[string]*indexedBook, len(candidates))
+	copies := map[string][]*indexedBook{}
+	for _, b := range candidates {
+		if b.digest == "" {
+			continue
+		}
+		a := first[b.digest]
+		if a == nil {
+			first[b.digest] = b
+			continue
+		}
+		if !a.sameFile(b) {
+			continue
+		}
+		if copies[b.digest] == nil {
+			copies[b.digest] = []*indexedBook{a}
+		}
+		copies[b.digest] = append(copies[b.digest], b)
+	}
+	var links []workLink
+	for _, group := range copies {
+		slices.SortFunc(group, func(a, b *indexedBook) int { return strings.Compare(a.id, b.id) })
+		anchors := map[string]*indexedBook{}
+		for _, b := range group {
+			if a := anchors[b.library]; a != nil {
+				if a.workID != b.workID {
+					links = append(links, workLink{a, b})
+				}
+				continue
+			}
+			for _, a := range anchors {
+				if a.workID != b.workID {
+					links = append(links, workLink{a, b})
+				}
+			}
+			anchors[b.library] = b
+		}
+	}
+	return links
+}
+
 type windowReader struct {
 	sample func(*indexedBook, int) (*workPrint, error)
 	save   func([]workWindow, []*workPrint) error
@@ -407,7 +460,7 @@ func (idx *recommendationIndex) staleMatch(ctx context.Context, revision uint64)
 	return revision != idx.matchRevision
 }
 
-// Work in bounded batches. IndexPreview additionally enforces the shared
+// Work in bounded batches. IndexPreviews additionally enforces the shared
 // CPU and memory budgets and stops admitting work behind a foreground read.
 func readWindows(queue []workWindow, read windowReader, stale func() bool, accept func(workWindow, *workPrint)) error {
 	for len(queue) > 0 {
@@ -511,11 +564,25 @@ func (s *Tags) matchWorks(ctx context.Context, lib *Library, preview workPreview
 			incomplete.Store(true)
 			return nil, nil
 		}
+		start := time.Now()
+		recordFailure := func(at time.Time, page int, err error) {
+			if failed.Add(1) == 1 {
+				obs.Event(ctx, "index.work_page", at, err, slog.String("book_id", b.id), slog.Int("page", page))
+			}
+		}
+		stamp, err := book.CheckedStamp()
+		if err != nil {
+			incomplete.Store(true)
+			recordFailure(start, first, err)
+			return nil, nil
+		}
+		pages := preview(book, stamp)
+		defer pages.Close()
 		var p workPrint
 		retry := false
 		for i := 0; i < min(len(p), book.Pages-first+1); i++ {
 			pageStart := time.Now()
-			data, err := preview(ctx, book, first+i)
+			data, err := pages.Page(ctx, first+i)
 			if err == nil {
 				p[i], err = fingerprint(data)
 			}
@@ -523,11 +590,17 @@ func (s *Tags) matchWorks(ctx context.Context, lib *Library, preview workPreview
 				if ctx.Err() != nil {
 					return nil, ctx.Err()
 				}
-				retry = retry || !errors.Is(err, archive.ErrFullFrameLimit)
-				if failed.Add(1) == 1 {
-					obs.Event(ctx, "index.work_page", pageStart, err, slog.String("book_id", b.id), slog.Int("page", first+i))
+				// A malformed ZIP entry or a known decode limit remains bad
+				// until this file changes. Keep the other four page votes.
+				if !errors.Is(err, archive.ErrFullFrameLimit) && !errors.Is(err, zip.ErrFormat) && !errors.Is(err, zip.ErrChecksum) {
+					retry = true
 				}
+				recordFailure(pageStart, first+i, err)
 			}
+		}
+		if _, err := book.CheckedStamp(); err != nil {
+			retry = true
+			recordFailure(start, first, err)
 		}
 		if retry {
 			incomplete.Store(true)
@@ -535,14 +608,28 @@ func (s *Tags) matchWorks(ctx context.Context, lib *Library, preview workPreview
 		}
 		return &p, nil
 	}
+	phase := "aliases"
+	started := time.Now()
+	last := started
+	checked := 0
 	read := windowReader{sample: sample, save: func(batch []workWindow, prints []*workPrint) error {
-		return s.storePrints(ctx, batch, prints)
+		if err := s.storePrints(ctx, batch, prints); err != nil {
+			return err
+		}
+		checked += len(batch)
+		if time.Since(last) >= time.Minute {
+			obs.Event(ctx, "index.work_progress", started, nil, slog.Uint64("revision", revision), slog.String("phase", phase), slog.Int("checked_windows", checked), slog.Int64("failed_pages", failed.Load()))
+			last = time.Now()
+		}
+		return nil
 	}}
 	pass := cache.take(candidates)
 	used := make(map[workWindow]bool)
 	if err := s.matchAliases(ctx, revision, groups, candidates, &pass, used, read, &failed); err != nil {
 		return err
 	}
+	phase, started, checked = "editions", time.Now(), 0
+	last = started
 	if err := s.matchEditions(ctx, revision, &pass, used, read, &failed); err != nil {
 		return err
 	}
@@ -579,6 +666,7 @@ func (s *Tags) matchAliases(ctx context.Context, revision uint64, groups map[str
 	prints, windows := pass.heads, pass.windows
 	cached = len(prints)
 	evidence, excerpts := titleEvidence(ctx, groups)
+	evidence = append(evidence, exactEvidence(candidates)...)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
@@ -621,7 +709,7 @@ func (s *Tags) matchAliases(ctx context.Context, revision uint64, groups map[str
 		idx.mu.Unlock()
 	}
 	stale := func() bool { return idx.staleMatch(ctx, revision) }
-	if cached > 0 && (cached < len(candidates) || len(excerpts) > 0) {
+	if (cached > 0 || len(evidence) > 0) && (cached < len(candidates) || len(excerpts) > 0) {
 		publish(false)
 	}
 	// Exponentially spaced updates expose early matches during large initial imports.

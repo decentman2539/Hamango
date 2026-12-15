@@ -11,6 +11,13 @@ import (
 	"mangagopher/internal/reader"
 )
 
+// Different titles in these tests represent distinct files. The generic
+// one-page archive is otherwise byte-identical across the whole fixture.
+func workFixture(t *testing.T, root, name string) {
+	t.Helper()
+	archiveFixture(t, root, name, name)
+}
+
 func recommendationFixture(t *testing.T) (*Tags, *Library, string, string, string) {
 	t.Helper()
 	store, err := OpenTags(filepath.Join(t.TempDir(), "catalog.db"))
@@ -22,8 +29,8 @@ func recommendationFixture(t *testing.T) (*Tags, *Library, string, string, strin
 		t.Fatal(err)
 	}
 	root := t.TempDir()
-	fixture(t, root, "Forest.cbz")
-	fixture(t, root, "Moon.cbz")
+	workFixture(t, root, "Forest.cbz")
+	workFixture(t, root, "Moon.cbz")
 	lib, err := Load(root, store.db)
 	if err != nil {
 		t.Fatal(err)

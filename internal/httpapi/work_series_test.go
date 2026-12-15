@@ -39,7 +39,7 @@ func TestWorkSeriesScopeAndPaging(t *testing.T) {
 	}
 	add := func(dir, title string) {
 		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, title+".pdf"), data, 0600); err != nil {
+		if err := os.WriteFile(filepath.Join(dir, title+".pdf"), append(data, ("\n% "+title+"\n")...), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -32,7 +32,7 @@ docker logs --since 2h MangaGopher 2>&1 |
 
 ```sh
 journalctl --user -u mangagopher.service --since '1 hour ago' -o cat |
-  jq -Rc 'fromjson? | select(.msg=="scan.finish" or .msg=="index.tags" or .msg=="index.recommendations" or .msg=="index.work_aliases" or .msg=="index.work_editions" or .msg=="index.work_retry" or .msg=="index.work_page" or .msg=="covers.warm")'
+  jq -Rc 'fromjson? | select(.msg=="scan.finish" or .msg=="index.tags" or .msg=="index.recommendations" or .msg=="index.work_aliases" or .msg=="index.work_editions" or .msg=="index.work_progress" or .msg=="index.work_retry" or .msg=="index.work_page" or .msg=="covers.warm")'
 journalctl --user -u mangagopher.service --since '1 hour ago' -o cat |
   jq -Rc --arg run '替换为运行号' 'fromjson? | select(.run_id==$run)'
 ```
@@ -59,7 +59,7 @@ docker logs --since 1h MangaGopher 2>&1 |
 | 标签筛选慢或未更新 | 先看 `index.tags` 的 `revision`、`initial`、`changed`、`books`、`tags` 和 `duration_ms`。卷册与系列的 `http.request` 中，`tag_match_ms` 包含版本检查、必要的刷新和求交，`tag_candidates` 为其他 SQL 条件生效前的候选数。两者都不记录标签内容。 |
 | 收藏、稍后阅读或合集不符 | 查 `/api/me/marks/{kind}`、`/api/work-series`、`/api/manual-series` 以及成员路由的 `http.summary` 和 `http.request`。列表查 `query_ms`，合集另有 `items`，手动保存查 `save_ms` 和 409 版本冲突。个人标记成功写入返回 204。先核对当前账号可读范围和卷册是否在线。日志不记录搜索词、集合名及成员列表。 |
 | 自动合集的版本合并异常 | 在同轮 `index.work_aliases` 后查 `index.work_editions`。`families` 为包含至少两本的候选作品组数，`reused_families` 和 `reused_matches` 分别统计整组复用的组数和其中的直接相似对数。其余数量只计算重新比较的组。`pairs` 是其中页数接近的候选对数。`filtered_families` 统计完成指纹筛选的大组，`pruned_pairs` 是其中排除的书对数。`filter_fallbacks` 记录因指纹碰撞或候选过多而恢复完整比较的组数。小组直接比较，不计为回退。发布成功时，`pairs` 减去 `pruned_pairs` 是进入有序对齐的书对数。`verified` 是进入最终核对的对数，`matches` 统计直接相似的书籍对。`cached` 和 `generated` 统计本阶段复用与新取的五页采样块，包含复用开头的指纹。`published` 表示本轮是否发布。检查 `duration_ms`、`failed_pages` 和同阶段第一条 `index.work_page`。 |
-| 采样失败后跟踪重试 | 查同时间的 index.work_page、阶段汇总和 index.work_retry。attempt 从 1 开始，delay 为下一次尝试的等待时间。普通页面失败仅重试两次，数据库故障退避上限五分钟。新一轮书目变更可以打断等待。普通标签增量更新不再触发图片匹配。 |
+| 采样失败后跟踪重试 | 长时间冷启动按分钟查看 index.work_progress 的 phase、checked_windows（本阶段尝试过的五页块数）和 failed_pages。ZIP 目录格式或 CRC 损坏、确定性解码上限按缺页保存其余指纹，文件变化后重采。查同时间的 index.work_page、阶段汇总和 index.work_retry。attempt 从 1 开始，delay 为下一次尝试的等待时间。普通页面失败仅重试两次，数据库故障退避上限五分钟。新一轮书目变更可以打断等待。普通标签增量更新不再触发图片匹配。 |
 | 多语言作品仍分散 | 在 `index.recommendations` 发布后查 `index.work_aliases`。`revision` 是本进程的匹配轮次，`cached` 和 `generated` 记录复用与新处理的本数，`candidates` 为候选书数。`memory_hit` 表示本轮从内存复用指纹，`bands_hit` 表示复用涉及无署名书的候选对。未命中时仍可复用 SQLite 的采样。`excerpt_cached`、`excerpt_generated` 分别记录复用和新增的合订本内页采样组数，每组最多五页。`excerpt_matches` 是通过内页复核的书籍对数，可能有多个版本指向同一作品。`pairs` 是最后一次匹配开头指纹的比较次数，`links` 是标题、开头和内页证据按作品和书库对去重后的关联数，`published` 表示该轮最终结果已发布。若为 false，检查取消、失败或后续轮次。`failed_pages` 非零时按同轮首条 `index.work_page` 的 `book_id`、`page` 排查。重启复用已跳过超限页的指纹时不重复计错。不要记录原图、指纹、搜索词、标题或标签内容。 |
 | 编辑后推荐或自动合集没有更新 | `index.recommendations` 给出修订号、首次构建、是否重建、变更数、书目和倒排键数量。后台合并多次编辑，一次刷新可能对应多个请求。错误时查同名事件后续重试结果。 |
 | 个别封面预热失败 | 对照 `covers.warm`、`stage.summary` 和限流后的 `image.codec`。按 `book_id` 检查卷册，`corrupt_deflate` 表示压缩流异常，`archive_checksum` 表示 ZIP 校验失败。遇到 `unexpected_eof` 先核对解压长度，再检查图像本身。单条明细不能代表失败总量。 |

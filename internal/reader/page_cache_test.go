@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -179,5 +181,32 @@ func TestPageCacheClearDuringRender(t *testing.T) {
 	}
 	if count, _, err := c.pageStats(ctx, "page_previews"); err != nil || count != 0 {
 		t.Fatalf("work queued before clear repopulated %d entries, %v", count, err)
+	}
+}
+
+func TestIndexPreviewSharesOpenWindow(t *testing.T) {
+	c := testCovers(t)
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "sample.cbz")
+	data, err := os.ReadFile("testdata/jpeg-orientation.cbz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	window := c.IndexPreviews("book", path, "version", "stamp")
+	defer window.Close()
+	if _, err = window.Page(ctx, 2); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Rename(path, path+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if page, err := window.Page(ctx, 3); err != nil || len(page) == 0 {
+		t.Fatalf("reopened same archive: %v", err)
+	}
+	if count, _, err := c.pageStats(ctx, "page_previews"); err != nil || count != 0 {
+		t.Fatalf("polluted preview cache: %d %v", count, err)
 	}
 }

@@ -112,7 +112,7 @@ func TestWorkSeriesIncrementalChanges(t *testing.T) {
 	all := func(string) bool { return true }
 	for i := 0; i < 24; i++ {
 		for vol := 1; vol <= 2; vol++ {
-			fixture(t, root, fmt.Sprintf("Story %c Vol. %d.cbz", 'A'+i, vol))
+			workFixture(t, root, fmt.Sprintf("Story %c Vol. %d.cbz", 'A'+i, vol))
 		}
 	}
 	if _, err := lib.Refresh(); err != nil {

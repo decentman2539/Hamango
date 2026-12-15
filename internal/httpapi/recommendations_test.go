@@ -35,7 +35,7 @@ func TestRecommendationScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	for file, dir := range map[string]string{"Moon.pdf": root, "Moon 2.pdf": root, "Moon 3.pdf": root, "[A] Moon 1.pdf": other} {
-		if err = os.WriteFile(filepath.Join(dir, file), data, 0600); err != nil {
+		if err = os.WriteFile(filepath.Join(dir, file), append(data, ("\n% "+file+"\n")...), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}

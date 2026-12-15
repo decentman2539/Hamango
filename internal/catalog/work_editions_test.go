@@ -13,8 +13,8 @@ import (
 func TestWorkContentClusters(t *testing.T) {
 	var cache workCache
 	s, lib, root, a, b := recommendationFixture(t)
-	fixture(t, root, "Orbit 1.cbz")
-	fixture(t, root, "Orbit 1-4.cbz")
+	workFixture(t, root, "Orbit 1.cbz")
+	workFixture(t, root, "Orbit 1-4.cbz")
 	if _, err := lib.Refresh(); err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestWorkContentClusters(t *testing.T) {
 	all := func(string) bool { return true }
 	check := func() {
 		t.Helper()
-		if err := s.matchWorks(ctx, lib, preview, &cache); err != nil {
+		if err := s.matchWorks(ctx, lib, testWorkPages(preview), &cache); err != nil {
 			t.Fatal(err)
 		}
 		rows, n, err := s.WorkSeriesPage(ctx, lib, all, CollectionFilter{}, 0, 24)
@@ -307,7 +307,7 @@ func TestWorkShortEditionCoverage(t *testing.T) {
 func TestWorkEditionRefreshSplitAndRejoin(t *testing.T) {
 	s, lib, root, a, b := recommendationFixture(t)
 	for i := 0; i < 4; i++ {
-		fixture(t, root, fmt.Sprintf("sample-%d.cbz", i))
+		workFixture(t, root, fmt.Sprintf("sample-%d.cbz", i))
 	}
 	if _, err := lib.Refresh(); err != nil {
 		t.Fatal(err)
@@ -335,7 +335,7 @@ func TestWorkEditionRefreshSplitAndRejoin(t *testing.T) {
 		if err := s.WarmRecommendations(ctx, lib); err != nil {
 			t.Fatal(err)
 		}
-		if err := s.matchWorks(ctx, lib, preview, &cache); err != nil {
+		if err := s.matchWorks(ctx, lib, testWorkPages(preview), &cache); err != nil {
 			t.Fatal(err)
 		}
 		if idx.editions[idx.books[a]][idx.books[b]] != want {
@@ -366,5 +366,27 @@ func TestWorkEditionRefreshSplitAndRejoin(t *testing.T) {
 	pass(true)
 	if calls.Load() != 50 {
 		t.Fatal("expected to resample only the retired non-opening windows", calls.Load())
+	}
+}
+
+func TestWorkIdenticalCopiesNeedNoInteriorPages(t *testing.T) {
+	ctx := context.Background()
+	var store Tags
+	idx := &store.recommendations
+	var books []*indexedBook
+	for i := range 4 {
+		b := indexRecommendation(recommendationInput{id: fmt.Sprint(i), title: "Moon", digest: "identical", pages: 1500}, nil)
+		books = append(books, b)
+	}
+	if err := idx.publish(ctx, books, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	var failed, calls atomic.Int64
+	read := windowReader{sample: func(b *indexedBook, first int) (*workPrint, error) { calls.Add(1); return new(workPrint), nil }}
+	if err := store.matchEditions(ctx, idx.matchRevision, &workCache{windows: editionSamples{}}, map[workWindow]bool{}, read, &failed); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("decoded %d redundant windows", calls.Load())
 	}
 }

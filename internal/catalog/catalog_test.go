@@ -15,6 +15,11 @@ import (
 
 func fixture(t testing.TB, dir, name string) {
 	t.Helper()
+	archiveFixture(t, dir, name, "")
+}
+
+func archiveFixture(t testing.TB, dir, name, comment string) {
+	t.Helper()
 	path := filepath.Join(dir, name)
 	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 		t.Fatal(err)
@@ -24,6 +29,9 @@ func fixture(t testing.TB, dir, name string) {
 		t.Fatal(err)
 	}
 	z := zip.NewWriter(file)
+	if err = z.SetComment(comment); err != nil {
+		t.Fatal(err)
+	}
 	if _, err = z.Create("1.png"); err != nil {
 		t.Fatal(err)
 	}

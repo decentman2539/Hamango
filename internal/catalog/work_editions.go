@@ -98,11 +98,17 @@ func (idx *recommendationIndex) editionFamilies(ctx context.Context, revision ui
 		}
 		f := idx.family(id, func(string) bool { return true })
 		maps.Copy(seen, f.keys)
-		if len(f.books) > 1 {
+		// If every copy is byte-identical, cluster already has an exact
+		// answer for every access scope. Avoid all interior reads.
+		if len(f.books) > 1 && !allExactCopies(f.books) {
 			families = append(families, slices.Clone(f.books))
 		}
 	}
 	return families
+}
+
+func allExactCopies(books []*indexedBook) bool {
+	return !slices.ContainsFunc(books[1:], func(b *indexedBook) bool { return !books[0].sameFile(b) })
 }
 
 func plausible(a, b *indexedBook) bool {

@@ -318,7 +318,16 @@ func (lib *Library) BackfillDigests(ctx context.Context) (result error) {
 		obs.Event(ctx, event, started, err, slog.Int("total", len(pending)), slog.Int("checked", checked),
 			slog.Int("failed", failed), slog.Int64("bytes", bytes))
 	}
-	defer func() { progress("catalog.digests", result) }()
+	defer func() {
+		// Coalesce the entire backfill into one index refresh. The matcher can
+		// keep sampling while the digester is still traversing large files.
+		if checked > failed {
+			lib.mu.Lock()
+			lib.booksChanged("")
+			lib.mu.Unlock()
+		}
+		progress("catalog.digests", result)
+	}()
 	last := started
 	var firstErr error
 	var digester archiveDigester

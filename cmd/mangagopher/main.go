@@ -149,12 +149,8 @@ func run() int {
 		matchesDone := make(chan struct{})
 		go func() {
 			defer close(matchesDone)
-			tags.RunWorkMatching(stopping, lib, func(ctx context.Context, b catalog.Book, page int) ([]byte, error) {
-				stamp, err := b.CheckedStamp()
-				if err != nil {
-					return nil, err
-				}
-				return covers.IndexPreview(ctx, b.ID, b.Path, b.FileVersion(), page, stamp)
+			tags.RunWorkMatching(stopping, lib, func(b catalog.Book, stamp string) catalog.WorkPreviews {
+				return covers.IndexPreviews(b.ID, b.Path, b.FileVersion(), stamp)
 			})
 		}()
 		tags.RunIndexes(stopping, lib, nil)

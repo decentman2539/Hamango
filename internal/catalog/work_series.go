@@ -111,7 +111,26 @@ func (s *Tags) SetManualSeries(groups []ManualSeries) {
 // The largest visible copy leads each cluster. Require direct evidence
 // against every member, so a compilation cannot bridge unrelated editions.
 func (links editionLinks) cluster(books []*indexedBook) ([]*indexedBook, map[*indexedBook]*indexedBook) {
-	if !slices.ContainsFunc(books, func(b *indexedBook) bool { return len(links[b]) > 0 }) {
+	// Resolve byte-identical editions after filtering for this account.
+	// Only one visible copy needs to participate in the similarity graph.
+	seen := map[string]*indexedBook{}
+	var copies map[*indexedBook]*indexedBook
+	hasLinks := false
+	for _, b := range books {
+		hasLinks = hasLinks || len(links[b]) > 0
+		if b.digest == "" {
+			continue
+		}
+		if a := seen[b.digest]; a != nil && a.sameFile(b) {
+			if copies == nil {
+				copies = map[*indexedBook]*indexedBook{}
+			}
+			copies[b] = a
+		} else {
+			seen[b.digest] = b
+		}
+	}
+	if !hasLinks && copies == nil {
 		return books, nil
 	}
 	order := slices.Clone(books)
@@ -119,7 +138,7 @@ func (links editionLinks) cluster(books []*indexedBook) ([]*indexedBook, map[*in
 	heads := make(map[*indexedBook]*indexedBook)
 	groups := make(map[*indexedBook][]*indexedBook)
 	for _, b := range order {
-		if len(links[b]) == 0 {
+		if copies[b] != nil || len(links[b]) == 0 {
 			continue
 		}
 		var best *indexedBook
@@ -137,6 +156,12 @@ func (links editionLinks) cluster(books []*indexedBook) ([]*indexedBook, map[*in
 		heads[b] = best
 		groups[best] = append(groups[best], b)
 	}
+	for b, a := range copies {
+		if heads[a] == nil {
+			heads[a] = a
+		}
+		heads[b] = heads[a]
+	}
 	result := order[:0]
 	for _, b := range books {
 		if heads[b] == nil || heads[b] == b {
@@ -144,6 +169,10 @@ func (links editionLinks) cluster(books []*indexedBook) ([]*indexedBook, map[*in
 		}
 	}
 	return result, heads
+}
+
+func (a *indexedBook) sameFile(b *indexedBook) bool {
+	return a.digest != "" && a.digest == b.digest && a.pages == b.pages && a.bytes == b.bytes
 }
 
 func compareVolume(a, b *indexedBook) int {

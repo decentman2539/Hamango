@@ -13,9 +13,9 @@ import (
 )
 
 type recommendationInput struct {
-	id, library, title, writer, penciller, number, stamp string
-	pages                                                int
-	bytes                                                int64
+	id, library, title, writer, penciller, number, stamp, digest string
+	pages                                                        int
+	bytes                                                        int64
 }
 
 type indexedBook struct {
@@ -123,7 +123,7 @@ func recommendationFields(b *Book) recommendationInput {
 	if stamp == "" {
 		stamp = b.FileVersion()
 	}
-	return recommendationInput{b.ID, b.LibraryID, b.Title, b.Writer, b.Penciller, b.Number, stamp, b.Pages, b.Bytes}
+	return recommendationInput{b.ID, b.LibraryID, b.Title, b.Writer, b.Penciller, b.Number, stamp, b.digest, b.Pages, b.Bytes}
 }
 
 // Compare only inputs used for ranking. The builder owns the maps for
