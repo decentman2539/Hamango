@@ -13,10 +13,10 @@ import (
 )
 
 type recommendationInput struct {
-	id, library, title, writer, penciller, number, stamp, digest string
-	pages                                                        int
-	bytes                                                        int64
-	excludeWork                                                  bool
+	id, library, series, title, writer, penciller, number, stamp, digest string
+	pages                                                                int
+	bytes                                                                int64
+	excludeWork                                                          bool
 }
 
 type indexedBook struct {
@@ -133,7 +133,7 @@ func recommendationFields(b *Book) recommendationInput {
 	if stamp == "" {
 		stamp = b.FileVersion()
 	}
-	return recommendationInput{b.ID, b.LibraryID, b.Title, b.Writer, b.Penciller, b.Number, stamp, b.digest, b.Pages, b.Bytes, false}
+	return recommendationInput{b.ID, b.LibraryID, b.Series, b.Title, b.Writer, b.Penciller, b.Number, stamp, b.digest, b.Pages, b.Bytes, false}
 }
 
 // Compare only inputs used for ranking. The builder owns the maps for
@@ -359,7 +359,7 @@ func (s *Tags) buildRecommendations(ctx context.Context, lib *Library, reset boo
 			// A volume or title edit doesn't change normalized creators and tags.
 			b := *old
 			b.recommendationInput = in
-			if old.title != in.title || old.number != in.number || old.pages != in.pages || old.excludeWork != in.excludeWork {
+			if old.title != in.title || old.series != in.series || old.number != in.number || old.pages != in.pages || old.excludeWork != in.excludeWork {
 				b.indexTitle()
 			}
 			updates[offset+i] = &b

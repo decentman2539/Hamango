@@ -33,6 +33,12 @@ func (s *Tags) WorkVersion() uint64 {
 // artists, then groups, then the release prefix when credits are absent.
 func (b *indexedBook) indexWork(title, prefix string) {
 	b.workID, b.workName, b.workCreator = "", "", ""
+	// A complete profile can open with any of its author's works. Never
+	// use that opening as a link between otherwise unrelated publications.
+	if b.profileArchive(title, prefix) {
+		b.key, b.stem, b.pairs = "", "", nil
+		return
+	}
 	// Placeholder names from personal archives and metadata tools cannot
 	// identify a series. A named copy may still identify them by its pages.
 	if b.placeholderTitle(prefix) {
@@ -76,6 +82,21 @@ func (b *indexedBook) indexWork(title, prefix string) {
 			}
 		}
 	}
+}
+
+func (b *indexedBook) profileArchive(title, prefix string) bool {
+	if prefix == "pixiv" && profileSuffix.MatchString(title) ||
+		(prefix == "artist" || prefix == "アーティスト") && !strings.ContainsAny(title, " \t　") {
+		return true
+	}
+	// Untagged copies such as [Sky]/Sky.1 have no independent title.
+	if len(b.series) > 2 && b.series[0] == '[' && b.series[len(b.series)-1] == ']' {
+		name := b.series[1 : len(b.series)-1]
+		if rest, ok := strings.CutPrefix(title, name); ok && len(rest) >= 2 && len(rest) <= 4 && rest[0] == '.' {
+			return strings.Trim(rest[1:], "0123456789") == ""
+		}
+	}
+	return false
 }
 
 func (b *indexedBook) placeholderTitle(prefix string) bool {

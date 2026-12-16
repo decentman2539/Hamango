@@ -231,16 +231,23 @@ func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, pri
 	return nil, err
 }
 
-// A truncated download can have a valid ZIP checksum. Search the whole
-// failed JPEG, including across buffer boundaries and before padding.
+// A complete embedded thumbnail can precede a truncated primary image.
+// An end marker only counts if no later scan starts, even across reads.
 type jpegEndMarker struct {
 	ff, found bool
 }
 
 func (m *jpegEndMarker) Write(p []byte) (int, error) {
-	if len(p) > 0 && !m.found {
-		m.found = m.ff && p[0] == 0xd9 || bytes.Contains(p, []byte{0xff, 0xd9})
-		m.ff = p[len(p)-1] == 0xff
+	for _, b := range p {
+		if m.ff {
+			switch b {
+			case 0xda:
+				m.found = false
+			case 0xd9:
+				m.found = true
+			}
+		}
+		m.ff = b == 0xff
 	}
 	return len(p), nil
 }

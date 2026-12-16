@@ -20,6 +20,7 @@ var editionSuffix = regexp.MustCompile(`(?i)(?:\s+(?:` + compilation + `|[无無
 var collectionEnd = regexp.MustCompile(`(?i)\s+` + compilation + `$`)
 var releaseCredit = regexp.MustCompile(`(?i)[])]\s+(?:x[0-9]{3,5}|[^\s()\[\]]{0,16}(?:[汉漢]化[组組]|[無无]修正化))$`)
 var rangeNotes = regexp.MustCompile(`([0-9]+\s*[-+~〜–—]\s*[0-9]+)(?:全|\+[^0-9].*|[無无]修.*)$`)
+var profileSuffix = regexp.MustCompile(`\s+\([0-9]{5,12}\)(?:\s+[0-9]{4}[./-][0-9]{1,2}[./-][0-9]{1,2})?(?:\.[0-9]{1,3})?$`)
 
 var bareVolume = regexp.MustCompile("^" + volumeSuffix + "$")
 var seriesNumber = regexp.MustCompile(volumeSuffix + `[)\]]?$`)

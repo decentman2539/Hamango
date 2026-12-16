@@ -265,8 +265,13 @@ func TestIndexPreviewTruncatedImage(t *testing.T) {
 	if err := jpeg.Encode(&imageData, image.NewGray(image.Rect(0, 0, 256, 256)), nil); err != nil {
 		t.Fatal(err)
 	}
+	// A complete preview in APP1 can survive a truncated primary scan.
+	jpg := imageData.Bytes()
+	segment := len(jpg) + 2
+	withPreview := append([]byte{0xff, 0xd8, 0xff, 0xe1, byte(segment >> 8), byte(segment)}, jpg...)
+	withPreview = append(withPreview, jpg[2:len(jpg)-32]...)
 	z := zip.NewWriter(&raw)
-	for i, data := range [][]byte{nil, imageData.Bytes()[:imageData.Len()-32], imageData.Bytes()} {
+	for i, data := range [][]byte{nil, jpg[:len(jpg)-32], withPreview, jpg} {
 		w, err := z.Create(fmt.Sprintf("%d.jpg", i))
 		if err != nil {
 			t.Fatal(err)
@@ -284,12 +289,12 @@ func TestIndexPreviewTruncatedImage(t *testing.T) {
 	}
 	window := testCovers(t).IndexPreviews("book", path, "version", "stamp")
 	defer window.Close()
-	for page := 1; page <= 2; page++ {
+	for page := 1; page <= 3; page++ {
 		if _, err := window.Page(context.Background(), page); !errors.Is(err, archive.ErrIncompleteImage) {
 			t.Errorf("page %d: %v", page, err)
 		}
 	}
-	if data, err := window.Page(context.Background(), 3); err != nil || len(data) == 0 {
+	if data, err := window.Page(context.Background(), 4); err != nil || len(data) == 0 {
 		t.Fatal("valid neighbor", err)
 	}
 }

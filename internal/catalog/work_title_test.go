@@ -341,6 +341,51 @@ func TestWorkReleaseNamesGuard(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkProfileArchive(t *testing.T) {
+	for _, title := range []string{"[Pixiv] Star Sky - S.S. (660275) [1234567]", "[PIXIV] 星空 (12345678) 2025.12.03", "[Pixiv] 星空 (12345678)", "[Pixiv] 星空 (12345678).1", "[Artist] SkyP2 [1234567]"} {
+		b := indexRecommendation(recommendationInput{id: "p", title: title}, nil)
+		if b.stem != "" || b.workID != "" {
+			t.Errorf("profile treated as a publication: %s", title)
+		}
+	}
+	for _, title := range []string{"[Pixiv] 星空 (2025)", "[Pixiv] 星空 (12345678) 月の旅", "星空 (12345678)", "[Artist] SkyP2 月の旅"} {
+		if indexRecommendation(recommendationInput{id: "n", title: title}, nil).stem == "" {
+			t.Errorf("lost an independently named title: %s", title)
+		}
+	}
+}
+
+func TestWorkFolderCopies(t *testing.T) {
+	for _, tc := range []struct {
+		series, name string
+		keep         bool
+	}{
+		{"[Sky]", "Sky.1", false}, {"[Sky]", "Sky.2", false},
+		{"[Sky]", "Star.1", true}, {"[Sky]", "Sky 1", true}, {"Sky", "Sky.1", true},
+	} {
+		book := Book{ID: "copy", Series: tc.series}
+		book.Title = tc.name
+		got := indexRecommendation(recommendationFields(&book), nil)
+		if (got.stem != "") != tc.keep {
+			t.Errorf("series %q title %q produced %q", tc.series, tc.name, got.stem)
+		}
+	}
+}
+
+func TestWorkBilingualHeading(t *testing.T) {
+	main := indexRecommendation(recommendationInput{id: "main", title: "青空学園放送部の物語", writer: "Sky"}, nil)
+	a := indexRecommendation(recommendationInput{id: "a", title: "青空学園放送部の物語｜星空之旅1~4", writer: "Sky"}, nil)
+	b := indexRecommendation(recommendationInput{id: "b", title: "青空学園放送部の物語｜星空之旅1~4", writer: "Sky"}, nil)
+	idx := publishTitles(t, main, a, b)
+	for _, book := range []*indexedBook{a, main} {
+		f := idx.family(book.workID, func(string) bool { return true })
+		if len(f.books) != 3 || f.id != main.workID {
+			t.Errorf("standalone title lost to a bilingual omnibus")
+		}
+	}
+}
+
 func TestWorkBranchNames(t *testing.T) {
 	for _, tc := range []struct {
 		a, b string

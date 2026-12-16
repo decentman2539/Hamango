@@ -12,6 +12,16 @@ import (
 // A branch needs the separately released main title. Do not interpret
 // arbitrary spaces or e-mail addresses as a boundary.
 func (b *indexedBook) branchName() string {
+	// A bilingual release can outnumber copies of the standalone title.
+	// Only use an already validated main title boundary before the alias.
+	if base, _, ok := strings.Cut(b.workName, "|"); ok && b.local.start == 0 {
+		name := recommendationKey(base)
+		for i := int(b.local.short); i < int(b.local.count); i++ {
+			if b.localName(i) == name {
+				return name
+			}
+		}
+	}
 	if base, sub, ok := strings.Cut(b.workName, "@"); ok && sub != "" && !strings.ContainsAny(sub, "@/") {
 		if name := recommendationKey(base); len(name) >= 6 && strings.ContainsFunc(name, unicode.IsLetter) && strings.ContainsFunc(name, unicode.IsNumber) {
 			return name
