@@ -4,6 +4,7 @@ import {useRoute, useRouter} from 'vue-router'
 import {Search} from '@lucide/vue'
 import LoadingIndicator from './LoadingIndicator.vue'
 import CatalogPagination from './CatalogPagination.vue'
+import ShelfMode from './ShelfMode.vue'
 import ReadBadge from './ReadBadge.vue'
 import {isSaving, marks, setMark, waitForMarks, type MarkKind} from './bookMarks'
 import {cardSeries, cardSubtitles, completedScan, coverURL} from './library'
@@ -77,6 +78,7 @@ async function remove(id:string) {
   <div class="wrap" :class="{'shelf-ready':!!result}">
     <div class="row personal-heading">
       <div class="heading"><h1>{{mark.title}}</h1><span v-if="result" class="shelf-count">{{result.total}} 本</span></div>
+      <ShelfMode v-if="kind==='favorite'" volumes to="/favorites/series"/>
       <label><Search :size="16" aria-hidden="true"/><input v-model="search" type="search" placeholder="搜索书名" :aria-label="'搜索'+mark.title"></label>
     </div>
     <p v-if="saveError" role="alert">{{saveError}}</p>

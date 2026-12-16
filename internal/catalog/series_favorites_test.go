@@ -1,0 +1,47 @@
+package catalog
+
+import (
+	"context"
+	"testing"
+)
+
+func TestSeriesFavoritesRegroup(t *testing.T) {
+	s, lib, _, _, _ := recommendationFixture(t)
+	ctx := context.Background()
+	if err := s.WarmRecommendations(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	idx := &s.recommendations
+	var books []*indexedBook
+	for i, title := range []string{"Moon 1", "Moon 2", "Luna 1", "Luna 2", "Luna 3"} {
+		books = append(books, indexRecommendation(recommendationInput{id: string(rune('a' + i)), title: title, library: "A"}, nil))
+	}
+	if err := idx.publish(ctx, books, nil, true); err != nil {
+		t.Fatal(err)
+	}
+	service := SeriesFavorites{Tags: s, Library: lib, User: 1, CanRead: func(string) bool { return true }}
+	a, b := SeriesTarget{ID: books[0].workID}, SeriesTarget{ID: books[2].workID}
+	yes, no := true, false
+	check := func(target SeriesTarget, set *bool, want bool) {
+		t.Helper()
+		got, err := service.Favorite(ctx, target, set)
+		if err != nil || got != want {
+			t.Fatalf("favorite %v, %v", got, err)
+		}
+	}
+	check(a, &yes, true)
+	merge := func() { idx.links = map[string][]workLink{a.ID: {{books[0], books[2]}}, b.ID: {{books[2], books[0]}}} }
+	merge()
+	check(b, nil, true)
+	idx.links = nil
+	check(b, &yes, true)
+	merge()
+	page, total, err := service.Page(ctx, CollectionFilter{Query: "moon"}, 0, 1)
+	if err != nil || total != 1 || len(page) != 1 || page[0].ID != b.ID || page[0].Count != 5 {
+		t.Fatalf("regrouped: %v %d %v", page, total, err)
+	}
+	check(b, &no, false)
+	idx.links = nil
+	check(a, nil, false)
+	check(b, nil, false)
+}

@@ -13,7 +13,12 @@ const markSchema = `
  book_id TEXT NOT NULL, user_id INTEGER NOT NULL, kind TEXT NOT NULL CHECK(kind IN ('favorite','later')),
  added INTEGER NOT NULL, PRIMARY KEY(book_id,user_id,kind)
  ) WITHOUT ROWID;
- CREATE INDEX IF NOT EXISTS marks_by_user ON book_marks(user_id,kind,added DESC,book_id);`
+ CREATE INDEX IF NOT EXISTS marks_by_user ON book_marks(user_id,kind,added DESC,book_id);
+ CREATE TABLE IF NOT EXISTS series_favorites (
+ user_id INTEGER NOT NULL, library_id TEXT NOT NULL, target TEXT NOT NULL,
+ added INTEGER NOT NULL, PRIMARY KEY(user_id,library_id,target)
+ ) WITHOUT ROWID;
+ CREATE INDEX IF NOT EXISTS series_favorites_by_time ON series_favorites(user_id,added DESC,library_id,target);`
 
 type BookMarks struct {
 	Favorite bool `json:"favorite"`

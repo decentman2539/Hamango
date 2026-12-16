@@ -1936,6 +1936,8 @@ with ZipFile('.local/library/Long Strip.cbz', 'w') as book:
     }
     if (process.argv.includes('--personal-shelves')) {
       // Byte-identical copies are a single edition, even under different titles.
+      fs.mkdirSync(path.join(temp,'.local/library', '[Demo Studio]'))
+      fs.copyFileSync(path.join(temp,'.local/library', 'Fern Valley.cbz'),path.join(temp,'.local/library','[Demo Studio]','Folder Book.cbz'))
       execFileSync('python3', ['-c', `
 from io import BytesIO
 from zipfile import ZipFile
@@ -2094,6 +2096,22 @@ with ZipFile(sys.argv[1], 'a') as book:
       await button('收藏').waitFor()
       await link('系列合集').click()
       await card(/Aurora/i).first().click()
+      await button('收藏系列').click()
+      await button('取消收藏系列').waitFor()
+      await admin.goto(base+'/#/browse-series')
+      await card('[Demo Studio]').click()
+      await button('收藏系列').click()
+      await link('我的收藏').click()
+      await link('按系列浏览').click()
+      await card('[Demo Studio]').waitFor()
+      await card('Aurora').click()
+      await button('取消收藏系列').waitFor()
+      await link('返回我的收藏').click()
+      await button('取消收藏系列 [Demo Studio]').click()
+      await card('[Demo Studio]').waitFor({state:'detached'})
+      await card('Aurora').click()
+      await button('取消收藏系列').click()
+      await button('收藏系列').waitFor()
       await card('Aurora 1').click()
       await link('查看合集').click()
       await card('Aurora 2').waitFor()
@@ -2124,6 +2142,11 @@ with ZipFile(sys.argv[1], 'a') as book:
       }
       await button('保存合集').click()
       await title('周末星空')
+      await button('收藏系列').click()
+      await button('取消收藏系列').waitFor()
+      await admin.goto(base+'/#/favorites/series?tag='+encodeURIComponent('角色:小星星'))
+      await card('周末星空').click()
+      await button('取消收藏系列').waitFor()
       await link('原作:航海').click()
       const collectionSearch=admin.getByLabel('搜索合集',{exact:true})
       await collectionSearch.fill('周末 小星')

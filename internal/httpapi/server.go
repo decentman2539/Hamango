@@ -801,7 +801,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		http.ServeFile(w, r, book.Path)
 	})
 	mux.Handle("GET /", staticFiles(http.Dir("web/dist")))
-	return withAccounts(mux, accounts, progress, lib, tags)
+	return withAccounts(mux, accounts, progress, lib, tags, collections)
 }
 
 func pageThumbnail(ctx context.Context, covers *reader.Covers, book catalog.Book, page int, stamp, key string, warm bool) ([]byte, error) {

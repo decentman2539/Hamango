@@ -22,6 +22,7 @@ const router=createRouter({history:createWebHashHistory(),routes:[
  {path:'/library/:library',component:SeriesBrowser,meta:{...scopedShelf, volumeShelf:true}},
  {path:'/library/:library/volumes',component:Shelf,meta:{...scopedShelf, volumeShelf:true}},
  {path:'/collections/:id?',component:()=>import('./Collections.vue'),meta:{...watchedCatalog,scrollList:true,volumeShelf:true,returnLabel:'返回系列合集'}},
+ {path:'/favorites/series',component:()=>import('./Collections.vue'),props:{favorites:true},meta:{...watchedCatalog,scrollList:true}},
  {path:'/favorites',component:()=>import('./PersonalShelf.vue'),props:{kind:'favorite'},meta:{...watchedCatalog,scrollList:true,volumeShelf:true,returnLabel:'返回我的收藏'}},
  {path:'/readlists',component:()=>import('./PersonalShelf.vue'),props:{kind:'later'},meta:{...watchedCatalog,scrollList:true,volumeShelf:true,returnLabel:'返回稍后阅读'}},
  {path:'/shared-lists',component:()=>import('./ReadLists.vue'),meta:{...watchedCatalog,scrollList:true}},

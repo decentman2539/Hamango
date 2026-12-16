@@ -22,7 +22,8 @@ type recommendationInput struct {
 type indexedBook struct {
 	recommendationInput
 	slot                          int
-	periodical                    bool
+	periodical, taggedSeries      bool
+	characterKey, branch          string
 	key, stem, searchTitle        string
 	workID, workName, workOrder   string
 	workCreator                   string
@@ -39,6 +40,8 @@ func (b *indexedBook) indexTitle() {
 	b.pairs = titlePairs(b.key)
 	b.indexWork(title, prefix)
 	b.local = b.localTitle(title)
+	b.characterKey, b.branch = b.characterTitle(), b.branchName()
+	b.taggedSeries = slices.Contains(b.labels, "其他:系列作品")
 	b.searchTitle = strings.ToLower(b.title)
 	if b.workName != "" && !strings.Contains(b.title, b.workName) {
 		b.searchTitle += "\x00" + strings.ToLower(b.workName)
@@ -229,7 +232,8 @@ func (idx *recommendationIndex) publish(ctx context.Context, updates, retained [
 			old := idx.books[b.id]
 			if old != nil {
 				b.slot = old.slot
-				if old.recommendationInput == b.recommendationInput && slices.Equal(old.creators, b.creators) {
+				if old.recommendationInput == b.recommendationInput && slices.Equal(old.creators, b.creators) &&
+					old.characterKey == b.characterKey && old.taggedSeries == b.taggedSeries {
 					labels = append(labels, b)
 					books[b.id] = old
 				}

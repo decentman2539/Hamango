@@ -332,3 +332,69 @@ func TestWorkLocalTitleScale(t *testing.T) {
 		t.Fatal("cancelled matcher published links")
 	}
 }
+
+func TestWorkReleaseNamesGuard(t *testing.T) {
+	for _, title := range []string{"[Fanbox] Star Sky [12345]", "Star Sky (12345678)", "Night-Shift 2", "[Night Shift] Night Shift", "Pixiv FANBOX", "[Sky] リクエスト 1"} {
+		b := indexRecommendation(recommendationInput{id: "bad", title: title}, []string{"艺术家:Star Sky", "团队:Night Shift"})
+		if b.workName != "" || b.stem != "" {
+			t.Errorf("accepted credit or placeholder %q", title)
+		}
+	}
+}
+func TestWorkBranchNames(t *testing.T) {
+	for _, tc := range []struct {
+		a, b string
+		want bool
+	}{
+		{"X3planet", "X3planet@Moon2", true},
+		{"X3planet@Sky", "X3planet@Moon2", false},
+		{"Wandering Star", "Wandering Star EXTRA", true},
+		{"Wandering Star", "Wandering Star Trek", false},
+		{"青空学園放送部の物語〜夏編", "青●学園放送部の物語｜星空之旅1~4", true},
+		{"青空学園放送部の物語〜夏編", "青海学園放送部の物語", false},
+		{"青空学園放送部の物語〜夏編", "青空学園放送部の物語5流星編", true},
+		{"星野空の春期観察日記", "星野空の特別観察日記", true},
+		{"星野空の春期観察日記", "星野空の冬の日記", false},
+	} {
+		tags := []string{"艺术家:Sky", "角色:星野空", "原作:星物語"}
+		a := indexRecommendation(recommendationInput{id: "a", title: tc.a}, tags)
+		b := indexRecommendation(recommendationInput{id: "b", title: tc.b}, tags)
+		idx := publishTitles(t, a, b)
+		if got := len(idx.family(a.workID, func(string) bool { return true }).books) == 2; got != tc.want {
+			t.Errorf("%s / %s joined=%t", tc.a, tc.b, got)
+		}
+	}
+}
+func TestWorkCrossScriptRun(t *testing.T) {
+	for _, tc := range []struct {
+		last  string
+		split bool
+		want  int
+	}{
+		{"月と星空4 [700017]", false, 4}, {"月と星空4 [711122]", false, 2}, {"月と星空4 [700017]", true, 2}, {"月と星空5 [700017]", false, 2},
+	} {
+		var books []*indexedBook
+		for i, title := range []string{"Tsuki to Hoshizora [700001]", "Tsuki to Hoshizora 2 [700003]", "月と星空3 [700011]", tc.last} {
+			lib := "A"
+			if tc.split && i == 3 {
+				lib = "B"
+			}
+			books = append(books, indexRecommendation(recommendationInput{id: fmt.Sprint(i), library: lib, title: title}, []string{"艺术家:Sky", "其他:系列作品"}))
+		}
+		idx := publishTitles(t, books...)
+		if got := len(idx.family(books[0].workID, func(string) bool { return true }).books); got != tc.want {
+			t.Errorf("%+v got %d", tc, got)
+		}
+	}
+}
+
+func TestWorkSplitChapter(t *testing.T) {
+	var books []*indexedBook
+	for i, title := range []string{"星空観測日記の旅 第4話", "星空観測日記の旅 第7話／前編", "星空観測日記の旅 第7話／後編"} {
+		books = append(books, indexRecommendation(recommendationInput{id: fmt.Sprint(i), writer: "Sky", title: title}, nil))
+	}
+	idx := publishTitles(t, books...)
+	if n := len(idx.family(books[0].workID, func(string) bool { return true }).books); n != 3 {
+		t.Errorf("found %d chapters", n)
+	}
+}

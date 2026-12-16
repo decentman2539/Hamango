@@ -152,6 +152,12 @@ func (b *indexedBook) localTitle(title string) titleFeatures {
 				skip--
 				continue
 			}
+			if cjk >= 8 && r >= '1' && r <= '9' && strings.HasSuffix(title, "編") && end > 0 && !strings.ContainsAny(body[:end], "0123456789") {
+				next, _ := utf8.DecodeRuneInString(title[pos+1:])
+				if titleCJK(next) && emit(strings.TrimSuffix(body[:end], "第"), volumeMarker) && order == "" {
+					order = string(r)
+				}
+			}
 			if cjk >= 5 && letters < 8 && (r == '総' || r == '總' || r == '总') && omnibusStart.MatchString(title[pos:]) {
 				emit(body[:end], titleBreak)
 			}
@@ -165,7 +171,7 @@ func (b *indexedBook) localTitle(title string) titleFeatures {
 			}
 			continue
 		}
-		if letters < 5 || !(unicode.IsSpace(r) || strings.ContainsRune(":-–—~〜「『(", r)) {
+		if letters < 5 || !(unicode.IsSpace(r) || strings.ContainsRune(":-–—~〜「『(", r) || r == '|' && cjk >= 4) {
 			continue
 		}
 		stem := body[:end]
@@ -257,7 +263,7 @@ func (b *indexedBook) omnibusName(names map[string]bool) string {
 	return match
 }
 
-type titleStats struct{ anchors, groups, links, common, short, omnibus int }
+type titleStats struct{ anchors, groups, links, common, short, omnibus, variants int }
 
 type titleAnchor struct {
 	name     string
@@ -402,6 +408,9 @@ func localTitleEvidence(ctx context.Context, candidates map[string]*indexedBook)
 			}
 		}
 	}
+	before := len(links)
+	links = variantEvidence(ctx, candidates, links)
+	stats.variants = len(links) - before
 	stats.links = len(links)
 	return links, stats
 }

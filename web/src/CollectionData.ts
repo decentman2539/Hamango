@@ -12,9 +12,13 @@ export function collectionCount(count:number, editions?:number) {
   return editions && editions > count ? count + ' 种 · ' + editions + ' 本' : count + ' 本书'
 }
 
-export function folderName(folder: FolderRef) {
+export function folderLibrary(folder: FolderRef) {
   const library = libraries.value.find(item => item.id === folder.libraryId)
-  return folder.series + ' · ' + (library?.name ?? '已移出的书库')
+  return library?.name ?? '已移出的书库'
+}
+
+export function folderName(folder: FolderRef) {
+  return folder.series + ' · ' + folderLibrary(folder)
 }
 
 export function folderCover(folder?: FolderRef) {

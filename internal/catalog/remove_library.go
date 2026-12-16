@@ -26,6 +26,7 @@ func (lib *Library) RemoveLibrary(id string, cleanup ...func(*sql.Tx, string) er
 	}
 	for _, statement := range []string{
 		"DELETE FROM shelf WHERE library_id=?",
+		"DELETE FROM series_favorites WHERE library_id=?",
 		"DELETE FROM archive_analysis WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?)",
 		"DELETE FROM metadata_edits WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?)",
 		"DELETE FROM source_metadata WHERE book_id IN (SELECT id FROM volume_identity WHERE library_id=?)",

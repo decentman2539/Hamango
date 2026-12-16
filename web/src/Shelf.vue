@@ -11,6 +11,7 @@ import ShelfMode from './ShelfMode.vue'
 import ShelfScan from './ShelfScan.vue'
 import SeriesMetadata from "./SeriesMetadata.vue"
 import VolumeActions from "./VolumeActions.vue"
+import SeriesFavorite from './SeriesFavorite.vue'
 import SeriesReading from "./SeriesReading.vue"
 import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
@@ -129,6 +130,7 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
   </template>
   <template #heading>
     <h1>{{series || current?.name || (library ? '书库不可用' : route.query.q ? '搜索结果' : '全部书库')}}</h1>
+    <SeriesFavorite v-if="series && library" :target="{folder:{libraryId:library,series}}"/>
     <button v-if="series && user?.admin" class="edit-series" :disabled="!seriesMetadata?.ready"
       aria-label="编辑系列资料" title="编辑系列资料" @click="seriesMetadata?.edit()"><Pencil :size="17" aria-hidden="true"/></button>
     <span v-if="!error && (!loading || keepVisibleDuringRefresh)" class="shelf-count">{{total}} 本书</span>

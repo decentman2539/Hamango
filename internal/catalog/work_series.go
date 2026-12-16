@@ -35,8 +35,7 @@ func (b *indexedBook) indexWork(title, prefix string) {
 	b.workID, b.workName, b.workCreator = "", "", ""
 	// Placeholder names from personal archives and metadata tools cannot
 	// identify a series. A named copy may still identify them by its pages.
-	switch b.stem {
-	case "", "自用", "未命名", "无标题", "無標題", "untitled", "ehtagtranslationdatabasedependent":
+	if b.placeholderTitle(prefix) {
 		if !b.excludeWork {
 			b.workID = "p" + b.id
 		}
@@ -77,6 +76,28 @@ func (b *indexedBook) indexWork(title, prefix string) {
 			}
 		}
 	}
+}
+
+func (b *indexedBook) placeholderTitle(prefix string) bool {
+	switch b.stem {
+	case "", "自用", "未命名", "无标题", "無標題", "untitled", "ehtagtranslationdatabasedependent",
+		"pixiv", "pixivfanbox", "fanbox", "fantia", "patreon", "リクエスト", "イラスト集", "画集", "圖集", "图集", "作品集", "合集", "総集編", "总集篇", "まとめ":
+		return true
+	}
+	nameOnly := strings.TrimRight(b.stem, "0123456789")
+	if len(b.stem)-len(nameOnly) < 6 {
+		nameOnly = b.stem
+	}
+	if prefix != "" && recommendationKey(prefix) == nameOnly {
+		return true
+	}
+	for _, credit := range b.creators {
+		_, name, _ := strings.Cut(credit, ":")
+		if key := recommendationKey(name); key == nameOnly || key == b.stem {
+			return true
+		}
+	}
+	return false
 }
 
 // Prepare only the affected old and new buckets outside the publication lock.
@@ -228,13 +249,13 @@ func (idx *recommendationIndex) family(id string, canRead func(string) bool) fam
 		for _, link := range idx.links[key] {
 			a, b := link.from, link.to
 			seen := f.keys[b.workID]
-			if seen && (main || b.local.short == 0) {
+			if seen && (main || (b.local.short == 0 && b.branch == "")) {
 				continue
 			}
 			if idx.books[a.id] != a || idx.books[b.id] != b || !canRead(a.library) || !canRead(b.library) {
 				continue
 			}
-			main = main || b.hasShortTitle(a)
+			main = main || b.hasShortTitle(a) || (a.stem != "" && a.workCreator == b.workCreator && b.branch == a.stem)
 			if !seen {
 				f.keys[b.workID] = true
 				queue = append(queue, b.workID)
@@ -438,6 +459,15 @@ func (s *Tags) listWorks(ctx context.Context, lib *Library, canRead func(string)
 	return list, nil
 }
 
+func (v *workEntry) matches(q CollectionFilter, term string) bool {
+	if term != "" && !slices.ContainsFunc(v.terms, func(t workTerms) bool { return strings.Contains(t.title, term) }) {
+		return false
+	}
+	return q.acceptsTags(func(tag string) bool {
+		return slices.ContainsFunc(v.terms, func(t workTerms) bool { return slices.Contains(t.labels, tag) })
+	})
+}
+
 func (s *Tags) WorkSeriesPage(ctx context.Context, lib *Library, canRead func(string) bool, query CollectionFilter, offset, limit int) ([]SeriesSummary, int, error) {
 	list, err := s.listWorks(ctx, lib, canRead)
 	if err != nil {
@@ -456,12 +486,7 @@ func (s *Tags) WorkSeriesPage(ctx context.Context, lib *Library, canRead func(st
 				return nil, 0, ctx.Err()
 			}
 			v := &list.entries[i]
-			if term != "" && !slices.ContainsFunc(v.terms, func(t workTerms) bool { return strings.Contains(t.title, term) }) {
-				continue
-			}
-			if !query.acceptsTags(func(tag string) bool {
-				return slices.ContainsFunc(v.terms, func(t workTerms) bool { return slices.Contains(t.labels, tag) })
-			}) {
+			if !v.matches(query, term) {
 				continue
 			}
 			if total >= offset && len(matches) < limit {

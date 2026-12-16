@@ -691,7 +691,7 @@ func (s *Tags) matchAliases(ctx context.Context, revision uint64, groups map[str
 	defer func() {
 		obs.Event(ctx, "index.work_aliases", start, resultErr, slog.Uint64("revision", revision), slog.Int("candidates", len(candidates)),
 			slog.Int("title_anchors", local.anchors), slog.Int("title_groups", local.groups), slog.Int("title_short_groups", local.short), slog.Int("title_omnibus_groups", local.omnibus),
-			slog.Int("title_links", local.links), slog.Int("title_common", local.common), slog.Int64("title_ms", titleTime.Milliseconds()),
+			slog.Int("title_links", local.links), slog.Int("title_variant_links", local.variants), slog.Int("title_common", local.common), slog.Int64("title_ms", titleTime.Milliseconds()),
 			slog.Bool("memory_hit", memoryHit), slog.Bool("bands_hit", bandsHit), slog.Int("cached", cached), slog.Int("generated", generated), slog.Int64("failed_pages", failed.Load()), slog.Int("excerpt_cached", excerptCached), slog.Int("excerpt_generated", excerptGenerated), slog.Int("excerpt_matches", excerptMatches), slog.Int("pairs", stats.pairs), slog.Int("notice_rejections", stats.rejected), slog.Int("periodical_rejections", stats.periodicals), slog.Int("links", stats.links), slog.Bool("published", published))
 	}()
 	if !memoryHit {
@@ -1109,6 +1109,11 @@ func matchGroups(ctx context.Context, groups map[string][]*indexedBook, prints m
 				short, long := a, b
 				if short.pages > long.pages {
 					short, long = long, short
+				}
+				if long.stem == "" && long.pages > 2*short.pages {
+					// An artist dump often opens with one complete short work.
+					stats.rejected++
+					return
 				}
 				if long.periodical && !short.periodical && !plausible(short, long) {
 					stats.periodicals++

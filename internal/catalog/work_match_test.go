@@ -541,6 +541,16 @@ func TestWorkLabelsDoNotRestartMatching(t *testing.T) {
 	if idx.matchRevision == before {
 		t.Error("creator edit did not schedule matching")
 	}
+	before = idx.matchRevision
+	if err := s.Replace(a, []string{"其他:系列作品"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.WarmRecommendations(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	if idx.matchRevision == before {
+		t.Error("series evidence did not invalidate matching")
+	}
 }
 
 func TestWorkRetryWithoutCatalogEdits(t *testing.T) {

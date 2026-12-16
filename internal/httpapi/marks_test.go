@@ -90,7 +90,10 @@ func TestPersonalMarks(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, dir := range []string{root, extra} {
-		if err := os.WriteFile(filepath.Join(dir, "book.cbz"), data, 0600); err != nil {
+		if err := os.Mkdir(filepath.Join(dir, "Studio"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "Studio", "book.cbz"), data, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -128,7 +131,11 @@ func TestPersonalMarks(t *testing.T) {
 		return token.Secret
 	}
 	first, second := key(1), key(2)
-	app := Handler(lib, store, accounts, progress, nil, nil, nil, nil)
+	collections, err := catalog.NewCollections(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := Handler(lib, store, accounts, progress, nil, collections, nil, nil)
 	request := func(token, method, url, body string, status int) []byte {
 		t.Helper()
 		r := httptest.NewRequest(method, url, strings.NewReader(body))
@@ -158,6 +165,44 @@ func TestPersonalMarks(t *testing.T) {
 		return page.Items
 	}
 	const favorite = "/api/me/marks/favorite"
+	const series = "/api/me/series-favorites"
+	ref := series + "/item?series=Studio&libraryId=" + book.LibraryID
+	hiddenRef := series + "/item?series=Studio&libraryId=" + other.ID
+	request("", "GET", series, "", 401)
+	request(first, "PUT", hiddenRef, "", 404)
+	request(first, "PUT", ref, "", 204)
+	request(first, "HEAD", ref, "", 200)
+	checkState := request(first, "GET", ref, "", 200)
+	if !bytes.Contains(checkState, []byte(`"favorite":true`)) {
+		t.Fatal("read reset the favorite")
+	}
+	request(first, "PUT", ref, "", 204)
+	request(first, "PUT", ref+"&id=m1", "", 400)
+	checkSeries := func(token, url string, count int) {
+		t.Helper()
+		body := request(token, "GET", url, "", 200)
+		var page struct {
+			Total int
+			Items []struct{ Name string }
+		}
+		if err := json.Unmarshal(body, &page); err != nil || page.Total != count || len(page.Items) != count || count > 0 && page.Items[0].Name != "Studio" {
+			t.Fatalf("unexpected favorites %s", body)
+		}
+	}
+	checkSeries(second, series, 0)
+	checkSeries(first, series+"?q=udi", 1)
+	checkSeries(first, series+"?tag=missing", 0)
+	if err := accounts.SetPermission(1, other.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	request(first, "PUT", hiddenRef, "", 204)
+	checkSeries(first, series, 2)
+	if err := accounts.SetPermission(1, other.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	checkSeries(first, series, 1)
+	request(first, "DELETE", ref, "", 204)
+	checkSeries(first, series, 0)
 	const later = "/api/me/marks/later"
 	request("", "GET", favorite, "", 401)
 	request("", "PUT", favorite+"/"+book.ID, "", 401)
