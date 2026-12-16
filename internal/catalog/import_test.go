@@ -65,7 +65,7 @@ func TestImportIntoSeries(t *testing.T) {
 	}
 	other := t.TempDir()
 	fixture(t, other, "Moon/01.cbz")
-	if _, err := lib.AddLibrary("Other", other); err != nil {
+	if _, err := lib.AddLibrary("Other", other, true); err != nil {
 		t.Fatal(err)
 	}
 	book, err := lib.ImportSeriesVolume(context.Background(), SeriesRef{lib.primaryID, "Moon"}, "02.cbz", bytes.NewReader(data))

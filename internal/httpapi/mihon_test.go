@@ -172,7 +172,7 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	primary := primaryLibrary(t, lib)
-	hiddenSource, err := lib.AddLibrary("Hidden", hidden)
+	hiddenSource, err := lib.AddLibrary("Hidden", hidden, true)
 	if err != nil {
 		t.Fatal(err)
 	}

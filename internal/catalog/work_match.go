@@ -199,14 +199,16 @@ func (idx *recommendationIndex) workCandidates() (uint64, map[string][]*indexedB
 		candidates[b.id] = b
 		uncredited = uncredited || len(b.creators) == 0
 		groups[""] = append(groups[""], b)
+		// Recommendation postings include excluded libraries. Only admit
+		// creator witnesses from the same set as page and digest evidence.
+		for _, key := range b.creators {
+			if len(idx.postings[key]) >= 2 {
+				groups[key] = append(groups[key], b)
+			}
+		}
 	}
 	if !uncredited {
 		delete(groups, "")
-	}
-	for key, books := range idx.postings {
-		if len(books) >= 2 && (strings.HasPrefix(key, "artist:") || strings.HasPrefix(key, "group:")) {
-			groups[key] = slices.Clone(books)
-		}
 	}
 	return idx.matchRevision, groups, candidates
 }
@@ -217,6 +219,9 @@ type workWindow struct {
 }
 
 func (s *Tags) loadPrints(ctx context.Context, candidates map[string]*indexedBook, windows map[workWindow]*workPrint) (map[string]*workPrint, error) {
+	if len(candidates) == 0 {
+		return map[string]*workPrint{}, nil
+	}
 	rows, err := s.reads.QueryContext(ctx, "SELECT book_id,first_page,version,features FROM work_prints")
 	if err != nil {
 		return nil, err

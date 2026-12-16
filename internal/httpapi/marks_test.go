@@ -99,7 +99,7 @@ func TestPersonalMarks(t *testing.T) {
 		t.Fatal(err)
 	}
 	book := lib.List()[0]
-	other, err := lib.AddLibrary("Hidden", extra)
+	other, err := lib.AddLibrary("Hidden", extra, true)
 	if err != nil {
 		t.Fatal(err)
 	}

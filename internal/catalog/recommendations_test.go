@@ -65,7 +65,7 @@ func TestRecommendations(t *testing.T) {
 	}
 	hidden := t.TempDir()
 	fixture(t, hidden, "星の航海.cbz")
-	second, err := lib.AddLibrary("Other", hidden)
+	second, err := lib.AddLibrary("Other", hidden, true)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -83,7 +83,7 @@ func TestUnchangedScopedScanSkipsTransactionAndDetectsDeletion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := lib.AddLibrary("other", other)
+	source, err := lib.AddLibrary("other", other, true)
 	if err != nil {
 		t.Fatal(err)
 	}

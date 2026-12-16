@@ -45,7 +45,7 @@ func TestManualSeriesVisibilityAndIndex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = lib.AddLibrary("Hidden", other); err != nil {
+	if _, err = lib.AddLibrary("Hidden", other, true); err != nil {
 		t.Fatal(err)
 	}
 	ids := map[string]string{}

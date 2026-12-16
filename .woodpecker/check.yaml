@@ -64,6 +64,7 @@ steps:
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-series-refresh
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-dashboard-refresh
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --work-publication
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --library-collections
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-collection-refresh
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --external-scan-readlist-refresh
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --duplicate-books

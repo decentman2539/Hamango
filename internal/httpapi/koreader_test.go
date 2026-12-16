@@ -38,7 +38,7 @@ func TestKOReaderSyncWithCopiesAcrossLibraries(t *testing.T) {
 		t.Fatal(err)
 	}
 	primary := primaryLibrary(t, lib)
-	other, err := lib.AddLibrary("Second", second)
+	other, err := lib.AddLibrary("Second", second, true)
 	if err != nil {
 		t.Fatal(err)
 	}

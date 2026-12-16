@@ -49,7 +49,7 @@ func TestSeriesDownload(t *testing.T) {
 		t.Fatal(err)
 	}
 	firstKey := primaryLibrary(t, lib)
-	other, err := lib.AddLibrary("Second", second)
+	other, err := lib.AddLibrary("Second", second, true)
 	if err != nil {
 		t.Fatal(err)
 	}

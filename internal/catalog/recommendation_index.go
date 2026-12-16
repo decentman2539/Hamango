@@ -16,6 +16,7 @@ type recommendationInput struct {
 	id, library, title, writer, penciller, number, stamp, digest string
 	pages                                                        int
 	bytes                                                        int64
+	excludeWork                                                  bool
 }
 
 type indexedBook struct {
@@ -126,7 +127,7 @@ func recommendationFields(b *Book) recommendationInput {
 	if stamp == "" {
 		stamp = b.FileVersion()
 	}
-	return recommendationInput{b.ID, b.LibraryID, b.Title, b.Writer, b.Penciller, b.Number, stamp, b.digest, b.Pages, b.Bytes}
+	return recommendationInput{b.ID, b.LibraryID, b.Title, b.Writer, b.Penciller, b.Number, stamp, b.digest, b.Pages, b.Bytes, false}
 }
 
 // Compare only inputs used for ranking. The builder owns the maps for
@@ -139,8 +140,13 @@ func (idx *recommendationIndex) changes(lib *Library, reset bool, dirty map[stri
 	if bulk {
 		changed = make([]recommendationInput, 0, len(lib.books))
 	}
-	add := func(b *Book) {
+	fields := func(b *Book) recommendationInput {
 		in := recommendationFields(b)
+		in.excludeWork = lib.excludedFromWorks[b.LibraryID]
+		return in
+	}
+	add := func(b *Book) {
+		in := fields(b)
 		if old := idx.books[b.ID]; reset || old == nil || old.recommendationInput != in || dirty[b.ID] {
 			changed = append(changed, in)
 		}
@@ -172,7 +178,7 @@ func (idx *recommendationIndex) changes(lib *Library, reset bool, dirty map[stri
 		retained = make([]*indexedBook, 0, len(lib.books)-len(changed))
 		for i := range lib.books {
 			b := &lib.books[i]
-			if old := idx.books[b.ID]; old != nil && old.recommendationInput == recommendationFields(b) && !dirty[b.ID] {
+			if old := idx.books[b.ID]; old != nil && old.recommendationInput == fields(b) && !dirty[b.ID] {
 				retained = append(retained, old)
 			}
 		}
@@ -197,6 +203,7 @@ func (idx *recommendationIndex) publish(ctx context.Context, updates, retained [
 	// Non-credit label changes do not affect the identity used by the matcher.
 	// Keep the book pointer and publish only its protected label fields.
 	var labels []*indexedBook
+	rematch := rebuild
 	if rebuild {
 		// Keep consecutive records together in hot posting lists.
 		add := func(b *indexedBook) {
@@ -216,7 +223,8 @@ func (idx *recommendationIndex) publish(ctx context.Context, updates, retained [
 		slot := len(idx.books)
 		for _, b := range updates {
 			books[b.id] = b
-			if old := idx.books[b.id]; old != nil {
+			old := idx.books[b.id]
+			if old != nil {
 				b.slot = old.slot
 				if old.recommendationInput == b.recommendationInput && slices.Equal(old.creators, b.creators) {
 					labels = append(labels, b)
@@ -230,6 +238,9 @@ func (idx *recommendationIndex) publish(ctx context.Context, updates, retained [
 			} else {
 				b.slot = slot
 				slot++
+			}
+			if books[b.id] != old && (b.workID != "" || old != nil && old.workID != "") {
+				rematch = true
 			}
 		}
 		for k := range lists {
@@ -249,14 +260,14 @@ func (idx *recommendationIndex) publish(ctx context.Context, updates, retained [
 	}
 	idx.mu.Lock()
 	defer idx.mu.Unlock()
-	if rebuild || len(updates) > 0 {
+	if rebuild || len(works) > 0 {
 		idx.invalidateWorkLists()
 	}
 	for _, b := range labels {
 		old := idx.books[b.id]
 		old.tags, old.labels = b.tags, b.labels
 	}
-	if rebuild || len(updates) > len(labels) {
+	if rematch {
 		idx.matchRevision++
 		select {
 		case idx.matchWake <- struct{}{}:
@@ -341,7 +352,7 @@ func (s *Tags) buildRecommendations(ctx context.Context, lib *Library, reset boo
 			// A volume or title edit doesn't change normalized creators and tags.
 			b := *old
 			b.recommendationInput = in
-			if old.title != in.title || old.number != in.number || old.pages != in.pages {
+			if old.title != in.title || old.number != in.number || old.pages != in.pages || old.excludeWork != in.excludeWork {
 				b.indexTitle()
 			}
 			updates[offset+i] = &b

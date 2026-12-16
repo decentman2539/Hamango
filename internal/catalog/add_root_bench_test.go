@@ -54,7 +54,7 @@ func BenchmarkAddLibrary50k(b *testing.B) {
 			b.Fatal(err)
 		}
 		b.StartTimer()
-		if _, err := lib.AddLibrary(fmt.Sprint(i), dir); err != nil {
+		if _, err := lib.AddLibrary(fmt.Sprint(i), dir, true); err != nil {
 			b.Fatal(err)
 		}
 	}

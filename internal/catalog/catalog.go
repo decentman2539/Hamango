@@ -52,23 +52,24 @@ type Book struct {
 }
 
 type Library struct {
-	primaryID      string
-	imported       map[string]*SourceMetadata    // Loaded once, keyed by stable volume identity.
-	invalidZIP     map[string]scan.File          // Previous scan, guarded by scanMu.
-	restoredIndex  map[string]restoredShelfEntry // Released after the startup scan reconciles the on-disk index.
-	db             *sql.DB
-	sourceReader   *sql.DB
-	scanMu         sync.Mutex
-	mu             sync.RWMutex
-	books          []Book
-	duplicates     []DuplicateGroup
-	documents      map[string][]string
-	series         map[SeriesRef]bool
-	byID           map[string]int
-	fileChanges    chan map[string]struct{} // Single producer under scanMu.
-	version        string
-	bookRevision   uint64       // Changes requiring full snapshot comparison.
-	onBooksChanged func(string) // Called under mu with an edited ID or "" for a scan.
+	primaryID         string
+	imported          map[string]*SourceMetadata    // Loaded once, keyed by stable volume identity.
+	invalidZIP        map[string]scan.File          // Previous scan, guarded by scanMu.
+	restoredIndex     map[string]restoredShelfEntry // Released after the startup scan reconciles the on-disk index.
+	db                *sql.DB
+	sourceReader      *sql.DB
+	scanMu            sync.Mutex
+	mu                sync.RWMutex
+	books             []Book
+	duplicates        []DuplicateGroup
+	documents         map[string][]string
+	series            map[SeriesRef]bool
+	byID              map[string]int
+	fileChanges       chan map[string]struct{} // Single producer under scanMu.
+	version           string
+	excludedFromWorks map[string]bool // Guarded by mu, published with the book revision.
+	bookRevision      uint64          // Changes requiring full snapshot comparison.
+	onBooksChanged    func(string)    // Called under mu with an edited ID or "" for a scan.
 }
 
 func Load(root string, db *sql.DB) (*Library, error) {
@@ -139,7 +140,14 @@ func OpenWithReader(root string, db, reads *sql.DB) (*Library, error) {
 	if err != nil {
 		return nil, err
 	}
-	lib := &Library{db: db, sourceReader: reads, primaryID: primary}
+	lib := &Library{db: db, sourceReader: reads, primaryID: primary, excludedFromWorks: make(map[string]bool)}
+	sources, err := lib.Sources()
+	if err != nil {
+		return nil, err
+	}
+	for _, source := range sources {
+		lib.setWorkParticipation(source)
+	}
 	if lib.imported, err = readSourceMetadata(db); err != nil {
 		return nil, err
 	}
@@ -585,6 +593,9 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 		return report, err
 	}
 	if newSource != nil {
+		lib.mu.Lock()
+		lib.setWorkParticipation(*newSource)
+		lib.mu.Unlock()
 		books = append(lib.books, books...)
 	}
 	lib.invalidZIP = invalidZIP
@@ -824,7 +835,7 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 	defer tx.Rollback()
 	previousIDs := lib.byID
 	if newSource != nil {
-		if _, err := tx.Exec("INSERT INTO library_roots(id,name,path) VALUES(?,?,?)", newSource.ID, newSource.Name, newSource.Path); err != nil {
+		if _, err := tx.Exec("INSERT INTO library_roots(id,name,path,auto_collections) VALUES(?,?,?,?)", newSource.ID, newSource.Name, newSource.Path, newSource.AutoCollections); err != nil {
 			return err
 		}
 		previousIDs = nil

@@ -98,6 +98,7 @@ func (s *Tags) ensureRecommendations(ctx context.Context, lib *Library, source r
 		}
 		lib.mu.RLock()
 		rev := lib.bookRevision
+		source.excludeWork = lib.excludedFromWorks[source.library]
 		lib.mu.RUnlock()
 		idx.work.Lock()
 		if idx.library == lib {

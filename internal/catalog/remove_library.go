@@ -63,5 +63,8 @@ func (lib *Library) RemoveLibrary(id string, cleanup ...func(*sql.Tx, string) er
 		}
 	}
 	lib.publishBooks(books, byID, true)
+	lib.mu.Lock()
+	delete(lib.excludedFromWorks, id)
+	lib.mu.Unlock()
 	return nil
 }

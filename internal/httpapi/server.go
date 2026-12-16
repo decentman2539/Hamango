@@ -298,12 +298,13 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 	})
 	mux.HandleFunc("PATCH /api/libraries/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
-		var input struct{ Name string }
-		if !catalog.ValidLibraryID(id) || json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil {
+		var input catalog.LibraryPatch
+		if !catalog.ValidLibraryID(id) || json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil || (input.Name == nil && input.AutoCollections == nil) {
 			http.Error(w, "无效书库", 400)
 			return
 		}
-		source, err := lib.RenameLibrary(id, input.Name)
+		start := time.Now()
+		source, err := lib.UpdateLibrary(id, input)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			http.NotFound(w, r)
@@ -312,8 +313,11 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		case errors.Is(err, catalog.ErrDuplicateLibraryName):
 			http.Error(w, err.Error(), 409)
 		case err != nil:
-			obs.Fail(w, err, "无法保存书库名称", 500)
+			obs.Fail(w, err, "无法保存书库配置", 500)
 		default:
+			if input.AutoCollections != nil {
+				obs.Event(r.Context(), "library.auto_collections", start, nil, slog.String("library_id", id), slog.Bool("enabled", source.AutoCollections))
+			}
 			w.Header().Set("Content-Type", "application/json")
 			encodeJSON(w, source)
 		}
@@ -345,17 +349,22 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		}
 	})
 	mux.HandleFunc("POST /api/libraries", func(w http.ResponseWriter, r *http.Request) {
-		var input struct{ Name, Path string }
+		input := struct {
+			Name, Path      string
+			AutoCollections bool `json:"autoCollections"`
+		}{AutoCollections: true}
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil {
 			http.Error(w, "无效书库", 400)
 			return
 		}
-		source, err := lib.AddLibrary(input.Name, input.Path)
+		start := time.Now()
+		source, err := lib.AddLibrary(input.Name, input.Path, input.AutoCollections)
 		if err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		obs.Event(r.Context(), "library.auto_collections", start, nil, slog.String("library_id", source.ID), slog.Bool("enabled", source.AutoCollections))
 		w.WriteHeader(201)
 		encodeJSON(w, source)
 	})

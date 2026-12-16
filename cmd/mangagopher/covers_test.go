@@ -69,7 +69,7 @@ func TestWarmCoversOnStartupAndAdd(t *testing.T) {
 	if err := db.QueryRow("SELECT page FROM cover_choices WHERE book_id=?", book.ID).Scan(&page); err != nil || page != 2 {
 		t.Fatal("lost selected page", page, err)
 	}
-	added, err := lib.AddLibrary("extra", makeLibrary())
+	added, err := lib.AddLibrary("extra", makeLibrary(), true)
 	if err != nil {
 		t.Fatal(err)
 	}

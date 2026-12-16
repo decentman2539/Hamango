@@ -28,7 +28,7 @@ func TestMarkLifetime(t *testing.T) {
 		t.Fatal(err)
 	}
 	first := lib.List()[0]
-	added, err := lib.AddLibrary("other", other)
+	added, err := lib.AddLibrary("other", other, true)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -26,7 +26,7 @@ export interface Book extends VolumeMetadata {
   bytes: number
   tags: string[]
 }
-export interface LibrarySource { id:string; primary:boolean; name:string; scanHours:number }
+export interface LibrarySource { id:string; primary:boolean; name:string; scanHours:number; autoCollections:boolean }
 export const libraries=ref<LibrarySource[]>([])
 export function formatBytes(bytes: number) {
   if (bytes < 1024) return bytes + ' B'

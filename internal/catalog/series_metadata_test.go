@@ -24,7 +24,7 @@ func TestSeriesMetadataScopedAndPersistent(t *testing.T) {
 	}
 	other := t.TempDir()
 	fixture(t, other, "Moon/02.cbz")
-	added, err := lib.AddLibrary("Other", other)
+	added, err := lib.AddLibrary("Other", other, true)
 	if err != nil {
 		t.Fatal(err)
 	}

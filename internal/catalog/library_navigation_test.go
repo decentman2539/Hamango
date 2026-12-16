@@ -54,11 +54,12 @@ func TestLibraryIdentity(t *testing.T) {
 		t.Fatal(sources, err)
 	}
 	first := sources[0].ID
-	second, err := lib.AddLibrary("new", t.TempDir())
+	second, err := lib.AddLibrary("new", t.TempDir(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if renamed, err := lib.RenameLibrary(second.ID, "renamed"); err != nil || renamed.ID != second.ID || renamed.Primary {
+	name := "renamed"
+	if renamed, err := lib.UpdateLibrary(second.ID, LibraryPatch{Name: &name}); err != nil || renamed.ID != second.ID || renamed.Primary {
 		t.Fatal(renamed, err)
 	}
 	lib, err = Open(root, db)

@@ -43,7 +43,7 @@ func TestFileChanges(t *testing.T) {
 	}
 	second := t.TempDir()
 	fixture(t, second, "b.cbz")
-	if _, err := lib.AddLibrary("other", second); err != nil {
+	if _, err := lib.AddLibrary("other", second, true); err != nil {
 		t.Fatal(err)
 	}
 	fixture(t, root, "c.cbz")

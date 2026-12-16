@@ -44,7 +44,7 @@ func TestPublicLibraryScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hidden, err := lib.AddLibrary("hidden", t.TempDir())
+	hidden, err := lib.AddLibrary("hidden", t.TempDir(), true)
 	if err != nil {
 		t.Fatal(err)
 	}

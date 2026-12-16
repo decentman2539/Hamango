@@ -54,7 +54,7 @@ func TestWorkSeriesScopeAndPaging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lib.AddLibrary("Other", other); err != nil {
+	if _, err := lib.AddLibrary("Other", other, true); err != nil {
 		t.Fatal(err)
 	}
 	var first string

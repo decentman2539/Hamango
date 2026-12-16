@@ -46,6 +46,7 @@ async function runBatchScan(kind?: 'deep' | 'metadata' | 'analysis') {
 
 // Add library modal + live path autocomplete
 const showAddModal = ref(false)
+const autoCollections = ref(true)
 const name = ref('')
 const path = ref('')
 const error = ref('')
@@ -150,26 +151,46 @@ async function editName(library: LibrarySource, event: Event) {
   nameInputs.value[0]?.select()
 }
 
+async function patchLibrary(id: string, change: {name: string} | {autoCollections: boolean}) {
+  const editor = user.value
+  const response = await fetch('/api/libraries/' + id, {
+    method: 'PATCH',
+    headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify(change),
+  })
+  if (!response.ok) throw Error((await response.text()).trim() || '无法保存书库配置，请重试')
+  const updated: LibrarySource = await response.json()
+  if (user.value !== editor) return false
+  const saved = 'name' in change ? {name: updated.name} : {autoCollections: updated.autoCollections}
+  libraries.value = libraries.value.map(source => source.id === id ? {...source, ...saved} : source)
+  return true
+}
+
 async function saveName(id: string) {
   if (renaming.value) return
-  const editor = user.value
   renaming.value = true
   renameError.value = ''
   try {
-    const response = await fetch('/api/libraries/' + id, {
-      method: 'PATCH',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({name: draft.value}),
-    })
-    if (!response.ok) throw Error((await response.text()).trim() || '无法保存书库名称，请重试')
-    const updated = await response.json()
-    if (user.value !== editor) return
-    libraries.value = libraries.value.map(source => source.id === id ? updated : source)
-    closeRename()
+    if (await patchLibrary(id, {name: draft.value})) closeRename()
   } catch (e) {
     renameError.value = e instanceof Error ? e.message : '无法保存书库名称'
   } finally {
     renaming.value = false
+  }
+}
+
+const updatingCollections = ref(new Set<string>())
+const collectionErrors = ref<Record<string, string>>({})
+async function toggleCollections({id, autoCollections}: LibrarySource) {
+  if (updatingCollections.value.has(id)) return
+  updatingCollections.value.add(id)
+  delete collectionErrors.value[id]
+  try {
+    await patchLibrary(id, {autoCollections: !autoCollections})
+  } catch (e) {
+    collectionErrors.value[id] = e instanceof Error ? e.message : '无法保存自动合集设置'
+  } finally {
+    updatingCollections.value.delete(id)
   }
 }
 
@@ -245,7 +266,7 @@ async function addLibrary() {
     const response = await fetch('/api/libraries', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({name: name.value, path: path.value}),
+      body: JSON.stringify({name: name.value, path: path.value, autoCollections: autoCollections.value}),
     })
     if (!response.ok) throw Error((await response.text()).trim() || '无法添加书库，请重试')
     const library: LibrarySource = await response.json()
@@ -253,6 +274,7 @@ async function addLibrary() {
     libraries.value = [...libraries.value.filter(source => source.id !== library.id), library]
     name.value = ''
     path.value = ''
+    autoCollections.value = true
     showAddModal.value = false
     if (router.currentRoute.value === origin) await router.push('/library/' + library.id)
   } catch (e) {
@@ -350,6 +372,13 @@ async function addLibrary() {
             </div>
           </div>
 
+          <button type="button" class="collection-switch" role="switch"
+            :aria-label="lib.name + ' 参与自动系列合集'" :aria-checked="lib.autoCollections"
+            :disabled="updatingCollections.has(lib.id)" @click.stop="toggleCollections(lib)">
+            参与自动系列合集
+          </button>
+          <span v-if="collectionErrors[lib.id]" role="alert" class="sub-error">{{ collectionErrors[lib.id] }}</span>
+
           <!-- Inline rename form -->
           <form v-if="editing === lib.id" class="inline-subform" @click.stop @keydown.esc.stop="!renaming && closeRename()" @submit.prevent="saveName(lib.id)">
             <input ref="nameInputs" v-model="draft" required aria-label="书库名称" placeholder="书库名称">
@@ -420,6 +449,8 @@ async function addLibrary() {
                 </li>
               </ul>
             </label>
+            <button type="button" class="collection-switch" role="switch" :aria-checked="autoCollections"
+              :disabled="saving" @click="autoCollections = !autoCollections">参与自动系列合集</button>
             <p v-if="error" role="alert" class="form-error">{{ error }}</p>
           </div>
           <div class="modal-footer">
@@ -595,6 +626,26 @@ async function addLibrary() {
 .lib-schedule-tag {
   font-size: 12px;
   color: var(--text-muted);
+}
+
+button.collection-switch {
+  justify-content: space-between;
+  padding: 4px 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+  font-weight: 400;
+  background: transparent;
+  border: none;
+}
+.collection-switch::after {
+  content: '';
+  width: 32px;
+  height: 18px;
+  border-radius: 10px;
+  background: radial-gradient(circle at 9px 50%, #fff 6px, transparent 7px) var(--text-muted);
+}
+.collection-switch[aria-checked="true"]::after {
+  background: radial-gradient(circle at 23px 50%, #fff 6px, transparent 7px) var(--accent);
 }
 
 .lib-head-icons {

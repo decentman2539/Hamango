@@ -100,7 +100,7 @@ func TestSeparateLibraryVolumes(t *testing.T) {
 		t.Fatal(err)
 	}
 	original := lib.List()[0].ID
-	if _, err = lib.AddLibrary("Second", second); err != nil {
+	if _, err = lib.AddLibrary("Second", second, true); err != nil {
 		t.Fatal(err)
 	}
 	reopened, err := Load(primary, db)
@@ -165,7 +165,7 @@ func TestRenameLibraries(t *testing.T) {
 		t.Fatal(err)
 	}
 	book := lib.List()[0]
-	second, err := lib.AddLibrary("Second", t.TempDir())
+	second, err := lib.AddLibrary("Second", t.TempDir(), true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -176,7 +176,7 @@ func TestRenameLibraries(t *testing.T) {
 	}{
 		{lib.primaryID, " First ", true}, {second.ID, "First", false}, {lib.primaryID, " ", false}, {"unknown", "Unknown", false}, {second.ID, "Other", true},
 	} {
-		if _, err := lib.RenameLibrary(tc.id, tc.name); (err == nil) != tc.ok {
+		if _, err := lib.UpdateLibrary(tc.id, LibraryPatch{Name: &tc.name}); (err == nil) != tc.ok {
 			t.Fatalf("%+v: %v", tc, err)
 		}
 	}
@@ -202,7 +202,7 @@ func TestOfflineLibraryKeepsCatalogue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = lib.AddLibrary("Moon", other); err != nil {
+	if _, err = lib.AddLibrary("Moon", other, true); err != nil {
 		t.Fatal(err)
 	}
 	old := lib.List()[0]
@@ -251,7 +251,7 @@ func TestUnreadableSubdirectoryKeepsLibrarySnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lib.AddLibrary("Other", other); err != nil {
+	if _, err := lib.AddLibrary("Other", other, true); err != nil {
 		t.Fatal(err)
 	}
 	old := lib.List()[0]
@@ -309,10 +309,11 @@ func TestScanErrorsIdentifyLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = lib.RenameLibrary(lib.primaryID, "North"); err != nil {
+	name := "North"
+	if _, err = lib.UpdateLibrary(lib.primaryID, LibraryPatch{Name: &name}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = lib.AddLibrary("South", other); err != nil {
+	if _, err = lib.AddLibrary("South", other, true); err != nil {
 		t.Fatal(err)
 	}
 	for _, dir := range []string{root, other} {
@@ -344,7 +345,7 @@ func TestDefaultLibraryOfflineAtRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	old := lib.List()[0]
-	if _, err = lib.AddLibrary("Sun", other); err != nil {
+	if _, err = lib.AddLibrary("Sun", other, true); err != nil {
 		t.Fatal(err)
 	}
 	offline := filepath.Join(t.TempDir(), "offline")
@@ -456,7 +457,7 @@ func TestOfflineEmptyPrimaryAllowsSecondaryScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lib.AddLibrary("Second", secondary); err != nil {
+	if _, err := lib.AddLibrary("Second", secondary, true); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Remove(root); err != nil {
@@ -530,7 +531,7 @@ func TestAddLibraryIndexesOnlyNewSourceAndCanRetry(t *testing.T) {
 	if _, err := db.Exec("CREATE TRIGGER fail_index BEFORE INSERT ON shelf BEGIN SELECT RAISE(ABORT,'index failed'); END"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lib.AddLibrary("Second", second); err == nil {
+	if _, err := lib.AddLibrary("Second", second, true); err == nil {
 		t.Fatal("expected index failure")
 	}
 	sources, err := lib.Sources()
@@ -540,7 +541,7 @@ func TestAddLibraryIndexesOnlyNewSourceAndCanRetry(t *testing.T) {
 	if _, err := db.Exec("DROP TRIGGER fail_index"); err != nil {
 		t.Fatal(err)
 	}
-	source, err := lib.AddLibrary("Second", second)
+	source, err := lib.AddLibrary("Second", second, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -571,7 +572,7 @@ func TestAddLibraryDoesNotLoadOtherLibraryEdits(t *testing.T) {
 	if _, err := db.Exec("INSERT INTO metadata_edits(book_id,fields) VALUES(?,?)", original.ID, "["); err != nil {
 		t.Fatal(err)
 	}
-	source, err := lib.AddLibrary("Second", second)
+	source, err := lib.AddLibrary("Second", second, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -597,7 +598,7 @@ func TestAddLibraryUnderFilesystemRoot(t *testing.T) {
 	if _, err := db.Exec("UPDATE library_roots SET path=? WHERE is_primary=1", root); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lib.AddLibrary("Nested", dir); err == nil {
+	if _, err := lib.AddLibrary("Nested", dir, true); err == nil {
 		t.Fatal("allowed a second library under the filesystem root")
 	}
 }
@@ -896,7 +897,7 @@ func TestLibraryIDsAreNotReusedAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	first, err := lib.AddLibrary("Second", second)
+	first, err := lib.AddLibrary("Second", second, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -907,7 +908,7 @@ func TestLibraryIDsAreNotReusedAfterRestart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	next, err := lib.AddLibrary("Second", second)
+	next, err := lib.AddLibrary("Second", second, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -929,7 +930,7 @@ func TestRemoveLibraryRollsBackAndKeepsFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := lib.AddLibrary("Second", secondary)
+	source, err := lib.AddLibrary("Second", secondary, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -967,7 +968,7 @@ func TestScanAndRemoveLibraryConcurrently(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source, err := lib.AddLibrary("Second", secondary)
+	source, err := lib.AddLibrary("Second", secondary, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1023,7 +1024,7 @@ func TestDeepScanReopensUnchangedArchives(t *testing.T) {
 	}
 	other := t.TempDir()
 	fixture(t, other, "Other.cbz")
-	if _, err := lib.AddLibrary("Other", other); err != nil {
+	if _, err := lib.AddLibrary("Other", other, true); err != nil {
 		t.Fatal(err)
 	}
 	book := lib.List()[0]

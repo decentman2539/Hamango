@@ -3066,6 +3066,60 @@ with ZipFile(sys.argv[1], 'a') as book:
       console.log('Mihon 网页入口通过，系列、书单及卷册可打开，第一页已解码。')
       return
     }
+    if (process.argv.includes('--library-collections')) {
+      await admin.locator('main .card').first().waitFor()
+      const librariesURL = base + '/api/libraries'
+      const primaryURL = librariesURL + '/' + await primaryLibraryID(admin, base)
+      await admin.setViewportSize({width:390,height:844})
+      await admin.goto(base + '/#/manage/libraries')
+      const primary = admin.getByRole('switch', {name:/我的书库 参与自动系列合集/})
+      await primary.waitFor()
+      assert(await primary.isChecked())
+      await admin.route(primaryURL, route => route.fulfill({status:503, body:'稍后再试'}), {times:1})
+      await primary.click()
+      await admin.getByRole('alert').filter({hasText:'稍后再试'}).waitFor({timeout:3000})
+      assert(await primary.isChecked())
+      const toggle = async (control, url, expected) => {
+        const saved = admin.waitForResponse(r => r.url() === url && r.request().method() === 'PATCH')
+        await control.click()
+        const response = await saved
+        assert.equal(response.status(), 200)
+        assert.equal((await response.json()).autoCollections, expected)
+        await admin.locator('.lib-card [role=switch][aria-checked="'+expected+'"]').first().waitFor()
+        assert.equal(await admin.locator('.batch-toolbar').count(), 0)
+      }
+      await toggle(primary, primaryURL, false)
+      await admin.reload()
+      await primary.waitFor()
+      assert(!(await primary.isChecked()))
+      assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+      const directory = path.join(temp, 'gallery')
+      fs.mkdirSync(directory)
+      fs.copyFileSync(path.join(libraryPath, 'Fern Valley.cbz'), path.join(directory, 'Gallery.cbz'))
+      await admin.locator('main').getByRole('button', {name:'添加书库'}).click()
+      await admin.getByLabel('书库名称', {exact:true}).fill('Gallery')
+      await admin.getByLabel('服务器上的绝对目录').fill(directory)
+      const createSwitch = admin.getByRole('switch', {name:'参与自动系列合集',exact:true})
+      assert(await createSwitch.isChecked())
+      await createSwitch.click()
+      const added = admin.waitForResponse(r => r.url() === librariesURL && r.request().method() === 'POST')
+      await admin.getByRole('button', {name:'添加并扫描'}).click()
+      const gallery = await (await added).json()
+      assert.equal(gallery.autoCollections, false)
+      await admin.waitForURL(base + '/#/library/' + gallery.id)
+      await admin.locator('main .card').first().waitFor()
+      assert.equal((await (await admin.request.get(base+'/api/work-series')).json()).total, 0)
+      await admin.goto(base + '/#/manage/libraries')
+      await toggle(primary, primaryURL, true)
+      const credentials = {email:'gallery-reader@example.test',password:'reader-check'}
+      assert((await admin.request.post(base + '/api/users', {data:credentials})).ok())
+      const reader = await browser.newPage()
+      assert((await reader.request.post(base + '/api/login', {data:credentials})).ok())
+      assert.equal((await reader.request.patch(primaryURL, {data:{autoCollections:false}})).status(),403)
+      const sources = await (await admin.request.get(librariesURL)).json()
+      assert.deepEqual(sources.map(s => s.autoCollections), [true,false])
+      return
+    }
     if (process.argv.includes('--scan-schedule')) {
       await admin.setViewportSize({width:390,height:844})
       await admin.goto(base + '/#/manage/libraries')

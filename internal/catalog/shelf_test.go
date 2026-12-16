@@ -142,7 +142,7 @@ func TestShelfPagesScopeTagsAndRefresh(t *testing.T) {
 	}
 	second := t.TempDir()
 	fixture(t, second, "Moon/01.cbz")
-	if _, err := lib.AddLibrary("Second", second); err != nil {
+	if _, err := lib.AddLibrary("Second", second, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := lib.Refresh(); err != nil {
@@ -200,7 +200,7 @@ func TestBookDetailHasScopedNeighboursAndTags(t *testing.T) {
 	}
 	second := t.TempDir()
 	fixture(t, second, "Moon/02a.cbz")
-	if _, err = lib.AddLibrary("Second", second); err != nil {
+	if _, err = lib.AddLibrary("Second", second, true); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = lib.Refresh(); err != nil {
@@ -234,7 +234,7 @@ func TestSeriesPageGroupsByLibraryBeforePaging(t *testing.T) {
 	}
 	second := t.TempDir()
 	fixture(t, second, "Étoile/03.cbz")
-	added, err := lib.AddLibrary("Second", second)
+	added, err := lib.AddLibrary("Second", second, true)
 	if err != nil {
 		t.Fatal(err)
 	}

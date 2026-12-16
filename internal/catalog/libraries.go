@@ -45,6 +45,15 @@ func openPrimaryLibrary(db *sql.DB, root string) (string, error) {
 	if _, err := db.Exec(librarySchema); err != nil {
 		return "", fmt.Errorf("初始化书库失败，旧库需先运行 scripts/migrate_library_ids.py: %w", err)
 	}
+	var hasAutoCollections bool
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('library_roots') WHERE name='auto_collections')").Scan(&hasAutoCollections); err != nil {
+		return "", err
+	}
+	if !hasAutoCollections {
+		if _, err := db.Exec("ALTER TABLE library_roots ADD COLUMN auto_collections INTEGER NOT NULL DEFAULT 1 CHECK(auto_collections IN (0,1))"); err != nil {
+			return "", err
+		}
+	}
 	var id, path string
 	var primary bool
 	err := db.QueryRow("SELECT id,path,is_primary FROM library_roots ORDER BY is_primary DESC LIMIT 1").Scan(&id, &path, &primary)
@@ -64,23 +73,24 @@ func openPrimaryLibrary(db *sql.DB, root string) (string, error) {
 }
 
 type Source struct {
-	Primary   bool   `json:"primary"`
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	Path      string `json:"-"`
-	ScanHours int    `json:"scanHours"`
+	Primary         bool   `json:"primary"`
+	ID              string `json:"id"`
+	Name            string `json:"name"`
+	Path            string `json:"-"`
+	ScanHours       int    `json:"scanHours"`
+	AutoCollections bool   `json:"autoCollections"`
 }
 
 func (lib *Library) Sources() ([]Source, error) {
 	sources := []Source{}
-	rows, err := lib.sourceReader.Query("SELECT id,name,path,scan_hours,is_primary FROM library_roots ORDER BY is_primary DESC,name")
+	rows, err := lib.sourceReader.Query("SELECT id,name,path,scan_hours,is_primary,auto_collections FROM library_roots ORDER BY is_primary DESC,name")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var s Source
-		if err := rows.Scan(&s.ID, &s.Name, &s.Path, &s.ScanHours, &s.Primary); err != nil {
+		if err := rows.Scan(&s.ID, &s.Name, &s.Path, &s.ScanHours, &s.Primary, &s.AutoCollections); err != nil {
 			return nil, err
 		}
 		sources = append(sources, s)
@@ -88,7 +98,7 @@ func (lib *Library) Sources() ([]Source, error) {
 	return sources, rows.Err()
 }
 
-func (lib *Library) AddLibrary(name, path string) (Source, error) {
+func (lib *Library) AddLibrary(name, path string, autoCollections bool) (Source, error) {
 	var source Source
 	name = strings.TrimSpace(name)
 	if name == "" || !filepath.IsAbs(path) {
@@ -130,7 +140,7 @@ func (lib *Library) AddLibrary(name, path string) (Source, error) {
 	if err != nil {
 		return source, err
 	}
-	source = Source{ID: id, Name: name, Path: path}
+	source = Source{ID: id, Name: name, Path: path, AutoCollections: autoCollections}
 	_, err = lib.refresh([]Source{source}, false, false, &source, false, nil, nil)
 	if err != nil {
 		return Source{}, err
@@ -164,18 +174,50 @@ func containsLibraryPath(root, path string) bool {
 var ErrLibraryName = errors.New("书库名称不能为空")
 var ErrDuplicateLibraryName = errors.New("书库名称已存在")
 
-func (lib *Library) RenameLibrary(id string, name string) (Source, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return Source{}, ErrLibraryName
+type LibraryPatch struct {
+	Name            *string `json:"name"`
+	AutoCollections *bool   `json:"autoCollections"`
+}
+
+func (lib *Library) UpdateLibrary(id string, patch LibraryPatch) (Source, error) {
+	if patch.Name != nil {
+		name := strings.TrimSpace(*patch.Name)
+		if name == "" {
+			return Source{}, ErrLibraryName
+		}
+		patch.Name = &name
 	}
+	// Serialize changes to the source list and its published eligibility.
+	lib.scanMu.Lock()
+	defer lib.scanMu.Unlock()
 	var source Source
-	err := lib.db.QueryRow("UPDATE library_roots SET name=? WHERE id=? RETURNING id,name,path,scan_hours,is_primary", name, id).Scan(&source.ID, &source.Name, &source.Path, &source.ScanHours, &source.Primary)
+	err := lib.db.QueryRow(`UPDATE library_roots SET name=coalesce(?,name), auto_collections=coalesce(?,auto_collections)
+        WHERE id=? RETURNING id,name,path,scan_hours,is_primary,auto_collections`, patch.Name, patch.AutoCollections, id).
+		Scan(&source.ID, &source.Name, &source.Path, &source.ScanHours, &source.Primary, &source.AutoCollections)
 	var constraint sqlite3.Error
 	if errors.As(err, &constraint) && constraint.ExtendedCode == sqlite3.ErrConstraintUnique {
 		return Source{}, ErrDuplicateLibraryName
 	}
+	if err == nil && patch.AutoCollections != nil {
+		lib.mu.Lock()
+		wasEnabled := !lib.excludedFromWorks[id]
+		if wasEnabled != source.AutoCollections {
+			lib.setWorkParticipation(source)
+			lib.booksChanged("")
+		}
+		lib.mu.Unlock()
+	}
 	return source, err
+}
+
+// Called during initialization or under mu. Keep ordinary catalog and
+// recommendation entries even for libraries without automatic collections.
+func (lib *Library) setWorkParticipation(source Source) {
+	if source.AutoCollections {
+		delete(lib.excludedFromWorks, source.ID)
+	} else {
+		lib.excludedFromWorks[source.ID] = true
+	}
 }
 
 var ErrScanHours = errors.New("无效的扫描频率")
