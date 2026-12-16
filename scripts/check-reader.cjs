@@ -1941,9 +1941,13 @@ from io import BytesIO
 from zipfile import ZipFile
 from PIL import Image
 from random import Random
-for volume in range(1, 4):
+titles = ["Aurora 1", "Aurora 2", "Aurora 3", "[Studio (Sky)] 1年星組の天体観測日記",
+          "[Studio (Sky)] 2年星組の天体観測日記 冬の星空と流れ星", "[Sky] 3年星組の天体観測日記complete"]
+for volume, name in enumerate(titles, 1):
     rng = Random(volume)
-    with ZipFile(f'.local/library/Aurora {volume}.cbz', 'w') as book:
+    with ZipFile(f'.local/library/{name}.cbz', 'w') as book:
+        if volume > 3:
+            book.writestr("ComicInfo.xml", f"<ComicInfo><Title>{name}</Title><Writer>Sky</Writer></ComicInfo>".encode())
         for page in range(1, 6):
             data = BytesIO()
             Image.frombytes('L', (16, 16), rng.randbytes(256)).resize((128, 128)).save(data, 'PNG')
@@ -2092,6 +2096,13 @@ with ZipFile(sys.argv[1], 'a') as book:
       await card('Aurora 1').click()
       await link('查看合集').click()
       await card('Aurora 2').waitFor()
+      await admin.goto(base+'/#/collections?q='+encodeURIComponent('冬の星空'))
+      await card('天体観測日記').click()
+      await card('冬の星空').waitFor()
+      assert.deepEqual((await admin.locator('main .card-title').allTextContents()).map(t=>t.match(/(\d)年星組/)?.[1]), ['1','2','3'])
+      await card('冬の星空').click()
+      await link('查看合集').click()
+      await card('3年星組').waitFor()
       await admin.goto(base+'/#/collections')
       await button('创建合集').click()
       const modal=admin.getByRole('dialog')

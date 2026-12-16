@@ -32,7 +32,7 @@ func (s *Tags) WorkVersion() uint64 {
 // A directory or a shared artist alone never implies a work. Prefer credited
 // artists, then groups, then the release prefix when credits are absent.
 func (b *indexedBook) indexWork(title, prefix string) {
-	b.workID, b.workName = "", ""
+	b.workID, b.workName, b.workCreator = "", "", ""
 	// Placeholder names from personal archives and metadata tools cannot
 	// identify a series. A named copy may still identify them by its pages.
 	switch b.stem {
@@ -41,9 +41,6 @@ func (b *indexedBook) indexWork(title, prefix string) {
 			b.workID = "p" + b.id
 		}
 		b.key, b.stem, b.pairs = "", "", nil
-		return
-	}
-	if b.excludeWork {
 		return
 	}
 	creator := prefix
@@ -59,6 +56,10 @@ func (b *indexedBook) indexWork(title, prefix string) {
 		} else {
 			creator = "group:" + prefix
 		}
+	}
+	b.workCreator = creator
+	if b.excludeWork {
+		return
 	}
 	sum := sha256.Sum256([]byte(b.stem + "\x00" + creator))
 	b.workID = "a" + base64.RawURLEncoding.EncodeToString(sum[:16])

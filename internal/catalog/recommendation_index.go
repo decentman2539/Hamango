@@ -25,6 +25,8 @@ type indexedBook struct {
 	periodical                    bool
 	key, stem, searchTitle        string
 	workID, workName, workOrder   string
+	workCreator                   string
+	local                         titleFeatures
 	volume                        int
 	pairs, creators, tags, labels []string
 }
@@ -36,6 +38,7 @@ func (b *indexedBook) indexTitle() {
 	b.periodical = b.indexPeriodical(title)
 	b.pairs = titlePairs(b.key)
 	b.indexWork(title, prefix)
+	b.local = b.localTitle(title)
 	b.searchTitle = strings.ToLower(b.title)
 	if b.workName != "" && !strings.Contains(b.title, b.workName) {
 		b.searchTitle += "\x00" + strings.ToLower(b.workName)

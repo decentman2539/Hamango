@@ -329,7 +329,9 @@ func titleEvidence(ctx context.Context, groups map[string][]*indexedBook) ([]wor
 			}
 			if _, _, ok := strings.Cut(b.workOrder, "/"); ok {
 				ranges = append(ranges, b)
-			} else if b.pages >= 5 && len(singles[b.workOrder]) < 16 {
+			} else if !b.local.inferredOrder && b.pages >= 5 && len(singles[b.workOrder]) < 16 {
+				// A leading year can order a series without being the last
+				// volume of a compilation. Never decode pages on that hint.
 				singles[b.workOrder] = append(singles[b.workOrder], b)
 			}
 		}
@@ -433,22 +435,27 @@ func exactEvidence(candidates map[string]*indexedBook) []workLink {
 	}
 	var links []workLink
 	for _, group := range copies {
-		slices.SortFunc(group, func(a, b *indexedBook) int { return strings.Compare(a.id, b.id) })
-		anchors := map[string]*indexedBook{}
-		for _, b := range group {
-			if a := anchors[b.library]; a != nil {
-				if a.workID != b.workID {
-					links = append(links, workLink{a, b})
-				}
-				continue
+		links = linkWitnesses(links, group)
+	}
+	return links
+}
+
+func linkWitnesses(links []workLink, group []*indexedBook) []workLink {
+	slices.SortFunc(group, func(a, b *indexedBook) int { return strings.Compare(a.id, b.id) })
+	anchors := map[string]*indexedBook{}
+	for _, b := range group {
+		if a := anchors[b.library]; a != nil {
+			if a.workID != b.workID {
+				links = append(links, workLink{a, b})
 			}
-			for _, a := range anchors {
-				if a.workID != b.workID {
-					links = append(links, workLink{a, b})
-				}
-			}
-			anchors[b.library] = b
+			continue
 		}
+		for _, a := range anchors {
+			if a.workID != b.workID {
+				links = append(links, workLink{a, b})
+			}
+		}
+		anchors[b.library] = b
 	}
 	return links
 }
@@ -665,11 +672,15 @@ func (s *Tags) matchAliases(ctx context.Context, revision uint64, groups map[str
 	idx := &s.recommendations
 	cached, generated := 0, 0
 	var stats aliasStats
+	var local titleStats
+	var titleTime time.Duration
 	published := false
 	excerptCached, excerptGenerated, excerptMatches := 0, 0, 0
 	memoryHit, bandsHit := pass.heads != nil, pass.global != nil
 	defer func() {
-		obs.Event(ctx, "index.work_aliases", start, resultErr, slog.Uint64("revision", revision), slog.Int("candidates", len(candidates)), slog.Bool("memory_hit", memoryHit), slog.Bool("bands_hit", bandsHit), slog.Int("cached", cached), slog.Int("generated", generated), slog.Int64("failed_pages", failed.Load()), slog.Int("excerpt_cached", excerptCached), slog.Int("excerpt_generated", excerptGenerated), slog.Int("excerpt_matches", excerptMatches), slog.Int("pairs", stats.pairs), slog.Int("notice_rejections", stats.rejected), slog.Int("periodical_rejections", stats.periodicals), slog.Int("links", stats.links), slog.Bool("published", published))
+		obs.Event(ctx, "index.work_aliases", start, resultErr, slog.Uint64("revision", revision), slog.Int("candidates", len(candidates)),
+			slog.Int("title_anchors", local.anchors), slog.Int("title_groups", local.groups), slog.Int("title_links", local.links), slog.Int("title_common", local.common), slog.Int64("title_ms", titleTime.Milliseconds()),
+			slog.Bool("memory_hit", memoryHit), slog.Bool("bands_hit", bandsHit), slog.Int("cached", cached), slog.Int("generated", generated), slog.Int64("failed_pages", failed.Load()), slog.Int("excerpt_cached", excerptCached), slog.Int("excerpt_generated", excerptGenerated), slog.Int("excerpt_matches", excerptMatches), slog.Int("pairs", stats.pairs), slog.Int("notice_rejections", stats.rejected), slog.Int("periodical_rejections", stats.periodicals), slog.Int("links", stats.links), slog.Bool("published", published))
 	}()
 	if !memoryHit {
 		if _, err := s.db.ExecContext(ctx, "DELETE FROM work_prints WHERE NOT EXISTS (SELECT 1 FROM shelf WHERE id=book_id)"); err != nil {
@@ -685,6 +696,10 @@ func (s *Tags) matchAliases(ctx context.Context, revision uint64, groups map[str
 	prints, windows := pass.heads, pass.windows
 	cached = len(prints)
 	evidence, excerpts := titleEvidence(ctx, groups)
+	titleStart := time.Now()
+	extra, local := localTitleEvidence(ctx, candidates)
+	titleTime = time.Since(titleStart)
+	evidence = append(evidence, extra...)
 	evidence = append(evidence, exactEvidence(candidates)...)
 	if ctx.Err() != nil {
 		return ctx.Err()

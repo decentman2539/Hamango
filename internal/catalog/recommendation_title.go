@@ -213,5 +213,29 @@ func titleSimilarity(src, other *indexedBook, shared int) float64 {
 	if shared >= 2 && score >= .7 {
 		return min(.94, score)
 	}
+	// Only a small fraction of the posting hits need a local comparison.
+	// Let a subtitle lower the full-title Dice score without losing the
+	// common name. A weak hit is never proof of identical artwork.
+	if shared >= 7 && src.workCreator == other.workCreator {
+		n := min(len(src.pairs), len(other.pairs))
+		if 5*shared >= 4*n && src.sharesLocalName(other) {
+			return .6 + .09*float64(shared)/float64(n)
+		}
+	}
 	return 0
+}
+
+// Preserve numbers in both the display title and the exact work key. A
+// small leading number may be a variable only when the rest of the name
+// agrees across releases. Dates and file identifiers do not qualify.
+func titleBody(key string) string {
+	i, n := 0, 0
+	for i < len(key) && i < 3 && key[i] >= '0' && key[i] <= '9' {
+		n = n*10 + int(key[i]-'0')
+		i++
+	}
+	if n == 0 || i > 2 || i == len(key) || strings.HasPrefix(key[i:], "月") || strings.HasPrefix(key[i:], "日") {
+		return key
+	}
+	return key[i:]
 }
