@@ -218,36 +218,46 @@ func (idx *recommendationIndex) family(id string, canRead func(string) bool) fam
 	}
 	f.keys = map[string]bool{id: true}
 	queue := []string{id}
+	// A standalone main title outranks a subtitle with more copies.
+	// Only a current, readable pair can influence the heading.
+	var members []*indexedBook
+	best, bestMain := 0, false
 	for i := 0; i < len(queue); i++ {
-		for _, link := range idx.links[queue[i]] {
+		key := queue[i]
+		main := false
+		for _, link := range idx.links[key] {
 			a, b := link.from, link.to
-			if f.keys[b.workID] || idx.books[a.id] != a || idx.books[b.id] != b || !canRead(a.library) || !canRead(b.library) {
+			seen := f.keys[b.workID]
+			if seen && (main || b.local.short == 0) {
 				continue
 			}
-			f.keys[b.workID] = true
-			queue = append(queue, b.workID)
+			if idx.books[a.id] != a || idx.books[b.id] != b || !canRead(a.library) || !canRead(b.library) {
+				continue
+			}
+			main = main || b.hasShortTitle(a)
+			if !seen {
+				f.keys[b.workID] = true
+				queue = append(queue, b.workID)
+			}
 		}
-	}
-	if len(queue) == 1 {
-		return f
-	}
-	f.books = nil
-	best := 0
-	for _, key := range queue {
+		if len(queue) == 1 {
+			return f
+		}
 		count := 0
 		for _, b := range idx.works[key] {
 			if canRead(b.library) {
-				f.books = append(f.books, b)
+				members = append(members, b)
 				if b.workName != "" {
 					count++
 				}
 			}
 		}
-		if count > best || count == best && key < f.id {
-			best = count
+		if main && !bestMain || main == bestMain && (count > best || count == best && key < f.id) {
+			best, bestMain = count, main
 			f.id = key
 		}
 	}
+	f.books = members
 	slices.SortFunc(f.books, compareVolume)
 	return f
 }

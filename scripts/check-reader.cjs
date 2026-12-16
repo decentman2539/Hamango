@@ -1942,7 +1942,8 @@ from zipfile import ZipFile
 from PIL import Image
 from random import Random
 titles = ["Aurora 1", "Aurora 2", "Aurora 3", "[Studio (Sky)] 1年星組の天体観測日記",
-          "[Studio (Sky)] 2年星組の天体観測日記 冬の星空と流れ星", "[Sky] 3年星組の天体観測日記complete"]
+          "[Studio (Sky)] 2年星組の天体観測日記 冬の星空と流れ星", "[Sky] 3年星組の天体観測日記complete",
+          "星空観測記", "星空観測記 4.5 冬の星", "星空観測記 4 秋の星", "星空観測記 10 遠い空"]
 for volume, name in enumerate(titles, 1):
     rng = Random(volume)
     with ZipFile(f'.local/library/{name}.cbz', 'w') as book:
@@ -2103,6 +2104,16 @@ with ZipFile(sys.argv[1], 'a') as book:
       await card('冬の星空').click()
       await link('查看合集').click()
       await card('3年星組').waitFor()
+      await admin.goto(base+'/#/collections?q='+encodeURIComponent('秋の星'))
+      await card('星空観測記').click()
+      await title('星空観測記')
+      await card('遠い空').waitFor()
+      assert.deepEqual(await admin.locator('main .card-title').allTextContents(),
+        ['星空観測記','星空観測記 4 秋の星','星空観測記 4.5 冬の星','星空観測記 10 遠い空'])
+      await card('秋の星').click()
+      await link('查看合集').click()
+      await title('星空観測記')
+      await card('遠い空').waitFor()
       await admin.goto(base+'/#/collections')
       await button('创建合集').click()
       const modal=admin.getByRole('dialog')

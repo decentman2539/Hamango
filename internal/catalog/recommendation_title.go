@@ -92,6 +92,11 @@ func splitRecommendationTitle(raw string) (title, prefix string) {
 		title = strings.TrimSpace(title[end+1:])
 	}
 	title = strings.TrimSpace(strings.TrimLeft(title, "_"))
+	// A distribution platform can precede the actual title without brackets.
+	const platform = "pixiv fanbox "
+	if len(title) > len(platform) && strings.EqualFold(title[:len(platform)], platform) {
+		title = strings.TrimSpace(title[len(platform):])
+	}
 	// Only drop a translation when both halves identify the same
 	// volume or both explicitly say this is an omnibus.
 	if left, right, ok := strings.Cut(title, " - "); ok && strings.ContainsFunc(right, func(r rune) bool { return unicode.Is(unicode.Han, r) }) {

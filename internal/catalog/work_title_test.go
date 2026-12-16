@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 )
@@ -75,6 +76,7 @@ func TestWorkLocalTitleBoundaries(t *testing.T) {
 		{"1年星組の天体観測日記", "2年星組の天体観測日記 雨のあとに見えた流れ星の秘密", true},
 		{"Orbit Beyond the Mountains", "Orbit Beyond the Mountains 2 - First Snow", true},
 		{"星降る夜の観測日記 春の章", "星降る夜の観測日記 夏の章", true},
+		{"星降る夜の観測の話", "星降る夜の観測の話 春の章", true},
 		{"トラップトリップ", "トラップトリップ 後編", true},
 		{"星降る夜の観測日記1 冬の章", "星降る夜の観測日記2 春の章", true},
 		{"青空短編complete", "青空短編complete 別の本", false},
@@ -99,6 +101,135 @@ func TestWorkLocalTitleBoundaries(t *testing.T) {
 				t.Errorf("%q / %q matched=%t", tc.a, tc.b, got)
 			}
 		})
+	}
+}
+
+func TestWorkLocalTitleShortSeries(t *testing.T) {
+	var books []*indexedBook
+	for i, title := range []string{
+		"星空観測記", "星空観測記 4.5 冬の星", "星空観測記 4 秋の星", "星空観測記 10 遠い空",
+		"星空観測記 総集編+3+4+4.5+番外", "星空観測記総集編+3+4+4.5+番外 [DL版]",
+		"星空観測記　夏の旅", "星空観測記 -個人合集-", "星空観測記 4 秋の星 (試)",
+	} {
+		library := "volumes"
+		if i == 0 {
+			library = "main"
+		}
+		books = append(books, indexRecommendation(recommendationInput{id: fmt.Sprint(i), title: title, library: library, writer: "Sky"}, nil))
+	}
+	all := func(string) bool { return true }
+	idx := publishTitles(t, books...)
+	for _, b := range books {
+		f := idx.family(b.workID, all)
+		if len(f.books) != len(books) || f.id != books[0].workID {
+			t.Fatalf("from %q: %d files, want all under the standalone name", b.title, len(f.books))
+		}
+	}
+	f := idx.family(books[0].workID, all)
+	if !slices.Equal(f.books[len(books)-4:], []*indexedBook{books[2], books[8], books[1], books[3]}) {
+		t.Fatal("want volumes 4, 4, 4.5, 10 after unnumbered titles")
+	}
+	recs, err := idx.rank(context.Background(), books[2].id, all, 2)
+	if err != nil || len(recs) != 2 || recs[0].reason != "series" || recs[0].collectionID != f.id {
+		t.Fatalf("missing series recommendation: %+v %v", recs, err)
+	}
+	volumes := func(lib string) bool { return lib == "volumes" }
+	if got := idx.family(books[1].workID, volumes); len(got.books) != 1 {
+		t.Fatal("a hidden main title linked unrelated subtitles")
+	}
+	renamed := indexRecommendation(recommendationInput{id: "0", title: "別の本", writer: "Sky"}, nil)
+	if err := idx.publish(context.Background(), []*indexedBook{renamed}, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := idx.family(books[1].workID, all); len(got.books) != 1 {
+		t.Fatal("a renamed main title still links the subtitles")
+	}
+}
+
+func TestWorkLocalTitleShortGuard(t *testing.T) {
+	for _, tc := range []struct{ root, other string }{
+		{"星空観測記 春の旅", "星空観測記 夏の旅"},
+		{"星空観測記", "星空観測記録 夏の旅"},
+		{"星空観測記", "星空観測誌 夏の旅"},
+		{"星空観測記", "別作品 星空観測記"},
+		{"星空観測", "星空観測 夏の旅"},
+		{"空空空空空", "空空空空空 夏の旅"},
+		{"12345星空観測記", "12345星空観測記 春"},
+		{"リクエスト", "リクエスト 春の旅"},
+		{"星空観測記", "星空観測記念総集編+3+4"},
+		{"Northern Lights Tokyo", "Northern Lights Compilationist Paris"},
+		{"Northern Lights Tokyo", "Northern Lights Paris"},
+		{"Observatorium Tokyo", "Observatorium  Compilation"},
+		{"星空観測記4 北の星", "星空観測記5 南の星"},
+		{"星空観測記Vol4 北の星", "星空観測記 南の星"},
+	} {
+		a := indexRecommendation(recommendationInput{id: "a", title: tc.root, writer: "Sky"}, nil)
+		b := indexRecommendation(recommendationInput{id: "b", title: tc.other, writer: "Sky"}, nil)
+		if idx := publishTitles(t, a, b); len(idx.links) > 0 {
+			t.Errorf("unsafe short name %q / %q", tc.root, tc.other)
+		}
+	}
+	base := indexRecommendation(recommendationInput{id: "a", title: "星空観測記", writer: "Other"}, nil)
+	disabled := indexRecommendation(recommendationInput{id: "b", title: "星空観測記", writer: "Sky", excludeWork: true}, nil)
+	a := indexRecommendation(recommendationInput{id: "c", title: "星空観測記 春の旅", writer: "Sky"}, nil)
+	b := indexRecommendation(recommendationInput{id: "d", title: "星空観測記 夏の旅", writer: "Sky"}, nil)
+	if idx := publishTitles(t, base, disabled, a, b); len(idx.links) > 0 {
+		t.Fatal("different creator or excluded library supplied the main title")
+	}
+}
+
+func TestWorkLocalTitleReleaseMarkers(t *testing.T) {
+	for _, tt := range []struct{ a, b string }{
+		{"星空観測記", "PIXIV FANBOX 星空観測記"},
+		{"星空観測記", "星空観測記総集編+3+4+番外"},
+		{"星空観測記", "星空観測記第4巻 春の旅"},
+		{"星空観測記", "星空観測記Vol4 春の旅"},
+		{"星空観測記Vol4 北の星", "星空観測記Vol5 南の星"},
+		{"スターラインVol.4 北の星", "スターラインVol.5 南の星"},
+		{"星空観測記 2.5話 北の星", "星空観測記 25話 南の星"},
+		{"Sky Stories Vol.02 North", "Sky Stories Vol.03 South"},
+		{"Northern Lights", "Northern Lights Compilation"},
+		{"Northern Lights Summer Journey", "Northern Lights Compilation Winter Edition"},
+	} {
+		a := indexRecommendation(recommendationInput{id: "a", title: tt.a, writer: "Sky"}, nil)
+		b := indexRecommendation(recommendationInput{id: "b", title: tt.b, writer: "Sky"}, nil)
+		idx := publishTitles(t, a, b)
+		if f := idx.family(a.workID, func(string) bool { return true }); len(f.books) != 2 {
+			t.Errorf("release marker split %q and %q", tt.a, tt.b)
+		}
+	}
+}
+
+func TestWorkLocalTitleOmnibusScope(t *testing.T) {
+	var books []*indexedBook
+	for i, title := range []string{"Northern Lights Compilation", "Northern Lights Tokyo", "Northern Lights Paris", "Northern Lights"} {
+		books = append(books, indexRecommendation(recommendationInput{id: fmt.Sprint(i), library: fmt.Sprint(i), title: title, writer: "Sky"}, nil))
+	}
+	idx := publishTitles(t, books...)
+	if f := idx.family(books[0].workID, func(string) bool { return true }); len(f.books) != 4 {
+		t.Fatalf("missing volumes with an explicit series name: %d", len(f.books))
+	}
+	if f := idx.family(books[1].workID, func(lib string) bool { return lib != "0" }); len(f.books) != 1 {
+		t.Fatal("a hidden compilation supplied the phrase boundary")
+	}
+}
+
+func TestWorkLocalTitleVisibleWitnesses(t *testing.T) {
+	var books []*indexedBook
+	for i, title := range []string{"星空観測記", "星空観測記 冬の旅", "星空観測記", "星空観測記 夏の旅", "星空観測記 春の旅"} {
+		books = append(books, indexRecommendation(recommendationInput{
+			id: fmt.Sprint(i), library: []string{"A", "A", "B", "C", "C"}[i], title: title, writer: "Sky",
+		}, nil))
+	}
+	idx := publishTitles(t, books...)
+	for _, tc := range []struct {
+		libraries string
+		want      int
+	}{{"AC", 4}, {"BC", 3}, {"ABC", 5}, {"C", 1}} {
+		f := idx.family(books[3].workID, func(lib string) bool { return strings.Contains(tc.libraries, lib) })
+		if len(f.books) != tc.want {
+			t.Errorf("access %s returned %d books, want %d", tc.libraries, len(f.books), tc.want)
+		}
 	}
 }
 

@@ -435,27 +435,38 @@ func exactEvidence(candidates map[string]*indexedBook) []workLink {
 	}
 	var links []workLink
 	for _, group := range copies {
-		links = linkWitnesses(links, group)
+		links = linkWitnesses(links, group, nil)
 	}
 	return links
 }
 
-func linkWitnesses(links []workLink, group []*indexedBook) []workLink {
-	slices.SortFunc(group, func(a, b *indexedBook) int { return strings.Compare(a.id, b.id) })
+// Keep a stable witness in every library that can prove the association.
+// Digests and long names allow any member. A short name or a phrase needs
+// a specific release, so a library without one cannot link its own books.
+func linkWitnesses(links []workLink, group []*indexedBook, eligible func(*indexedBook) bool) []workLink {
 	anchors := map[string]*indexedBook{}
 	for _, b := range group {
-		if a := anchors[b.library]; a != nil {
-			if a.workID != b.workID {
-				links = append(links, workLink{a, b})
+		if eligible == nil || eligible(b) {
+			if a := anchors[b.library]; a == nil || b.id < a.id {
+				anchors[b.library] = b
+			}
+		}
+	}
+	for _, b := range group {
+		local := anchors[b.library]
+		if local != nil && local != b {
+			if local.workID != b.workID {
+				links = append(links, workLink{local, b})
 			}
 			continue
 		}
+		// Connect each pair of witnesses once. Without a local witness,
+		// retain a direct link to each independently readable library.
 		for _, a := range anchors {
-			if a.workID != b.workID {
+			if a.workID != b.workID && (local == nil || a.id < b.id) {
 				links = append(links, workLink{a, b})
 			}
 		}
-		anchors[b.library] = b
 	}
 	return links
 }
@@ -679,7 +690,8 @@ func (s *Tags) matchAliases(ctx context.Context, revision uint64, groups map[str
 	memoryHit, bandsHit := pass.heads != nil, pass.global != nil
 	defer func() {
 		obs.Event(ctx, "index.work_aliases", start, resultErr, slog.Uint64("revision", revision), slog.Int("candidates", len(candidates)),
-			slog.Int("title_anchors", local.anchors), slog.Int("title_groups", local.groups), slog.Int("title_links", local.links), slog.Int("title_common", local.common), slog.Int64("title_ms", titleTime.Milliseconds()),
+			slog.Int("title_anchors", local.anchors), slog.Int("title_groups", local.groups), slog.Int("title_short_groups", local.short), slog.Int("title_omnibus_groups", local.omnibus),
+			slog.Int("title_links", local.links), slog.Int("title_common", local.common), slog.Int64("title_ms", titleTime.Milliseconds()),
 			slog.Bool("memory_hit", memoryHit), slog.Bool("bands_hit", bandsHit), slog.Int("cached", cached), slog.Int("generated", generated), slog.Int64("failed_pages", failed.Load()), slog.Int("excerpt_cached", excerptCached), slog.Int("excerpt_generated", excerptGenerated), slog.Int("excerpt_matches", excerptMatches), slog.Int("pairs", stats.pairs), slog.Int("notice_rejections", stats.rejected), slog.Int("periodical_rejections", stats.periodicals), slog.Int("links", stats.links), slog.Bool("published", published))
 	}()
 	if !memoryHit {
