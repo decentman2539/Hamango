@@ -44,6 +44,8 @@ async function runBatchScan(kind?: 'deep' | 'metadata' | 'analysis') {
   }
 }
 
+const autoCollectionsLabel = '自动整理系列合集'
+
 // Add library modal + live path autocomplete
 const showAddModal = ref(false)
 const autoCollections = ref(true)
@@ -188,7 +190,7 @@ async function toggleCollections({id, autoCollections}: LibrarySource) {
   try {
     await patchLibrary(id, {autoCollections: !autoCollections})
   } catch (e) {
-    collectionErrors.value[id] = e instanceof Error ? e.message : '无法保存自动合集设置'
+    collectionErrors.value[id] = e instanceof Error ? e.message : `无法保存「${autoCollectionsLabel}」设置`
   } finally {
     updatingCollections.value.delete(id)
   }
@@ -373,9 +375,9 @@ async function addLibrary() {
           </div>
 
           <button type="button" class="collection-switch" role="switch"
-            :aria-label="lib.name + ' 参与自动系列合集'" :aria-checked="lib.autoCollections"
+            :aria-label="lib.name + ' ' + autoCollectionsLabel" :aria-checked="lib.autoCollections"
             :disabled="updatingCollections.has(lib.id)" @click.stop="toggleCollections(lib)">
-            参与自动系列合集
+            {{ autoCollectionsLabel }}
           </button>
           <span v-if="collectionErrors[lib.id]" role="alert" class="sub-error">{{ collectionErrors[lib.id] }}</span>
 
@@ -450,7 +452,7 @@ async function addLibrary() {
               </ul>
             </label>
             <button type="button" class="collection-switch" role="switch" :aria-checked="autoCollections"
-              :disabled="saving" @click="autoCollections = !autoCollections">参与自动系列合集</button>
+              :disabled="saving" @click="autoCollections = !autoCollections">{{ autoCollectionsLabel }}</button>
             <p v-if="error" role="alert" class="form-error">{{ error }}</p>
           </div>
           <div class="modal-footer">
