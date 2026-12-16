@@ -84,8 +84,12 @@ func (s SeriesFavorites) Page(ctx context.Context, filter CollectionFilter, offs
 		if err != nil {
 			return nil, 0, err
 		}
-		for _, id := range item.aliases {
-			seen[id] = true
+		// Only merged collections have multiple IDs. Folder names are
+		// library-scoped and can coincide with any collection ID.
+		if len(item.aliases) > 1 {
+			for _, id := range item.aliases {
+				seen[id] = true
+			}
 		}
 		if total >= offset && len(result) < limit {
 			if item.coverID != "" {

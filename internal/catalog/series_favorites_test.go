@@ -5,6 +5,35 @@ import (
 	"testing"
 )
 
+func TestSeriesFavoritesFolderNamedLikeCollectionID(t *testing.T) {
+	s, lib, root, id, _ := recommendationFixture(t)
+	c, err := NewCollections(s.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := c.ChangeManualSeries(s, ReadList{Name: "Orbit", Books: []string{id}}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workFixture(t, root, key+"/Sky.cbz")
+	book, _ := lib.Lookup(id)
+	if _, err := lib.ScanLibrary(book.LibraryID, false); err != nil {
+		t.Fatal(err)
+	}
+	service := SeriesFavorites{Tags: s, Library: lib, Collections: c, User: 1, CanRead: func(string) bool { return true }}
+	ctx := context.Background()
+	yes := true
+	for _, target := range []SeriesTarget{{ID: key}, {Folder: &SeriesRef{LibraryID: book.LibraryID, Series: key}}} {
+		if _, err := service.Favorite(ctx, target, &yes); err != nil {
+			t.Fatal(err)
+		}
+	}
+	items, total, err := service.Page(ctx, CollectionFilter{}, 1, 1)
+	if err != nil || total != 2 || len(items) != 1 || items[0].ID != key {
+		t.Fatalf("folder hid a different favorite on page two: %d, %v, %v", total, items, err)
+	}
+}
+
 func TestSeriesFavoritesRegroup(t *testing.T) {
 	s, lib, _, _, _ := recommendationFixture(t)
 	ctx := context.Background()
