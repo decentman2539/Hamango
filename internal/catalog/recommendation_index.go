@@ -21,15 +21,15 @@ type recommendationInput struct {
 
 type indexedBook struct {
 	recommendationInput
-	slot                          int
-	periodical, taggedSeries      bool
-	characterKey, branch          string
-	key, stem, searchTitle        string
-	workID, workName, workOrder   string
-	workCreator                   string
-	local                         titleFeatures
-	volume                        int
-	pairs, creators, tags, labels []string
+	slot                                     int
+	periodical, taggedSeries                 bool
+	characterKey, branch, chapter, storyTail string
+	key, stem, searchTitle                   string
+	workID, workName, workOrder              string
+	workCreator                              string
+	local                                    titleFeatures
+	volume                                   int
+	pairs, creators, tags, labels            []string
 }
 
 func (b *indexedBook) indexTitle() {
@@ -40,8 +40,13 @@ func (b *indexedBook) indexTitle() {
 	b.pairs = titlePairs(b.key)
 	b.indexWork(title, prefix)
 	b.local = b.localTitle(title)
-	b.characterKey, b.branch = b.characterTitle(), b.branchName()
 	b.taggedSeries = slices.Contains(b.labels, "其他:系列作品")
+	b.chapter = b.chapterName(title)
+	b.characterKey = b.characterTitle()
+	b.branch, b.storyTail = b.pairedStories()
+	if b.branch == "" {
+		b.branch = b.branchName(title)
+	}
 	b.searchTitle = strings.ToLower(b.title)
 	if b.workName != "" && !strings.Contains(b.title, b.workName) {
 		b.searchTitle += "\x00" + strings.ToLower(b.workName)

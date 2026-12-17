@@ -296,8 +296,8 @@ func commonHeading(books []*indexedBook) bool {
 	return false
 }
 
-// Each exact work may choose only one recurring name. Otherwise a longer
-// title with two valid boundaries could bridge unrelated families.
+// Each exact work chooses the longest recurring name. A separately
+// published short title can also link directly to each of its branches.
 // Store singleton postings inline and only allocate lists for shared names.
 func localTitleEvidence(ctx context.Context, candidates map[string]*indexedBook) ([]workLink, titleStats) {
 	var stats titleStats
@@ -353,6 +353,7 @@ func localTitleEvidence(ctx context.Context, candidates map[string]*indexedBook)
 	}
 	var groups []group
 	best := map[string]string{}
+	roots := map[string]string{}
 	for key, books := range repeated {
 		if ctx.Err() != nil {
 			return nil, stats
@@ -376,10 +377,14 @@ func localTitleEvidence(ctx context.Context, candidates map[string]*indexedBook)
 				continue
 			}
 			groups = append(groups, group{key, same})
+			names := best
+			if key.short {
+				names = roots
+			}
 			for _, b := range same {
-				prev := best[b.workID]
+				prev := names[b.workID]
 				if len(key.name) > len(prev) {
-					best[b.workID] = key.name
+					names[b.workID] = key.name
 				}
 			}
 		}
@@ -389,7 +394,11 @@ func localTitleEvidence(ctx context.Context, candidates map[string]*indexedBook)
 		if ctx.Err() != nil {
 			return nil, stats
 		}
-		books := slices.DeleteFunc(g.books, func(b *indexedBook) bool { return best[b.workID] != g.name })
+		names := best
+		if g.short {
+			names = roots
+		}
+		books := slices.DeleteFunc(g.books, func(b *indexedBook) bool { return names[b.workID] != g.name })
 		if len(books) < 2 {
 			continue
 		}

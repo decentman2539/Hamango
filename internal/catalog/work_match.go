@@ -1110,7 +1110,7 @@ func matchGroups(ctx context.Context, groups map[string][]*indexedBook, prints m
 				if short.pages > long.pages {
 					short, long = long, short
 				}
-				if long.stem == "" && long.pages > 2*short.pages {
+				if long.pages > 2*short.pages && (long.stem == "" || long.authorCollection()) {
 					// An artist dump often opens with one complete short work.
 					stats.rejected++
 					return

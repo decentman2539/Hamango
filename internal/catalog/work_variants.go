@@ -11,7 +11,13 @@ import (
 
 // A branch needs the separately released main title. Do not interpret
 // arbitrary spaces or e-mail addresses as a boundary.
-func (b *indexedBook) branchName() string {
+func (b *indexedBook) branchName(title string) string {
+	if b.workName == "" || b.periodical || b.workCreator == "" {
+		return ""
+	}
+	if name := b.chapterBranch(title); name != "" {
+		return name
+	}
 	// A bilingual release can outnumber copies of the standalone title.
 	// Only use an already validated main title boundary before the alias.
 	if base, _, ok := strings.Cut(b.workName, "|"); ok && b.local.start == 0 {
@@ -114,6 +120,8 @@ func variantEvidence(ctx context.Context, candidates map[string]*indexedBook, li
 		at            int
 	}
 	branches := map[key][]*indexedBook{}
+	chapters := map[key][]*indexedBook{}
+	stories := map[key][]*indexedBook{}
 	roles := map[key][]*indexedBook{}
 	runs := map[key][]releaseVolume{}
 	masked := map[mask][]*indexedBook{}
@@ -128,6 +136,13 @@ func variantEvidence(ctx context.Context, candidates map[string]*indexedBook, li
 		if name := b.branch; name != "" {
 			k := key{b.workCreator, name}
 			branches[k] = append(branches[k], b)
+			if b.chapter != "" {
+				chapters[k] = append(chapters[k], b)
+			}
+			if b.storyTail != "" {
+				tail := key{b.workCreator, b.storyTail}
+				stories[tail] = append(stories[tail], b)
+			}
 		}
 		if name := b.characterKey; name != "" {
 			k := key{b.workCreator, name}
@@ -161,6 +176,9 @@ func variantEvidence(ctx context.Context, candidates map[string]*indexedBook, li
 			}
 		}
 	}
+	for _, set := range chapters {
+		links = linkWitnesses(links, set, nil)
+	}
 	for _, set := range roles {
 		if len(set) > 1 {
 			links = linkWitnesses(links, set, nil)
@@ -181,6 +199,13 @@ func variantEvidence(ctx context.Context, candidates map[string]*indexedBook, li
 		if set := branches[k]; set != nil {
 			branches[k] = append(set, b)
 		}
+		if len(stories) > 0 && b.storyTail == "" && b.stem != "" && !b.periodical {
+			first, n := utf8.DecodeRuneInString(b.stem)
+			tail := key{b.workCreator, b.stem[n:]}
+			if set := stories[tail]; set != nil && titleCJK(first) {
+				stories[tail] = append(set, b)
+			}
+		}
 		if len(positions[b.workCreator]) == 0 || len(positions[b.workCreator]) > 16 || b.local.start != 0 || strings.ContainsRune(b.workName, '●') {
 			continue
 		}
@@ -200,6 +225,13 @@ func variantEvidence(ctx context.Context, candidates map[string]*indexedBook, li
 				}
 			}
 		}
+	}
+	for _, set := range stories {
+		// Different sources using the same naming pattern are ambiguous.
+		if slices.ContainsFunc(set, func(b *indexedBook) bool { return b.storyTail != "" && b.branch != set[0].branch }) {
+			continue
+		}
+		links = linkWitnesses(links, set, func(b *indexedBook) bool { return b.storyTail != "" })
 	}
 	for k, set := range branches {
 		links = linkWitnesses(links, set, func(b *indexedBook) bool { return b.stem == k.name })

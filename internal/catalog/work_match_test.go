@@ -417,6 +417,8 @@ func TestWorkPeriodicalExtract(t *testing.T) {
 		{"星の旅 1-6", "Journey 1", 55, true},
 		{"Comic Journey 1-6", "星の旅 1", 55, true},
 		{"Comic Journey", "星の旅 1", 55, true},
+		{"[空色] 空色全集 2022", "[空色] 星の旅 1", 55, false},
+		{"[空色] 星の旅全集 2022", "[空色] 星の旅 1", 55, true},
 	} {
 		t.Run(tc.long+" / "+tc.short, func(t *testing.T) {
 			a := indexRecommendation(recommendationInput{id: "a", title: tc.long, pages: 600}, nil)

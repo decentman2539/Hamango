@@ -84,6 +84,17 @@ func (b *indexedBook) indexWork(title, prefix string) {
 	}
 }
 
+// An artist's collected works can have several year volumes of their
+// own. Their opening pages do not identify the whole set with one story.
+func (b *indexedBook) authorCollection() bool {
+	name, ok := strings.CutSuffix(b.stem, "全集")
+	if !ok || name == "" {
+		return false
+	}
+	_, creator, _ := strings.Cut(b.workCreator, ":")
+	return name == recommendationKey(creator)
+}
+
 func (b *indexedBook) profileArchive(title, prefix string) bool {
 	if prefix == "pixiv" && profileSuffix.MatchString(title) ||
 		(prefix == "artist" || prefix == "アーティスト") && !strings.ContainsAny(title, " \t　") {
@@ -319,6 +330,7 @@ type workTerms struct {
 
 type workEntry struct {
 	first, heading  *indexedBook
+	name            string
 	count, editions int
 	terms           []workTerms
 }
@@ -355,6 +367,12 @@ func visibleWork(f family, canRead func(string) bool, offset, limit int, all boo
 	if v.heading == nil || len(visible) < 2 {
 		return workView{}
 	}
+	v.name = v.heading.workName
+	if name := v.heading.chapter; name != "" && slices.ContainsFunc(visible, func(b *indexedBook) bool {
+		return b.chapter == name && b.workID != v.heading.workID && b.workCreator == v.heading.workCreator
+	}) {
+		v.name = name
+	}
 	heads, _ := f.editions.cluster(visible)
 	if len(heads) < 2 {
 		return workView{}
@@ -369,7 +387,7 @@ func visibleWork(f family, canRead func(string) bool, offset, limit int, all boo
 		v.tags = collectionTags{}
 		for _, b := range visible {
 			v.tags.add(b.labels, CollectionFilter{})
-			if b.workName != "" && b.stem != v.heading.stem {
+			if b.workName != "" && (b.stem != v.heading.stem || v.name != v.heading.workName) {
 				if _, exists := v.names[b.stem]; !exists {
 					v.names[b.stem] = b.workName
 				}
@@ -524,7 +542,7 @@ func (s *Tags) WorkSeriesPage(ctx context.Context, lib *Library, canRead func(st
 	items := make([]SeriesSummary, 0, len(cards))
 	for _, m := range matches {
 		if len(cards) > 0 && cards[0].ID == m.first.id {
-			items = append(items, SeriesSummary{ID: m.heading.workID, Name: m.heading.workName, Count: m.count, Editions: m.editions, Cover: cards[0]})
+			items = append(items, SeriesSummary{ID: m.heading.workID, Name: m.name, Count: m.count, Editions: m.editions, Cover: cards[0]})
 			cards = cards[1:]
 		}
 	}
@@ -547,7 +565,7 @@ func (s *Tags) WorkSeriesMembers(ctx context.Context, lib *Library, id string, u
 		aliases = append(aliases, name)
 	}
 	slices.Sort(aliases)
-	return v.heading.workName, WorkMembers{
+	return v.name, WorkMembers{
 		ShelfPage: ShelfPage{Items: cards, Total: v.count},
 		Tags:      v.tags.sorted(), Editions: v.editions, Aliases: aliases,
 	}, err

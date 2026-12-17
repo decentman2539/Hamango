@@ -143,7 +143,7 @@ func (s *seriesResolver) resolve(ctx context.Context, t SeriesTarget, q Collecti
 		if v.heading == nil || !v.workEntry.matches(q, strings.ToLower(q.Query)) {
 			return miss, sql.ErrNoRows
 		}
-		item.ID, item.Name, item.Count, item.Editions, item.coverID = f.id, v.heading.workName, v.count, v.editions, v.first.id
+		item.ID, item.Name, item.Count, item.Editions, item.coverID = f.id, v.name, v.count, v.editions, v.first.id
 		for id := range f.keys {
 			item.aliases = append(item.aliases, id)
 		}
