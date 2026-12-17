@@ -415,3 +415,125 @@ func TestWorkOverlappingSamples(t *testing.T) {
 		t.Fatalf("expected a verified pair with one decode per page, got %d reads", reads.Load())
 	}
 }
+
+// The final seven pages recur in several unrelated collections. An extra
+// chapter of the same length must remain visible, even with identical ads.
+func TestWorkEditionTrailingPages(t *testing.T) {
+	ctx := context.Background()
+	store, err := OpenTags(t.TempDir() + "/catalog.sqlite")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	idx := &store.recommendations
+	var books []*indexedBook
+	add := func(id, title string, n int) *indexedBook {
+		b := indexRecommendation(recommendationInput{id: id, title: title, pages: n}, nil)
+		books = append(books, b)
+		return b
+	}
+	a := add("plain", "Orbit", 31)
+	b := add("translated", "Orbit", 36)
+	extra := add("extra", "Orbit", 38)
+	distinct := add("different", "Orbit", 36)
+	duplicate := add("repeat", "Orbit", 38)
+	for _, title := range []string{"Moon", "Earth", "Venus"} {
+		add(title+"1", title, 36)
+		add(title+"2", title, 36)
+	}
+	cache := workCache{windows: editionSamples{}}
+	var reads, failed atomic.Int64
+	read := windowReader{sample: func(book *indexedBook, first int) (*workPrint, error) {
+		reads.Add(1)
+		var result workPrint
+		for i := range result {
+			page := first + i
+			key := page
+			switch book {
+			case a, extra, duplicate:
+				if book == duplicate && page > 31 {
+					key = 2001
+				} else if page == 1 || page == 26 || page > 31 {
+					key += 1000
+				} else if page > 26 {
+					key -= 2
+				} else {
+					key--
+				}
+			default:
+				if page > 29 {
+					key = 2000 + page - 29
+					if book == b && page == 34 {
+						key += 500
+					}
+				} else if book != b && (book != distinct || page > 19) {
+					key += 3000
+				}
+			}
+			rng := rand.New(rand.NewPCG(uint64(key), 5))
+			for j := range result[i] {
+				result[i][j] = byte(rng.Uint32())
+			}
+			if book == b && page > 29 {
+				result[i][0] ^= 0x0f // Slightly different compression.
+			}
+		}
+		return &result, nil
+	}}
+	check := func(count int, want bool) {
+		t.Helper()
+		if err := idx.publish(ctx, books[:count], nil, true); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.matchEditions(ctx, idx.matchRevision, &cache, map[workWindow]bool{}, read, &failed); err != nil {
+			t.Fatal(err)
+		}
+		if got := idx.editions[a][b]; got != want {
+			t.Errorf("with %d books: got %v, want %v", count, got, want)
+		}
+		if idx.editions[a][extra] || want && idx.editions[b][distinct] || idx.editions[a][duplicate] {
+			t.Error("new ending, unique chapter or repeated page was discarded")
+		}
+	}
+	check(len(books)-2, false)
+	check(len(books), true)
+	reads.Store(0)
+	check(len(books), true)
+	if reads.Load() != 0 {
+		t.Fatal("warm pass decoded unchanged pages")
+	}
+	check(len(books)-2, false)
+}
+
+// After discounting shared credits, the last ten pages can consist of
+// just two distinct scenes. Only extend both windows if both scenes agree.
+func TestWorkEditionSparseEnding(t *testing.T) {
+	a, b := &indexedBook{}, &indexedBook{}
+	a.pages, b.pages = 150, 150
+	p := editionPair{a: a, b: b, lastA: 146, lastB: 146, head: 8}
+	for _, same := range []bool{true, false} {
+		s := editionSamples{}
+		for _, book := range []*indexedBook{a, b} {
+			for _, first := range []int{33, 38, 127, 132, 137, 142} {
+				block := new(workPrint)
+				for i := range block {
+					key := first + i
+					if key >= 137 {
+						key = 137 + (key-137)/5
+						if book == b && !same {
+							key += 1000
+						}
+					}
+					rng := rand.New(rand.NewPCG(uint64(key), 111))
+					for j := range block[i] {
+						block[i][j] = byte(rng.Uint32())
+					}
+				}
+				s[workWindow{book, first}] = block
+			}
+		}
+		if got := s.sameContent(p); got != same {
+			t.Errorf("same ending %v: got %v", same, got)
+		}
+	}
+}

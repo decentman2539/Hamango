@@ -75,8 +75,9 @@ func orderedMatches(a, b []pagePrint) int {
 }
 
 type editionPair struct {
-	a, b       *indexedBook
-	head, tail int
+	a, b         *indexedBook
+	head, tail   int
+	lastA, lastB int
 }
 
 // Snapshot the families only. Sorting, enumerating length bands and all
@@ -162,56 +163,75 @@ func (s editionSamples) segment(b *indexedBook, first, count int) []pagePrint {
 	return buf[:count]
 }
 
-func (s editionSamples) edges(b *indexedBook, tail bool, size int) []pagePrint {
-	first := 1
-	if tail {
-		first = b.pages - size + 1
+func (p editionPair) last(b *indexedBook) int {
+	if b == p.a {
+		return p.lastA
 	}
-	return s.segment(b, first, size)
+	return p.lastB
 }
 
-func (s editionSamples) extended(a, b *indexedBook, tail bool) bool {
-	return max(orderedMatches(s.edges(a, tail, 10), s.edges(b, tail, 20)),
-		orderedMatches(s.edges(b, tail, 10), s.edges(a, tail, 20))) >= 4
+func (s editionSamples) extended(p editionPair, tail bool) bool {
+	edge := func(b *indexedBook, size int) []pagePrint {
+		first := 1
+		if tail {
+			first = p.last(b) - size + 1
+		}
+		return s.segment(b, first, size)
+	}
+	a, b := edge(p.a, 10), edge(p.b, 10)
+	left, right := edge(p.a, 20), edge(p.b, 20)
+	if orderedMatches(a, right) >= 4 || orderedMatches(b, left) >= 4 {
+		return true
+	}
+	// Repeated scenes can leave both endings short of four distinct
+	// pages. Require agreement at the actual end as well as farther in.
+	return tail && p.lastA < p.a.pages && p.lastB < p.b.pages &&
+		orderedMatches(a, b) >= 2 && orderedMatches(left, right) >= 6
+}
+
+func (p editionPair) lengths() (int, int) {
+	return min(p.lastA, p.lastB), max(p.lastA, p.lastB)
 }
 
 func (p editionPair) similarLength() bool {
-	return p.b.pages-p.a.pages <= max(4, p.b.pages/16)
+	short, long := p.lengths()
+	return long-short <= max(4, long/16)
 }
 
 // Identical end sequences can surround an entirely different chapter.
 // Probe the center in that case. When the ends contain edits, stay near
 // the reliable end to tolerate inserts farther into the chapter.
 func (p editionPair) bodyStart(b *indexedBook) int {
-	offset := (b.pages - 10) / 2
+	offset := (p.last(b) - 10) / 2
 	// Small length differences can shift the middle by more than a
 	// window when bonus pages are spread throughout a volume.
-	delta := p.b.pages - p.a.pages
-	if p.head == 10 && p.tail == 10 && (delta <= 4 || delta > min(20, max(4, p.b.pages/16))) {
+	short, long := p.lengths()
+	delta := long - short
+	if p.head == 10 && p.tail == 10 && (delta <= 4 || delta > min(20, max(4, long/16))) {
 		return 1 + offset
 	}
 	offset = min(32, offset)
 	if p.head < 4 || !p.similarLength() && p.tail <= p.head {
-		return b.pages - 9 - offset
+		return p.last(b) - 9 - offset
 	}
 	return 1 + offset
 }
 
 func (s editionSamples) sameContent(p editionPair) bool {
 	a, b := p.a, p.b
-	if p.head < 4 && !s.extended(a, b, false) || p.tail < 4 && !s.extended(a, b, true) {
+	if p.head < 4 && !s.extended(p, false) || p.tail < 4 && !s.extended(p, true) {
 		return false
 	}
 	body := func(book *indexedBook) []pagePrint {
 		first := p.bodyStart(book)
 		pages := s.segment(book, first, 10)
 		// For short books never count a page already used by either end.
-		return pages[max(0, 11-first):min(10, book.pages-9-first)]
+		return pages[max(0, 11-first):min(10, p.last(book)-9-first)]
 	}
-	if a.pages < 30 {
+	if short, _ := p.lengths(); short < 30 {
 		// One copy can have an extra opening page and one less closing page.
 		// Verify each interior against the other copy's wider window.
-		need := min(2, a.pages-20)
+		need := min(2, short-20)
 		return orderedMatches(body(a), s.segment(b, p.bodyStart(b), 10)) >= need &&
 			orderedMatches(body(b), s.segment(a, p.bodyStart(a), 10)) >= need
 	}
@@ -220,7 +240,7 @@ func (s editionSamples) sameContent(p editionPair) bool {
 
 type editionEdges struct {
 	head, tail, whole []pagePrint
-	end               int
+	end, trim         int
 }
 
 func (s editionSamples) sequence(b *indexedBook, first, count int) []pagePrint {
@@ -230,8 +250,9 @@ func (s editionSamples) sequence(b *indexedBook, first, count int) []pagePrint {
 
 // All candidates sharing an endpoint reuse its two distinct page sequences.
 func (p *editionPair) promising(a, b editionEdges) bool {
+	p.lastA, p.lastB = p.a.pages-a.trim, p.b.pages-b.trim
 	p.head = aligned(a.head, b.head, 4)
-	extend := p.similarLength() && p.a.pages >= 40
+	extend := min(p.lastA, p.lastB) >= 40 && p.similarLength()
 	if p.head < 4 && !extend {
 		return false
 	}
@@ -245,12 +266,113 @@ func (p *editionPair) promising(a, b editionEdges) bool {
 	return p.head+p.tail >= 10
 }
 
+// A block of end credits can hide the real ending or make unrelated endings
+// look alike. Count exact prints once per family, never once per translation.
+// Use only the two original tail windows so a warm pass sees the same inputs.
+func (s editionSamples) trailingNotices(families [][]*indexedBook, stale func() bool) map[*indexedBook]int {
+	const minFamilies = 4
+	const minPages = 3
+	if len(families) < minFamilies {
+		return nil
+	}
+	type occurrence struct{ family, count int }
+	type ending struct {
+		book        *indexedBook
+		first, last *workPrint
+	}
+	var endings []ending
+	freq := make(map[pagePrint]occurrence, 20*len(families))
+	var common [4]map[uint16][]pagePrint
+	for i := range common {
+		common[i] = make(map[uint16][]pagePrint)
+	}
+	for i, books := range families {
+		if stale() {
+			return nil
+		}
+		editionRanges(books, func(j, _ int, _, sides bool) {
+			if !sides {
+				return
+			}
+			b := books[j]
+			first, last := s[workWindow{b, b.pages - 9}], s[workWindow{b, b.pages - 4}]
+			if first == nil || last == nil {
+				return
+			}
+			endings = append(endings, ending{b, first, last})
+			for _, block := range []*workPrint{first, last} {
+				for _, page := range block {
+					if page == (pagePrint{}) {
+						continue
+					}
+					hit := freq[page]
+					if hit.family != i+1 && hit.count < minFamilies {
+						freq[page] = occurrence{i + 1, hit.count + 1}
+						if hit.count+1 == minFamilies {
+							for k, key := range noticeKeys(page) {
+								common[k][key] = append(common[k][key], page)
+							}
+						}
+					}
+				}
+			}
+		})
+	}
+	// Recompression can change a handful of bits. Only exact repeats
+	// seed the index; a near match cannot make another page common.
+	known := func(page pagePrint) bool {
+		if page == (pagePrint{}) {
+			return false
+		}
+		if freq[page].count >= minFamilies {
+			return true
+		}
+		for k, key := range noticeKeys(page) {
+			for _, other := range common[k][key] {
+				if distance(page, other) <= 16 {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	trim := make(map[*indexedBook]int)
+	for _, e := range endings {
+		// Permit one edited insert in a run of at least three different
+		// public pages. Never cross into the short-story comparison path.
+		var seen [10]pagePrint
+		n, cut := 0, 0
+		for i := 0; i < 10; i++ {
+			block := e.last
+			if i >= 5 {
+				block = e.first
+			}
+			page := block[4-i%5]
+			if known(page) && !slices.ContainsFunc(seen[:n], func(other pagePrint) bool { return distance(page, other) < 28 }) {
+				seen[n] = page
+				n++
+				if n >= minPages {
+					cut = i + 1
+				}
+			}
+			if i+1-n > 1 {
+				break
+			}
+		}
+		if cut > 0 && e.book.pages-cut > 20 {
+			trim[e.book] = cut
+		}
+	}
+	return trim
+}
+
 // Reuse only complete families with identical members. A split or a new
 // bridge must reconsider both positive and negative matches. Keep the
 // claimed windows so cleanup can still retire unrelated old excerpts.
 type editionFamily struct {
 	books   []*indexedBook
 	samples []workWindow
+	trim    map[*indexedBook]int
 }
 
 func (s *Tags) matchEditions(ctx context.Context, revision uint64, pass *workCache, used map[workWindow]bool, read windowReader, failed *atomic.Int64) (resultErr error) {
@@ -261,7 +383,7 @@ func (s *Tags) matchEditions(ctx context.Context, revision uint64, pass *workCac
 	reused, reusedLinks := 0, 0
 	var total, pruned int64
 	filtered, fallback := 0, 0
-	generated, cached, matches, verified := 0, 0, 0, 0
+	generated, cached, matches, verified, adjusted := 0, 0, 0, 0, 0
 	published := false
 	failed.Store(0)
 	defer func() {
@@ -270,7 +392,7 @@ func (s *Tags) matchEditions(ctx context.Context, revision uint64, pass *workCac
 			slog.Int("reused_families", reused), slog.Int("reused_matches", reusedLinks/2),
 			slog.Int64("pairs", total), slog.Int64("pruned_pairs", pruned),
 			slog.Int("filtered_families", filtered), slog.Int("filter_fallbacks", fallback),
-			slog.Int("verified", verified), slog.Int("cached", cached), slog.Int("generated", generated),
+			slog.Int("adjusted_tails", adjusted), slog.Int("verified", verified), slog.Int("cached", cached), slog.Int("generated", generated),
 			slog.Int64("failed_pages", failed.Load()), slog.Int("matches", matches), slog.Bool("published", published))
 	}()
 	stale := func() bool { return idx.staleMatch(ctx, revision) }
@@ -304,29 +426,8 @@ func (s *Tags) matchEditions(ctx context.Context, revision uint64, pass *workCac
 	}
 	links := editionLinks{}
 	next := make(map[*indexedBook]*editionFamily, len(families))
-	var changed []*editionFamily
-	for _, books := range families {
-		if stale() {
-			return ctx.Err()
-		}
-		slices.SortFunc(books, func(a, b *indexedBook) int { return cmp.Or(cmp.Compare(a.pages, b.pages), cmp.Compare(a.id, b.id)) })
-		if f := pass.families[books[0]]; f != nil && slices.Equal(f.books, books) {
-			reused++
-			next[books[0]] = f
-			for _, w := range f.samples {
-				used[w] = true
-			}
-			for _, b := range books {
-				if row := pass.editions[b]; row != nil {
-					links[b] = row
-					reusedLinks += len(row)
-				}
-			}
-			continue
-		}
+	seed := func(books []*indexedBook) *editionFamily {
 		f := &editionFamily{books: books}
-		next[books[0]] = f
-		changed = append(changed, f)
 		editionRanges(books, func(i, end int, whole, sides bool) {
 			b := books[i]
 			if whole {
@@ -337,6 +438,71 @@ func (s *Tags) matchEditions(ctx context.Context, revision uint64, pass *workCac
 				request(f, b, b.pages-9, 10)
 			}
 		})
+		return f
+	}
+	unchanged := len(families) == len(pass.families)
+	for _, books := range families {
+		if stale() {
+			return ctx.Err()
+		}
+		slices.SortFunc(books, func(a, b *indexedBook) int { return cmp.Or(cmp.Compare(a.pages, b.pages), cmp.Compare(a.id, b.id)) })
+		f := pass.families[books[0]]
+		if f == nil || !slices.Equal(f.books, books) {
+			unchanged = false
+			f = seed(books)
+		}
+		next[books[0]] = f
+	}
+	if err := load(); err != nil {
+		return err
+	}
+	var trim map[*indexedBook]int
+	if !unchanged {
+		trim = windows.trailingNotices(families, stale)
+	}
+	var changed []*editionFamily
+	for _, books := range families {
+		if stale() {
+			return ctx.Err()
+		}
+		f := next[books[0]]
+		var cuts map[*indexedBook]int
+		if unchanged {
+			cuts = f.trim
+		} else if len(trim) > 0 {
+			for _, b := range books {
+				if n := trim[b]; n != 0 {
+					if cuts == nil {
+						cuts = make(map[*indexedBook]int)
+					}
+					cuts[b] = n
+				}
+			}
+		}
+		adjusted += len(cuts)
+		if f == pass.families[books[0]] {
+			if maps.Equal(f.trim, cuts) {
+				reused++
+				for _, w := range f.samples {
+					used[w] = true
+				}
+				for _, b := range books {
+					if row := pass.editions[b]; row != nil {
+						links[b] = row
+						reusedLinks += len(row)
+					}
+				}
+				continue
+			}
+			// A different family can push shared pages across the threshold.
+			f = seed(books)
+			next[books[0]] = f
+		}
+		f.trim = cuts
+		for b, n := range cuts {
+			request(f, b, b.pages-n-9, 10)
+		}
+		changed = append(changed, f)
 	}
 	if err := load(); err != nil {
 		return err
@@ -372,7 +538,8 @@ func (s *Tags) matchEditions(ctx context.Context, revision uint64, pass *workCac
 			}
 			if sides {
 				edges[i].head = windows.sequence(b, 1, 10)
-				edges[i].tail = windows.sequence(b, b.pages-9, 10)
+				edges[i].trim = f.trim[b]
+				edges[i].tail = windows.sequence(b, b.pages-edges[i].trim-9, 10)
 			}
 		})
 		total += pairs
@@ -424,7 +591,7 @@ func (s *Tags) matchEditions(ctx context.Context, revision uint64, pass *workCac
 					if p.head < 4 {
 						request(f, book, 11, 10)
 					} else if p.tail < 4 {
-						request(f, book, book.pages-19, 10)
+						request(f, book, p.last(book)-19, 10)
 					}
 					request(f, book, p.bodyStart(book), 10)
 				}
