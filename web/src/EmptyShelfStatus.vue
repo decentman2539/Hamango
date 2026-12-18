@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {ref, watch} from 'vue'
-import {taskPage} from './library'
+import {taskHistory} from './library'
 import {user} from './session'
 
 const props = defineProps<{active:boolean; fallback:string}>()
@@ -15,7 +15,7 @@ watch(() => props.active ? user.value : undefined, async (owner, _, onCleanup) =
     clearTimeout(timer)
   })
   async function refresh() {
-    const tasks = await taskPage(1, controller.signal, true).catch(() => undefined)
+    const tasks = await taskHistory({signal:controller.signal, retryTransient:true}).catch(() => undefined)
     if (controller.signal.aborted) return
     if (tasks) emptyShelfScanning.value = tasks.items.some(task => task.state === 'running')
     if (emptyShelfScanning.value) timer = setTimeout(refresh, 3000)

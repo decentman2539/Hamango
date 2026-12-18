@@ -9,6 +9,40 @@ import (
 	"testing"
 )
 
+func TestIncompleteDownloadWarningFollowsMarker(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "partial.zip")
+	for _, path := range []string{file, file + ".aria2"} {
+		if err := os.WriteFile(path, []byte("partial"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db, err := OpenDatabase(filepath.Join(t.TempDir(), "catalog.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, report, err := LoadWithReport(root, db)
+	for i := range 3 {
+		if err != nil || len(report.Errors) != 1 || strings.Contains(report.Errors[0], "下载") != (i < 2) {
+			t.Fatalf("round %d: %+v, %v", i, report, err)
+		}
+		if i == 1 {
+			if err := os.Remove(file + ".aria2"); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if i < 2 {
+			report, err = lib.Refresh()
+		}
+	}
+	fixture(t, root, "partial.zip")
+	report, err = lib.Refresh()
+	if err != nil || report.Books != 1 || len(report.Errors) != 0 {
+		t.Fatalf("completed download = %+v, %v", report, err)
+	}
+}
+
 func TestZIPDiagnosticsSurviveRefreshWithoutReanalyzingReadableBooks(t *testing.T) {
 	root := t.TempDir()
 	fixture(t, root, "Good.cbz")

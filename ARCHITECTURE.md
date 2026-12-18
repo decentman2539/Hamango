@@ -37,7 +37,7 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `scripts/export_komga.py`、`cmd/import-komga/` | 从 Komga 只读导出 JSON Lines，提供离线预览、导入和词典安装参数 | 管理员在数据库所在主机导出，在本地调用 catalog 导入 |
 | `scripts/samples.py` | 用固定标题和页数绘制 PNG，打包为本地 CBZ | 开发者在启动前运行 |
 | `internal/catalog/` | 书库、系列、稳定的书籍 ID、按书库和完整 SHA-256 唯一匹配移动文件，持久化卷册最后路径与摘要、按完整摘要分组重复卷册、手工标签、有序阅读列表、按书库区分系列的合集。缓存文档标识并按书库权限匹配设备文件。维护书目写入、标签补全、筛选、排序、分页、计数及相应的存储查询 | 基准命令和 HTTP 查询书目，扫描模块调用其写入入口 |
-| `internal/scan/` | 目录变化、后台扫描调度、任务合并、重试和 SQLite 任务记录。Jobs.History 在同一读事务中取总数和当前页，与看板的 RecentSummaries 共用分页读取 | 扫描入口或后台任务调用，文件变化通过 catalog 登记 |
+| `internal/scan/` | 目录变化、后台扫描调度、任务合并、重试和 SQLite 任务记录。Jobs.History 在同一读事务中按任务编号或页码查询并取全局总数，与看板的 RecentSummaries 共用倒序读取 | 扫描入口或后台任务调用，文件变化通过 catalog 登记 |
 | `internal/archive/` | 文件版本、阅读目录与尺寸缓存，分析 ZIP、CBZ、RAR、CBR、PDF 和含图像或正文章节的 EPUB，确定页序和页面方向、计算 KOReader 文档标识、读取原图或渲染 PDF 页面 | scan、catalog、HTTP 和阅读流程共用文件版本规则，扫描分析与阅读共用归档读取行为。zip_diagnostics.go 仅对无页 ZIP 有界核对本地文件头和视频条目 |
 | `internal/reader/` | 页面与封面交付、缩略图缓存失效、按用户和书籍保存进度、按用户保存阅读设置 | 阅读接口调用，书籍身份取自 catalog，页面取自 archive |
 | `internal/reader/image_cache.go`、`cache_migrate.go` | 图片库生命周期、旧图迁移、统计、清理和回收 | cmd 创建 Covers。管理操作按主库 volume_identity 限定卷册。书库和离线卷册删除沿用原清理入口 |
@@ -69,7 +69,8 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/catalog/ad_pages.go`、`internal/httpapi/ad_pages.go`、`web/src/bookDetail.ts` | 保存每本书确认的原始页号和文件版本，按已有采样给出其他书的广告建议 | HTTP 调用 Library 和 Tags。索引按正文窗口取原页，封面预热与交付共用 Library.CoverSource。详情、预览、封面选页和阅读器共用 pageOrder，保存书签前转换回原页。 |
 | `web/src/PageExplorer.vue`、`PageThumbnail.vue`、`previewWindow.ts` | 选页弹窗滚动定位当前页、长按多选和广告标记。详情和弹窗按可见行及上下各一行加载 | BookPreviews 和 PageExplorer 共用 previewWindow 与 PageThumbnail。每张图独立管理重试和取消 |
 | `web/src/Reader.vue`、`PageSlider.vue` | Reader 管理手势与页序，PageSlider 管理拖动期间的目标页、缩略图和取消 | 使用 Reader 的逻辑页到原页映射。释放后才调用 goToPage，浏览缩略图不写进度。 |
-| `web/src/ShelfSort.vue`、`CatalogPagination.vue` | 系列与卷册排序、上下分页、跳页和键盘导航 | 排序值由页面写入路由，书架、收藏、合集、重复卷册、书单及任务共用页码和跳页控件，保留查询参数与焦点。阅读历史用 hasNext |
+| `web/src/Tasks.vue`、`library.ts` | 后台任务历史和自动续读 | taskHistory 读取最新一批，Tasks 观察列表末端，用末条任务编号读取更早的记录。扫描状态和空库页复用首批查询。 |
+| `web/src/ShelfSort.vue`、`CatalogPagination.vue` | 系列与卷册排序、上下分页、跳页和键盘导航 | 排序值由页面写入路由，书架、收藏、合集、重复卷册、书单共用页码和跳页控件，保留查询参数与焦点。阅读历史用 hasNext |
 | `web/src/ReadBadge.vue`、`readStatus.ts` | 封面已读角标、读取进度、等待进度写入 | 书架和首页由 catalog 在列表中返回当前账号的完成状态，详情以 overview=1 一并获取当前用户进度和下载权限 |
 | `web/src/MetadataValues.vue`、`BookTagEditor.vue` | 系列多值字段与卷册标签输入、逐项增删 | SeriesMetadata 保存题材和别名。BookTags 展示全部筛选链接，BookTagEditor 通过 bookEdits 仅提交标签差量 |
 | `internal/httpapi/openapi*.go`、`web/docs.html`、`web/src/docs.ts`、`web/src/ApiDocs.vue` | 原生接口的权限、参数、示例和响应说明 | 账号层公开 `GET /api/docs` 和 `GET /api/openapi.json`。独立入口不启动主应用和会话加载，和密钥页共用 ApiDocs。Go 生成与账号和主机无关的 OpenAPI，路由测试核对两层注册的方法和路径。Vue 在本地检索并按当前站点生成示例。 |

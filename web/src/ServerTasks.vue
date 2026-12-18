@@ -62,7 +62,8 @@ function started(at:number) {
 .warm {margin-bottom:8px;}
 progress {flex:1; accent-color:var(--accent); max-width:100%; height:6px;}
 .summary span:first-child {margin-right:auto;}
-ul {list-style:none; padding:0; margin:6px 0 0; overflow:auto; max-height:420px;}
+.tasks {display:flex; flex-direction:column;}
+ul {list-style:none; padding:0; margin:6px 0 0; overflow:auto; max-height:440px; flex:auto;}
 li {display:grid; grid-template-columns:18px minmax(0,1fr) auto; align-items:center; gap:10px; padding:10px 0; font-size:13px;}
 li:last-child {padding-bottom:0;}
 li + li {border-top:1px solid var(--line);}

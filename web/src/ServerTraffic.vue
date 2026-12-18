@@ -22,10 +22,16 @@ function changeDay(event:Event) {
   if (valid && day) emit('period',day)
 }
 const columns = [
-  ['route','接口'], ['count','请求'], ['avgMs','平均耗时'], ['maxMs','最长耗时'],
-  ['slow','慢请求'], ['failed','失败'], ['rejected','拒绝'], ['canceled','取消'], ['bytes','响应流量'],
+  [['route','接口','接口']],
+  [['count','请求','请求']],
+  [['avgMs','平均','平均耗时'], ['maxMs','最长','最长耗时']],
+  [['bytes','流量','响应流量']],
 ] as const
-type Column = typeof columns[number][0]
+const outcomes = [
+  ['slow','慢请求','耗时达到 500 毫秒的请求'], ['failed','失败','服务端处理失败'],
+  ['rejected','拒绝','未通过请求检查'], ['canceled','取消','请求在完成前被取消'],
+] as const
+type Column = typeof columns[number][number][0] | typeof outcomes[number][0]
 const sort = ref<Column>('count')
 const ascending = ref(false)
 const scroller = ref<HTMLDivElement>()
@@ -110,18 +116,23 @@ function ms(n:number) {
           <span>{{ clock(traffic.ended).slice(0,5) }}</span>
         </div>
       </div>
-      <div class="outcomes">
-        <span :class="{warning:totals.slow}" title="耗时达到 500 毫秒的请求">慢请求 {{ totals.slow }}</span>
-        <span>拒绝 {{ totals.rejected }}</span>
-        <span>取消 {{ totals.canceled }}</span>
+      <div class="outcomes" role="group" aria-label="按请求结果排序">
+        <button v-for="[key,label,hint] in outcomes" :key="key" type="button"
+                :aria-label="label" :aria-pressed="sort===key" :title="hint+'，点击排序'"
+                :class="{warning:key==='slow' && totals[key],bad:key==='failed' && totals[key]}"
+                @click="changeSort(key)">
+          {{ label }} {{ number(totals[key]) }}
+          <component :is="sort !== key ? ArrowUpDown : ascending ? ArrowUp : ArrowDown" :size="12" aria-hidden="true"/>
+        </button>
       </div>
       <div class="routes" ref="scroller">
         <table aria-label="接口明细">
           <thead>
             <tr>
-              <th v-for="[key,label] in columns" :key="key" scope="col"
-                  :aria-sort="sort === key ? (ascending ? 'ascending' : 'descending') : undefined">
-                <button type="button" @click="changeSort(key)">
+              <th v-for="group in columns" :key="group[0][0]" scope="col"
+                  :aria-sort="group.some(([key])=>key===sort) ? (ascending ? 'ascending' : 'descending') : undefined">
+                <button v-for="[key,label,full] in group" :key="key" type="button"
+                        :aria-label="full" :aria-pressed="sort===key" @click="changeSort(key)">
                   {{ label }}<component :is="sort !== key ? ArrowUpDown : ascending ? ArrowUp : ArrowDown" :size="12" aria-hidden="true"/>
                 </button>
               </th>
@@ -130,13 +141,18 @@ function ms(n:number) {
           <tbody>
             <tr v-for="r in routes" :key="r.route" class="route">
               <td><code>{{ r.route }}</code></td>
-              <td>{{ number(r.count) }}</td>
-              <td>{{ ms(r.avgMs) }}</td>
-              <td>{{ ms(r.maxMs) }}</td>
-              <td :class="{warning:r.slow}">{{ number(r.slow) }}</td>
-              <td :class="{bad:r.failed}">{{ number(r.failed) }}</td>
-              <td>{{ number(r.rejected) }}</td>
-              <td>{{ number(r.canceled) }}</td>
+              <td>
+                {{ number(r.count) }}
+                <div class="counts">
+                  <template v-for="[key,label] in outcomes" :key="key">
+                    <span v-if="r[key]" :class="{warning:key==='slow',bad:key==='failed'}">{{ label }} {{ number(r[key]) }}</span>
+                  </template>
+                </div>
+              </td>
+              <td class="duration">
+                <span title="平均耗时">{{ ms(r.avgMs) }}</span>
+                <span title="最长耗时" :class="{warning:r.slow}">{{ ms(r.maxMs) }}</span>
+              </td>
               <td>{{ formatBytes(r.bytes) }}</td>
             </tr>
           </tbody>
@@ -151,7 +167,7 @@ function ms(n:number) {
 .period {display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:6px 10px;min-width:0}
 .period select,.period input {width:auto;min-width:0;min-height:32px;padding:4px 8px;font-size:13px;border-radius:8px}
 .period input {color-scheme:dark}
-@container (max-width:620px) {
+@container (max-width:480px) {
   .traffic .panel-heading {flex-wrap:wrap}
   .period {justify-content:flex-start}
   .period span {display:none}
@@ -168,23 +184,56 @@ function ms(n:number) {
 .bars .selected {background:var(--bg-hover);}
 .ticks,.outcomes {display:flex; align-items:center; gap:6px 14px; flex-wrap:wrap; font-size:12px; color:var(--muted);}
 .ticks {justify-content:space-between; margin-top:5px;}
-.outcomes {margin:16px 0 8px;}
+.outcomes {margin:10px 0 2px; gap:0 16px;}
 .warning {color:var(--accent-hover);}
-.routes {max-height:268px; overflow:auto; scroll-padding-top:36px;}
-table {width:100%; min-width:740px; border-collapse:separate; border-spacing:0; text-align:right; font-size:13px;}
-th,td {padding:0 clamp(4px,1cqi,10px); white-space:nowrap;}
+.routes {max-height:285px; overflow:auto; scroll-padding-top:36px;}
+table {width:100%; table-layout:fixed; border-collapse:separate; border-spacing:0; text-align:right; font-size:13px;}
+th,td {padding:0 6px;}
 th:first-child,td:first-child {padding-left:0; text-align:left;}
 th:last-child,td:last-child {padding-right:0;}
-th:first-child {width:35%; min-width:148px;}
-th {position:sticky; z-index:1; top:0; background:var(--bg-surface); color:var(--muted);}
-th[aria-sort],th button:hover {color:var(--accent-hover);}
-.traffic table button {background:none; padding:9px 0; border:0; color:inherit; gap:3px; font-size:12px;}
-.traffic table button:focus-visible {outline-offset:-2px;}
-th:not([aria-sort]) svg {opacity:.55;}
-.route td {padding-block:9px; border-top:1px solid var(--line);}
-code {display:block; font-size:12px; white-space:normal; overflow-wrap:anywhere; min-width:148px;}
-@container (max-width:440px) {
+th:nth-child(2) {width:22%;}
+th:nth-child(3) {width:112px;}
+th:last-child {width:82px;}
+thead {position:sticky; z-index:1; top:0; background:var(--bg-surface); color:var(--muted);}
+.traffic :is(th,.outcomes) button {background:none; padding:8px 0; border:0; gap:3px; font-size:12px;}
+.traffic :is(th,.outcomes) button:not(.warning,.bad) {color:inherit;}
+.traffic :is(th,.outcomes) button:is([aria-pressed=true],:hover) {color:var(--accent-hover);}
+.traffic button:focus-visible {outline-offset:-2px;}
+button[aria-pressed=false] svg {opacity:.55;}
+th button + button {margin-left:9px;}
+.route td {padding-block:8px; border-top:1px solid var(--line); overflow-wrap:anywhere;}
+code {display:block; font-size:12px; line-height:1.45; overflow-wrap:anywhere;}
+.counts {display:flex; justify-content:flex-end; gap:1px 7px; flex-wrap:wrap; font-size:11px; color:var(--muted);}
+.duration span {white-space:nowrap;}
+.duration span + span {color:var(--muted);}
+.duration span + span::before {content:' / '; color:var(--muted);}
+.duration span.warning {color:var(--accent-hover);}
+@container (min-width:540px) {
+  th:nth-child(3) {width:158px;}
+  th button + button {margin-left:21px;}
+}
+@container (max-width:539px) {
+  .duration span {display:block;}
+  .duration span:first-child::before {content:'均 ';}
+  .duration span + span::before {content:'最长 ';}
+  .duration span::before {font-size:11px; color:var(--muted);}
+}
+@container (max-width:460px) {
   .stats {grid-template-columns:1fr 1fr;}
+  .ticks {display:grid; grid-template-columns:1fr 1fr; row-gap:2px;}
+  .ticks span:nth-child(2) {grid-area:2 / 1 / 3 / -1; text-align:center;}
+  .ticks span:last-child {text-align:right;}
+  .outcomes {gap:0 10px;}
+  table,thead,tbody {display:block;}
   table {font-size:12px;}
+  tr {display:grid; grid-template-columns:1fr 90px 1fr; align-items:start;}
+  th,td,th:nth-child(n) {width:auto; padding:0;}
+  th:first-child,td:first-child {grid-column:1/-1; text-align:left;}
+  th:nth-child(2),td:nth-child(2) {text-align:left;}
+  .counts {justify-content:flex-start;}
+  .route {border-top:1px solid var(--line); padding:8px 0;}
+  .route td {border-top:none; padding:0;}
+  .route td:first-child {margin-bottom:5px; color:var(--muted);}
+  .routes {scroll-padding-top:70px; max-height:360px;}
 }
 </style>

@@ -588,12 +588,14 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			http.Error(w, "需要管理员权限", 403)
 			return
 		}
-		page, valid := catalogPage(r.URL.Query())
-		if !valid {
-			http.Error(w, "页码无效", http.StatusBadRequest)
+		q := r.URL.Query()
+		page, valid := catalogPage(q)
+		before, validBefore := optionalPositive(q, "before")
+		if !valid || !validBefore || (before > 0 && q.Has("page")) {
+			http.Error(w, "任务页码或起始编号无效", http.StatusBadRequest)
 			return
 		}
-		history, total, err := jobs.History(r.Context(), page)
+		history, total, err := jobs.History(r.Context(), scan.HistoryWindow{Page: page, Before: before})
 		if err != nil {
 			obs.Fail(w, err, "无法读取任务记录", 500)
 			return

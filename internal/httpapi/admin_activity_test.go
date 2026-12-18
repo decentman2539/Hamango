@@ -85,14 +85,17 @@ func TestTaskPagesAndKeyActivity(t *testing.T) {
 		for _, tc := range []struct {
 			query         string
 			length, first int
-		}{{"", 50, 52}, {"?page=2", 2, 2}, {"?page=3", 0, 0}} {
+		}{{"", 50, 52}, {"?page=2", 2, 2}, {"?page=3", 0, 0}, {"?before=3", 2, 2}, {"?before=1", 0, 0}} {
 			w := request(t, "GET", "/api/tasks"+tc.query, "session", sessions[0], 200)
 			var tasks []scan.Job
 			if err := json.Unmarshal(w.Body.Bytes(), &tasks); err != nil || w.Header().Get("X-Total-Count") != "52" || len(tasks) != tc.length || len(tasks) > 0 && int(tasks[0].ID) != tc.first {
 				t.Errorf("%s: total=%q len=%d err=%v", tc.query, w.Header().Get("X-Total-Count"), len(tasks), err)
 			}
 		}
-		request(t, "GET", "/api/tasks?page=0", "session", sessions[0], 400)
+		for _, q := range []string{"page=0", "before=", "before=0", "before=-2", "before=1&before=2", "before=3&page=2"} {
+			request(t, "GET", "/api/tasks?"+q, "session", sessions[0], 400)
+		}
+		request(t, "GET", "/api/tasks?before=3", "session", sessions[1], 403)
 		request(t, "GET", "/api/tasks?page=2", "session", sessions[1], 403)
 	})
 	t.Run("activity", func(t *testing.T) {

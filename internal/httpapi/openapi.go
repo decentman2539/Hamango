@@ -178,8 +178,10 @@ func (g apiGroup) add(route, access, title, query string, body any, status int, 
 			p.Description = "预览指定原文件页作为封面，仅管理员可用"
 		}
 		if p.Name == "page" && path == "/api/tasks" {
-			p.Description = "任务页码，默认 1，每页 50 条"
-			p.Schema["default"] = 1
+			p.Description = "任务页码，默认 1，每页 50 条，与 before 互斥"
+		}
+		if p.Name == "before" && path == "/api/tasks" {
+			p.Description = "上一批末条任务的 id，只返回更早的记录，与 page 互斥"
 		}
 		if p.Name == "id" && (path == "/api/collections" || path == "/api/readlists/summaries") {
 			p.Schema = object{"type": "integer", "format": "int64", "minimum": 1}

@@ -64,7 +64,7 @@ docker logs --since 1h Hamango 2>&1 |
 | 现象 | 先查什么 |
 | --- | --- |
 | 启动或扫描变慢 | `catalog.restore` 看恢复规模和时间。`scan.start`、`scan.progress`、`scan.retry` 和 `scan.finish` 按任务号查。查看 `opened`、`open_reasons`、`warnings` 及 `state`。按运行号查看 `scan.walk`、`scan.archive`、`scan.file_error`、`index.shelf`。文件相对路径的 SHA-256 前 16 个十六进制字符用于比对 `file_ref`，管理员可在任务历史看具体失败文件。 |
-| 无漫画页的压缩包 | 用任务页的文件名对照 `scan.archive`、`scan.file_error` 的 `file_ref`。`压缩包仅含视频，没有漫画页` 表示条目名只识别出视频和附带资料。`ZIP 目录与文件头不一致，请检查归档` 表示需要核对归档目录。无法判断的仍报 `archive contains no readable pages`。三者均不能作为删除依据。 |
+| 无漫画页的压缩包 | 用任务页的文件名对照 `scan.archive`、`scan.file_error` 的 `file_ref`。`压缩包仅含视频，没有漫画页` 表示条目名只识别出视频和附带资料。`ZIP 目录与文件头不一致，请检查归档` 表示需要核对归档目录。无法判断的仍报 `archive contains no readable pages`。三者均不能作为删除依据。对 `invalid_archive` 核对任务报告，若有同名 .aria2 普通文件，报告提示检查下载状态。标记可能残留，需结合文件大小变化确认。 |
 | 目录扫描失败或范围不符 | 从 `POST /api/library/scan` 的 `job_id` 查 `scan.start`。目录任务有 `directory_batch=true`。管理员指定目录有 `explicit_directory=true`，按 `scan.finish` 的 `run_id` 查 `scan.walk` 的结果、耗时和遍历数量。指定目录失败保留原书目，仅监听批次失败会记录 `scan.reconcile` 并整库核对。实际相对目录在管理员任务页查看。 |
 | 标签筛选慢或未更新 | 先看 `index.tags` 的 `revision`、`initial`、`changed`、`books`、`tags` 和 `duration_ms`。卷册与系列的 `http.request` 中，`tag_match_ms` 包含版本检查、必要的刷新和求交，`tag_candidates` 为其他 SQL 条件生效前的候选数。两者都不记录标签内容。 |
 | 密钥创建、撤销或文档获取失败 | `api_key.create`、`api_key.revoke` 记录成功操作、耗时及请求号。查 `/api/me/api-keys`、`/api/me/api-keys/{id}`、`/api/docs` 与 `/api/openapi.json` 的 HTTP 汇总或失败请求。文档可匿名读取，密钥管理需会话，单独传密钥会收到 401。禁止记录密钥、名称、散列、Cookie、请求体和实际请求地址。文档搜索在浏览器内完成 |

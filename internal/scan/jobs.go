@@ -273,8 +273,15 @@ func (j *Jobs) Wait() { j.workers.Wait() }
 
 const HistoryPageSize = 50
 
+// HistoryWindow selects either a numbered page or the records before a job.
+// The zero value selects the most recent jobs.
+type HistoryWindow struct {
+	Page   int
+	Before int64
+}
+
 // History counts and reads one page in the same snapshot, even during a new scan.
-func (j *Jobs) History(ctx context.Context, page int) ([]Job, int, error) {
+func (j *Jobs) History(ctx context.Context, window HistoryWindow) ([]Job, int, error) {
 	tx, err := j.reads.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, 0, err
@@ -286,7 +293,7 @@ func (j *Jobs) History(ctx context.Context, page int) ([]Job, int, error) {
 	}
 	jobs := []Job{}
 	var report []byte
-	err = j.readPage(ctx, tx, page, "report", &report, func(status jobStatus) error {
+	err = j.readPage(ctx, tx, window, "report", &report, func(status jobStatus) error {
 		job := Job{jobStatus: status}
 		if err := json.Unmarshal(report, &job.Report); err != nil {
 			return err
@@ -301,7 +308,7 @@ func (j *Jobs) History(ctx context.Context, page int) ([]Job, int, error) {
 func (j *Jobs) RecentSummaries(ctx context.Context) ([]JobSummary, error) {
 	jobs := []JobSummary{}
 	var issues int
-	err := j.readPage(ctx, j.reads, 1, "COALESCE(json_array_length(report,'$.errors'),0)", &issues, func(status jobStatus) error {
+	err := j.readPage(ctx, j.reads, HistoryWindow{}, "COALESCE(json_array_length(report,'$.errors'),0)", &issues, func(status jobStatus) error {
 		jobs = append(jobs, JobSummary{jobStatus: status, Issues: issues})
 		return nil
 	})
@@ -312,8 +319,16 @@ type jobReader interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
-func (j *Jobs) readPage(ctx context.Context, db jobReader, page int, column string, dest any, add func(jobStatus) error) error {
-	rows, err := db.QueryContext(ctx, "SELECT id,state,started,finished,library_id,library_name,kind,directory,"+column+" FROM scan_jobs ORDER BY id DESC LIMIT ? OFFSET ?", HistoryPageSize, int64(page-1)*HistoryPageSize)
+func (j *Jobs) readPage(ctx context.Context, db jobReader, window HistoryWindow, column string, dest any, add func(jobStatus) error) error {
+	query := "SELECT id,state,started,finished,library_id,library_name,kind,directory," + column + " FROM scan_jobs"
+	var args []any
+	if window.Before > 0 {
+		query += " WHERE id < ?"
+		args = append(args, window.Before)
+	}
+	query += " ORDER BY id DESC LIMIT ? OFFSET ?"
+	args = append(args, HistoryPageSize, int64(max(0, window.Page-1))*HistoryPageSize)
+	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return err
 	}

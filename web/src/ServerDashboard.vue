@@ -59,6 +59,8 @@ const cards = computed(() => [
       <div class="board-grid">
         <LibraryDistribution :libraries="data.libraries" :total-bytes="totals.bytes"/>
         <ServerResources :process="data.process" :cache="data.cache" :indexes="data.indexes" :memory-cache="data.memoryCache"/>
+      </div>
+      <div class="board-grid activity">
         <ServerTasks :tasks="data.tasks" :updated="data.updated" :warm="data.cache.warm"/>
         <ServerTraffic :traffic="data.traffic" :period="period" :busy="busy" @period="loadSnapshot"/>
       </div>
@@ -119,7 +121,7 @@ h1 { margin:0; font-size:clamp(22px,2.4cqi,28px); }
 .kpis,.board-grid {display:grid; gap:var(--space);}
 .kpis {grid-template-columns:repeat(4,minmax(0,1fr)); margin-bottom:var(--space);}
 .board-grid {grid-template-columns:minmax(0,1.55fr) minmax(340px,1fr);}
-.board-grid > .tasks,.board-grid > .traffic {grid-column:1/-1;}
+.activity {grid-template-columns:minmax(0,1fr) minmax(0,1.45fr); margin-top:var(--space);}
 .server-board .kpi {
   display:flex; align-items:center; gap:clamp(12px,1.3cqi,22px); font-size:14px;
   color:var(--muted); background:linear-gradient(115deg,color-mix(in srgb, var(--tint) 5%, transparent),transparent 82%),var(--bg-surface);

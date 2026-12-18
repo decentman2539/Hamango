@@ -1,15 +1,12 @@
 <script setup lang="ts">
 import LoadingIndicator from './LoadingIndicator.vue'
 import {RefreshCw} from '@lucide/vue'
-import {computed, ref, watch} from 'vue'
-import {useRoute, useRouter} from 'vue-router'
-import CatalogPagination from './CatalogPagination.vue'
-import {routePage} from './pagination'
-import {taskPage, taskPageSize, scan, scanning, scanStateLabels, taskProgress, taskTitle, type ScanJob} from './library'
+import {computed, ref, shallowRef, watch} from 'vue'
+import {taskHistory, scan, scanning, scanStateLabels, taskProgress, taskTitle, type ScanJob} from './library'
 import {user} from './session'
 
 const reasonLabels: Record<string, string> = {
-  unindexed: '新增索引',
+  unindexed: '未索引文件',
   changed: '文件变化',
   analyzer: '解析器更新',
   retry: '重试解析',
@@ -36,65 +33,109 @@ function formatTime(ts: number): string {
   return `${pad(d.getMonth() + 1)}/${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
 }
 
-const tasks = ref<ScanJob[]>([])
+const tasks = shallowRef<ScanJob[]>([])
 const scanActive = computed(() => scanning.value || tasks.value.some(task => task.state === 'running'))
 const error = ref('')
 const loaded = ref(false)
-const route = useRoute(), router = useRouter()
-const page = computed(() => routePage(route.query.page))
 const total = ref(0)
-const pages = computed(() => Math.ceil(total.value / taskPageSize))
-const first = computed(() => (page.value - 1) * taskPageSize + 1)
+const tail = ref<HTMLElement>()
+const loadingMore = ref(false)
+const moreError = ref(false)
+const hasMore = computed(() => tasks.value.length < total.value)
+let retryMore: () => void
 
-watch([page, user], ([number, owner], _, cleanup) => {
+watch(user, (owner, _, cleanup) => {
   tasks.value = []
-  loaded.value = false
+  total.value = 0
+  loaded.value = moreError.value = loadingMore.value = false
   error.value = ''
   if (!owner?.admin) return
   const request = new AbortController()
+  const {signal} = request
   let timer: ReturnType<typeof setTimeout>
   let fetching = false
+  let nearEnd = false
+
+  function denied(cause:unknown) {
+    if (!(cause instanceof Response) || ![401,403].includes(cause.status)) return false
+    request.abort()
+    clearTimeout(timer)
+    tasks.value = []
+    total.value = 0
+    error.value = '无法访问后台任务，请检查登录状态和管理员权限'
+    return true
+  }
+
+  async function loadMore() {
+    const before = tasks.value.at(-1)?.id
+    if (!before || loadingMore.value || !hasMore.value || document.hidden || signal.aborted) return
+    loadingMore.value = true
+    moreError.value = false
+    try {
+      const {items} = await taskHistory({before, signal})
+      if (signal.aborted || before !== tasks.value.at(-1)?.id) return
+      if (items.length) tasks.value = tasks.value.concat(items)
+      else total.value = tasks.value.length
+    } catch (cause) {
+      if (!signal.aborted && !denied(cause)) moreError.value = true
+    } finally {
+      if (!signal.aborted) loadingMore.value = false
+    }
+  }
+  retryMore = loadMore
+  const observer = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+      if (entry.target !== tail.value) continue
+      nearEnd = entry.isIntersecting
+      if (nearEnd && !moreError.value) void loadMore()
+    }
+  }, {rootMargin:'0px 0px 360px'})
+  const stopTail = watch(tail, el => {
+    observer.disconnect()
+    nearEnd = false
+    if (el) observer.observe(el)
+  }, {flush:'post'})
   function visibilityChanged() {
     clearTimeout(timer)
-    if (!document.hidden && (number === 1 || error.value || !loaded.value)) void refresh()
+    if (document.hidden) return
+    void refresh()
+    if (nearEnd && !moreError.value) void loadMore()
   }
   document.addEventListener('visibilitychange', visibilityChanged)
   const stopScanWatch = watch(scanning, running => {
-    if (number !== 1 || document.hidden) return
+    if (document.hidden) return
     clearTimeout(timer)
-    // A local scan can finish well before the idle refresh is due.
     if (running) timer = setTimeout(refresh, 1000)
     else void refresh()
   })
   cleanup(() => {
     stopScanWatch()
+    stopTail()
+    observer.disconnect()
     document.removeEventListener('visibilitychange', visibilityChanged)
     request.abort()
     clearTimeout(timer)
   })
   async function refresh() {
-    if (fetching || document.hidden) return
+    if (fetching || document.hidden || signal.aborted) return
     fetching = true
     clearTimeout(timer)
     try {
-      const result = await taskPage(number, request.signal)
-      if (request.signal.aborted) return
-      total.value = result.total
-      if (number > Math.max(1, pages.value)) {
-        await router.replace({query:{...route.query, page:pages.value > 1 ? String(pages.value) : undefined}})
-        return
-      }
-      tasks.value = result.items
+      const {items, total:count} = await taskHistory({signal})
+      if (signal.aborted) return
+      // Only the newest batch changes. Keep the older tail at the overlap.
+      const overlap = tasks.value.findIndex(task => task.id === items.at(-1)?.id)
+      tasks.value = overlap < 0 ? items : items.concat(tasks.value.slice(overlap + 1))
+      total.value = count
       error.value = ''
-    } catch {
-      if (!request.signal.aborted) error.value = '无法读取后台任务'
+    } catch (cause) {
+      if (!signal.aborted && !denied(cause)) error.value = '无法读取后台任务'
     } finally {
       fetching = false
-      if (!request.signal.aborted) {
+      if (!signal.aborted) {
         loaded.value = true
-        // Keep older pages still while the administrator is reading a report.
         clearTimeout(timer)
-        if (!document.hidden && (number === 1 || error.value)) timer = setTimeout(refresh, scanActive.value || error.value ? 2000 : 10000)
+        if (!document.hidden) timer = setTimeout(refresh, scanActive.value || error.value ? 2000 : 10000)
       }
     }
   }
@@ -102,7 +143,6 @@ watch([page, user], ([number, owner], _, cleanup) => {
 }, {immediate:true})
 
 function startScan(task?:ScanJob) {
-  if (page.value !== 1) void router.push({query:{...route.query,page:undefined}})
   void scan(!!task, task?.libraryId, task?.kind, task?.directory)
 }
 </script>
@@ -113,7 +153,7 @@ function startScan(task?:ScanJob) {
     <template v-else>
       <div class="tasks-toolbar">
         <span class="tasks-count">
-          <template v-if="loaded && !error">共 {{ total }} 条任务记录<template v-if="pages > 1"> · 第 {{ first }}–{{ first + tasks.length - 1 }} 条</template></template>
+          <template v-if="loaded && (!error || tasks.length)">共 {{ total }} 条任务记录<template v-if="hasMore"> · 已加载 {{ tasks.length }} 条</template></template>
         </span>
         <button type="button" class="primary" :disabled="scanActive" @click="startScan()">
           <RefreshCw :size="15" aria-hidden="true"/>
@@ -125,8 +165,7 @@ function startScan(task?:ScanJob) {
       <p v-else-if="loaded && !tasks.length" class="empty-state">暂无扫描记录</p>
       <LoadingIndicator v-else-if="!loaded && !tasks.length" label="正在加载任务"/>
 
-      <template v-else-if="tasks.length">
-        <CatalogPagination top :page="page" :pages="pages" label="任务分页"/>
+      <template v-if="tasks.length">
         <div class="tasks-list">
           <div v-for="task in tasks" :key="task.id" class="task-row" :class="'state-' + task.state">
             <div class="task-main">
@@ -170,7 +209,13 @@ function startScan(task?:ScanJob) {
             </ul>
           </div>
         </div>
-        <CatalogPagination :page="page" :pages="pages" label="任务分页"/>
+        <div v-if="hasMore" ref="tail" :key="tasks.at(-1)?.id" class="tasks-tail" role="status">
+          <template v-if="moreError">
+            <span>无法加载更早的任务</span>
+            <button type="button" @click="retryMore()">重新加载</button>
+          </template>
+          <LoadingIndicator v-else-if="loadingMore" inline label="正在加载更早的任务"/>
+        </div>
       </template>
     </template>
   </section>
@@ -184,6 +229,16 @@ function startScan(task?:ScanJob) {
   align-items: center;
   justify-content: space-between;
   margin-bottom: 14px;
+}
+
+.tasks-tail {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--text-secondary);
 }
 
 .tasks-count {

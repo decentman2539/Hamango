@@ -174,7 +174,7 @@ func describeAdministration(paths *apiPaths) {
 	op = g.add("POST library/scan", adminOnly, "发起扫描、元数据刷新或分析", "library directory kind retryFailed", nil, 202, "返回后台任务 id，请在 GET /api/tasks 按 id 查询结果。指定 directory 时，目录不存在、无法读取或经过符号链接会使任务失败，不会扩大扫描范围")
 	op["responses"].(object)["404"] = object{"description": "书库不存在"}
 	op["responses"].(object)["409"] = object{"description": "已有扫描任务，请稍后重试"}
-	op = g.add("GET tasks", adminOnly, "查询后台任务", "page", nil, 200, "按 id 降序返回任务数组，每页 50 条，超出范围返回空数组。响应头 X-Total-Count 给出全部任务条数。单库任务含 libraryId，指定子目录时含 directory。state 为 running、done、warning、failed 或 interrupted。warning 表示存在异常，查看 report.errors 并按 source 核对目标卷册")
+	op = g.add("GET tasks", adminOnly, "查询后台任务", "page before", nil, 200, "按 id 降序返回任务数组，默认最近 50 条。用 before 接续读取时不含该编号，也可用 page 按页查询。两者同时传入返回 400。超出范围返回空数组。响应头 X-Total-Count 给出全部任务条数。单库任务含 libraryId，指定子目录时含 directory。state 为 running、done、warning、failed 或 interrupted。warning 表示存在异常，查看 report.errors 并按 source 核对目标卷册")
 	op["responses"].(object)["200"].(object)["headers"] = object{"X-Total-Count": object{"description": "任务总数", "schema": object{"type": "integer", "minimum": 0}}}
 	op.example([]object{{"id": 3, "libraryId": "A0000001", "libraryName": "漫画", "directory": "作者/星海", "state": "done", "started": int64(1800000000000), "finished": int64(1800000000150), "report": object{"directories": 1, "books": 2, "opened": 1, "errors": []string{}}}})
 	dashboard := g.add("GET admin/dashboard", adminOnly, "查看服务器看板", "window from until", nil, 200,

@@ -51,7 +51,7 @@ func TestConcurrentRequestsShareScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	history, _, err := reopened.History(context.Background(), 1)
+	history, _, err := reopened.History(context.Background(), HistoryWindow{})
 	if err != nil || len(history) != 1 || history[0].State != "warning" || history[0].Report.Opened != 1 || len(history[0].Report.Errors) != 1 {
 		t.Fatalf("history: %+v %v", history, err)
 	}
@@ -71,7 +71,7 @@ func TestStartupWarningInTaskHistory(t *testing.T) {
 	if err := jobs.RecordStartup(time.Now().Add(-time.Second), report); err != nil {
 		t.Fatal(err)
 	}
-	history, _, err := jobs.History(context.Background(), 1)
+	history, _, err := jobs.History(context.Background(), HistoryWindow{})
 	if err != nil || len(history) != 1 || history[0].State != "warning" || history[0].Started >= history[0].Finished || !reflect.DeepEqual(history[0].Report, report) {
 		t.Fatal(history, err)
 	}
@@ -122,7 +122,7 @@ func TestRetryDuringScanRechecksFailedArchives(t *testing.T) {
 	}
 	close(release)
 	jobs.Wait()
-	history, _, err := jobs.History(context.Background(), 1)
+	history, _, err := jobs.History(context.Background(), HistoryWindow{})
 	if err != nil || !reflect.DeepEqual(passes, []bool{false, true}) || len(history) != 1 || history[0].Scope != scope || history[0].State != "done" || history[0].Report.Directories != 5 || history[0].Report.Opened != 2 || history[0].Report.Books != 2 {
 		t.Fatal(passes, history, err)
 	}
@@ -151,7 +151,7 @@ func TestRecentHonorsCancellation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
 	defer cancel()
 	waitCount := db.Stats().WaitCount
-	if _, _, err := jobs.History(ctx, 1); !errors.Is(err, context.DeadlineExceeded) {
+	if _, _, err := jobs.History(ctx, HistoryWindow{}); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("Recent error = %v, want context.DeadlineExceeded", err)
 	}
 	if db.Stats().WaitCount != waitCount+1 {
@@ -174,7 +174,7 @@ func TestMaintenanceKindMigratesOldHistory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	history, _, err := jobs.History(context.Background(), 1)
+	history, _, err := jobs.History(context.Background(), HistoryWindow{})
 	if err != nil || len(history) != 4 {
 		t.Fatal(history, err)
 	}
@@ -206,7 +206,7 @@ func TestRecentShowsLiveScanProgress(t *testing.T) {
 	}
 	defer func() { close(release); jobs.Wait() }()
 	<-published
-	tasks, _, err := jobs.History(context.Background(), 1)
+	tasks, _, err := jobs.History(context.Background(), HistoryWindow{})
 	if err != nil || len(tasks) != 1 || tasks[0].Progress == nil || tasks[0].Progress.Processed != 1 || tasks[0].Progress.Total != 3 {
 		t.Fatalf("live progress = %+v, %v", tasks, err)
 	}
@@ -249,7 +249,7 @@ func TestDirectoryJobFallsBackAndDoesNotAbsorbManualScan(t *testing.T) {
 	if !errors.Is(busy, ErrBusy) || fallback != 1 {
 		t.Fatalf("manual scan error=%v fallback runs=%d", busy, fallback)
 	}
-	recent, _, err := jobs.History(context.Background(), 1)
+	recent, _, err := jobs.History(context.Background(), HistoryWindow{})
 	if err != nil || len(recent) != 1 || recent[0].ID != id || recent[0].State != "done" || recent[0].Report.Books != 4 {
 		t.Fatalf("history: %+v %v", recent, err)
 	}

@@ -409,6 +409,13 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 			return slog.String("file_ref", fmt.Sprintf("%x", hash[:8]))
 		}
 		addWarning := func(relative string, err error) {
+			// Check the download marker even for a cached invalid ZIP. It may
+			// disappear independently of the archive's file version.
+			if errors.Is(err, zip.ErrFormat) {
+				if marker, statErr := os.Lstat(filepath.Join(source.Path, relative) + ".aria2"); statErr == nil && marker.Mode().IsRegular() {
+					err = errors.New("ZIP 无法读取，检测到 .aria2 文件，请确认下载完成后重试")
+				}
+			}
 			report.Errors = append(report.Errors, fmt.Sprintf("[%s] %s: %v", source.Name, relative, err))
 		}
 		reportFileError := func(relative string, err error) {
