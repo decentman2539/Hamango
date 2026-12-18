@@ -153,6 +153,7 @@ async function remove(id:string) {
 </template>
 <style scoped>
 .personal-heading {flex-wrap:wrap;gap:10px}
+.personal-heading:not(:has(.catalog-pagination)) {align-items:flex-end}
 label {display:flex;align-items:center;position:relative;margin:0;max-width:100%;color:var(--text-muted)}
 label svg {position:absolute;left:10px;pointer-events:none}
 .types {display:flex;gap:14px;align-items:center}
