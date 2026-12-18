@@ -82,6 +82,8 @@ func TestTaskPagesAndKeyActivity(t *testing.T) {
 		return w
 	}
 	t.Run("history", func(t *testing.T) {
+		checkJSONTransfer(t, app, "/api/tasks", sessions[0])
+		checkJSONTransfer(t, app, "/api/tasks?before=3", sessions[0])
 		for _, tc := range []struct {
 			query         string
 			length, first int

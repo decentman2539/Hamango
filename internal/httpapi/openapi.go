@@ -1,16 +1,23 @@
 package httpapi
 
 import (
+	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
+
+	obs "hamango/internal/observability"
 )
+
+type specContent struct{ plain, compressed []byte }
 
 // Generated once, independent of the host, credentials and catalog contents.
 // The browser searches this same contract locally.
-var nativeSpec = sync.OnceValue(func() json.RawMessage {
+var nativeSpec = sync.OnceValue(func() specContent {
 	paths := &apiPaths{routes: make(map[string]map[string]object)}
 	describeCatalog(paths)
 	describePersonal(paths)
@@ -30,10 +37,33 @@ var nativeSpec = sync.OnceValue(func() json.RawMessage {
 	if err != nil {
 		panic(err)
 	}
-	return data
+	data = append(data, '\n')
+	var buf bytes.Buffer
+	z := gzip.NewWriter(&buf)
+	if _, err := z.Write(data); err != nil {
+		panic(err)
+	}
+	if err := z.Close(); err != nil {
+		panic(err)
+	}
+	return specContent{data, buf.Bytes()}
 })
 
-func serveOpenAPI(w http.ResponseWriter, r *http.Request) { writeJSON(w, r, nativeSpec(), true) }
+func serveOpenAPI(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
+	defer func() { obs.Note(r.Context(), obs.Elapsed("json_ms", started)) }()
+	useGzip, ok := negotiateJSON(w, r, true)
+	if !ok {
+		return
+	}
+	spec := nativeSpec()
+	body := spec.plain
+	if useGzip {
+		body = spec.compressed
+	}
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	w.Write(body)
+}
 
 type object map[string]any
 
@@ -218,6 +248,9 @@ func (g apiGroup) add(route, access, title, query string, body any, status int, 
 	}
 	if strings.Contains(path, "{") {
 		responses["404"] = object{"description": "资源不存在或不可见"}
+	}
+	if method == "GET" && (path == "/api/tasks" || path == "/api/admin/dashboard" || path == "/api/openapi.json") {
+		responses["406"] = object{"description": "不接受 gzip 或 identity 编码"}
 	}
 	if method == "GET" && (path == "/api/books" || path == "/api/series" || strings.HasSuffix(path, "/pages/{page}")) {
 		responses["304"] = object{"description": "If-None-Match 命中，可复用本地缓存"}

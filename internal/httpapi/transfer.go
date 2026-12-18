@@ -117,22 +117,33 @@ func encodeJSON(w http.ResponseWriter, data any) {
 	}
 }
 
-func writeJSON(w http.ResponseWriter, r *http.Request, data any, compress bool) {
-	started := time.Now()
-	defer func() { obs.Note(r.Context(), obs.Elapsed("json_ms", started)) }()
+func negotiateJSON(w http.ResponseWriter, r *http.Request, compress bool) (useGzip, ok bool) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Add("Vary", "Accept-Encoding")
 	accept := strings.Join(r.Header.Values("Accept-Encoding"), ",")
 	plain, gz := encodingWeight(accept, "identity"), encodingWeight(accept, "gzip")
 	if plain == 0 && gz == 0 {
 		w.WriteHeader(http.StatusNotAcceptable)
-		return
+		return false, false
 	}
 	if plain > gz || (plain == gz && !compress) {
+		return false, true
+	}
+	w.Header().Set("Content-Encoding", "gzip")
+	return true, true
+}
+
+func writeJSON(w http.ResponseWriter, r *http.Request, data any, compress bool) {
+	started := time.Now()
+	defer func() { obs.Note(r.Context(), obs.Elapsed("json_ms", started)) }()
+	useGzip, ok := negotiateJSON(w, r, compress)
+	if !ok {
+		return
+	}
+	if !useGzip {
 		encodeJSON(w, data)
 		return
 	}
-	w.Header().Set("Content-Encoding", "gzip")
 	z := jsonEncoders.Get().(*gzip.Writer)
 	z.Reset(w)
 	err := json.NewEncoder(z).Encode(data)

@@ -664,9 +664,8 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 		for _, task := range history {
 			tasks = append(tasks, taskStatus{Job: task, LibraryRemoved: task.LibraryID != "" && !active[task.LibraryID]})
 		}
-		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("X-Total-Count", strconv.Itoa(total))
-		encodeJSON(w, tasks)
+		writeJSON(w, r, tasks, len(tasks) > 0)
 	})
 	mux.HandleFunc("GET /api/books/{id}/contents", func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))

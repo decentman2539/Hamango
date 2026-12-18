@@ -20,6 +20,53 @@ import (
 	"hamango/internal/archive"
 )
 
+func checkJSONTransfer(t *testing.T, app http.Handler, path, session string) {
+	t.Helper()
+	get := func(enc string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", path, nil)
+		req.Header.Set("Accept-Encoding", enc)
+		if session != "" {
+			req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: session})
+		}
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, req)
+		return w
+	}
+	plain, zipped := get("gzip;q=0"), get("gzip")
+	if plain.Code != 200 || zipped.Code != 200 || plain.Header().Get("Content-Encoding") != "" ||
+		zipped.Header().Get("Content-Encoding") != "gzip" || zipped.Header().Get("Vary") != "Accept-Encoding" ||
+		plain.Header().Get("X-Total-Count") != zipped.Header().Get("X-Total-Count") ||
+		get("identity;q=0,gzip;q=0").Code != http.StatusNotAcceptable {
+		t.Fatal("unexpected JSON encoding negotiation", path)
+	}
+	z, err := gzip.NewReader(bytes.NewReader(zipped.Body.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer z.Close()
+	data, err := io.ReadAll(z)
+	if err != nil || !bytes.Equal(data, plain.Body.Bytes()) || zipped.Body.Len() >= plain.Body.Len() {
+		t.Fatal("invalid gzip response", path, err)
+	}
+	t.Logf("%s identity=%d gzip=%d", path, plain.Body.Len(), zipped.Body.Len())
+}
+
+func TestOpenAPITransfer(t *testing.T) {
+	checkJSONTransfer(t, http.HandlerFunc(serveOpenAPI), "/api/openapi.json", "")
+}
+
+func BenchmarkOpenAPITransfer(b *testing.B) {
+	r := httptest.NewRequest("GET", "/api/openapi.json", nil)
+	r.Header.Set("Accept-Encoding", "gzip")
+	for i := 0; i < b.N; i++ {
+		w := httptest.NewRecorder()
+		serveOpenAPI(w, r)
+		if w.Code != 200 {
+			b.Fatal(w.Code)
+		}
+	}
+}
+
 func TestReadingVariants(t *testing.T) {
 	var data, large, small bytes.Buffer
 	img := image.NewGray(image.Rect(0, 0, 1600, 2400))

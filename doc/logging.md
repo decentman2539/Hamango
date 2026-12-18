@@ -47,6 +47,8 @@ journalctl --user -u hamango.service --since '1 hour ago' -o cat |
 
 `system.summary` 每约一分钟记录一次。按 `duration_ms` 和时间对齐慢请求，核对 `cpu_percent`（单核为 100%）、`rss_bytes`、`heap_bytes`、`goroutines`、进程存储层读写增量 `read_bytes` 和 `write_bytes`。Linux 的 `host_iowait_percent` 来自 /proc/stat，反映主机整体等待，不能单独归因给服务。主库读写连接池分别给出 `db_read_waits`、`db_read_wait_ms`、`db_write_waits` 和 `db_write_wait_ms` 的区间增量，只反映等待取连接。不可用或倒退的计数省略。多条接口一起变慢时结合 `auth_ms`、任务的 `query_ms` 或 `history_ms` 分辨共用阶段。
 
+任务历史慢时，对照 `GET /api/tasks` 的 `history_ms` 和 `json_ms`，分别检查历史查询与编码写出。公开文档 `GET /api/openapi.json` 首次生成原文和 gzip，后续 `json_ms` 只含本次协商和写出。两者都返回 `Vary: Accept-Encoding`，可按 `encoding` 和 `bytes` 核对实际传输。若两种编码均被禁用，返回 406 并计入拒绝。写出中断沿用 HTTP 计量中的失败或取消分类。
+
 排查设备调用时，用当前账号登录密钥页，刷新查看各密钥最近 20 次认证成功后的请求，包括被权限检查拒绝的请求。进入「调用记录」可按日期、密钥翻查本人 90 天内的调用，包括已撤销编号。SQLite 只保存账号和密钥的内部编号、完成时间、路由模板、响应状态和处理结果。此处按请求区分 HEAD 和 GET。请求日志不增加密钥、账号、查询或逐图事件。查授权保存失败可筛选 `PATCH /api/readers/{user}/libraries` 的状态码、耗时和请求号。
 
 统计缺失时查 `activity.flush` 和 `activity.prune` 的失败、慢操作与 `stage.summary`。两类记录在同一事务中每 5 秒批量提交，累计 256 次密钥调用、读取记录或正常关机时也会提交。失败后先重试原批次。持续失败且待写队列满时查 `activity.overflow`，关机提交失败查 `activity.shutdown`。异常中断可能丢失尚未提交的尾批。排查峰值时对照同一时段的 `http.summary`，日志按服务启动时间分段，和看板的自然分钟边界可能不同。
