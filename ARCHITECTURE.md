@@ -4,7 +4,7 @@ Go 服务通过 HTTP 提供书库 API 和构建后的 Vue 前端，SQLite 保存
 
 ## 代码从哪里找
 
-单库浏览由 `web/src/SeriesBrowser.vue` 经 `/api/series?mixed=true` 调用 `catalog.FilteredSeriesPage`。catalog 在写入书架索引时按相对路径维护 `shelf.loose`。纯散本库默认和书名排序复用卷册分页。混合库按目录和根文件分组，series_members 供目录详情、封面、导航与 reader 批量进度共用。页面根据 bookId 决定跳转。Shelf 与 SeriesBrowser 共用 ShelfFilters、ShelfMode、ShelfScan。Users、Libraries 和 CollectionEditor 共用 AdminDialog。Collections 统一展示自动合集、手动合集和目录合集。ReadLists 管理面向外部设备的共享书单。
+单库浏览由 `web/src/SeriesBrowser.vue` 经 `/api/series?mixed=true` 调用 `catalog.FilteredSeriesPage`。catalog 在写入书架索引时按相对路径维护 `shelf.loose`。纯系列库在同一读事务中用 shelf_by_kind 判断是否有散本，复用普通系列分组并返回混排总数。纯散本库默认和书名排序复用卷册分页。混合库按目录和根文件分组，series_members 供目录详情、封面、导航与 reader 批量进度共用。页面根据 bookId 决定跳转。Shelf 与 SeriesBrowser 共用 ShelfFilters、ShelfMode、ShelfScan。Users、Libraries 和 CollectionEditor 共用 AdminDialog。Collections 统一展示自动合集、手动合集和目录合集。ReadLists 管理面向外部设备的共享书单。
 
 catalog 在书架事务内用触发器更新 `shelf_totals`，首次创建时用 `shelf_by_kind` 回填。仅限定可读书库的卷册分页直接汇总各库本数，附加筛选仍共用列表条件计数。扫描和 Komga 导入用 `bookIndexWriter` 分批更新卷册，在提交前写入最后一批。
 
@@ -30,14 +30,14 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 
 | 位置 | 负责的规则与数据 | 谁来调用 |
 | --- | --- | --- |
-| `internal/observability/` | 结构化日志、请求号、静态路由、响应计量、错误分类与栈、限流、分钟汇总、接口与密钥历史和进程采样 | cmd 启停日志和进程采样并包住 HTTP 服务。httpapi、scan、catalog、archive、reader 在已有处理入口报告结果和计时。该包不调用业务模块。cmd 注入 SQLite 连接，activity.go 只读写自有的 api_traffic 和 api_key_calls 表 |
+| `internal/observability/` | 结构化日志、请求号、静态路由、响应计量、错误分类与栈、限流、分钟汇总、接口与密钥历史和进程采样 | cmd 启停日志和进程采样并包住 HTTP 服务。httpapi、scan、catalog、archive、reader 在已有处理入口报告结果和计时。该包不调用业务模块。cmd 注入 SQLite 连接，activity.go 管理自有的 api_traffic、api_traffic_latency 和 api_key_calls 表。latency.go 统一日志和看板的分位估计。TrackProcess 读取主库连接池 Stats 与进程计数，不查业务表 |
 | `web/src/ServerDashboard.vue`、`serverDashboard.ts`、`internal/httpapi/server_dashboard.go` | 管理员服务器看板。LibraryDistribution、ServerResources、ServerTraffic 和 ServerTasks 展示同一份快照 | Vue 在可见时轮询。httpapi 鉴权后读取 catalog.LibraryStats、scan.Jobs.RecentSummaries、reader.Covers.CacheStatus 和 observability 的进程与路由统计。仅管理员快照附书库路径。ServerTraffic 选择统计范围，activityTime.ts 将本地日期转成 Unix 毫秒区间，observability.ReadTraffic 从自然分钟汇总计算各列。提前拒绝请求通过 observability.TraceRejectedRoute 查注册模板。 |
 | `internal/catalog/index_memory.go`、`internal/reader/reading_image.go`、`internal/observability/process_linux.go` | 索引与缓存的估算用量，进程常驻内存的实测构成 | catalog 在书目、标签与推荐索引发布时维护用量，Library.IndexMemory 读取已发布数值。reader.Covers.MemoryCache 复用图片缓冲区容量与 archive.IdleIndexBytes。observability 每 10 秒采集进程映射，独立于看板请求。 |
 | `web/src/diagnostics.ts`、`internal/httpapi/diagnostics.go` | 同源资源加载和分页阅读中每张图片解码的异常、慢样本 | main 和 ComicPage 采样，已登录接口校验类别、时间和请求号，再写入诊断日志。 |
 | `scripts/export_komga.py`、`cmd/import-komga/` | 从 Komga 只读导出 JSON Lines，提供离线预览、导入和词典安装参数 | 管理员在数据库所在主机导出，在本地调用 catalog 导入 |
 | `scripts/samples.py` | 用固定标题和页数绘制 PNG，打包为本地 CBZ | 开发者在启动前运行 |
 | `internal/catalog/` | 书库、系列、稳定的书籍 ID、按书库和完整 SHA-256 唯一匹配移动文件，持久化卷册最后路径与摘要、按完整摘要分组重复卷册、手工标签、有序阅读列表、按书库区分系列的合集。缓存文档标识并按书库权限匹配设备文件。维护书目写入、标签补全、筛选、排序、分页、计数及相应的存储查询 | 基准命令和 HTTP 查询书目，扫描模块调用其写入入口 |
-| `internal/scan/` | 目录变化、后台扫描调度、任务合并、重试和 SQLite 任务记录。Jobs.History 在同一读事务中按任务编号或页码查询并取全局总数，与看板的 RecentSummaries 共用倒序读取 | 扫描入口或后台任务调用，文件变化通过 catalog 登记 |
+| `internal/scan/` | 目录变化、后台扫描调度、任务合并、重试和 SQLite 任务记录。Jobs.History 在同一读事务中按任务编号或页码查询并取全局总数，与看板的 RecentSummaries 共用倒序读取。Jobs.Status 只读最新或指定任务，三者共用运行进度 | 扫描入口或后台任务调用，文件变化通过 catalog 登记 |
 | `internal/archive/` | 文件版本、阅读目录与尺寸缓存，分析 ZIP、CBZ、RAR、CBR、PDF 和含图像或正文章节的 EPUB，确定页序和页面方向、计算 KOReader 文档标识、读取原图或渲染 PDF 页面 | scan、catalog、HTTP 和阅读流程共用文件版本规则，扫描分析与阅读共用归档读取行为。zip_diagnostics.go 仅对无页 ZIP 有界核对本地文件头和视频条目 |
 | `internal/reader/` | 页面与封面交付、缩略图缓存失效、按用户和书籍保存进度、按用户保存阅读设置 | 阅读接口调用，书籍身份取自 catalog，页面取自 archive |
 | `internal/reader/image_cache.go`、`cache_migrate.go` | 图片库生命周期、旧图迁移、统计、清理和回收 | cmd 创建 Covers。管理操作按主库 volume_identity 限定卷册。书库和离线卷册删除沿用原清理入口 |
@@ -54,6 +54,7 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/reader/render_budget.go` | 读图、预览和后台任务共用 CPU 与内存预算 | Covers 合并同页生成。正文按可用逻辑 CPU 数扩展，预览在容量充足时给正文留出名额。CPU 和解码内存用同一排队规则，正文优先，连续三次后轮到等待最久的预览。 |
 | `internal/reader/png_page.go`、`reading_image.go` | 兼容 PNG 转换、省流图和原图决定缓存 | HTTP 鉴权后调用 Covers。archive.LookupPage 延迟打开图片流。reader 统筹预算与输出体积，archive 负责图像头、原生转码和固实 RAR 顺读。 |
 | `web/src/cancelImage.ts` | 移除未加载的图片时取消请求 | PageThumbnail 和 Webtoon 共用。分页阅读由 ComicPage 管理预取和取消 |
+| `internal/httpapi/page_stamp.go` | 同一归档并发请求共用在途文件检查 | 注册路由时注入页面与封面选页处理器。每个请求可单独取消，检查结束即移除，文件版本规则仍在 archive。 |
 | `internal/httpapi/transfer.go` | 协商 JS、CSS 和 JSON 的传输编码 | Vite 在 writeBundle 中预压缩最终资源，Go 按需压缩书架、详情、首页和页面尺寸表。 |
 | `web/src/bookDetail.ts`、`BookPreviews.vue` | 详情和阅读器共用卷册格式和带版本的页面地址。BookPreviews 从完整第 1 页开始，最多展示三行，只渲染可见行和相邻行 | Detail 通过路由状态把选中页交给 Reader，Reader 初始化后消费一次，后续照常续读。 |
 | `internal/catalog/tag_index.go`、`tag_options.go` | 从在线书架和标签关联构建有序倒排索引，按可见书库、系列统计候选及执行包含、任选和排除。SQLite 同事务登记每卷最新变化 | Tags.RunIndexes 与推荐共用书目通知。Shelf、FilteredSeriesPage、PopularTags、ShelfTags 在同一读事务校验版本。OpenWithReader 复用 WAL 只读连接查询书库范围。 |
@@ -69,7 +70,7 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/catalog/ad_pages.go`、`internal/httpapi/ad_pages.go`、`web/src/bookDetail.ts` | 保存每本书确认的原始页号和文件版本，按已有采样给出其他书的广告建议 | HTTP 调用 Library 和 Tags。索引按正文窗口取原页，封面预热与交付共用 Library.CoverSource。详情、预览、封面选页和阅读器共用 pageOrder，保存书签前转换回原页。 |
 | `web/src/PageExplorer.vue`、`PageThumbnail.vue`、`previewWindow.ts` | 选页弹窗滚动定位当前页、长按多选和广告标记。详情和弹窗按可见行及上下各一行加载 | BookPreviews 和 PageExplorer 共用 previewWindow 与 PageThumbnail。每张图独立管理重试和取消 |
 | `web/src/Reader.vue`、`PageSlider.vue` | Reader 管理手势与页序，PageSlider 管理拖动期间的目标页、缩略图和取消 | 使用 Reader 的逻辑页到原页映射。释放后才调用 goToPage，浏览缩略图不写进度。 |
-| `web/src/Tasks.vue`、`library.ts` | 后台任务历史和自动续读 | taskHistory 读取最新一批，Tasks 观察列表末端，用末条任务编号读取更早的记录。扫描状态和空库页复用首批查询。 |
+| `web/src/Tasks.vue`、`library.ts` | 后台任务历史和自动续读 | taskHistory 读取最新一批，Tasks 观察列表末端，用末条任务编号读取更早的记录。定时检查、扫描进度和空库页用 taskStatus 请求单条状态，任务编号或状态变化后再读历史。 |
 | `web/src/ShelfSort.vue`、`CatalogPagination.vue` | 系列与卷册排序、翻页、跳页和键盘导航 | 排序值由页面写入路由。书架、收藏、合集、重复卷册和书单只在标题旁显示一组分页，支持原位输入跳页，保留查询参数与焦点。阅读历史用 hasNext。固定位置与窄屏布局由 style.css 统一处理，ShelfFilters 等筛选项就绪后通知页面恢复位置。 |
 | `web/src/ReadBadge.vue`、`readStatus.ts` | 封面已读角标、读取进度、等待进度写入 | 书架和首页由 catalog 在列表中返回当前账号的完成状态，详情以 overview=1 一并获取当前用户进度和下载权限 |
 | `web/src/MetadataValues.vue`、`BookTagEditor.vue` | 系列多值字段与卷册标签输入、逐项增删 | SeriesMetadata 保存题材和别名。BookTags 展示全部筛选链接，BookTagEditor 通过 bookEdits 仅提交标签差量 |

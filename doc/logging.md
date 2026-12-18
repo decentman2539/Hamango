@@ -41,11 +41,17 @@ journalctl --user -u hamango.service --since '1 hour ago' -o cat |
 
 看板按自然分钟持久化接口汇总，保留 90 天。近 30 分钟按分钟展示，近 24 小时和按日期查询按小时展示。峰值是当前范围内单段请求数的最大值，包含自动轮询，当前时段可能未结束。按原生 API、Mihon、OPDS 和 KOReader 的注册模板归组。鉴权、跨站检查提前拒绝时也按注册模板计数。排除看板自身、独立文档页、静态资源、健康检查及找不到方法与模板的请求。HEAD 按对应 GET 模板归组，响应正文计零。4xx 拒绝和取消另计，失败包括 5xx、处理失败、异常和中止，耗时达到 500 ms 也计入慢请求。
 
+`http.summary` 的平均、最长和慢请求数包含取消，`slow_canceled` 是耗时达到 500 ms 的取消次数。看板分位数与日志 `p95_ms`、`p99_ms` 共用非取消样本（`latency_samples`，包括拒绝和失败）。同一区间先合并分桶再按最近秩取上界，最多高估 12.5%，不超过实测最大值。样本较少时 P99 可能就是最大值。旧分钟保留原指标，不补算分位和慢取消。看板 `latencySamples`、`canceledSamples` 分别表示两种新统计覆盖的请求数。无分位样本时接口给 0，页面显示「—」。
+
+`page.summary` 把已识别图片按 `variant` 分为 thumbnail、warm、original、png 和 save，属于路由流量的子集，不能与 `http.summary` 相加。慢请求先看 `file_check_ms`、`file_check_shared` 和 `file_version_unavailable`，再核对 `preview_read_ms`、`archive_ms`、`codec_ms`、`preview_write_ms`。同一请求中多页预热和复查的缓存耗时累加，同步写入与后台 `image.verify` 分开。
+
+`system.summary` 每约一分钟记录一次。按 `duration_ms` 和时间对齐慢请求，核对 `cpu_percent`（单核为 100%）、`rss_bytes`、`heap_bytes`、`goroutines`、进程存储层读写增量 `read_bytes` 和 `write_bytes`。Linux 的 `host_iowait_percent` 来自 /proc/stat，反映主机整体等待，不能单独归因给服务。主库读写连接池分别给出 `db_read_waits`、`db_read_wait_ms`、`db_write_waits` 和 `db_write_wait_ms` 的区间增量，只反映等待取连接。不可用或倒退的计数省略。多条接口一起变慢时结合 `auth_ms`、任务的 `query_ms` 或 `history_ms` 分辨共用阶段。
+
 排查设备调用时，用当前账号登录密钥页，刷新查看各密钥最近 20 次认证成功后的请求，包括被权限检查拒绝的请求。进入「调用记录」可按日期、密钥翻查本人 90 天内的调用，包括已撤销编号。SQLite 只保存账号和密钥的内部编号、完成时间、路由模板、响应状态和处理结果。此处按请求区分 HEAD 和 GET。请求日志不增加密钥、账号、查询或逐图事件。查授权保存失败可筛选 `PATCH /api/readers/{user}/libraries` 的状态码、耗时和请求号。
 
 统计缺失时查 `activity.flush` 和 `activity.prune` 的失败、慢操作与 `stage.summary`。两类记录在同一事务中每 5 秒批量提交，累计 256 次密钥调用、读取记录或正常关机时也会提交。失败后先重试原批次。持续失败且待写队列满时查 `activity.overflow`，关机提交失败查 `activity.shutdown`。异常中断可能丢失尚未提交的尾批。排查峰值时对照同一时段的 `http.summary`，日志按服务启动时间分段，和看板的自然分钟边界可能不同。
 
-看板刷新慢时查 `GET /api/admin/dashboard` 的 `http.request`，对照 `query_ms`、`json_ms` 和 `duration_ms`。快速成功请求需开启 debug 才有逐次记录。资源曲线缺失时检查 `process_samples`、`cpu_available` 和 `rss_available`。CPU 至少需要两次连续采样。Linux 上 `memory_source=smaps` 表示从进程映射读取 RSS 分布。读不到分布时，`smaps_rollup` 只提供总量，`statm` 只提供近似总量，`unavailable` 表示未采样或不可用。核对索引时用 `index.tags`、`index.recommendations` 的发布时间区分旧快照和重建结果。书库目录只在管理员看板返回，不写入日志。
+看板刷新慢时查 `GET /api/admin/dashboard` 的 `http.request`，对照 `libraries_ms`、`tasks_ms`、`cache_status_ms`、`traffic_ms`、总查询 `query_ms`、`json_ms` 和 `duration_ms`。快速成功请求需开启 debug 才有逐次记录。资源曲线缺失时检查 `process_samples`、`cpu_available` 和 `rss_available`。CPU 至少需要两次连续采样。Linux 上 `memory_source=smaps` 表示从进程映射读取 RSS 分布。读不到分布时，`smaps_rollup` 只提供总量，`statm` 只提供近似总量，`unavailable` 表示未采样或不可用。核对索引时用 `index.tags`、`index.recommendations` 的发布时间区分旧快照和重建结果。书库目录只在管理员看板返回，不写入日志。
 
 ```sh
 docker logs --since 1h Hamango 2>&1 |
