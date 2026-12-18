@@ -31,11 +31,12 @@ type FavoriteSeries struct {
 	Editions    int        `json:"editions,omitempty"`
 	Cover       *ShelfItem `json:"cover,omitempty"`
 	CoverFolder *SeriesRef `json:"coverFolder,omitempty"`
+	added       int64
 	coverID     string
 	aliases     []string
 }
 
-type SeriesFavorites struct {
+type PersonalShelf struct {
 	Library     *Library
 	Tags        *Tags
 	Collections *Collections
@@ -45,44 +46,50 @@ type SeriesFavorites struct {
 
 // Read marks in order, then resolve only their current visible members.
 // Filtering and merging aliases must precede counting and pagination.
-func (s SeriesFavorites) Page(ctx context.Context, filter CollectionFilter, offset, limit int) ([]FavoriteSeries, int, error) {
-	rows, err := s.Library.sourceReader.QueryContext(ctx, "SELECT library_id,target FROM series_favorites WHERE user_id=? ORDER BY added DESC,library_id,target", s.User)
+func (s PersonalShelf) visibleSeries(ctx context.Context, filter CollectionFilter) ([]FavoriteSeries, error) {
+	rows, err := s.Library.sourceReader.QueryContext(ctx, "SELECT library_id,target,added FROM series_favorites WHERE user_id=? ORDER BY added DESC,library_id,target", s.User)
 	if err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	defer rows.Close()
-	var refs []SeriesTarget
+	type mark struct {
+		SeriesTarget
+		added int64
+	}
+	var refs []mark
 	for rows.Next() {
 		var lib, target string
-		if err := rows.Scan(&lib, &target); err != nil {
-			return nil, 0, err
+		var ref mark
+		if err := rows.Scan(&lib, &target, &ref.added); err != nil {
+			return nil, err
 		}
 		if lib != "" {
-			refs = append(refs, SeriesTarget{Folder: &SeriesRef{lib, target}})
+			ref.Folder = &SeriesRef{lib, target}
 		} else {
-			refs = append(refs, SeriesTarget{ID: target})
+			ref.ID = target
 		}
+		refs = append(refs, ref)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, 0, err
+		return nil, err
 	}
 	result := []FavoriteSeries{}
-	total := 0
+
 	seen := map[string]bool{}
-	resolver := seriesResolver{SeriesFavorites: s}
+	resolver := seriesResolver{PersonalShelf: s}
 	for _, ref := range refs {
 		if err := ctx.Err(); err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		if ref.ID != "" && seen[ref.ID] {
 			continue
 		}
-		item, err := resolver.resolve(ctx, ref, filter)
+		item, err := resolver.resolve(ctx, ref.SeriesTarget, filter)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
 		if err != nil {
-			return nil, 0, err
+			return nil, err
 		}
 		// Only merged collections have multiple IDs. Folder names are
 		// library-scoped and can coincide with any collection ID.
@@ -91,24 +98,26 @@ func (s SeriesFavorites) Page(ctx context.Context, filter CollectionFilter, offs
 				seen[id] = true
 			}
 		}
-		if total >= offset && len(result) < limit {
-			if item.coverID != "" {
-				cards := s.Library.BookCards([]string{item.coverID}, s.CanRead)
-				if len(cards) > 0 {
-					item.Cover = &cards[0]
-				}
-			}
-			result = append(result, item)
-		}
-		total++
+		item.added = ref.added
+		item.aliases = nil
+		result = append(result, item)
 	}
-	return result, total, nil
+	return result, nil
+}
+
+func (s PersonalShelf) seriesCard(item FavoriteSeries) FavoriteSeries {
+	if item.coverID != "" {
+		if cards := s.Library.BookCards([]string{item.coverID}, s.CanRead); len(cards) > 0 {
+			item.Cover = &cards[0]
+		}
+	}
+	return item
 }
 
 // List and toggle share resolution. Fetch directory / manual metadata at
 // most once per request. No per-item database lookups on the list path.
 type seriesResolver struct {
-	SeriesFavorites
+	PersonalShelf
 	folders map[string]Collection
 	manual  map[string]ReadList
 	index   *tagIndex
@@ -245,8 +254,8 @@ func (s *seriesResolver) resolve(ctx context.Context, t SeriesTarget, q Collecti
 
 // A family can acquire a different preferred name after a scan. Match every
 // readable key on read and removal, but store only its current representative.
-func (s SeriesFavorites) Favorite(ctx context.Context, t SeriesTarget, enabled *bool) (bool, error) {
-	resolver := seriesResolver{SeriesFavorites: s}
+func (s PersonalShelf) Favorite(ctx context.Context, t SeriesTarget, enabled *bool) (bool, error) {
+	resolver := seriesResolver{PersonalShelf: s}
 	item, err := resolver.resolve(ctx, t, CollectionFilter{})
 	if err != nil {
 		return false, err

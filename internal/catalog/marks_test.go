@@ -49,14 +49,14 @@ func TestMarkLifetime(t *testing.T) {
 			t.Errorf("mark after catalog change: got %+v, want later=%t, err=%v", got, marked, err)
 		}
 	}
-	scan := func(total int) {
+	scan := func(want int) {
 		t.Helper()
 		if _, err := lib.ScanLibrary(first.LibraryID, false); err != nil {
 			t.Fatal(err)
 		}
-		page, err := lib.MarkedBooks(ctx, 1, scope, "later", "", 1)
-		if err != nil || page.Total != total || len(page.Items) != total {
-			t.Fatalf("online marks: %+v, want %d, err=%v", page, total, err)
+		items, total, err := (PersonalShelf{Library: lib, User: 1}).Page(ctx, scope, "later", "", CollectionFilter{}, 0, 24)
+		if err != nil || total != want || len(items) != want {
+			t.Fatalf("online marks: %+v, want %d, err=%v", items, want, err)
 		}
 	}
 	away := filepath.Join(t.TempDir(), "away.cbz")

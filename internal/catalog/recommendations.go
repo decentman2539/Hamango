@@ -89,19 +89,7 @@ func (idx *recommendationIndex) rank(ctx context.Context, id string, canRead fun
 		return nil, sql.ErrNoRows
 	}
 	family := idx.family(src.workID, canRead)
-	visible := make([]*indexedBook, 0, len(family.books))
-	for _, b := range family.books {
-		if canRead(b.library) {
-			visible = append(visible, b)
-		}
-	}
-	group, heads := family.editions.cluster(visible)
-	head := func(b *indexedBook) *indexedBook {
-		if h := heads[b]; h != nil {
-			return h
-		}
-		return b
-	}
+	_, group, head := family.visibleEditions(canRead)
 	duplicate := func(a, b *indexedBook) bool { return head(a) == head(b) }
 	result := make([]relatedBook, 0, limit+1)
 	addSeries := func(b *indexedBook, collection string, manual bool) bool {

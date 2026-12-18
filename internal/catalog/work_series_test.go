@@ -48,6 +48,15 @@ func TestWorkSeriesRecommendationsUseVisibleEditions(t *testing.T) {
 		links.connect(books[pair[0]], books[pair[1]])
 	}
 	s.recommendations.editions = links
+	visible := func(id string) bool { return id != "hidden" }
+	page, ids, err := s.recommendations.editionPage("b", visible, 0, 24)
+	if err != nil || page.Total != 2 || page.Representative != "c" || page.CollectionID == "" || !slices.Equal(ids, []string{"c", "b"}) {
+		t.Fatalf("visible editions: %+v %v %v", page, ids, err)
+	}
+	page, ids, err = s.recommendations.editionPage("b", func(string) bool { return true }, 1, 1)
+	if err != nil || page.Total != 3 || page.Representative != "a" || len(ids) != 1 || ids[0] == "a" {
+		t.Fatalf("edition pagination: %+v %v %v", page, ids, err)
+	}
 	s.SetManualSeries([]ManualSeries{{ID: "m1", Books: []string{"src", "other", "d"}}})
 	got, err := s.recommendations.rank(ctx, "src", func(id string) bool { return id != "hidden" }, 8)
 	if err != nil || len(got) != 3 || got[0].id != "other" || got[1].id != "d" || got[1].collectionID != "m1" || got[2].id != "c" {

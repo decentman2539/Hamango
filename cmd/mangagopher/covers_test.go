@@ -38,6 +38,7 @@ func TestWarmCoversOnStartupAndAdd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	covers.BindCoverSource(lib.CoverSource)
 	book := lib.List()[0]
 	if err := covers.Select(book.ID, 2, book.Pages); err != nil {
 		t.Fatal(err)

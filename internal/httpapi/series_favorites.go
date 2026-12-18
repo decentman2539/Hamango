@@ -3,7 +3,6 @@ package httpapi
 import (
 	"database/sql"
 	"errors"
-	"log/slog"
 	"net/http"
 	"time"
 
@@ -21,28 +20,9 @@ func registerSeriesFavorites(mux routes, accounts *access.Accounts, lib *catalog
 			http.Error(w, "请登录", 401)
 			return
 		}
-		service := catalog.SeriesFavorites{Library: lib, Tags: tags, Collections: collections, CanRead: user.CanRead, User: user.ID}
+		service := catalog.PersonalShelf{Library: lib, Tags: tags, Collections: collections, CanRead: user.CanRead, User: user.ID}
 		q := r.URL.Query()
 		start := time.Now()
-		if r.URL.Path == path {
-			page, valid := catalogPage(q)
-			if !valid {
-				http.Error(w, "无效页码", 400)
-				return
-			}
-			filter, ok := collectionSearch(w, r, tags)
-			if !ok {
-				return
-			}
-			items, total, err := service.Page(r.Context(), filter, (page-1)*24, 24)
-			obs.Note(r.Context(), obs.Elapsed("query_ms", start), slog.Int("items", len(items)))
-			if err != nil {
-				obs.Fail(w, err, "无法读取系列收藏", 500)
-				return
-			}
-			writeJSON(w, r, map[string]any{"items": items, "total": total}, true)
-			return
-		}
 		target := catalog.SeriesTarget{ID: q.Get("id")}
 		if q.Has("libraryId") || q.Has("series") {
 			if q.Has("id") || !catalog.ValidLibraryID(q.Get("libraryId")) || q.Get("series") == "" {
@@ -72,7 +52,6 @@ func registerSeriesFavorites(mux routes, accounts *access.Accounts, lib *catalog
 			writeJSON(w, r, map[string]bool{"favorite": favorite}, true)
 		}
 	}
-	mux.HandleFunc("GET "+path, handler)
 	for _, method := range []string{"GET", "PUT", "DELETE"} {
 		mux.HandleFunc(method+" "+path+"/item", handler)
 	}

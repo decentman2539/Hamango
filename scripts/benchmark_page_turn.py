@@ -43,7 +43,7 @@ async function run() {
     const base = process.env.MG_BENCH_URL
     const claim = await page.request.post(base + '/api/claim', {data:{email:'bench@example.test',password:'benchmark-reader'}})
     if (!claim.ok()) throw Error('claim failed: ' + claim.status())
-    const [book] = await (await page.request.get(base + '/api/books')).json()
+    const {items:[book]} = await (await page.request.get(base + '/api/books')).json()
     if (!book || book.pages < 3) throw Error('expected a book with at least three pages')
     const mbps = Number(process.env.MG_BENCH_DOWNLINK)
     const latency = Number(process.env.MG_BENCH_LATENCY)

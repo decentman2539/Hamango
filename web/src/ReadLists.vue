@@ -115,7 +115,7 @@ watch([selected,search,candidatePage,retryCandidates],async ([list,q,page],[prev
   await waitForBookEdits()
   controller.signal.throwIfAborted()
   const params=new URLSearchParams({q,page:String(page),excludeList:String(list.id)})
-  const response=await fetch('/api/shelf?'+params,{signal:controller.signal})
+  const response=await fetch('/api/books?'+params,{signal:controller.signal})
   if(!response.ok)throw Error()
   const result=await response.json()
   if(controller.signal.aborted)return

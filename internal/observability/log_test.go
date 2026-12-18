@@ -259,7 +259,7 @@ func BenchmarkHTTP(b *testing.B) {
 				defer stop()
 				h = HTTP(h)
 			}
-			r := httptest.NewRequest("GET", "/api/shelf", nil)
+			r := httptest.NewRequest("GET", "/api/books", nil)
 			b.ReportAllocs()
 			b.ResetTimer()
 			for i := 0; i < b.N; i++ {

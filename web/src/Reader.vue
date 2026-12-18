@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import LoadingIndicator from './LoadingIndicator.vue'
 import PageExplorer from './PageExplorer.vue'
+import PageSlider from './PageSlider.vue'
 import ComicPage from './ComicPage.vue'
 import {X, ChevronLeft, ChevronRight, SkipBack, SkipForward, Images, Keyboard, Maximize, Minimize, Settings2, EyeOff} from '@lucide/vue'
 import {computed,nextTick,ref,watch,onMounted,onUnmounted} from 'vue'
@@ -10,12 +11,28 @@ import Webtoon from './Webtoon.vue'
 import EpubPage from './EpubPage.vue'
 import EpubContents from './EpubContents.vue'
 import BookLoadStatus from './BookLoadStatus.vue'
-import {useBookDetail} from './bookDetail'
+import {pageOrder,useBookDetail} from './bookDetail'
 import {useReadingQuality} from './readingQuality'
 import {waitForProgress,writeProgress} from './readStatus'
-import {completedScan,message} from './library'
-const route=useRoute(), router=useRouter(), n=ref(1)
-const {book,detail,isEpub,fileVersion,imageURL,error,refresh}=useBookDetail()
+import {completedScan,message,refreshCover} from './library'
+const route=useRoute(), router=useRouter()
+const {book,detail,body,isEpub,fileVersion,imageURL:physicalURL,error,refresh}=useBookDetail()
+const showAds=ref(false)
+const position=ref(1)
+const order=computed(()=>showAds.value ? pageOrder(book.value?.pages ?? 0) : body.value)
+const n=computed({
+  get:()=>order.value.ordinal(position.value) || 1,
+  set:(value:number)=>{position.value=order.value.physical(value)}
+})
+const imageURL=(page:number)=>physicalURL(order.value.physical(page))
+function adsSaved(pages:number[]){
+  if(!detail.value)return
+  detail.value.adPages=pages
+  showAds.value=false
+  explorerOpen.value=false
+  refreshCover(detail.value.book)
+  refresh()
+}
 const pageURL = computed(() => imageURL(n.value))
 const privateMode=computed(()=>route.query.incognito==='true')
 const returnShelf = useShelfReturn()
@@ -70,9 +87,6 @@ function jumpToEntry(page:number,fragment:string){
   n.value=page
   anchorTarget.value={page,fragment}
 }
-watch(() => book.value?.pages, pages => {
-  if (pages && n.value > pages) n.value = pages
-})
 watch(n,page=>{if(anchorTarget.value?.page!==page)anchorTarget.value=undefined})
 const pageFailed = ref(false)
 watch([book, n], () => { pageFailed.value = false })
@@ -103,12 +117,12 @@ watch([() => String(route.params.id),privateMode,resumeAttempt], ([id,incognito]
     if (request.signal.aborted) return
     const response = await fetch('/api/books/'+encodeURIComponent(id)+'/progress?location=true', {signal:request.signal})
     if (!response.ok) throw Error()
-    const position = await response.json()
+    const loc = await response.json()
     if (request.signal.aborted) return
-    page = position.page
-    if (position.block > 0) anchorTarget.value = {page,fragment:'',block:position.block}
+    page = loc.page
+    if (loc.block > 0) anchorTarget.value = {page,fragment:'',block:loc.block}
    }
-   n.value = page
+   position.value = page
    ready.value = true
   } catch {
    if (!request.signal.aborted) resumeFailed.value = true
@@ -128,7 +142,7 @@ function move(delta: number, repeat?: boolean) {
   if (!book.value || !canRender.value || preferencesState.value === 'loading') return
   const group = activeSpread.value
   const target = group ? (delta < 0 ? group.first - 1 : group.last + 1) : n.value + delta
-  if (target >= 1 && target <= book.value.pages) {
+  if (target >= 1 && target <= order.value.count) {
     boundaryBook.value = undefined
     goToPage(target)
   } else if (repeat !== undefined && !continuous.value && !isEpub.value) {
@@ -157,7 +171,7 @@ function record(block=0, page=activeSpread.value?.last ?? n.value){
  failedSave.value = undefined
  recordedScrollTop = stage.value?.scrollTop
  void writeProgress(b.id, {
-   method:'PUT', headers:{'Content-Type':'application/json'}, keepalive:true, body:JSON.stringify({page,block})
+   method:'PUT', headers:{'Content-Type':'application/json'}, keepalive:true, body:JSON.stringify({page:order.value.physical(page),block})
  }, '?location=true').catch(() => {
    if (book.value?.id === b.id && attempt !== latestRecord) return
    if (viewport.value && book.value?.id === b.id && (activeSpread.value?.last ?? n.value) === page && !privateMode.value) {
@@ -263,7 +277,12 @@ const vertical = computed(() => !isEpub.value && !continuous.value && readingDir
 const horizontalDirection = computed(() => readingDirection.value === 'rtl' ? 'rtl' : 'ltr')
 const doublePage = computed(() => !isEpub.value && ['cover', 'paired'].includes(readingLayout.value))
 const needsSizes = computed(() => doublePage.value || continuous.value)
-const pageSizes = ref<{width:number; height:number}[]>()
+const allSizes = ref<{width:number; height:number}[]>()
+const pageSizes = computed(()=>{
+  const sizes=allSizes.value
+  if(!sizes || !order.value.key) return sizes
+  return Array.from({length:order.value.count},(_,i)=>sizes[order.value.physical(i+1)-1]!)
+})
 const webtoon = ref<InstanceType<typeof Webtoon>>()
 function goToPage(page:number) {
   if (continuous.value) webtoon.value?.jump(page)
@@ -273,7 +292,7 @@ const orientationFailed = ref(false)
 const orientationAttempt = ref(0)
 watch([() => book.value?.id, () => book.value?.pages, fileVersion, needsSizes, orientationAttempt],
   async ([id, count, version, enabled], _, cleanup) => {
-    pageSizes.value = undefined
+    allSizes.value = undefined
     orientationFailed.value = false
     if (!id || !enabled) return
     const request = new AbortController()
@@ -283,7 +302,7 @@ watch([() => book.value?.id, () => book.value?.pages, fileVersion, needsSizes, o
       if (!response.ok) throw Error()
       const pages: {width: number; height: number}[] = await response.json()
       if (pages.length !== count) throw Error()
-      if (!request.signal.aborted) pageSizes.value = pages
+      if (!request.signal.aborted) allSizes.value = pages
     } catch {
       if (!request.signal.aborted) orientationFailed.value = true
     }
@@ -397,20 +416,26 @@ function turnSide(side: number, repeat?: boolean) {
   move(!continuous.value && readingDirection.value === 'rtl' ? -side : side, repeat)
 }
 type SwipePoint = Pick<PointerEvent, 'clientX' | 'clientY'>
-let touchStart: SwipePoint | undefined
+type TouchOrigin = SwipePoint & {atStart:boolean; atEnd:boolean}
+let touchStart: TouchOrigin | undefined
 let dragStart: PointerEvent | undefined
 let suppressClick = false
-function canSwipe(el: HTMLElement) {
-  if (!preferences.value.swipe || continuous.value || isEpub.value || !canRender.value || pageFailed.value) return false
-  if (el.scrollWidth > el.clientWidth || (window.visualViewport?.scale ?? 1) > 1) return false
-  return !vertical.value || el.scrollHeight <= el.clientHeight + 1
+function canSwipe() {
+  return preferences.value.swipe && !continuous.value && !isEpub.value && canRender.value &&
+    !pageFailed.value && (window.visualViewport?.scale ?? 1) <= 1.01
 }
-function turnBySwipe(start: SwipePoint, end: SwipePoint) {
+function swipeDistance(start: SwipePoint | TouchOrigin, end: SwipePoint) {
   const dx = end.clientX - start.clientX
   const dy = end.clientY - start.clientY
   const distance = vertical.value ? dy : dx
-  const crossDistance = vertical.value ? dx : dy
-  if (Math.abs(distance) < Math.max(48, Math.abs(crossDistance) * 2)) return false
+  const cross = vertical.value ? dx : dy
+  if (Math.abs(distance) < 2*Math.abs(cross)) return 0
+  if ('atStart' in start && !(distance>0 ? start.atStart : start.atEnd)) return 0
+  return distance
+}
+function turnBySwipe(start: SwipePoint, end: SwipePoint) {
+  const distance = swipeDistance(start,end)
+  if (!canSwipe() || Math.abs(distance)<48) return false
   turnSide(distance < 0 ? 1 : -1, false)
   return true
 }
@@ -420,7 +445,7 @@ function startDrag(event: PointerEvent) {
   suppressClick = false
   if (event.pointerType === 'touch' || !event.isPrimary || event.button !== 0) return
   const surface = event.currentTarget as HTMLElement
-  if (!canSwipe(surface)) return
+  if (!canSwipe()) return
   // Keep the gesture on the reader instead of starting a native image drag.
   event.preventDefault()
   surface.setPointerCapture(event.pointerId)
@@ -436,11 +461,23 @@ function finishDrag(event: PointerEvent) {
 }
 function startSwipe(event: TouchEvent) {
   touchStart = undefined
-  if (event.touches.length === 1 && canSwipe(event.currentTarget as HTMLElement)) touchStart = event.touches[0]
+  if (event.touches.length !== 1 || !canSwipe()) return
+  // A pan that reaches the edge must not also turn the page on release.
+  const el = event.currentTarget as HTMLElement
+  const pos = vertical.value ? el.scrollTop : el.scrollLeft
+  const max = vertical.value ? el.scrollHeight-el.clientHeight : el.scrollWidth-el.clientWidth
+  const {clientX,clientY} = event.touches[0]
+  touchStart = {clientX,clientY,atStart:pos<=2,atEnd:pos>=max-2}
 }
 function trackSwipe(event: TouchEvent) {
   if (event.touches.length !== 1) touchStart = undefined
-  if (vertical.value && touchStart && event.cancelable) event.preventDefault()
+  if (!touchStart) return
+  const point=event.touches[0]
+  if (swipeDistance(touchStart,point)) {
+    if (event.cancelable) event.preventDefault()
+  } else if (Math.hypot(point.clientX-touchStart.clientX,point.clientY-touchStart.clientY)>10) {
+    touchStart=undefined
+  }
 }
 function finishSwipe(event: TouchEvent) {
   const start = touchStart
@@ -464,6 +501,7 @@ function tap(event: MouseEvent) {
 }
 
 const explorerOpen = ref(false)
+const explorer=ref<InstanceType<typeof PageExplorer>>()
 const visible = ref(!document.hidden)
 watch([displayedPage, pageURL, explorerOpen, visible, pageFailed, limited], ([displayed], _, cleanup) => {
   const page = activeSpread.value?.last ?? n.value
@@ -477,11 +515,14 @@ watch([displayedPage, pageURL, explorerOpen, visible, pageFailed, limited], ([di
 function toggleExplorer() {
   if (canRender.value && !isEpub.value) explorerOpen.value = !explorerOpen.value
 }
-function selectPreview(page:number) {
+function selectPreview(page:number, reveal:boolean) {
   explorerOpen.value = false
-  goToPage(page)
+  if (showAds.value !== reveal) {
+    position.value = page
+    showAds.value = reveal
+  } else goToPage(order.value.ordinal(page))
 }
-watch(() => route.params.id, () => { explorerOpen.value = false })
+watch(() => route.params.id, () => { explorerOpen.value = false; showAds.value=false })
 
 const shortcutHelp = ref<HTMLDialogElement>()
 const shortcuts = computed(() => [
@@ -541,11 +582,11 @@ function key(event: KeyboardEvent) {
     return
   }
   if (explorerOpen.value) {
-    if (pressed === 't' && !event.repeat) toggleExplorer()
+    if (pressed === 't' && !event.repeat && !explorer.value?.saving) toggleExplorer()
     return
   }
   if (settings.value && pressed !== 'Escape' && pressed !== 's') return
-  if (event.target === pageSlider.value) {
+  if (event.target === pageSlider.value?.input) {
     // The slider handles navigation keys natively, including RTL movement.
     if (!['r', 'l', 'v', 'w', 'd', 'c', 's', 'm', 'f', 't', 'h', 'n', 'p', 'Escape'].includes(pressed)) return
   } else if ((event.target as HTMLElement)?.matches('input, select, textarea')) {
@@ -621,7 +662,7 @@ function key(event: KeyboardEvent) {
     case 'ArrowRight': if (vertical.value) return; turnSide(1, event.repeat); break
     case 'ArrowLeft': if (vertical.value) return; turnSide(-1, event.repeat); break
     case 'Home': goToPage(1); break
-    case 'End': if (book.value) goToPage(book.value.pages); break
+    case 'End': if (book.value) goToPage(order.value.count); break
     case 'Escape':
       boundaryBook.value = undefined
       if (settings.value) dismissSettings()
@@ -658,15 +699,15 @@ watch(jumpInput, input => {
 function submitPage(input:HTMLInputElement) {
   editingPage.value = false
   if (input.value && input.validity.valid) goToPage(input.valueAsNumber)
-  pageSlider.value?.focus({preventScroll:true})
+  pageSlider.value?.focus()
 }
-const pageSlider = ref<HTMLInputElement>()
+const pageSlider = ref<InstanceType<typeof PageSlider>>()
 watch(n, page => {
   if (isEpub.value) stage.value?.scrollTo(0, 0)
   const focused = document.activeElement
   if ((page === 1 && focused === previousPageButton.value) ||
-      (page === book.value?.pages && focused === nextPageButton.value)) {
-    pageSlider.value?.focus({preventScroll:true})
+      (page === order.value.count && focused === nextPageButton.value)) {
+    pageSlider.value?.focus()
   }
 })
 function saveWhenHidden() {
@@ -708,11 +749,11 @@ onUnmounted(() => {
         <p role="alert">无法读取页面尺寸</p>
         <button @click="orientationAttempt++">重试</button>
       </div>
-      <Webtoon v-else-if="canRender && continuous && pageSizes" ref="webtoon" :key="book.id+':'+fileVersion"
+      <Webtoon v-else-if="canRender && continuous && pageSizes" ref="webtoon" :key="book.id+':'+fileVersion+':'+order.key"
         :sizes="pageSizes" :scale="preferences.continuousScale" :gap="preferences.pageGap" :side-padding="preferences.sidePadding" :page="n" :url="readingURL" :limited="limited" :pdf="!!isPDF" @position="n=$event" @viewed="record(0,$event)"/>
       <EpubPage :bottom-inset="bottomInset" :inset="controls ? chapterInset : 0" ref="epubPage" v-else-if="ready && isEpub" :key="pageURL" :src="pageURL" :page="n" :target="anchorTarget" @jump="jumpToEntry" @load="record" @error="pageFailed=true"/>
-      <ComicPage v-else-if="canRender" :key="book.id+':'+fileVersion+':'+readingLayout"
-        :pages="displayedPages" :spread="doublePage" :count="book.pages" :url="readingURL" :pdf="isPDF"
+      <ComicPage v-else-if="canRender" :key="book.id+':'+fileVersion+':'+readingLayout+':'+order.key"
+        :pages="displayedPages" :spread="doublePage" :count="order.count" :url="readingURL" :pdf="isPDF"
         :direction="readingDirection" :animate="preferences.animate"
         :prefetch="!doublePage && !isPDF && prefetch && visible && !explorerOpen && (!limited || !!qualityQuery(next))"
         @load="record()" @error="pageFailed=true"/>
@@ -729,7 +770,9 @@ onUnmounted(() => {
         </template>
       </dl>
     </dialog>
-    <PageExplorer v-if="explorerOpen" :page="n" :count="book.pages" :url="imageURL" @close="explorerOpen=false" @select="selectPreview"/>
+    <PageExplorer ref="explorer" v-if="explorerOpen && detail" :key="book.id+fileVersion" :page="n" :order="order" :book-id="book.id"
+      :version="detail.fileVersion" :ads="detail.adPages ?? []" :show-ads="showAds"
+      :url="physicalURL" @close="explorerOpen=false" @select="selectPreview" @saved="adsSaved"/>
     <button ref="controlsButton" class="show-controls" v-if="!controls" aria-keyshortcuts="M" @click="toggleControls">显示工具栏</button>
     <template v-if="controls">
       <nav ref="toolbar" class="reader-top" aria-label="阅读工具栏">
@@ -803,11 +846,12 @@ onUnmounted(() => {
       <footer ref="footer" v-if="ready" class="reader-bottom">
         <RouterLink v-if="siblings?.previous" :to="{path:'/book/'+siblings.previous+'/read',query:readingQuery}" aria-label="阅读上一本" title="阅读上一本"><SkipBack :size="18"/></RouterLink>
         <button ref="previousPageButton" :disabled="!canRender || (activeSpread?.first ?? n)===1" @click="move(-1)" aria-label="上一页" title="上一页"><ChevronLeft/></button>
-        <input ref="pageSlider" aria-label="页码" type="range" min="1" :max="book.pages" :value="n" @input="goToPage(Number(($event.target as HTMLInputElement).value))" :dir="continuous ? 'ltr' : horizontalDirection">
-        <input v-if="editingPage" class="jump-page" aria-label="跳至页码" type="number" inputmode="numeric" min="1" :max="book.pages" :value="n"
-          ref="jumpInput" @keydown.enter.prevent="submitPage($event.target as HTMLInputElement)" @blur="editingPage=false" @keydown.esc.stop.prevent="editingPage=false; pageSlider?.focus({preventScroll:true})">
-        <button v-else class="page-number" title="跳至页码" aria-label="跳至页码" @click="editingPage=true"><output>{{activeSpread && activeSpread.first !== activeSpread.last ? `${activeSpread.first}–${activeSpread.last}` : n}} / {{book.pages}}</output></button>
-        <button ref="nextPageButton" :disabled="!canRender || (activeSpread?.last ?? n)===book.pages" @click="move(1)" aria-label="下一页" title="下一页"><ChevronRight/></button>
+        <PageSlider ref="pageSlider" :key="book.id+fileVersion+order.key" :page="n" :count="order.count" :dir="continuous ? 'ltr' : horizontalDirection"
+          :url="isEpub ? undefined : imageURL" @jump="goToPage"/>
+        <input v-if="editingPage" class="jump-page" aria-label="跳至页码" type="number" inputmode="numeric" min="1" :max="order.count" :value="n"
+          ref="jumpInput" @keydown.enter.prevent="submitPage($event.target as HTMLInputElement)" @blur="editingPage=false" @keydown.esc.stop.prevent="editingPage=false; pageSlider?.focus()">
+        <button v-else class="page-number" title="跳至页码" aria-label="跳至页码" @click="editingPage=true"><output>{{activeSpread && activeSpread.first !== activeSpread.last ? `${activeSpread.first}–${activeSpread.last}` : n}} / {{order.count}}</output></button>
+        <button ref="nextPageButton" :disabled="!canRender || (activeSpread?.last ?? n)===order.count" @click="move(1)" aria-label="下一页" title="下一页"><ChevronRight/></button>
         <RouterLink v-if="siblings?.next" :to="{path:'/book/'+siblings.next+'/read',query:readingQuery}" aria-label="阅读下一本" title="阅读下一本"><SkipForward :size="18"/></RouterLink>
       </footer>
     </template>
@@ -853,7 +897,6 @@ onUnmounted(() => {
 .reader-bottom{inset:auto 0 0;gap:4px;padding-bottom:max(8px,env(safe-area-inset-bottom))}
 .reader-bottom :is(button,a){display:grid;place-items:center;min-width:40px;height:40px;padding:0;background:transparent;border-color:transparent;color:inherit}
 .reader-bottom :is(button,a):hover{color:var(--accent);background:var(--accent-soft)}
-.reader-bottom input[type=range]{flex:1;min-width:40px;max-width:720px;margin:0 6px;padding:0;cursor:pointer}
 .reader-bottom .page-number,.reader-bottom .jump-page{font-variant-numeric:tabular-nums;min-width:72px;white-space:nowrap;padding:0 4px}
 .reader-bottom .jump-page{width:76px;height:40px;text-align:center}
 .reader-options{

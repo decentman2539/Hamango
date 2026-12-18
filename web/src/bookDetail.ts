@@ -11,6 +11,7 @@ interface Detail {
   favorite?: boolean
   later?: boolean
   recordedPage?: number
+  adPages?: number[]
   download?: boolean
   tagAliases?: Record<string, string>
   readingDirection: '' | 'ltr' | 'rtl' | 'vertical' | 'webtoon'
@@ -20,6 +21,27 @@ interface Detail {
   previous: string
   next: string
   position: number
+}
+
+// Keep progress and URLs in archive coordinates. Only the active reader,
+// preview grid and spread layout count consecutive visible pages.
+export function pageOrder(total:number, hidden:number[] = []) {
+  const count = total - hidden.length
+  function lowerBound(matches:(page:number, index:number)=>boolean) {
+    let lo=0, hi=hidden.length
+    while(lo<hi) {
+      const mid=(lo+hi) >>> 1
+      if(matches(hidden[mid]!,mid)) hi=mid
+      else lo=mid+1
+    }
+    return lo
+  }
+  return {
+    count,
+    physical:(n:number) => hidden.length ? n+lowerBound((p,i)=>p-i>n) : n,
+    ordinal:(page:number) => Math.min(count, page-lowerBound(p=>p>=page)),
+    key:hidden.join(',')
+  }
 }
 
 export function useBookDetail(overview = false) {
@@ -66,5 +88,6 @@ export function useBookDetail(overview = false) {
   const isEpub = computed(() => detail.value?.format === 'epub')
   const fileVersion = computed(() => encodeURIComponent(detail.value?.fileVersion ?? ''))
   const imageURL = (page:number) => '/api/books/'+book.value?.id+'/pages/'+page+'?v='+fileVersion.value
-  return {detail, book, isEpub, fileVersion, imageURL, error, refresh}
+  const body = computed(()=>pageOrder(book.value?.pages ?? 0,detail.value?.adPages))
+  return {detail, book, body, isEpub, fileVersion, imageURL, error, refresh}
 }

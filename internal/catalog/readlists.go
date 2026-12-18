@@ -220,7 +220,7 @@ func (l *ReadLists) Reading(listID, user int64, libraries []string) (ListReading
 	members, args := listMemberRows(false, libraries)
 	query := `SELECT shelf.id, coalesce(p.page,0)` + members + `
  LEFT JOIN progress AS p ON p.book_id=shelf.id AND p.user_id=?
- WHERE list.id=? AND (p.page IS NULL OR p.page<shelf.pages)
+ WHERE list.id=? AND (p.page IS NULL OR p.page<` + lastPageSQL("shelf") + `)
  ORDER BY (p.page IS NOT NULL) DESC,p.read_at DESC,member.key LIMIT 1`
 	var reading ListReading
 	params := append(args, user, listID)

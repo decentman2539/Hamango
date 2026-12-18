@@ -1,4 +1,8 @@
 <script setup lang="ts">
+import {KeyRound, Plus, Plug, Check, Copy} from '@lucide/vue'
+import ApiDocs from './ApiDocs.vue'
+import CopyButton from './CopyButton.vue'
+import {user} from './session'
 import LoadingIndicator from './LoadingIndicator.vue'
 import {nextTick,onMounted,ref} from 'vue'
 const catalogURL = location.origin + '/opds/v2/catalog'
@@ -23,7 +27,12 @@ async function copySecret() {
     copyState.value = 'manual'
   }
 }
-interface Key { id:number; label:string }
+const connections = [
+  {name:'OPDS 2.0', url:catalogURL, help:'用户名填账号邮箱，密码填 API 密钥'},
+  {name:'KOReader', url:syncURL, help:'同步服务器的用户名填 API 密钥'},
+  {name:'Mihon', url:serverURL, help:'在 Komga 扩展中填写服务地址和 API 密钥'}
+]
+interface Key { id:number; label:string; createdAt?:number }
 const keys=ref<Key[]>([])
 const label=ref(''), error=ref('')
 const secret=ref<{id:number; key:string}>()
@@ -64,7 +73,7 @@ async function create(){
       return
     }
     const key=await response.json()
-    keys.value.push({id:key.id,label:key.label})
+    keys.value.push({id:key.id,label:key.label,createdAt:key.createdAt})
     copyState.value='idle'
     secret.value={id:key.id,key:key.key}
     const nameUnchanged = label.value === submittedLabel
@@ -108,67 +117,94 @@ onMounted(load)
 </script>
 <template>
 <section class="wrap key-page">
-  <h1>API 密钥</h1>
-  <p v-if="error" role="alert">{{error}} <button v-if="!ready" ref="retryButton" :aria-disabled="loading" @click="load">重试</button></p>
-  <LoadingIndicator v-if="loading && !ready" label="正在加载密钥"/>
-  <template v-if="ready">
-    <form class="key-form" @submit.prevent="create">
-      <label>密钥名称 <input ref="nameInput" v-model.trim="label" required placeholder="例如：平板阅读器"></label>
-      <button class="primary" :disabled="busy || !!secret || !label">创建密钥</button>
-    </form>
-    <section v-if="secret" class="new-key">
-      <label>新密钥（仅显示一次）<input ref="secretInput" readonly :value="secret.key" @focus="($event.target as HTMLInputElement).select()"></label>
-      <div class="actions">
-        <button @click="copySecret">{{copyState === 'copied' ? '已复制' : '复制密钥'}}</button>
-        <button @click="dismissSecret">已保存</button>
-        <span v-if="copyState === 'manual'" role="status">密钥已选中，请手动复制。</span>
-      </div>
+  <div class="key-layout">
+    <section class="panel">
+      <div class="key-heading"><KeyRound :size="20"/><h1>API 密钥</h1><small v-if="ready">{{keys.length}} 个有效</small></div>
+      <p class="sub">密钥继承当前{{user?.admin?'管理员':'读者'}}账号的权限。为每台设备单独创建，方便随时撤销。</p>
+      <p v-if="error" role="alert">{{error}} <button v-if="!ready" ref="retryButton" :aria-disabled="loading" @click="load">重试</button></p>
+      <LoadingIndicator v-if="loading && !ready" label="正在加载密钥"/>
+      <template v-if="ready">
+        <form class="key-form" @submit.prevent="create">
+          <input ref="nameInput" v-model.trim="label" aria-label="密钥名称" required autocomplete="off" placeholder="密钥名称，如平板阅读器">
+          <button class="primary" :disabled="busy || !!secret || !label"><Plus :size="16"/>创建密钥</button>
+        </form>
+        <section v-if="secret" class="new-key">
+          <label>新密钥（仅显示一次）<input ref="secretInput" readonly :value="secret.key" @focus="($event.target as HTMLInputElement).select()"></label>
+          <div class="key-actions">
+            <button @click="copySecret"><Check v-if="copyState==='copied'" :size="15"/><Copy v-else :size="15"/>{{copyState === 'copied' ? '已复制' : '复制密钥'}}</button>
+            <button @click="dismissSecret">已保存</button>
+          </div>
+          <span v-if="copyState === 'manual'" role="status">密钥已选中，请手动复制。</span>
+        </section>
+        <div v-if="!keys.length" class="no-keys"><KeyRound :size="18"/>暂无密钥</div>
+        <ul v-else ref="keyList" class="key-list">
+          <li v-for="key in keys" :key="key.id">
+            <span>{{key.label}}</span>
+            <small>#{{key.id}}<template v-if="key.createdAt"> · 创建于 {{new Date(key.createdAt*1000).toLocaleString('zh-CN')}}</template></small>
+            <div class="key-actions">
+              <button :disabled="busy" @click="toggleRevoke(key.id)">{{confirming===key.id?'取消':'撤销'}}</button>
+              <button v-if="confirming===key.id" class="danger" :aria-disabled="busy" @click="revoke(key.id)">确认撤销</button>
+            </div>
+            <small v-if="confirming === key.id && revokeFailed" role="alert">撤销失败，请重试</small>
+          </li>
+        </ul>
+      </template>
     </section>
-    <p v-if="!keys.length">暂无密钥</p>
-    <ul v-else ref="keyList" class="key-list">
-      <li v-for="key in keys" :key="key.id">
-        <span>{{key.label}}<small v-if="confirming === key.id && revokeFailed" role="alert">撤销失败，请重试</small></span>
-        <div class="key-actions">
-          <button :disabled="busy" @click="toggleRevoke(key.id)">
-            {{ confirming === key.id ? '取消' : '撤销' }}
-          </button>
-          <button v-if="confirming === key.id" :aria-disabled="busy" @click="revoke(key.id)">确认撤销</button>
-        </div>
-      </li>
-    </ul>
-  </template>
-  <section class="connection">
-    <h2>连接阅读器</h2>
-    <dl>
-      <dt>OPDS 2.0</dt><dd><a :href="catalogURL">{{catalogURL}}</a></dd>
-      <dt>KOReader</dt><dd><code>{{syncURL}}</code></dd>
-      <dt>Mihon</dt><dd><code>{{serverURL}}</code></dd>
-      <dt>API 请求头</dt><dd><code>X-API-Key</code></dd>
-    </dl>
-  </section>
+    <section class="panel connection">
+      <div class="key-heading"><Plug :size="20"/><h2>连接阅读器</h2></div>
+      <dl>
+        <template v-for="item in connections" :key="item.name">
+          <dt>{{item.name}}</dt>
+          <dd>
+            <div class="address">
+              <a v-if="item.url===catalogURL" :href="catalogURL">{{item.url}}</a><code v-else>{{item.url}}</code>
+              <CopyButton :text="item.url" :label="'复制 '+item.name+' 地址'" compact/>
+            </div>
+            <small>{{item.help}}</small>
+          </dd>
+        </template>
+      </dl>
+    </section>
+  </div>
+  <ApiDocs/>
 </section>
 </template>
 <style scoped>
-.key-page {max-width: 52rem}
-.key-page h1 {margin-bottom: 24px}
-.key-form, .key-actions {display: flex; align-items: end; gap: 8px}
-.key-form label {flex: 1; min-width: 0}
-.key-page label {display: grid; gap: 6px}
-.key-page input {width: 100%; font: inherit}
-.new-key {display: grid; gap: 12px; background: #262626; padding: 16px; margin-top: 16px; border-radius: 6px}
-.key-list {list-style: none; margin: 16px 0; padding: 0}
-.key-list li {display: flex; align-items: center; justify-content: space-between; gap: 12px; border-bottom: 1px solid #404040; padding: 10px 0}
-.key-list li span, .connection dd {overflow-wrap: anywhere}
-.key-list small {display: block}
-.key-list button {white-space: nowrap}
-.connection {margin-top: 24px}
-.connection dl {margin: 12px 0; grid-template-columns: auto minmax(0,1fr)}
-.connection a {text-decoration: underline}
-@media (max-width: 600px) {
-  .connection dl {
-    grid-template-columns: minmax(0, 1fr);
-    row-gap: 4px;
-  }
-  .connection dd + dt {margin-top: 12px}
+.key-page {max-width:1320px;margin:auto;display:grid;grid-template-columns:minmax(0,1fr);gap:24px}
+.key-layout {display:grid;grid-template-columns:minmax(0,1.12fr) minmax(0,1fr);gap:16px}
+.panel {padding:18px 20px;border:1px solid var(--border-subtle);background:var(--bg-surface);border-radius:var(--radius-lg);min-width:0}
+.key-heading,.key-form,.key-actions,.address,.no-keys {display:flex;align-items:center;gap:8px}
+.key-heading {color:var(--accent)}
+.key-heading h1,.key-heading h2 {color:var(--text-primary);font-size:18px;margin:0}
+.key-heading small {margin-left:auto}
+.sub,.key-page small,.no-keys {color:var(--text-secondary);font-size:13px}
+.sub {margin:10px 0 14px}
+.key-page input {min-width:0;width:100%;font-size:14px}
+.key-page button {flex-shrink:0;white-space:nowrap;font-size:14px}
+.key-page [role=alert],button.danger {color:#ff9393}
+.new-key {display:grid;gap:8px;background:var(--accent-soft);padding:12px;margin-top:12px;border-radius:8px;grid-template-columns:minmax(0,1fr);font-size:13px}
+.new-key input {font-family:monospace;margin-top:6px}
+.key-list {list-style:none;margin:14px 0 0;padding:0;max-height:290px;overflow:auto}
+.key-list li {display:grid;grid-template-columns:minmax(0,1fr) auto;column-gap:8px;align-items:center;padding:10px 0;border-top:1px solid var(--border-subtle);overflow-wrap:anywhere}
+.key-list li small {grid-column:1;font-size:12px}
+.key-list li .key-actions {grid-column:2;grid-row:1/3}
+.key-actions button {padding:6px 10px;font-size:13px}
+.no-keys {font-size:14px;margin-top:16px;padding:18px 0;border-top:1px solid var(--border-subtle);justify-content:center}
+.connection dl {display:grid;border:0;padding:0;background:none;margin:12px 0 0;grid-template-columns:auto minmax(0,1fr);gap:9px 14px}
+.connection dt {font-size:13px;line-height:29px;color:var(--text-primary);font-weight:600}
+.connection dd {margin:0;min-width:0}
+.address {font:12px/1.5 monospace;justify-content:space-between;overflow-wrap:anywhere}
+.address a {color:var(--accent)}
+.address :deep(button) {flex-shrink:0}
+.connection small {display:block;font-size:12px}
+@media(max-width:1040px){.key-layout {grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){
+ .panel {padding:12px}
+ .key-form button {padding-inline:10px}
+ .key-form button svg {display:none}
+ .connection dl {grid-template-columns:minmax(0,1fr);gap:0}
+ .connection dd+dt {margin-top:8px}
+ .key-list li:has(.danger) {grid-template-columns:minmax(0,1fr)}
+ .key-list li:has(.danger) .key-actions {grid-column:1;grid-row:auto;margin-top:8px}
 }
 </style>

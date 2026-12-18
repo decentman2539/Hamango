@@ -78,7 +78,7 @@ with tempfile.TemporaryDirectory() as temp:
                     archive.writestr("1.png", image)
                 started = time.monotonic()
             if args.read_sample and expected == 0:
-                shelf = json.loads(request("/api/shelf?series=0"))
+                shelf = json.loads(request("/api/books?series=0"))
                 book_id = next(item["id"] for item in shelf["items"] if item["source"] == "0/0.cbz")
 
                 def read_pages():
@@ -112,7 +112,7 @@ with tempfile.TemporaryDirectory() as temp:
                     elapsed = sorted(b - a for a, b in intervals)
                     print(f"{name} n={len(elapsed)} p95={elapsed[(95 * len(elapsed) - 1) // 100]:.2f} ms")
             if total > args.books:
-                shelf = json.loads(request("/api/shelf?q=incremental"))
+                shelf = json.loads(request("/api/books?q=incremental"))
                 assert shelf["total"] == 1
                 book_id = shelf["items"][0]["id"]
                 assert request(f"/api/books/{book_id}/pages/1") == image

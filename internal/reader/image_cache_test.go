@@ -99,7 +99,7 @@ func TestWarmBatchSkipsHitsAndRejectsStaleWrites(t *testing.T) {
 	c := testCovers(t)
 	ctx := context.Background()
 	const src = "testdata/jpeg-orientation.cbz"
-	c.BindCoverSource(func(id string) (string, string) { return src, "v2" })
+	c.BindCoverSource(func(id string, page int) (string, string, int, int) { return src, "v2", 8, page })
 	if err := c.Select("pick", 2, 8); err != nil {
 		t.Fatal(err)
 	}
@@ -113,8 +113,7 @@ func TestWarmBatchSkipsHitsAndRejectsStaleWrites(t *testing.T) {
 		t.Fatal("replaced by obsolete book", err)
 	}
 	first := map[string]struct{}{"pick": {}, "new": {}}
-	lookup := func(id string) (string, string, int) { return src, "v2", 8 }
-	c.WarmBatch(ctx, first, lookup)
+	c.WarmBatch(ctx, first)
 	if s, err := c.CacheStats(ctx); err != nil || s.Warm.Ready != 1 || s.Warm.Failed != 0 || s.Covers.Count != 2 {
 		t.Fatal(s, err)
 	}

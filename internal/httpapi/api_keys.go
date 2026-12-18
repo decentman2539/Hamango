@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"mangagopher/internal/access"
 	obs "mangagopher/internal/observability"
@@ -43,6 +44,7 @@ func opdsCredentialRequest(r *http.Request) bool {
 
 func registerAPIKeys(mux routes, accounts *access.Accounts) {
 	handler := func(w http.ResponseWriter, r *http.Request) {
+		started := time.Now()
 		user, err := accounts.Resolve(sessionToken(r))
 		if err != nil {
 			http.Error(w, "请先登录以管理密钥", 401)
@@ -78,6 +80,12 @@ func registerAPIKeys(mux routes, accounts *access.Accounts) {
 		case err != nil:
 			obs.Fail(w, err, "密钥操作失败", 500)
 		default:
+			if status == http.StatusCreated {
+				obs.Event(r.Context(), "api_key.create", started, nil)
+			}
+			if status == http.StatusNoContent {
+				obs.Event(r.Context(), "api_key.revoke", started, nil)
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(status)
 			if status != http.StatusNoContent {

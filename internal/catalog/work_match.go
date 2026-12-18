@@ -32,6 +32,16 @@ const workPrintSchema = `
 type pagePrint [32]byte
 type workPrint [5]pagePrint
 
+const printSize = len(workPrint{}) * len(pagePrint{})
+
+func decodePrint(raw []byte) workPrint {
+	var p workPrint
+	for i := range p {
+		p[i] = pagePrint(raw[i*len(pagePrint{}):])
+	}
+	return p
+}
+
 // Preserve the expensive book-opening samples when adding interior windows.
 func migrateWorkPrints(db *sql.DB) error {
 	var current bool
@@ -242,13 +252,10 @@ func (s *Tags) loadPrints(ctx context.Context, candidates map[string]*indexedBoo
 		if first != 1 {
 			windows[workWindow{b, first}] = nil
 		}
-		if version != printVersion(b) || len(raw) != 160 {
+		if version != printVersion(b) || len(raw) != printSize {
 			continue
 		}
-		var p workPrint
-		for i := range p {
-			copy(p[i][:], raw[i*32:])
-		}
+		p := decodePrint(raw)
 		if first == 1 {
 			out[id] = &p
 		} else {
@@ -258,7 +265,12 @@ func (s *Tags) loadPrints(ctx context.Context, candidates map[string]*indexedBoo
 	return out, rows.Err()
 }
 
-func printVersion(b *indexedBook) string { return "1:" + b.stamp }
+func printVersion(b *indexedBook) string {
+	if b.ads != nil {
+		return "body:" + b.ads.key + ":" + b.stamp
+	}
+	return "1:" + b.stamp
+}
 
 // Commit only after all workers in a batch have released their render slots.
 // An interrupted pass leaves at most one small batch to repeat.
@@ -274,14 +286,14 @@ func (s *Tags) storePrints(ctx context.Context, batch []workWindow, prints []*wo
 		return err
 	}
 	defer stmt.Close()
-	var data [160]byte
+	var data [printSize]byte
 	for i, w := range batch {
 		p := prints[i]
 		if p == nil {
 			continue
 		}
 		for j := range p {
-			copy(data[j*32:], p[j][:])
+			copy(data[j*len(pagePrint{}):], p[j][:])
 		}
 		if _, err := stmt.ExecContext(ctx, w.book.id, w.first, printVersion(w.book), data[:]); err != nil {
 			return err
@@ -560,8 +572,13 @@ func (c *workCache) take(candidates map[string]*indexedBook) workCache {
 			continue
 		}
 		b := candidates[w.book.id]
-		if b == nil || b.stamp != w.book.stamp || b.pages != w.book.pages {
+		if b == nil || b.stamp != w.book.stamp || (b.ads == w.book.ads && b.pages != w.book.pages) {
 			return workCache{}
+		}
+		if b.ads != w.book.ads {
+			// Re-sample this book only. The global bands reference its old opening.
+			delete(old.heads, b.id)
+			old.global = nil
 		}
 		if (len(b.creators) == 0) != (len(w.book.creators) == 0) {
 			old.global = nil
@@ -572,6 +589,10 @@ func (c *workCache) take(candidates map[string]*indexedBook) workCache {
 	for w, p := range old.windows {
 		if b := candidates[w.book.id]; b != w.book {
 			delete(old.windows, w)
+			if b.ads != w.book.ads {
+				// Keep the key for cleanup of unclaimed SQLite windows.
+				p = nil
+			}
 			old.windows[workWindow{b, w.first}] = p
 		}
 	}
@@ -600,14 +621,14 @@ func (s *Tags) matchWorks(ctx context.Context, lib *Library, preview workPreview
 		stamp, err := book.CheckedStamp()
 		if err != nil {
 			incomplete.Store(true)
-			recordFailure(start, first, err)
+			recordFailure(start, b.ads.physical(first), err)
 			return nil, nil
 		}
 		pages := preview(book, stamp)
 		defer pages.Close()
 		var p workPrint
 		retry := false
-		for i := 0; i < min(len(p), book.Pages-first+1); i++ {
+		for i := 0; i < min(len(p), b.pages-first+1); i++ {
 			// Body and extended samples can straddle a previously read
 			// window. Only completed batches are visible to the workers.
 			if first > 1 {
@@ -618,7 +639,8 @@ func (s *Tags) matchWorks(ctx context.Context, lib *Library, preview workPreview
 				}
 			}
 			pageStart := time.Now()
-			data, err := pages.Page(ctx, first+i)
+			physical := b.ads.physical(first + i)
+			data, err := pages.Page(ctx, physical)
 			if err == nil {
 				p[i], err = fingerprint(data)
 			}
@@ -631,12 +653,12 @@ func (s *Tags) matchWorks(ctx context.Context, lib *Library, preview workPreview
 				if !errors.Is(err, archive.ErrFullFrameLimit) && !errors.Is(err, archive.ErrIncompleteImage) && !errors.Is(err, zip.ErrFormat) && !errors.Is(err, zip.ErrChecksum) {
 					retry = true
 				}
-				recordFailure(pageStart, first+i, err)
+				recordFailure(pageStart, physical, err)
 			}
 		}
 		if _, err := book.CheckedStamp(); err != nil {
 			retry = true
-			recordFailure(start, first, err)
+			recordFailure(start, b.ads.physical(first), err)
 		}
 		if retry {
 			incomplete.Store(true)

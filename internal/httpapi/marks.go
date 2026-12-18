@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -13,7 +14,7 @@ import (
 	obs "mangagopher/internal/observability"
 )
 
-func registerMarks(mux routes, accounts *access.Accounts, lib *catalog.Library) {
+func registerMarks(mux routes, accounts *access.Accounts, lib *catalog.Library, tags *catalog.Tags, collections *catalog.Collections) {
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		user, err := requestUser(accounts, r)
 		if err != nil {
@@ -72,14 +73,35 @@ func registerMarks(mux routes, accounts *access.Accounts, lib *catalog.Library) 
 			http.Error(w, "无效页码", 400)
 			return
 		}
+		only := query.Get("type")
+		if only != "" && (kind != "favorite" || only != "book" && only != "series") {
+			http.Error(w, "无效收藏类型", 400)
+			return
+		}
 		started := time.Now()
-		result, err := lib.MarkedBooks(r.Context(), user.ID, scope, kind, query.Get("q"), page)
-		obs.Note(r.Context(), obs.Elapsed("query_ms", started))
+		filter := catalog.CollectionFilter{Query: query.Get("q")}
+		if kind == "favorite" && (query.Has("tag") || query.Has("excludeTag")) {
+			var ok bool
+			filter, ok = collectionSearch(w, r, tags)
+			if !ok {
+				return
+			}
+		}
+		service := catalog.PersonalShelf{Library: lib, Tags: tags, Collections: collections, User: user.ID, CanRead: user.CanRead}
+		const size = 24
+		items, total, err := service.Page(r.Context(), scope, kind, only, filter, (page-1)*size, size)
+		itemType := only
+		if kind == "later" {
+			itemType = "book"
+		} else if only == "" {
+			itemType = "all"
+		}
+		obs.Note(r.Context(), obs.Elapsed("query_ms", started), slog.String("mark_kind", kind), slog.String("item_type", itemType), slog.Int("items", len(items)))
 		if err != nil {
 			obs.Fail(w, err, "无法读取个人清单", 500)
 			return
 		}
-		writeJSON(w, r, result, true)
+		writeJSON(w, r, map[string]any{"items": items, "total": total}, true)
 	}
 	mux.HandleFunc("GET /api/me/marks/{kind}", handler)
 	mux.HandleFunc("PUT /api/me/marks/{kind}", handler)

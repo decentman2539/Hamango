@@ -55,8 +55,8 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/httpapi/transfer.go` | 协商 JS、CSS 和 JSON 的传输编码 | Vite 在 writeBundle 中预压缩最终资源，Go 按需压缩书架、详情、首页和页面尺寸表。 |
 | `web/src/bookDetail.ts`、`BookPreviews.vue` | 详情和阅读器共用卷册格式和带版本的页面地址。BookPreviews 从完整第 1 页开始，最多展示三行，只渲染可见行和相邻行 | Detail 通过路由状态把选中页交给 Reader，Reader 初始化后消费一次，后续照常续读。 |
 | `internal/catalog/tag_index.go`、`tag_options.go` | 从在线书架和标签关联构建有序倒排索引，按可见书库、系列统计候选及执行包含、任选和排除。SQLite 同事务登记每卷最新变化 | Tags.RunIndexes 与推荐共用书目通知。Shelf、FilteredSeriesPage、PopularTags、ShelfTags 在同一读事务校验版本。OpenWithReader 复用 WAL 只读连接查询书库范围。 |
-| `internal/catalog/series_favorites.go`、`internal/httpapi/series_favorites.go` | SeriesTarget 引用目录或任一合集。按账号保存引用，从目录索引、手动成员或可见自动合集恢复封面、名称与计数。按过滤和权限去重再分页 | SeriesFavorite 与 Collections 共用 seriesFavorites。withAccounts 处理个人操作。 |
-| `internal/catalog/marks.go`、`internal/httpapi/marks.go` | 按账号保存收藏和稍后阅读。读列表和计数共用在线书架的权限条件，批量添加在一个事务里完成 | PersonalShelf、Detail 和 VolumeActions 共用 bookMarks。普通账号由 withAccounts 处理自己的标记，详情 overview 直接带回两个状态。 |
+| `internal/catalog/series_favorites.go`、`internal/httpapi/series_favorites.go` | SeriesTarget 引用目录或任一合集。按账号保存引用，从目录索引、手动成员或可见自动合集恢复封面、名称与计数。按过滤和权限去重后交给 PersonalShelf 合并分页 | SeriesFavorite 走单项接口，PersonalShelf 通过 marks 获取列表。withAccounts 处理个人操作。 |
+| `internal/catalog/marks.go`、`internal/httpapi/marks.go` | 按账号保存收藏和稍后阅读。PersonalShelf.Page 按时间合并可见系列与在线卷册，复用 queryShelfPage 加载当前页的卷册和进度。批量添加在一个事务里完成 | PersonalShelf、Detail 和 VolumeActions 共用 bookMarks。普通账号由 withAccounts 处理自己的标记，详情 overview 直接带回两个状态。 |
 | `internal/catalog/work_editions.go`、`work_candidates.go` | 在自动合集内部复用 work_prints，按页数限定候选。密集大组按有序匹配的位置范围和指纹分段筛选。从原始末十页识别公共附页，筛选和正文复核共用调整后的结尾。成员指针和结尾调整量一致的组复用直接证据和采样窗口 | work_match 在别名发布后调用。work_series 和 recommendations 先检查可读性，再共用 editionLinks.cluster 选择可读的最大文件。 |
 | `internal/catalog/work_variants.go`、`work_chapters.go` | 按署名和有旁证的分支、角色、遮字、连续卷号、章节格式和合订出处生成关联。recommendation_index 解析章节与排序，推荐快照保存匹配依赖，变动后由后台重新计算 | 只由 localTitleEvidence 合并证据，使用 work_match 的按库关联与可见性检查。work_series 为列表、详情和收藏选出可见主名。 |
 | `internal/catalog/work_title.go` | 在推荐快照中保存主标题边界，按署名、独立书名与明确的分卷或合订标记生成关联。 | recommendation_index 在书目变化时更新特征。recommendation_title 复用长标题匹配计算相关度。work_match 按书库保存直接证据，work_series 按权限选主标题，版本由 work_editions 核对 |
@@ -64,15 +64,20 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/catalog/libraries.go`、`web/src/Libraries.vue` | 书库增改和自动合集开关。library_roots 持久化设置，Library 在书目锁内发布排除范围，资格变更唤醒 RunIndexes | 管理员通过 POST /api/libraries 和 PATCH /api/libraries/{id} 设置 autoCollections。推荐快照仅为参与者生成作品键，workCandidates 从有键的书构建署名、摘要和页面证据。 |
 | `internal/catalog/work_series.go`、`manual_series.go`、`collections.go` | 自动合集随推荐索引更新。work_series 通过 lockWorks 校对书目版本并锁定已发布的推荐索引，按参与遍历的书库权限复用最多四份列表快照，书目和匹配结果发布时由 invalidateWorkLists 统一失效并递增 workVersion。会话与书目版本接口携带该值，前端只刷新自动合集、对应搜索行和推荐。手动合集复用有序书单的 SQLite 存储与版本检查。目录合集引用书库及目录系列 | HTTP 的 work-series、manual-series、collections 分别提供可见成员。Collections 和 Search 调用列表，CollectionEditor 分页选书或选目录。手动修改提交后更新推荐反查。 |
 | `internal/catalog/recommendation*.go` | 根据有效标题、创作者和分类标签维护内存倒排索引，按可读范围排序、合并版本，批量读取当前账号的完成状态 | cmd 在恢复在线书目后运行 Tags.RunIndexes，和启动复扫并行。首次推荐请求等候正在运行的标签预热，复用修订号一致的标签快照。图片匹配等待复扫结束。书目发布和元数据、标签编辑唤醒后台刷新。Detail 通过 `GET /api/books/{id}/recommendations` 调用 Tags.Recommendations，与后台共用构建入口。 |
-| `web/src/PageExplorer.vue`、`PageThumbnail.vue` | PageExplorer 管理阅读器选页弹窗的网格和分组，每张图由 PageThumbnail 管理重试和取消 | BookPreviews 和 PageExplorer 共用 PageThumbnail。浏览缩略图不写进度 |
+| `internal/catalog/ad_pages.go`、`internal/httpapi/ad_pages.go`、`web/src/bookDetail.ts` | 保存每本书确认的原始页号和文件版本，按已有采样给出其他书的广告建议 | HTTP 调用 Library 和 Tags。索引按正文窗口取原页，封面预热与交付共用 Library.CoverSource。详情、预览、封面选页和阅读器共用 pageOrder，保存书签前转换回原页。 |
+| `web/src/PageExplorer.vue`、`PageThumbnail.vue`、`previewWindow.ts` | 选页弹窗滚动定位当前页、长按多选和广告标记。详情和弹窗按可见行及上下各一行加载 | BookPreviews 和 PageExplorer 共用 previewWindow 与 PageThumbnail。每张图独立管理重试和取消 |
+| `web/src/Reader.vue`、`PageSlider.vue` | Reader 管理手势与页序，PageSlider 管理拖动期间的目标页、缩略图和取消 | 使用 Reader 的逻辑页到原页映射。释放后才调用 goToPage，浏览缩略图不写进度。 |
 | `web/src/ShelfSort.vue`、`CatalogPagination.vue` | 系列与卷册排序、上下分页、跳页和键盘导航 | 排序值由页面写入路由，分页保留已有查询参数，历史记录用 hasNext |
 | `web/src/ReadBadge.vue`、`readStatus.ts` | 封面已读角标、读取进度、等待进度写入 | 书架和首页由 catalog 在列表中返回当前账号的完成状态，详情以 overview=1 一并获取当前用户进度和下载权限 |
 | `web/src/MetadataValues.vue`、`BookTagEditor.vue` | 系列多值字段与卷册标签输入、逐项增删 | SeriesMetadata 保存题材和别名。BookTags 展示全部筛选链接，BookTagEditor 通过 bookEdits 仅提交标签差量 |
+| `internal/httpapi/openapi*.go`、`web/docs.html`、`web/src/docs.ts`、`web/src/ApiDocs.vue` | 原生接口的权限、参数、示例和响应说明 | 账号层公开 `GET /api/docs` 和 `GET /api/openapi.json`。独立入口不启动主应用和会话加载，和密钥页共用 ApiDocs。Go 生成与账号和主机无关的 OpenAPI，路由测试核对两层注册的方法和路径。Vue 在本地检索并按当前站点生成示例。 |
+| `web/src/ApiKeys.vue`、`CopyButton.vue`、`internal/httpapi/api_keys.go` | 设备密钥和客户端连接地址 | 登录会话管理当前账号密钥，access 验证散列。通用复制按钮处理公开地址和示例。一次性密钥只保留在当前页面的创建结果中 |
+| `internal/httpapi/book_navigation.go`、`shelf.go` | 正文页、同卷版本、书架与阅读历史的分页输出 | 调用 catalog 的 BodyPages、Editions、Shelf 和 ReadingCards。版本和推荐复用可读范围内的聚簇，元数据展开仅批量查当页标签 |
 | `internal/access/` | 用户身份和可访问的书库范围 | 需要鉴权的入口从这里取得范围，再传给业务查询 |
 | `internal/httpapi/`、`cmd/<命令>/` | HTTP 参数、响应与错误映射，程序装配和命令行参数 | 把请求交给业务包。基准命令直接调用被测查询，另测 HTTP 开销 |
 | `web/` | 书架、筛选 URL、浏览器列表缓存与滚动恢复 | 页面共享筛选状态和 API 调用入口，按用户和书库隔离缓存 |
 | `web/src/MixedSearch.vue`、`shelfFilters.ts` | 顶栏和合集搜索共用输入草稿、键盘操作与标签联想。路由保存已提交的文本、包含和排除项 | ShelfFilters 与顶栏共用标签范围、选中规则和候选请求。Shelf、SeriesBrowser 和 Search 共用筛选参数，catalog 在分页前取交集。 |
-| `web/src/bookEdits.ts` | 发送卷册标签、元数据修改，等待书目写入完成 | 详情按卷等待。首页和书单成员通过同一入口等待书目与阅读进度，进度写入由 readStatus.ts 管理 |
+| `web/src/bookEdits.ts` | 发送卷册标签、元数据和广告页修改，等待书目写入完成 | 详情按卷等待。首页和书单成员通过同一入口等待书目与阅读进度，进度写入由 readStatus.ts 管理 |
 | `web/src/nearbyCover.ts`、`internal/reader/covers.go` | 邻近书卡的封面加载、按显示尺寸选图 | 书架、推荐、搜索、历史及书单共用。reader 在生成封面时裁切双开首页，内页缩略图保留完整画面。HTTP 鉴权后通过 writeCover 交付系列和卷册封面，Covers.BookCard 读取持久化小图，独立上传的系列图按内容在内存缓存。第一页和选页共用 pageThumbnail，按实时文件版本查 FirstPreview，再回退到滚动缓存。 |
 | `web/src/LoadingIndicator.vue` | 页面和局部等待的 Logo 动画、减少动态效果和无障碍状态 | 书架、详情、阅读器、管理及选择器按各自加载状态调用。单张图片由 nearbyCover 的 vImagePlaceholder 提供占位，完成或失败后移除 |
 

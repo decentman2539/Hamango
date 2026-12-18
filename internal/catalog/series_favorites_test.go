@@ -20,7 +20,7 @@ func TestSeriesFavoritesFolderNamedLikeCollectionID(t *testing.T) {
 	if _, err := lib.ScanLibrary(book.LibraryID, false); err != nil {
 		t.Fatal(err)
 	}
-	service := SeriesFavorites{Tags: s, Library: lib, Collections: c, User: 1, CanRead: func(string) bool { return true }}
+	service := PersonalShelf{Tags: s, Library: lib, Collections: c, User: 1, CanRead: func(string) bool { return true }}
 	ctx := context.Background()
 	yes := true
 	for _, target := range []SeriesTarget{{ID: key}, {Folder: &SeriesRef{LibraryID: book.LibraryID, Series: key}}} {
@@ -28,8 +28,8 @@ func TestSeriesFavoritesFolderNamedLikeCollectionID(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	items, total, err := service.Page(ctx, CollectionFilter{}, 1, 1)
-	if err != nil || total != 2 || len(items) != 1 || items[0].ID != key {
+	items, total, err := service.Page(ctx, nil, "favorite", "series", CollectionFilter{}, 1, 1)
+	if err != nil || total != 2 || len(items) != 1 || items[0].(FavoriteSeries).ID != key {
 		t.Fatalf("folder hid a different favorite on page two: %d, %v, %v", total, items, err)
 	}
 }
@@ -48,7 +48,7 @@ func TestSeriesFavoritesRegroup(t *testing.T) {
 	if err := idx.publish(ctx, books, nil, true); err != nil {
 		t.Fatal(err)
 	}
-	service := SeriesFavorites{Tags: s, Library: lib, User: 1, CanRead: func(string) bool { return true }}
+	service := PersonalShelf{Tags: s, Library: lib, User: 1, CanRead: func(string) bool { return true }}
 	a, b := SeriesTarget{ID: books[0].workID}, SeriesTarget{ID: books[2].workID}
 	yes, no := true, false
 	check := func(target SeriesTarget, set *bool, want bool) {
@@ -65,8 +65,8 @@ func TestSeriesFavoritesRegroup(t *testing.T) {
 	idx.links = nil
 	check(b, &yes, true)
 	merge()
-	page, total, err := service.Page(ctx, CollectionFilter{Query: "moon"}, 0, 1)
-	if err != nil || total != 1 || len(page) != 1 || page[0].ID != b.ID || page[0].Count != 5 {
+	page, total, err := service.Page(ctx, nil, "favorite", "series", CollectionFilter{Query: "moon"}, 0, 1)
+	if err != nil || total != 1 || len(page) != 1 || page[0].(FavoriteSeries).ID != b.ID || page[0].(FavoriteSeries).Count != 5 {
 		t.Fatalf("regrouped: %v %d %v", page, total, err)
 	}
 	check(b, &no, false)

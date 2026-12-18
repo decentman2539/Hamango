@@ -250,7 +250,7 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 		for _, sample := range []struct{ path, want string }{
 			{"/api/shelf/genres", `["Fantasy"]`},
 			{"/api/shelf/genres?library=" + hiddenSource.ID, `[]`},
-			{"/api/shelf?genre=missing&genre=fantasy&tag=visible-tag", `"total":1`},
+			{"/api/books?genre=missing&genre=fantasy&tag=visible-tag", `"total":1`},
 			{"/api/series?genre=fantasy&tag=missing", `"total":0`},
 			{"/api/series?genre=Mystery", `"total":0`},
 			{"/api/series?mixed=true", `"seriesTotal":1`},
@@ -279,7 +279,7 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 			}
 			return stamp
 		}
-		const shelfURL = "/api/shelf?genre=fantasy"
+		const shelfURL = "/api/books?genre=fantasy"
 		ref := catalog.SeriesRef{LibraryID: primary, Series: "Atlas"}
 		metadata, err := store.SeriesMetadata(ref)
 		if err != nil {

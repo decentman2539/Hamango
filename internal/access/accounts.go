@@ -42,6 +42,14 @@ func NewWithCredentialReader(db, credentials *sql.DB) (*Accounts, error) {
 			return nil, err
 		}
 	}
+	if err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('api_keys') WHERE name='created_at')").Scan(&present); err != nil {
+		return nil, err
+	}
+	if !present {
+		if _, err = db.Exec("ALTER TABLE api_keys ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0"); err != nil {
+			return nil, err
+		}
+	}
 	return &Accounts{db: db, credentials: credentials}, nil
 }
 func (a *Accounts) Unclaimed() (bool, error) {

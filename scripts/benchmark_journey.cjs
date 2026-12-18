@@ -128,7 +128,7 @@ async function journey(browser, base, token, round) {
   // Revisit without modifying progress, and let previews compete for bandwidth.
   await page.locator('.shelf-ready a.card[href*="/book/"]').first().click()
   await measure('detailPreviews','.preview-strip img')
-  const validation = page.waitForResponse(r => ['/api/shelf','/api/series'].includes(new URL(r.url()).pathname))
+  const validation = page.waitForResponse(r => ['/api/books','/api/series'].includes(new URL(r.url()).pathname))
   await page.locator('.hero-toolbar a[aria-label="返回"]').click()
   await measure('unchangedShelf',cards)
   assert.equal((await validation).status(),304)
@@ -154,7 +154,7 @@ async function main() {
     browser = await chromium.launch({executablePath:process.env.CHROME_BIN})
     for (let i=0; i<Number(workers); i++) load.push((async()=>{
       while (running) {
-        const res = await fetch(base+'/api/shelf?limit=24&offset=0',{headers:{Cookie:'mg_session='+tokens[0]}})
+        const res = await fetch(base+'/api/books?page=1',{headers:{Cookie:'mg_session='+tokens[0]}})
         assert.equal(res.status,200)
         await res.arrayBuffer()
         await delay(15)

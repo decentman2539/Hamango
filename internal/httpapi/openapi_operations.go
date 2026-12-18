@@ -1,0 +1,181 @@
+package httpapi
+
+const (
+	shelfQuery  = "library q tag[] excludeTag[] page sort state[] genre[] creator[] format writer publisher language seriesStatus[] releaseYear[] ageRating complete collection readList"
+	filterQuery = "q tag[] excludeTag[] page"
+	seriesQuery = "library! series!"
+	bookPath    = "books/{id}/"
+)
+
+// Use only synthetic identifiers and metadata in public examples.
+func sampleCard() object {
+	return object{"id": "BOOK_ID", "libraryId": "A0000001", "title": "星海 01", "series": "星海", "pages": 48, "modified": "2026-01-01T00:00:00Z"}
+}
+
+func describeCatalog(paths *apiPaths) {
+	g := apiGroup{paths, "书库与检索"}
+	g.add("GET libraries", member, "列出可读书库", "", nil, 200, "书库数组，含 id、name、primary、scanHours、autoCollections").example([]object{{"id": "A0000001", "name": "漫画", "primary": true, "scanHours": 24, "autoCollections": true}})
+	book := sampleCard()
+	book["source"] = "星海/01.cbz"
+	g.add("GET books", member, "搜索卷册与标签", shelfQuery+" series excludeList expand", nil, 200, "items 为卷册书卡，total 为可见总数。默认支持 ETag 校验。expand=metadata 返回完整卷册和 tags").example(object{"items": []object{book}, "total": 1})
+	g.add("GET library/version", member, "检查书目与合集索引版本", "", nil, 200, "version 书目版本，workVersion 合集版本").example(object{"version": "CATALOG_VERSION", "workVersion": 42})
+	g.add("GET dashboard", member, "首页与继续阅读", "library", nil, 200, "books、series、recent、continue 四组书卡")
+	g.add("GET series", member, "搜索目录系列及散本", shelfQuery+" mixed initial", nil, 200, "items 含系列、卷数和封面，total 为总数。混排还返回 seriesTotal、bookTotal").example(object{"items": []object{{"series": "星海", "libraryId": "A0000001", "volumes": 2, "coverId": "BOOK_ID", "modified": book["modified"]}}, "total": 1})
+	g.add("GET shelf/cards", member, "批量读取卷册书卡", "id[]!", nil, 200, "按请求顺序返回可见书卡数组，最多 24 个 ID")
+	g.add("GET shelf/tags", member, "按标签名称或别名补全", "q library series order after", nil, 200, "items、counts、aliases 和 hasMore。用最后一个标签作 after 续查").example(object{"items": []string{"题材:科幻"}, "counts": object{"题材:科幻": 3}, "hasMore": false})
+	for _, field := range [][2]string{{"writers", "作者"}, {"publishers", "出版社"}, {"genres", "题材"}, {"languages", "语言"}, {"creators", "创作者"}, {"release-years", "发行年份"}, {"age-ratings", "年龄分级"}} {
+		path, name := field[0], field[1]
+		q := "library series"
+		if path == "writers" || path == "publishers" {
+			q += " q"
+		}
+		g.add("GET shelf/"+path, member, "获取"+name+"筛选项", q, nil, 200, "当前范围可选的"+name+"数组")
+	}
+	g.add("GET search/{kind}", member, "搜索目录合集或共享书单", "q=demo tag[] excludeTag[] page!", nil, 200, "items 和 more。须提供 q，目录合集可改用标签并返回 total")
+	g = apiGroup{paths, "卷册与阅读"}
+	detail := sampleCard()
+	detail["tags"] = []string{"题材:科幻"}
+	detail["source"] = book["source"]
+	g.add("GET books/{id}", member, "卷册详情与前后卷", "overview=1", nil, 200, "book 为完整卷册，示例节选常用字段。adPages 为广告原页码。overview=1 增加原文件进度 recordedPage、favorite、later 和 download").example(object{"book": detail, "format": "zip", "fileVersion": "FILE_VERSION", "adPages": []int{1}, "previous": "", "next": "NEXT_BOOK_ID", "position": 1, "readingDirection": "rtl", "recordedPage": 12, "favorite": true, "later": false, "download": true})
+	g.add("GET "+bookPath+"pages", member, "正文页列表与缩略图", "page", nil, 200, "按正文分页，跳过广告页。读取图片、保存进度请使用 number 原文件页码。url、thumbnail 是相对地址，EPUB 无缩略图。total 为正文页数，fileVersion 为文件版本").example(object{"items": []object{{"number": 2, "url": "/api/books/BOOK_ID/pages/2", "thumbnail": "/api/books/BOOK_ID/pages/2?thumbnail=1"}}, "total": 1, "fileVersion": "FILE_VERSION"})
+	op := g.add("GET "+bookPath+"pages/{page}", member, "读取原页、缩略图或省流图", "thumbnail quality convert warm", nil, 200, "*/* | 原文件页码对应的图像或章节，支持 ETag 校验")
+	op["responses"].(object)["204"] = object{"description": "已处理预热请求"}
+	g.add("GET "+bookPath+"page-sizes", member, "获取原页尺寸", "", nil, 200, "按原页顺序返回尺寸数组，EPUB 除外")
+	g.add("GET "+bookPath+"contents", member, "读取章节目录", "", nil, 200, "EPUB 章节及页码")
+	g.add("GET "+bookPath+"file", download, "下载原文件", "", nil, 200, "*/* | 原始归档或电子书")
+	g.add("GET "+bookPath+"editions", member, "查询同一卷的其他版本", "page", nil, 200, "items 含本卷所属版本簇，代表版本排首位。total 为版本数，representative 为代表 ID，有可见自动合集时附带 collectionId").example(object{"items": []object{sampleCard()}, "total": 1, "representative": "BOOK_ID", "collectionId": "COLLECTION_ID"})
+	recommended := sampleCard()
+	recommended["reason"] = "series"
+	recommended["collectionId"] = "COLLECTION_ID"
+	g.add("GET "+bookPath+"recommendations", member, "推荐相关漫画", "limit", nil, 200, "书卡数组，附推荐原因 reason 和可选的 collectionId").example([]object{recommended})
+	g.add("GET "+bookPath+"progress", member, "读取个人阅读进度", "location recorded", nil, 200, "默认返回原文件页码，未读为 1。location=true 返回 page 和 block").example(12)
+	g.add("PUT "+bookPath+"progress", member, "保存阅读进度", "location", 1, 204, "已保存原文件页码。location=true 时改传含 page、block 的对象")
+	g.add("DELETE "+bookPath+"progress", member, "重置阅读进度", "", nil, 204, "已清除当前账号进度")
+	g.add("GET "+bookPath+"ad-suggestions", adminOnly, "查找相似广告页", "", nil, 200, "fileVersion 和候选原页码 pages").example(object{"fileVersion": "FILE_VERSION", "pages": []int{47, 48}})
+	g.add("PUT "+bookPath+"ad-pages", adminOnly, "更新广告页标记", "", object{"fileVersion": "FILE_VERSION", "previous": []int{}, "pages": []int{2}}, 204, "按原页码升序保存，previous 是旧标记。至少保留一页正文").conflict()
+	g.add("PUT "+bookPath+"metadata", adminOnly, "替换卷册元数据", "", object{"title": "新标题", "writer": "作者"}, 200, "返回修改后的卷册。未提供的覆盖字段会被重置")
+	g.add("PATCH "+bookPath+"metadata", adminOnly, "修改指定元数据", "", object{"title": "新标题"}, 200, "返回修改后的卷册，字段为 null 可清除覆盖")
+	g.add("PATCH "+bookPath+"tags", adminOnly, "增删卷册标签", "", object{"add": []string{"示例"}, "remove": []string{}}, 204, "已应用标签变更")
+	g.add("PUT "+bookPath+"tags", adminOnly, "替换卷册全部标签", "", []string{"示例"}, 204, "已替换，空数组清除标签")
+	g = apiGroup{paths, "封面"}
+	for _, prefix := range []string{bookPath, "series/"} {
+		q, name := "", "卷册"
+		if prefix == "series/" {
+			q, name = seriesQuery, "系列"
+		}
+		base := prefix + "cover"
+		coverQuery := q
+		if prefix == bookPath {
+			coverQuery = "page"
+		}
+		g.add("GET "+base, member, "读取"+name+"封面", coverQuery+" size", nil, 200, "image/jpeg | 封面图片")
+		g.add("POST "+base, adminOnly, "上传"+name+"封面", q, upload("application/octet-stream"), 204, "上传图片原始字节，最大 10 MiB")
+		g.add("GET "+base+"-candidates", adminOnly, "列出"+name+"候选封面", q, nil, 200, "候选封面数组")
+		candidate := base + "-candidates/{candidate}"
+		g.add("GET "+candidate, adminOnly, "预览"+name+"候选封面", q, nil, 200, "image/jpeg | 候选图片")
+		g.add("PUT "+candidate, adminOnly, "选用"+name+"候选封面", q, nil, 204, "已更换封面")
+		g.add("DELETE "+candidate, adminOnly, "删除"+name+"候选封面", q, nil, 204, "已删除候选封面")
+	}
+	g.add("PUT "+bookPath+"cover", adminOnly, "指定卷册封面页", "", 1, 204, "传入原文件页码，1 恢复默认封面")
+	g.add("PUT series/cover", adminOnly, "指定系列封面卷", seriesQuery, object{"bookId": "BOOK_ID"}, 204, "已设置封面卷")
+}
+
+func describePersonal(paths *apiPaths) {
+	g := apiGroup{paths, "我的阅读"}
+	g.add("GET me/history", member, "分页浏览阅读历史", "page library", nil, 200, "items 含 book、正文页码 page 和时间 readAt（Unix 毫秒），hasNext 表示还有下一页").example(object{"items": []object{{"book": sampleCard(), "page": 12, "readAt": int64(1767225600000)}}, "hasNext": false})
+	g.add("GET me/marks/{kind}", member, "查询收藏与稍后阅读", filterQuery+" type", nil, 200, "items 和 total。收藏默认混排卷册及系列，稍后阅读只支持卷册和标题搜索").example(object{"items": []object{sampleCard()}, "total": 1})
+	g.add("PUT me/marks/{kind}", member, "批量收藏或加入稍后阅读", "", object{"books": []string{"BOOK_ID"}}, 204, "所有卷册均可读时加入清单")
+	g.add("PUT me/marks/{kind}/{id}", member, "收藏卷册或加入稍后阅读", "", nil, 204, "已加入清单")
+	g.add("DELETE me/marks/{kind}/{id}", member, "移出收藏或稍后阅读", "", nil, 204, "已移出清单")
+	const target = "id=COLLECTION_ID libraryId series"
+	g.add("GET me/series-favorites/item", member, "检查系列或合集收藏", target, nil, 200, "favorite 为布尔值。指定合集 id，或改用 libraryId 和 series").example(object{"favorite": true})
+	g.add("PUT me/series-favorites/item", member, "收藏系列或合集", target, nil, 204, "指定合集 id，或改用 libraryId 和 series")
+	g.add("DELETE me/series-favorites/item", member, "取消系列或合集收藏", target, nil, 204, "指定合集 id，或改用 libraryId 和 series")
+	g.add("GET me/reader-preferences", member, "读取阅读偏好", "", nil, 200, "阅读方向、布局、缩放、间距、背景及翻页设置")
+	g.add("PUT me/reader-preferences", member, "保存阅读偏好", "", object{"direction": "rtl", "scale": "screen", "background": "black", "layout": "single", "swipe": true, "animate": true}, 204, "已替换完整偏好")
+	g.add("POST me/diagnostics", member, "上报慢加载或失败样本", "", object{"kind": "cover", "failed": true}, 204, "已接收诊断数据")
+	g = apiGroup{paths, "账号与密钥"}
+	g.add("GET docs", public, "浏览 API 文档", "", nil, 200, "text/html | 可搜索的独立文档页面")
+	g.add("GET openapi.json", public, "下载 API 文档", "", nil, 200, "OpenAPI 3.0.3 文档，包含全部原生接口")
+	g.add("GET session", public, "查询登录状态", "catalog", nil, 200, "claim 表示能否初始化，已登录时包含 user")
+	for _, action := range [][2]string{{"login", "登录"}, {"claim", "初始化首个管理员"}, {"users", "创建读者账号"}} {
+		route, title := action[0], action[1]
+		access, status, result := public, 204, "设置 mg_session 会话 Cookie"
+		if route == "users" {
+			access, status, result = adminOnly, 201, "已创建读者"
+		}
+		credentials := object{"email": "reader@example.org", "password": "PASSWORD"}
+		if route != "users" {
+			credentials["remember"] = false
+		}
+		op := g.add("POST "+route, access, title, "", credentials, status, result)
+		if route == "login" {
+			op["responses"].(object)["401"] = object{"description": "邮箱或密码错误"}
+		}
+		if route == "claim" {
+			op.conflict()
+		}
+	}
+	g.add("POST logout", sessionOnly, "退出登录", "", nil, 204, "结束当前会话")
+	g.add("PUT me/password", member, "修改本人密码", "", object{"current": "OLD_PASSWORD", "replacement": "NEW_PASSWORD"}, 204, "密码已修改，请重新登录")
+	g.add("GET me/api-keys", sessionOnly, "列出个人 API 密钥", "", nil, 200, "仅返回 id、label 和可用时的创建时间 createdAt（Unix 秒）").example([]object{{"id": 1, "label": "平板阅读器", "createdAt": 1767225600}})
+	g.add("POST me/api-keys", sessionOnly, "创建 API 密钥", "", object{"label": "平板阅读器"}, 201, "id、label、createdAt 和一次性明文 key。名称为 1–128 字节")
+	g.add("DELETE me/api-keys/{id}", sessionOnly, "撤销 API 密钥", "", nil, 204, "密钥立即失效")
+}
+
+func describeCollections(paths *apiPaths) {
+	g := apiGroup{paths, "系列与合集"}
+	g.add("GET series/reading", member, "查询目录系列阅读进度", seriesQuery, nil, 200, "completed、total、bookId、page 和封面信息")
+	g.add("PUT series/reading", member, "整组标为已读或未读", seriesQuery, true, 204, "true 为已读，false 重置")
+	g.add("GET series/metadata", member, "读取目录系列资料", seriesQuery, nil, 200, "简介、语言、题材、阅读方向、别名与外部链接等")
+	g.add("PUT series/metadata", adminOnly, "替换目录系列资料", seriesQuery, object{"summary": "简介", "language": "zh", "genres": []string{"冒险"}}, 200, "保存后的完整系列资料")
+	g.add("GET series/file", download, "下载整个目录系列", seriesQuery, nil, 200, "application/zip | 按卷序打包的 ZIP")
+	g.add("GET work-series", member, "检索自动系列合集", filterQuery, nil, 200, "items 为自动合集摘要，total 为总数").example(object{"items": []object{{"id": "COLLECTION_ID", "name": "星海", "count": 2, "editions": 3, "cover": sampleCard()}}, "total": 1})
+	g.add("GET work-series/{id}", member, "自动合集成员与版本", "page editions", nil, 200, "id、name、tags、editions、items 和 total，默认按版本簇去重").example(object{"id": "COLLECTION_ID", "name": "星海", "tags": []string{"题材:科幻"}, "editions": 2, "items": []object{sampleCard()}, "total": 1})
+	g.add("GET manual-series", member, "检索手动合集", filterQuery, nil, 200, "items 为手动合集摘要，total 为总数")
+	g.add("GET manual-series/{id}", member, "读取手动合集成员", "page", nil, 200, "id、name、tags、items 和 total，管理员另有 revision 和 books")
+	g.add("POST manual-series", adminOnly, "创建或更新手动合集", "", object{"name": "精选", "books": []string{"BOOK_ID"}}, 200, "返回 id，更新时附带 id 与 revision").conflict()
+	g.add("DELETE manual-series/{id}", adminOnly, "删除手动合集", "revision!", nil, 204, "已删除合集").conflict()
+	g.add("GET collections", member, "读取目录合集", "id q tag[] excludeTag[]", nil, 200, "可见目录合集数组，可按编号或标签筛选")
+	g.add("GET collections/summaries", member, "获取目录合集筛选项", "library series", nil, 200, "编号与名称数组")
+	g.add("POST collections", adminOnly, "创建或更新目录合集", "", object{"name": "精选", "series": []object{{"libraryId": "LIBRARY_ID", "series": "系列名称"}}}, 200, "保存后的合集。更新时附带 id 与 revision").conflict()
+	g.add("DELETE collections/{id}", adminOnly, "删除目录合集", "revision!", nil, 204, "已删除目录合集").conflict()
+	g = apiGroup{paths, "共享书单"}
+	g.add("GET readlists", member, "列出共享书单", "available", nil, 200, "书单数组，含 id、name、revision 与 books")
+	g.add("GET readlists/summaries", member, "获取书单筛选项", "library series id", nil, 200, "书单摘要数组")
+	g.add("GET readlists/{id}/members", member, "分页浏览书单成员", "page!", nil, 200, "reading 阅读位置、ids 卷册编号、cards 书卡")
+	g.add("GET readlists/{id}/navigation/{book}", member, "查询书单前后卷", "", nil, 200, "id、name、previous 和 next")
+	g.add("GET readlists/{id}/cbl", member, "导出 ComicRack 书单", "", nil, 200, "application/xml | CBL 文件")
+	g.add("POST readlists/cbl-preview", adminOnly, "预览 ComicRack 书单导入", "", upload("application/xml"), 200, "上传不超过 1 MiB 的 CBL 文件，返回解析及匹配结果")
+	g.add("POST readlists", adminOnly, "保存共享书单", "", object{"name": "推荐", "books": []string{"BOOK_ID"}}, 200, "保存后的书单，修改时附带 id 和 revision").conflict()
+	g.add("PATCH readlists/{id}", adminOnly, "重命名共享书单", "revision!", object{"name": "新书单名"}, 204, "已更新名称").conflict()
+	g.add("DELETE readlists/{id}", adminOnly, "删除共享书单", "revision!", nil, 204, "已删除书单").conflict()
+	op := g.add("PATCH readlists/{id}/members", adminOnly, "修改书单成员与顺序", "", object{"action": "append", "revision": 1, "books": []string{"BOOK_ID"}}, 200, "批量追加返回 added")
+	op["responses"].(object)["204"] = object{"description": "单项操作已保存，book 指定卷册，action 可取 add、remove、up、down"}
+	op.conflict()
+}
+
+func describeAdministration(paths *apiPaths) {
+	g := apiGroup{paths, "书库管理"}
+	g.add("GET filesystem", adminOnly, "浏览服务器目录", "prefix", nil, 200, "最多返回 50 个匹配目录")
+	g.add("POST libraries", adminOnly, "创建书库", "", object{"name": "漫画", "path": "/data/manga", "autoCollections": true}, 201, "新书库信息，含 8 位 id")
+	g.add("PATCH libraries/{id}", adminOnly, "修改书库名称或自动归集设置", "", object{"name": "漫画", "autoCollections": true}, 200, "更新后的书库信息").conflict()
+	g.add("DELETE libraries/{id}", adminOnly, "移除书库", "", nil, 204, "已移除书库及关联记录，保留原文件").conflict()
+	g.add("PUT libraries/{id}/scan-schedule", adminOnly, "设置定期扫描间隔", "", object{"scanHours": 24}, 204, "已设置扫描间隔，0 关闭")
+	g.add("GET libraries/{id}/offline", adminOnly, "预览离线卷册清理", "", nil, 200, "count 为离线数量，revision 用于确认清理").conflict()
+	g.add("POST libraries/{id}/offline", adminOnly, "清理离线卷册记录", "", "REVISION", 200, "请求体为预览返回的 revision 字符串，返回 count").conflict()
+	op := g.add("POST libraries/{id}/import", adminOnly, "导入卷册文件", "series name", object{"mode": "copy", "source": "/data/source.cbz", "destinationName": "sample.cbz"}, 201, "服务器文件支持 copy、move、hardlink。直接上传时用 name 指定文件名，最大 2 GiB。返回新卷册")
+	op["requestBody"].(object)["content"].(object)["application/octet-stream"] = object{"schema": object{"type": "string", "format": "binary"}}
+	op.conflict()
+	g.add("POST library/scan", adminOnly, "发起扫描、元数据刷新或分析", "library kind retryFailed", nil, 202, "返回后台任务 id").conflict()
+	g.add("GET tasks", adminOnly, "查询后台任务", "", nil, 200, "任务状态、进度和结果数组")
+	g.add("GET duplicates", adminOnly, "查找重复卷册", "page! group", nil, 200, "重复文件分组 groups、sizes、keys 和 pages")
+	g.add("GET admin/image-cache", adminOnly, "查询图片缓存使用情况", "", nil, 200, "封面、缩略图、阅读图片的缓存统计")
+	g.add("POST admin/image-cache/clear", adminOnly, "清理图片缓存", "", object{"kind": "previews", "library": "LIBRARY_ID"}, 204, "kind 可取 covers、previews、reading 或 all。省略 library 操作全部书库")
+	g.add("POST admin/image-cache/warm", adminOnly, "预热封面缓存", "", object{"library": "LIBRARY_ID"}, 204, "已加入预热队列，空对象表示全部书库")
+	g = apiGroup{paths, "读者管理"}
+	g.add("GET readers", adminOnly, "列出读者及权限", "", nil, 200, "读者信息数组")
+	g.add("PUT readers/{user}/download", adminOnly, "设置读者下载权限", "", true, 204, "true 允许下载，false 禁止下载")
+	g.add("PUT readers/{user}/libraries/{library}", adminOnly, "设置读者书库权限", "", true, 204, "true 允许访问，false 禁止访问")
+	g.add("PUT readers/{user}/password", adminOnly, "重置读者密码", "", object{"replacement": "NEW_PASSWORD"}, 204, "已重置密码").conflict()
+}

@@ -3,10 +3,10 @@ import {waitForLibraryProgress} from './readStatus'
 
 const pendingEdits = new Map<string, Set<Promise<Response>>>()
 
-async function saveEdit(id: string, field: 'tags' | 'metadata', body: unknown) {
+async function saveEdit(id: string, field: 'tags' | 'metadata' | 'ad-pages', body: unknown) {
   const writes = pendingEdits.get(id) ?? new Set<Promise<Response>>()
   const write = fetch('/api/books/' + encodeURIComponent(id) + '/' + field, {
-    method: 'PATCH',
+    method: field === 'ad-pages' ? 'PUT' : 'PATCH',
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify(body)
   })
@@ -19,6 +19,10 @@ async function saveEdit(id: string, field: 'tags' | 'metadata', body: unknown) {
     writes.delete(write)
     if (!writes.size) pendingEdits.delete(id)
   }
+}
+
+export function updateAdPages(id:string, fileVersion:string, previous:number[], pages:number[]) {
+  return saveEdit(id, 'ad-pages', {fileVersion, previous, pages})
 }
 
 export function updateBookTags(id: string, add: string[], remove: string[]) {

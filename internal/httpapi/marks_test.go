@@ -58,7 +58,7 @@ func TestMarkQueryDiagnostics(t *testing.T) {
 		if event["msg"] != "http.request" {
 			continue
 		}
-		if event["route"] != "GET /api/me/marks/{kind}" || event["query_ms"] == nil || event["result"] == "failed" && event["stack"] == nil {
+		if event["route"] != "GET /api/me/marks/{kind}" || event["mark_kind"] != "favorite" || event["item_type"] != "all" || event["items"] == nil || event["query_ms"] == nil || event["result"] == "failed" && event["stack"] == nil {
 			t.Fatal(line)
 		}
 		seen[event["result"]] = true
@@ -135,7 +135,14 @@ func TestPersonalMarks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := Handler(lib, store, accounts, progress, nil, collections, nil, nil)
+	lists, err := catalog.NewReadLists(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = store.EnableShelfRevisions(); err != nil {
+		t.Fatal(err)
+	}
+	app := Handler(lib, store, accounts, progress, lists, collections, nil, nil)
 	request := func(token, method, url, body string, status int) []byte {
 		t.Helper()
 		r := httptest.NewRequest(method, url, strings.NewReader(body))
@@ -146,6 +153,29 @@ func TestPersonalMarks(t *testing.T) {
 			t.Fatalf("%s %s: got %d, want %d: %s", method, url, w.Code, status, w.Body)
 		}
 		return w.Body.Bytes()
+	}
+	// Native API results must use the same scope as the web reader.
+	spec := request("", "GET", "/api/openapi.json", "", 200)
+	if !bytes.Equal(spec, request(first, "GET", "/api/openapi.json", "", 200)) ||
+		bytes.Contains(spec, []byte(first)) || bytes.Contains(spec, []byte(book.ID)) || !bytes.Contains(spec, []byte(`"/api/books/{id}/pages"`)) {
+		t.Fatal("missing public contract or leaked key")
+	}
+	for _, path := range []string{"/api/books", "/api/libraries", "/api/me/api-keys", "/api/docs/private", "/api/openapi.json/private"} {
+		request("", "GET", path, "", 401)
+	}
+	request("", "POST", "/api/me/api-keys", "{}", 401)
+	request(first, "GET", "/api/me/api-keys", "", 401)
+	request(first, "GET", "/api/history", "", 404)
+	request(first, "GET", "/api/shelf", "", 404)
+	request(first, "GET", "/api/books?page=0", "", 400)
+	request(first, "GET", "/api/books?expand=all", "", 400)
+	for _, suffix := range []string{"/pages", "/editions"} {
+		request(first, "GET", "/api/books/"+hidden+suffix, "", 404)
+		request(first, "GET", "/api/books/"+book.ID+suffix+"?page=0", "", 400)
+		body := request(first, "GET", "/api/books/"+book.ID+suffix, "", 200)
+		if bytes.Contains(body, []byte(hidden)) || !bytes.Contains(body, []byte(book.ID)) {
+			t.Fatalf("bad %s: %s", suffix, body)
+		}
 	}
 	overview := func(token string, favorite, later bool) {
 		t.Helper()
@@ -165,9 +195,10 @@ func TestPersonalMarks(t *testing.T) {
 		return page.Items
 	}
 	const favorite = "/api/me/marks/favorite"
-	const series = "/api/me/series-favorites"
-	ref := series + "/item?series=Studio&libraryId=" + book.LibraryID
-	hiddenRef := series + "/item?series=Studio&libraryId=" + other.ID
+	const series = favorite + "?type=series"
+	const item = "/api/me/series-favorites/item"
+	ref := item + "?series=Studio&libraryId=" + book.LibraryID
+	hiddenRef := item + "?series=Studio&libraryId=" + other.ID
 	request("", "GET", series, "", 401)
 	request(first, "PUT", hiddenRef, "", 404)
 	request(first, "PUT", ref, "", 204)
@@ -190,8 +221,8 @@ func TestPersonalMarks(t *testing.T) {
 		}
 	}
 	checkSeries(second, series, 0)
-	checkSeries(first, series+"?q=udi", 1)
-	checkSeries(first, series+"?tag=missing", 0)
+	checkSeries(first, series+"&q=udi", 1)
+	checkSeries(first, series+"&tag=missing", 0)
 	if err := accounts.SetPermission(1, other.ID, true); err != nil {
 		t.Fatal(err)
 	}
@@ -203,6 +234,7 @@ func TestPersonalMarks(t *testing.T) {
 	checkSeries(first, series, 1)
 	request(first, "DELETE", ref, "", 204)
 	checkSeries(first, series, 0)
+	request(first, "GET", favorite+"?type=unknown", "", 400)
 	const later = "/api/me/marks/later"
 	request("", "GET", favorite, "", 401)
 	request("", "PUT", favorite+"/"+book.ID, "", 401)
@@ -223,12 +255,18 @@ func TestPersonalMarks(t *testing.T) {
 	}
 	request(first, "PUT", favorite, mixed, 204)
 	request(first, "PUT", favorite, mixed, 204)
-	list(first, "favorite", 2)
+	list(first, "favorite?type=book", 2)
+	checkSeries(first, series, 1)
+	request(first, "DELETE", hiddenRef, "", 204)
 	overview(first, true, true)
 	overview(second, false, false)
 	list(second, "favorite", 0)
 	request(second, "DELETE", later+"/"+book.ID, "", 204)
 	request(first, "PUT", "/api/books/"+book.ID+"/progress", fmt.Sprint(book.Pages), 204)
+	history := request(first, "GET", "/api/me/history", "", 200)
+	if !bytes.Contains(history, []byte(`"hasNext":false`)) || !bytes.Contains(history, []byte(book.ID)) {
+		t.Fatalf("history: %s", history)
+	}
 	if card := list(first, "later", 1)[0]; card.ID != book.ID || !card.Completed {
 		t.Fatal(card)
 	}
@@ -269,6 +307,39 @@ func TestPersonalMarks(t *testing.T) {
 	payload, err := json.Marshal(map[string][]string{"books": batch})
 	if err != nil {
 		t.Fatal(err)
+	}
+	request(first, "PUT", ref, "", 204)
+	request(first, "PUT", favorite, string(payload), 204)
+	if err := store.Replace(batch[0], []string{"planet", "blue"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Replace(batch[1], []string{"planet"}); err != nil {
+		t.Fatal(err)
+	}
+	var expanded struct {
+		Items []catalog.Book
+		Total int
+	}
+	bodyPage := request(first, "GET", "/api/books?q=Moon&tag=planet&excludeTag=blue&expand=metadata", "", 200)
+	if err := json.Unmarshal(bodyPage, &expanded); err != nil || expanded.Total != 1 || len(expanded.Items) != 1 || expanded.Items[0].ID != batch[1] || len(expanded.Items[0].Tags) != 1 {
+		t.Fatalf("expanded: %s", bodyPage)
+	}
+	bodyPage = request(first, "GET", "/api/books?page=2", "", 200)
+	if err := json.Unmarshal(bodyPage, &expanded); err != nil || expanded.Total != 26 || len(expanded.Items) != 2 {
+		t.Fatalf("pagination: %s", bodyPage)
+	}
+	if card := list(first, "favorite?q=Moon&tag=planet&excludeTag=blue", 1)[0]; card.ID != batch[1] {
+		t.Fatal(card)
+	}
+	list(first, "favorite?type=book&q=Moon", 24)
+	list(first, "favorite?tag=missing", 0)
+	body := request(first, "GET", favorite+"?page=2", "", 200)
+	var tail struct {
+		Total int
+		Items []struct{ Name, ID string }
+	}
+	if err := json.Unmarshal(body, &tail); err != nil || tail.Total != 26 || len(tail.Items) != 2 || tail.Items[0].Name != "Studio" || tail.Items[1].ID != hidden {
+		t.Fatalf("mixed page 2: %s", body)
 	}
 	request(first, "PUT", later, string(payload), 204)
 	request(first, "PUT", later+"/"+book.ID, "", 204)

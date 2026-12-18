@@ -4,10 +4,14 @@ import {useRoute, useRouter} from 'vue-router'
 import {Search} from '@lucide/vue'
 import LoadingIndicator from './LoadingIndicator.vue'
 import CatalogPagination from './CatalogPagination.vue'
-import ShelfMode from './ShelfMode.vue'
+import MixedSearch from './MixedSearch.vue'
+import SeriesFavorite from './SeriesFavorite.vue'
+import {waitForSeries, type SeriesTarget} from './seriesFavorites'
+import {collectionCount, folderCover, folderLibrary, type FolderRef} from './CollectionData'
+import {appendShelfFilters, filterValues} from './shelfFilters'
 import ReadBadge from './ReadBadge.vue'
 import {isSaving, marks, setMark, waitForMarks, type MarkKind} from './bookMarks'
-import {cardSeries, cardSubtitles, completedScan, coverURL} from './library'
+import {cardSeries, cardSubtitles, completedScan, coverURL, seriesPath, workRevision} from './library'
 import {waitForLibraryWrites} from './bookEdits'
 import {vNearbyCover} from './nearbyCover'
 import {routePage} from './pagination'
@@ -22,27 +26,49 @@ const page = computed(() => routePage(route.query.page))
 const query = computed(() => typeof route.query.q === 'string' ? route.query.q : '')
 const search = ref(query.value)
 const grid = ref<HTMLElement>()
-const result = ref<{items:ShelfCard[], total:number}>()
+type SeriesCard = SeriesTarget & {name:string; count:number; editions?:number; cover?:ShelfCard; coverFolder?:FolderRef}
+const result = ref<{items:(ShelfCard|SeriesCard)[], total:number}>()
+const favorite = computed(() => props.kind==='favorite')
+const only = computed(() => favorite.value && (route.query.type==='book' || route.query.type==='series') ? route.query.type : '')
+const tags = computed(() => ({tag:filterValues(route.query,'tag'),excludeTag:filterValues(route.query,'excludeTag')}))
+const filtered = computed(() => query.value || only.value || tags.value.tag.length || tags.value.excludeTag.length)
+function toggleType(type:'book'|'series') {
+  const next = only.value ? undefined : type==='book' ? 'series' : 'book'
+  router.replace({query:{...route.query,type:next,page:undefined}})
+}
+function seriesLink(item:SeriesCard) {
+  if ('folder' in item) return seriesPath(item.folder)
+  return {path:'/collections/'+encodeURIComponent(item.id),query:{...tags.value,type:only.value || undefined,
+    from:'favorites',q:query.value || undefined,fromPage:route.query.page}}
+}
+const params = computed(() => {
+  const p = new URLSearchParams({q:query.value,page:String(page.value)})
+  if (favorite.value) {
+    if (only.value) p.set('type',only.value)
+    appendShelfFilters(p,tags.value)
+  }
+  return p.toString()
+})
 const pages = computed(() => Math.ceil((result.value?.total ?? 0)/24))
-const subtitles = computed(() => cardSubtitles(result.value?.items ?? [],cardSeries))
+const subtitles = computed(() => cardSubtitles(result.value?.items.filter((i):i is ShelfCard=>'title' in i) ?? [],cardSeries))
 const failed = ref(false), saveError = ref(''), revision = ref(0)
 watch(search, (value,_,cleanup) => {
-  if (value.trim() === query.value) return
+  if (favorite.value || value.trim() === query.value) return
   const timer = window.setTimeout(() => router.replace({query:{q:value.trim() || undefined}}),200)
   cleanup(() => clearTimeout(timer))
 })
-watch([() => props.kind, () => user.value?.id, query, page, completedScan, revision],
-  async ([kind,account,q,at], old, cleanup) => {
+watch([() => props.kind, () => user.value?.id, query, page, params, completedScan, revision, () => favorite.value && only.value!=='book' && workRevision.value],
+  async ([kind,account,q,at,filters], old, cleanup) => {
     const controller = new AbortController(), signal = controller.signal
     cleanup(() => controller.abort())
     if (kind !== old[0] || q !== old[2]) search.value = q
-    if (kind !== old[0] || account !== old[1] || q !== old[2] || at !== old[3]) result.value = undefined
+    if (kind !== old[0] || account !== old[1] || q !== old[2] || filters !== old[4]) result.value = undefined
     failed.value = false
     saveError.value = ''
     try {
-      await Promise.all([waitForMarks(kind),waitForLibraryWrites()])
+      await Promise.all([waitForMarks(kind),waitForLibraryWrites(),favorite.value && waitForSeries()])
       signal.throwIfAborted()
-      const response = await fetch('/api/me/marks/'+kind+'?'+new URLSearchParams({q,page:String(at)}),{signal})
+      const response = await fetch('/api/me/marks/'+kind+'?'+filters,{signal})
       if (!response.ok) throw Error()
       const data = await response.json()
       if (signal.aborted) return
@@ -77,18 +103,36 @@ async function remove(id:string) {
 <template>
   <div class="wrap" :class="{'shelf-ready':!!result}">
     <div class="row personal-heading">
-      <div class="heading"><h1>{{mark.title}}</h1><span v-if="result" class="shelf-count">{{result.total}} 本</span></div>
-      <ShelfMode v-if="kind==='favorite'" volumes to="/favorites/series"/>
-      <label><Search :size="16" aria-hidden="true"/><input v-model="search" type="search" placeholder="搜索书名" :aria-label="'搜索'+mark.title"></label>
+      <div class="heading"><h1>{{mark.title}}</h1><span v-if="result" class="shelf-count">{{result.total}} {{favorite?'项':'本'}}</span></div>
+      <template v-if="favorite">
+        <div class="types" role="group" aria-label="收藏类型">
+          <label><input type="checkbox" :checked="only!=='series'" :disabled="only==='book'" @change="toggleType('book')">卷册</label>
+          <label><input type="checkbox" :checked="only!=='book'" :disabled="only==='series'" @change="toggleType('series')">系列</label>
+        </div>
+        <MixedSearch collections label="搜索我的收藏" placeholder="书名、系列或标签"/>
+      </template>
+      <label v-else><Search :size="16" aria-hidden="true"/><input v-model="search" type="search" placeholder="搜索书名" :aria-label="'搜索'+mark.title"></label>
     </div>
     <p v-if="saveError" role="alert">{{saveError}}</p>
     <p v-if="failed" role="alert">无法加载{{mark.title}} <button @click="revision++">重试</button></p>
     <LoadingIndicator v-else-if="!result" :label="'正在加载'+mark.title"/>
-    <p v-else-if="!result.total" class="empty-state">{{query?'没有匹配的漫画':kind==='favorite'?'暂无收藏':'暂无稍后阅读的漫画'}}</p>
+    <p v-else-if="!result.total" class="empty-state">{{filtered?(favorite?'没有匹配的收藏':'没有匹配的漫画'):favorite?'暂无收藏':'暂无稍后阅读的漫画'}}</p>
     <template v-else>
       <CatalogPagination top :page="page" :pages="pages" :label="mark.title+'分页'"/>
       <div ref="grid" class="grid">
-        <div v-for="book in result.items" :key="book.id" class="marked-book">
+        <div v-for="book in result.items" :key="'title' in book ? book.id : 'series:'+('folder' in book ? seriesPath(book.folder) : book.id)" class="marked-book">
+          <template v-if="'name' in book">
+            <RouterLink class="card" :to="seriesLink(book)" @click.capture="rememberKeyboardLink">
+              <div class="card-cover">
+                <img v-if="book.coverFolder || book.cover" v-nearby-cover="book.coverFolder ? folderCover(book.coverFolder)! : coverURL(book.cover!)" alt="">
+                <span class="series-label">系列</span>
+              </div>
+              <strong class="card-title" :title="book.name">{{book.name}}</strong>
+              <small class="truncate">{{'folder' in book ? folderLibrary(book.folder)+' · '+book.count+' 本' : book.coverFolder ? book.count+' 个系列' : collectionCount(book.count,book.editions)}}</small>
+            </RouterLink>
+            <SeriesFavorite :target="book" :saved-name="book.name" @removed="revision++"/>
+          </template>
+          <template v-else>
           <RouterLink class="card" :to="{path:'/book/'+book.id,query:{shelf:route.fullPath}}" @click.capture="rememberKeyboardLink">
             <div class="card-cover"><img v-nearby-cover="coverURL(book)" alt=""><ReadBadge v-if="book.completed"/></div>
             <strong class="card-title" :title="book.title">{{book.title}}</strong>
@@ -98,6 +142,7 @@ async function remove(id:string) {
             :title="mark.remove" @click="remove(book.id)">
             <component :is="mark.icon" :size="17" fill="currentColor" aria-hidden="true"/>
           </button>
+          </template>
         </div>
       </div>
       <CatalogPagination :page="page" :pages="pages" :label="mark.title+'分页'"/>
@@ -111,7 +156,11 @@ h1 {margin:0}
 .shelf-count {font-size:14px;color:var(--text-muted)}
 label {display:flex;align-items:center;position:relative;margin:0;max-width:100%;color:var(--text-muted)}
 label svg {position:absolute;left:10px;pointer-events:none}
-input {padding-left:32px;width:clamp(140px,22vw,260px);min-width:0}
+.types {display:flex;gap:14px;align-items:center}
+.types label {gap:6px;cursor:pointer;color:inherit;font-size:14px}
+.types input {margin:0;width:16px;height:16px;accent-color:var(--accent)}
+.series-label {position:absolute;bottom:8px;right:8px;padding:3px 7px;color:white;background:#10131ddd;font-size:12px;border-radius:5px}
+input[type=search] {padding-left:32px;width:clamp(140px,22vw,260px);min-width:0}
 .marked-book {position:relative;min-width:0;display:grid}
 .marked-book button {position:absolute;top:12px;left:12px;width:34px;height:34px;padding:0;display:grid;place-items:center;color:var(--accent);background:#10131ddd;border:1px solid #ffffff26;border-radius:50%}
 .marked-book button.favorite {color:#ff8999}

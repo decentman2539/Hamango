@@ -25,7 +25,7 @@ async function check(base, credentialFile, mode) {
     }
     assert(['done', 'warning'].includes(scan?.state), `Cannot start shelf checks with scan state ${scan?.state ?? 'missing'}`)
     const start = performance.now()
-    const response = await page.request.get(`${base}/api/shelf`)
+    const response = await page.request.get(`${base}/api/books`)
     assert(response.ok())
     const first = await response.json()
     const {total} = first
@@ -47,7 +47,7 @@ async function check(base, credentialFile, mode) {
     let unreadTotal
 
     if (total > first.items.length) {
-      const next = await page.request.get(`${base}/api/shelf?page=2`)
+      const next = await page.request.get(`${base}/api/books?page=2`)
       assert(next.ok(), 'Unable to read shelf page 2')
       const second = await next.json()
       checkedItems += second.items.length
@@ -70,7 +70,7 @@ async function check(base, credentialFile, mode) {
       await top.getByRole('link', {name:'上一页', exact:true}).click()
       await card(first.items[0].id).waitFor()
 
-      const unreadResponse = await page.request.get(`${base}/api/shelf?state=unread`)
+      const unreadResponse = await page.request.get(`${base}/api/books?state=unread`)
       assert(unreadResponse.ok(), 'Unable to read the unread shelf')
       const unread = await unreadResponse.json()
       unreadTotal = unread.total
@@ -89,7 +89,7 @@ async function check(base, credentialFile, mode) {
         assert.equal(await pagination.count(), 0)
       }
       if (unread.total > unread.items.length) {
-        const nextUnreadResponse = await page.request.get(`${base}/api/shelf?state=unread&page=2`)
+        const nextUnreadResponse = await page.request.get(`${base}/api/books?state=unread&page=2`)
         assert(nextUnreadResponse.ok(), 'Unable to read unread shelf page 2')
         const nextUnread = await nextUnreadResponse.json()
         assert.equal(nextUnread.total, unread.total)
@@ -131,7 +131,7 @@ async function check(base, credentialFile, mode) {
     if (book) shelfPage = 2
     else book = await unreadComic(first.items)
     for (let candidatePage = checkedItems > first.items.length ? 3 : 2; !book && checkedItems < total; candidatePage++) {
-      const next = await page.request.get(`${base}/api/shelf?page=${candidatePage}`)
+      const next = await page.request.get(`${base}/api/books?page=${candidatePage}`)
       assert(next.ok(), `Unable to read shelf page ${candidatePage}`)
       const {items} = await next.json()
       assert(items.length > 0, `Shelf page ${candidatePage} returned no books`)

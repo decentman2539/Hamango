@@ -2,15 +2,13 @@
 import {computed, ref, shallowRef, watch} from 'vue'
 import {useRoute, useRouter, type LocationQueryRaw} from 'vue-router'
 import {ArrowLeft, Folders, Layers, LibraryBig, Pencil, Plus, Sparkles} from '@lucide/vue'
-import ShelfMode from './ShelfMode.vue'
 import SeriesFavorite from './SeriesFavorite.vue'
-import {seriesFavorites, waitForSeries, type SeriesTarget} from './seriesFavorites'
 import MixedSearch from './MixedSearch.vue'
 import BookTags from './BookTags.vue'
 import {filterValues, appendShelfFilters} from './shelfFilters'
 import CatalogPagination from './CatalogPagination.vue'
 import CollectionEditor from './CollectionEditor.vue'
-import {collectionPageSize as pageSize, collectionCount, folderCover, folderName, folderLibrary, type CollectionDraft, type FolderCollection, type FolderRef} from './CollectionData'
+import {collectionPageSize as pageSize, collectionCount, folderCover, folderName, type CollectionDraft, type FolderCollection} from './CollectionData'
 import LoadingIndicator from './LoadingIndicator.vue'
 import ReadBadge from './ReadBadge.vue'
 import {waitForLibraryWrites} from './bookEdits'
@@ -21,12 +19,11 @@ import {user} from './session'
 import type {ShelfCard} from './shelfPages'
 import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
 
-const props = defineProps<{favorites?:boolean}>()
-interface Group { id:string; folder?:FolderRef; coverFolder?:FolderRef; name:string; count:number; editions?:number; cover?:ShelfCard }
-interface Detail { tags?:string[]; aliases?:string[]; editions?:number; id:string; name:string; items:ShelfCard[]; total:number; revision?:number; books?:string[] }
+interface Group { id:string; name:string; count:number; editions?:number; cover?:ShelfCard }
+interface Detail { tags?:string[]; editions?:number; id:string; name:string; items:ShelfCard[]; total:number; revision?:number; books?:string[] }
 type Result = {kind:'folders'; rows:FolderCollection[]} | {kind:'list'; items:Group[]; total:number} | {kind:'detail'; data:Detail}
-interface Card { target?:SeriesTarget; to:string | {path:string; query:LocationQueryRaw}; title:string; cover?:string; meta?:string; completed?:boolean }
-interface View { tags?:string[]; aliases?:string[]; editions?:number; name?:string; total:number; cards:Card[]; draft?:CollectionDraft }
+interface Card { to:string | {path:string; query:LocationQueryRaw}; title:string; cover?:string; meta?:string; completed?:boolean }
+interface View { tags?:string[]; editions?:number; name?:string; total:number; cards:Card[]; draft?:CollectionDraft }
 
 const route = useRoute(), router = useRouter()
 const tabs = [
@@ -53,7 +50,7 @@ function indexLink(kind:Tab, q = '', at = 1) {
 }
 const fromFavorites = computed(() => route.query.from === 'favorites')
 const back = computed(() => fromFavorites.value
-  ? {path:'/favorites/series',query:{...tags.value,q:query.value || undefined,page:route.query.fromPage}}
+  ? {path:'/favorites',query:{...tags.value,type:route.query.type,q:query.value || undefined,page:route.query.fromPage}}
   : indexLink(tab.value, query.value, routePage(route.query.fromPage)))
 function returnToList(event:MouseEvent) {
   if (event.button || event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return
@@ -63,7 +60,7 @@ function returnToList(event:MouseEvent) {
   }
 }
 function detailLink(key:string | number) {
-  return {path:'/collections/' + encodeURIComponent(key), query:{...tags.value, from:props.favorites ? 'favorites' : undefined, q:query.value || undefined, fromPage:page.value > 1 ? String(page.value) : undefined}}
+  return {path:'/collections/' + encodeURIComponent(key), query:{...tags.value, q:query.value || undefined, fromPage:page.value > 1 ? String(page.value) : undefined}}
 }
 watch([() => route.fullPath, user], () => { draft.value = undefined })
 
@@ -72,10 +69,6 @@ const endpoint = computed(() => {
   if (!id.value) {
     if (query.value) params.set('q',query.value)
     appendShelfFilters(params,tags.value)
-  }
-  if (props.favorites) {
-    params.set('page',String(page.value))
-    return seriesFavorites + '?' + params
   }
   if (tab.value === 'folders') {
     if (id.value) params.set('id',id.value)
@@ -94,7 +87,7 @@ watch([endpoint, user, retry, completedScan, () => tab.value === 'auto' && workR
   error.value = ''
   if (!owner) return
   try {
-    await Promise.all([waitForLibraryWrites(), props.favorites && waitForSeries()])
+    await waitForLibraryWrites()
     signal.throwIfAborted()
     const response = await fetch(url, {signal})
     if (signal.aborted) return
@@ -124,19 +117,17 @@ const view = computed<View | undefined>(() => {
   if (data.kind === 'list') return {
     total:data.total,
     cards:data.items.map(row => ({
-      to:row.folder ? seriesPath(row.folder) : detailLink(row.id),
-      target:props.favorites ? (row.folder ? {folder:row.folder} : {id:row.id}) : undefined,
+      to:detailLink(row.id),
       title:row.name,
-      cover:row.coverFolder ? folderCover(row.coverFolder) : row.cover?.id ? coverURL(row.cover) : undefined,
-      meta:row.folder ? folderLibrary(row.folder) + ' · ' + row.count + ' 本' :
-        row.coverFolder ? row.count + ' 个系列' : collectionCount(row.count, row.editions)
+      cover:row.cover?.id ? coverURL(row.cover) : undefined,
+      meta:collectionCount(row.count, row.editions)
     }))
   }
   if (data.kind === 'detail') {
     const {id, name, total, items, revision, books} = data.data
     const subtitles = cardSubtitles(items, cardSeries)
     return {
-      name, total, editions:data.data.editions, tags:data.data.tags, aliases:data.data.aliases, draft:tab.value === 'manual' && books ? {id, name, revision, books} : undefined,
+      name, total, editions:data.data.editions, tags:data.data.tags, draft:tab.value === 'manual' && books ? {id, name, revision, books} : undefined,
       cards:items.map(book => ({
         to:{path:'/book/' + book.id, query:{shelf:route.fullPath}}, title:book.title, cover:coverURL(book), completed:book.completed,
         meta:[subtitles.get(book), book.pages + ' 页'].filter(Boolean).join(' · ')
@@ -194,12 +185,7 @@ function retryLoad() {
 <template>
   <div class="wrap" :class="{'shelf-ready':!!view}">
     <div ref="header" class="collection-header" tabindex="-1">
-      <template v-if="favorites">
-        <div class="heading"><h1>我的收藏</h1><span v-if="view" class="shelf-count">{{view.total}} 个系列</span></div>
-        <ShelfMode to="/favorites"/>
-        <MixedSearch collections/>
-      </template>
-      <template v-else-if="!id">
+      <template v-if="!id">
         <div class="heading">
           <h1>系列合集</h1>
           <span v-if="view" class="shelf-count">{{ view.total }} 个合集</span>
@@ -233,14 +219,11 @@ function retryLoad() {
     <p v-if="error" role="alert">{{ error }} <button v-if="error !== '找不到合集'" @click="retryLoad">重试</button></p>
     <LoadingIndicator v-else-if="!view" label="正在加载合集"/>
     <template v-else>
-      <div v-if="view.aliases?.length" class="aliases" aria-label="其他名称">
-        <span v-for="alias in view.aliases" :key="alias">{{ alias }}</span>
-      </div>
       <BookTags v-if="view.tags?.length" :tags="view.tags" path="/collections" :query="{tab:tab==='auto'?undefined:tab}"/>
       <CatalogPagination top :page="page" :pages="pages" label="合集分页"/>
-      <p v-if="!view.total" class="empty-state">{{ id ? (tab === 'folders' ? '暂无系列' : '暂无卷册') : filtered ? '没有匹配的合集' : favorites ? '暂无收藏的系列' : '暂无合集' }}</p>
+      <p v-if="!view.total" class="empty-state">{{ id ? (tab === 'folders' ? '暂无系列' : '暂无卷册') : filtered ? '没有匹配的合集' : '暂无合集' }}</p>
       <div v-else ref="grid" class="grid" :class="{directory:tab === 'folders'}">
-        <div v-for="card in view.cards" :key="typeof card.to === 'string' ? card.to : card.to.path" class="card-entry" :class="{marked:card.target}">
+        <div v-for="card in view.cards" :key="typeof card.to === 'string' ? card.to : card.to.path" class="card-entry">
         <RouterLink class="card" :to="card.to" @click.capture="rememberKeyboardLink">
           <div class="card-cover">
             <img v-if="card.cover" v-nearby-cover="card.cover" alt="">
@@ -250,7 +233,6 @@ function retryLoad() {
           <strong class="card-title" :title="card.title">{{ card.title }}</strong>
           <small v-if="card.meta" class="truncate" :title="card.meta"><Layers v-if="!id" :size="14" aria-hidden="true"/> {{ card.meta }}</small>
         </RouterLink>
-        <SeriesFavorite v-if="card.target" :target="card.target" :saved-name="card.title" @removed="retry++"/>
         </div>
       </div>
       <CatalogPagination :page="page" :pages="pages" label="合集分页"/>
@@ -261,7 +243,6 @@ function retryLoad() {
 
 <style scoped>
 .card-entry {display:contents}
-.card-entry.marked {position:relative;display:grid;min-width:0}
 .collection-header, .heading, .switcher, .switcher a, .back {display:flex; align-items:center; gap:10px}
 .collection-header {flex-wrap:wrap; outline:none}
 .heading {flex-wrap:wrap}
@@ -272,7 +253,6 @@ h1 {margin:0; overflow-wrap:anywhere; min-width:0}
 .switcher a {height:32px; padding:0 10px; gap:6px; border-radius:5px; color:var(--text-secondary); font-size:14px}
 .switcher a:hover, .back:hover {color:var(--accent-hover)}
 .switcher .active {color:var(--accent-hover); background:var(--accent-soft)}
-.aliases {display:flex; flex-wrap:wrap; gap:4px 14px; color:var(--text-secondary); font-size:13px; overflow-wrap:anywhere}
 .back {width:36px; height:36px; justify-content:center; background:var(--bg-surface); border-radius:var(--radius-sm)}
 .no-cover {display:grid; place-items:center; aspect-ratio:2/3; background:var(--bg-input); color:var(--text-muted); border-radius:var(--radius-sm)}
 small svg {vertical-align:text-bottom; margin-right:1px}

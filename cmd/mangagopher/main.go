@@ -83,13 +83,7 @@ func run() int {
 	if err != nil {
 		return failed("catalog", err)
 	}
-	covers.BindCoverSource(func(id string) (string, string) {
-		book, ok := lib.Lookup(id)
-		if !ok {
-			return "", ""
-		}
-		return book.Path, book.FileVersion()
-	})
+	covers.BindCoverSource(lib.CoverSource)
 	if err := tags.EnableShelfRevisions(); err != nil {
 		return failed("revisions", err)
 	}
@@ -236,13 +230,7 @@ func warmCovers(ctx context.Context, lib *catalog.Library, covers *reader.Covers
 		case <-ctx.Done():
 			return
 		case ids := <-changes:
-			covers.WarmBatch(ctx, ids, func(id string) (string, string, int) {
-				b, ok := lib.Lookup(id)
-				if !ok {
-					return "", "", 0
-				}
-				return b.Path, b.FileVersion(), b.Pages
-			})
+			covers.WarmBatch(ctx, ids)
 		}
 	}
 }

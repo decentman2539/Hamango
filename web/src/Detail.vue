@@ -18,7 +18,7 @@ import BookLoadStatus from './BookLoadStatus.vue'
 import {useBookDetail} from './bookDetail'
 import {marks, markKinds, isSaving, setMark, type MarkKind} from './bookMarks'
 
-const {detail, book, imageURL, isEpub, error, refresh} = useBookDetail(true)
+const {detail, book, body, imageURL, isEpub, error, refresh} = useBookDetail(true)
 const route = useRoute()
 const router = useRouter()
 const returnShelf = useShelfReturn()
@@ -43,7 +43,7 @@ const readTarget = computed(() => ({
   query: {list: route.query.list, shelf: returnShelf.value},
 }))
 function readPage(page:number) {
-  void router.push({...readTarget.value, state:{previewPage:page}})
+  void router.push({...readTarget.value, state:{previewPage:body.value.physical(page)}})
 }
 
 useDownloadPermission()
@@ -73,7 +73,7 @@ function afterEdit() {
   if (!metadataEditor.value?.editing && !tagEditor.value?.dirty) showManage.value = false
 }
 const progress = computed(() => detail.value?.recordedPage ?? 0)
-const inProgress = computed(() => !!book.value && progress.value > 0 && progress.value < book.value.pages)
+const inProgress = computed(() => !!book.value && progress.value > 0 && progress.value < body.value.physical(body.value.count))
 type Recommendation = ShelfCard & {collectionId?:string}
 const recommendations = ref<Recommendation[]>([])
 const seriesLink = computed(() => recommendations.value.find(item=>item.collectionId)?.collectionId)
@@ -161,7 +161,7 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
         <div class="book-hero-grid">
           <RouterLink :to="readTarget" class="book-cover-frame" :title="inProgress ? '点击继续阅读' : '点击开始阅读'">
             <img v-image-placeholder class="book-cover" fetchpriority="high" :src="coverURL(book)" :alt="book.title">
-            <ReadBadge v-if="progress>=book.pages"/>
+            <ReadBadge v-if="progress>=body.physical(body.count)"/>
             <span class="cover-read-overlay" aria-hidden="true">
               <Play :size="18" aria-hidden="true"/>
             </span>
@@ -175,7 +175,7 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
                   <span>第 {{book.number || detail?.position}} 卷</span>
                   <span class="meta-dot">·</span>
                 </template>
-                <span>{{book.pages}} 页</span>
+                <span>{{body.count}} 页</span>
                 <span class="meta-dot">·</span>
                 <span>{{formatBytes(book.bytes)}}</span>
               </div>
@@ -233,8 +233,8 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
         </div>
       </section>
 
-      <BookPreviews v-if="book.pages > 0 && !isEpub" :key="imageURL(1)"
-        class="book-body" :count="book.pages" :url="imageURL" @select="readPage"/>
+      <BookPreviews v-if="book.pages > 0 && !isEpub" :key="imageURL(1)+body.key"
+        class="book-body" :count="body.count" :url="page=>imageURL(body.physical(page))" @select="readPage"/>
 
       <section v-if="recommendations.length" class="book-body recommendations-section">
         <h2>推荐漫画
@@ -267,7 +267,7 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
               <BookMetadata ref="metadataEditor" :book="book" @saved="afterEdit"/>
               <BookTagEditor ref="tagEditor" :book="book" @saved="afterEdit"/>
               <div class="actions cover-actions">
-                <CoverPicker :book="book"/>
+                <CoverPicker :book="book" :order="body"/>
                 <SeriesCoverButton v-if="!isStandalone(book)" :library="book.libraryId" :series="book.series" :book-id="book.id"/>
               </div>
             </div>

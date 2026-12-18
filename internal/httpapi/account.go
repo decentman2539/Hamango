@@ -41,13 +41,34 @@ func sessionToken(r *http.Request) string {
 
 func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.Progress, lib *catalog.Library, tags *catalog.Tags, collections *catalog.Collections) http.Handler {
 	mux := obs.NewMux()
+	registerAccountRoutes(mux, app, accounts, progress, lib, tags, collections)
+	mux.Handle("/", app)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/opds/") {
+			w.Header().Set("Cache-Control", "private, no-store")
+			if r.Method != "GET" && r.Method != "HEAD" && r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+				http.Error(w, "cross-site request", 403)
+				return
+			}
+		}
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func registerAccountRoutes(mux routes, app http.Handler, accounts *access.Accounts, progress *reader.Progress, lib *catalog.Library, tags *catalog.Tags, collections *catalog.Collections) {
+	mux.HandleFunc("GET /api/docs", func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, "web/dist/docs.html")
+	})
+	mux.HandleFunc("GET /api/openapi.json", serveOpenAPI)
 	registerAPIKeys(mux, accounts)
-	registerMarks(mux, accounts, lib)
+	registerMarks(mux, accounts, lib, tags, collections)
 	registerSeriesFavorites(mux, accounts, lib, tags, collections)
 	mux.HandleFunc("POST /api/me/diagnostics", browserDiagnostic(accounts))
 	registerKOReader(mux, accounts, lib, progress)
 	registerMihonProgress(mux, accounts, lib, progress)
-	mux.HandleFunc("/api/me/reader-preferences", readerPreferences(accounts, progress))
+	preferences := readerPreferences(accounts, progress)
+	mux.HandleFunc("GET /api/me/reader-preferences", preferences)
+	mux.HandleFunc("PUT /api/me/reader-preferences", preferences)
 	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
 		empty, err := accounts.Unclaimed()
 		if err != nil {
@@ -167,27 +188,6 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 	}
 	mux.HandleFunc("/api/", protected)
 	mux.HandleFunc("/opds/", protected)
-	mux.HandleFunc("GET /api/me/history", func(w http.ResponseWriter, r *http.Request) {
-		user, err := requestUser(accounts, r)
-		if err != nil {
-			http.Error(w, "请登录", 401)
-			return
-		}
-		history, err := progress.History(user.ID)
-		if err != nil {
-			obs.Fail(w, err, "无法读取历史记录", 500)
-			return
-		}
-		visible := history[:0]
-		for _, entry := range history {
-			if book, ok := lib.Lookup(entry.BookID); ok && user.CanRead(book.LibraryID) {
-				entry.Page = min(entry.Page, book.Pages)
-				visible = append(visible, entry)
-			}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		encodeJSON(w, visible)
-	})
 	mux.HandleFunc("PUT /api/series/reading", func(w http.ResponseWriter, r *http.Request) {
 		account, err := requestUser(accounts, r)
 		if err != nil {
@@ -215,7 +215,7 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 		}
 		w.WriteHeader(http.StatusNoContent)
 	})
-	mux.HandleFunc("/api/books/{id}/progress", func(w http.ResponseWriter, r *http.Request) {
+	bookProgress := func(w http.ResponseWriter, r *http.Request) {
 		u, err := requestUser(accounts, r)
 		if err != nil {
 			http.Error(w, "请登录", 401)
@@ -275,16 +275,8 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 			w.Header().Set("Allow", "GET, PUT, DELETE")
 			w.WriteHeader(405)
 		}
-	})
-	mux.Handle("/", app)
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/opds/") {
-			w.Header().Set("Cache-Control", "private, no-store")
-			if r.Method != "GET" && r.Method != "HEAD" && r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-				http.Error(w, "cross-site request", 403)
-				return
-			}
-		}
-		mux.ServeHTTP(w, r)
-	})
+	}
+	for _, method := range []string{"GET", "PUT", "DELETE"} {
+		mux.HandleFunc(method+" /api/books/{id}/progress", bookProgress)
+	}
 }

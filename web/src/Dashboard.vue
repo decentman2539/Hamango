@@ -55,7 +55,7 @@ watch([()=>props.historyOnly,page,()=>user.value?.id,retry,completedScan],async 
   history.value=[];ongoing.value=[];newest.value=[];series.value=[]
  }
  try{
-  const url=historyOnly?'/api/history?page='+currentPage:'/api/dashboard'
+  const url=historyOnly?'/api/me/history?page='+currentPage:'/api/dashboard'
   await waitForLibraryWrites()
   if(controller.signal.aborted)return
   const response=await fetch(url,{signal:controller.signal})

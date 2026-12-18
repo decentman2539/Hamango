@@ -65,7 +65,7 @@ with tempfile.TemporaryDirectory() as directory:
             healthy_rss = memory(server.pid)["VmRSS"]
             request("/api/login" if initialized else "/api/claim",
                     {"email": "startup@example.test", "password": "startup-benchmark"})
-            initial_count = json.loads(request("/api/shelf"))["total"]
+            initial_count = json.loads(request("/api/books"))["total"]
             shelf_rss = memory(server.pid)["VmRSS"]
             while True:
                 tasks = json.loads(request("/api/tasks"))
@@ -78,7 +78,7 @@ with tempfile.TemporaryDirectory() as directory:
             report = task["report"]
             if task["state"] != "done" or report["books"] != 50000:
                 raise RuntimeError(task)
-            if json.loads(request("/api/shelf"))["total"] != report["books"]:
+            if json.loads(request("/api/books"))["total"] != report["books"]:
                 raise RuntimeError("Published shelf count differs from the scan report")
             last_task_id = task["id"]
             elapsed = time.monotonic() - start

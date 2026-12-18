@@ -10,13 +10,14 @@ import (
 )
 
 const keySchema = `CREATE TABLE IF NOT EXISTS api_keys(
- id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, label TEXT NOT NULL, hash BLOB UNIQUE NOT NULL);
+ id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, label TEXT NOT NULL, created_at INTEGER NOT NULL DEFAULT 0, hash BLOB UNIQUE NOT NULL);
  CREATE INDEX IF NOT EXISTS keys_by_owner ON api_keys(user_id,id);`
 
 type APIKey struct {
-	ID     int64  `json:"id"`
-	Label  string `json:"label"`
-	Secret string `json:"key,omitempty"`
+	ID        int64  `json:"id"`
+	Label     string `json:"label"`
+	CreatedAt int64  `json:"createdAt,omitempty"`
+	Secret    string `json:"key,omitempty"`
 }
 
 var ErrKeyLabel = errors.New("请输入 1 至 128 字节的密钥名称")
@@ -32,14 +33,14 @@ func (a *Accounts) CreateKey(user int64, label string) (APIKey, error) {
 	}
 	key.Secret = "mg_" + base64.RawURLEncoding.EncodeToString(raw[:])
 	digest := sha256.Sum256([]byte(key.Secret))
-	err := a.db.QueryRow("INSERT INTO api_keys(user_id,label,hash) SELECT id,?,? FROM users WHERE id=? RETURNING id", key.Label, digest[:], user).Scan(&key.ID)
+	err := a.db.QueryRow("INSERT INTO api_keys(user_id,label,hash,created_at) SELECT id,?,?,unixepoch() FROM users WHERE id=? RETURNING id,created_at", key.Label, digest[:], user).Scan(&key.ID, &key.CreatedAt)
 	if err != nil {
 		return APIKey{}, err
 	}
 	return key, nil
 }
 func (a *Accounts) Keys(user int64) ([]APIKey, error) {
-	rows, err := a.db.Query("SELECT id,label FROM api_keys WHERE user_id=? ORDER BY id", user)
+	rows, err := a.db.Query("SELECT id,label,created_at FROM api_keys WHERE user_id=? ORDER BY id", user)
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +48,7 @@ func (a *Accounts) Keys(user int64) ([]APIKey, error) {
 	keys := []APIKey{}
 	for rows.Next() {
 		var key APIKey
-		if err := rows.Scan(&key.ID, &key.Label); err != nil {
+		if err := rows.Scan(&key.ID, &key.Label, &key.CreatedAt); err != nil {
 			return nil, err
 		}
 		keys = append(keys, key)

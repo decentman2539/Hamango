@@ -20,7 +20,10 @@ type coverKey struct {
 func (c *Covers) choice(ctx context.Context, id string) (page int, candidate int64, err error) {
 	err = c.catalogReads.QueryRowContext(ctx, "SELECT page,coalesce(candidate_id,0) FROM cover_choices WHERE book_id=?", id).Scan(&page, &candidate)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 1, 0, nil
+		page, err = 1, nil
+	}
+	if c.current != nil && err == nil && candidate == 0 {
+		_, _, _, page = c.current(id, page)
 	}
 	return
 }
@@ -146,7 +149,7 @@ func (c *Covers) cover(ctx context.Context, id, path, version string, total int,
 
 // BindCoverSource installs the immutable catalog lookup before serving requests.
 // Recheck it after decoding so a scan or removal cannot publish stale pixels.
-func (c *Covers) BindCoverSource(current func(string) (path, version string)) {
+func (c *Covers) BindCoverSource(current func(string, int) (path, version string, total, page int)) {
 	c.current = current
 }
 
@@ -181,8 +184,8 @@ func (c *Covers) publish(ctx context.Context, k coverKey, priority renderPriorit
 	}
 	defer tx.Rollback()
 	if c.current != nil {
-		path, version := c.current(k.id)
-		if path == "" || coverVersion(path, version) != k.version {
+		path, version, _, page := c.current(k.id, k.page)
+		if path == "" || page != k.page || coverVersion(path, version) != k.version {
 			return nil
 		}
 	}

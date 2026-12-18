@@ -68,7 +68,7 @@ async function checkImage(sampleDirectory, localDirectory) {
           const response = await api.get(base + '/api/books')
           assert(response.ok())
           const source = phase === 'claim' ? 'Color Study.pdf' : 'Moved/Color Study Renamed.pdf'
-          const book = (await response.json()).find(book => book.source === source)
+          const book = (await response.json()).items.find(book => book.source === source)
           assert(book, 'Sample directory must contain the Color Study PDF')
           if (phase === 'claim') originalBookID = book.id
           else assert.equal(book.id, originalBookID, 'Volume ID changed after restart')

@@ -45,7 +45,7 @@ const shelfTotalsSchema = `
 
 // Legacy series links can address root books. A directory takes precedence
 // only when both names exist, independently of the current shelf filters.
-const shelfSchema = identitySchema + sourceMetadataSchema + markSchema + `CREATE TABLE IF NOT EXISTS shelf (
+const shelfSchema = identitySchema + sourceMetadataSchema + markSchema + adSchema + workPrintSchema + `CREATE TABLE IF NOT EXISTS shelf (
  id TEXT PRIMARY KEY, library_id TEXT NOT NULL, series TEXT NOT NULL,
  title TEXT NOT NULL, search TEXT NOT NULL, pages INTEGER NOT NULL, modified TEXT NOT NULL, volume_key TEXT, writer_key TEXT NOT NULL DEFAULT '', release_date TEXT NOT NULL DEFAULT '', loose INTEGER NOT NULL DEFAULT 0
  ) WITHOUT ROWID;
@@ -292,7 +292,8 @@ func libraryFilter(libraries []string) (string, []any) {
 	return "library_id IN (" + strings.TrimSuffix(strings.Repeat("?,", len(args)), ",") + ")", args
 }
 
-const completedVolume = "EXISTS(SELECT 1 FROM progress r WHERE r.book_id=shelf.id AND r.user_id=? AND r.page>=shelf.pages)"
+var completedVolume = "EXISTS(SELECT 1 FROM progress r WHERE r.book_id=shelf.id AND r.user_id=? AND r.page>=" + lastPageSQL("shelf") + ")"
+
 const updatedTime = "julianday(coalesce((SELECT updated FROM source_metadata WHERE book_id=shelf.id),shelf.modified))"
 
 const defaultVolumeOrder = "library_id,series," + volumeOrder
@@ -426,9 +427,9 @@ func (s *Tags) shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter, or
 			case "unread":
 				conditions = append(conditions, "p.page IS NULL")
 			case "reading":
-				conditions = append(conditions, "p.page < shelf.pages")
+				conditions = append(conditions, "p.page < "+lastPageSQL("shelf"))
 			case "read":
-				conditions = append(conditions, "p.page >= shelf.pages")
+				conditions = append(conditions, "p.page >= "+lastPageSQL("shelf"))
 			default:
 				return shelfQuery{}, ErrReadState
 			}
@@ -442,9 +443,9 @@ func (s *Tags) shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter, or
 			case "unread":
 				conditions = append(conditions, "count(position.page)=0")
 			case "reading":
-				conditions = append(conditions, "count(position.page)>0 AND count(CASE WHEN position.page>=volume.pages THEN 1 END)<count(*)")
+				conditions = append(conditions, "count(position.page)>0 AND count(CASE WHEN position.page>="+lastPageSQL("volume")+" THEN 1 END)<count(*)")
 			case "read":
-				conditions = append(conditions, "count(CASE WHEN position.page>=volume.pages THEN 1 END)=count(*)")
+				conditions = append(conditions, "count(CASE WHEN position.page>="+lastPageSQL("volume")+" THEN 1 END)=count(*)")
 			default:
 				return shelfQuery{}, ErrReadState
 			}

@@ -161,7 +161,7 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 	args = append(args, limit, offset)
 	completed := "0"
 	if filter.Mixed && filter.IncludeProgress {
-		completed = "EXISTS(SELECT 1 FROM progress r WHERE r.book_id=visible.loose_id AND r.user_id=? AND r.page>=cover.pages)"
+		completed = "EXISTS(SELECT 1 FROM progress r WHERE r.book_id=visible.loose_id AND r.user_id=? AND r.page>=" + lastPageSQL("cover") + ")"
 		args = append(args, filter.UserID)
 	}
 	query := `WITH grouped AS MATERIALIZED (` + groups + `),

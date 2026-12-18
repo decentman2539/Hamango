@@ -4,7 +4,7 @@ import {useRoute, useRouter, type LocationQueryRaw} from 'vue-router'
 import {Search, Tag, X} from '@lucide/vue'
 import {filterValues, loadTagPage, tagScope, toggleTag} from './shelfFilters'
 
-const props = defineProps<{collections?:boolean}>()
+const props = defineProps<{collections?:boolean; label?:string; placeholder?:string}>()
 const optionId = props.collections ? 'collection-tag-' : 'tag-'
 const route = useRoute(), router = useRouter()
 const path = computed(() => props.collections || route.meta.shelfSearch ? route.path : '/search')
@@ -135,8 +135,8 @@ async function onKey(event: KeyboardEvent) {
         <span>{{chip.key==='tag' ? '' : '排除 '}}{{chip.name}}</span><X :size="13"/>
       </button>
     </div>
-    <input ref="input" v-model="draft" role="combobox" :aria-label="collections ? '搜索合集' : '搜索书库'" aria-autocomplete="list" autocomplete="off"
-      :placeholder="collections ? '合集名称或标签' : chips.length ? '标题或标签' : '搜索系列、卷册、标签…'"
+    <input ref="input" v-model="draft" role="combobox" :aria-label="label ?? (collections ? '搜索合集' : '搜索书库')" aria-autocomplete="list" autocomplete="off"
+      :placeholder="placeholder ?? (collections ? '合集名称或标签' : chips.length ? '标题或标签' : '搜索系列、卷册、标签…')"
       :aria-expanded="!!options.length" :aria-controls="options.length ? optionId+'options' : undefined"
       :aria-activedescendant="options[active] ? optionId+'option-'+active : undefined"
       @input="editing=true" @focus="editing=draft!==title" @blur="onBlur" @keydown="onKey"

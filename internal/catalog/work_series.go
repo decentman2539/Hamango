@@ -247,7 +247,7 @@ func (links editionLinks) cluster(books []*indexedBook) ([]*indexedBook, map[*in
 }
 
 func (a *indexedBook) sameFile(b *indexedBook) bool {
-	return a.digest != "" && a.digest == b.digest && a.pages == b.pages && a.bytes == b.bytes
+	return a.digest != "" && a.digest == b.digest && a.pages+a.ads.count() == b.pages+b.ads.count() && a.bytes == b.bytes
 }
 
 func compareVolume(a, b *indexedBook) int {
@@ -315,10 +315,74 @@ func (idx *recommendationIndex) family(id string, canRead func(string) bool) fam
 	return f
 }
 
+// Only cluster copies visible to the current reader. Recommendation ranking
+// and the editions endpoint must select exactly the same representative.
+func (f family) visibleEditions(canRead func(string) bool) (visible, group []*indexedBook, head func(*indexedBook) *indexedBook) {
+	visible = make([]*indexedBook, 0, len(f.books))
+	for _, b := range f.books {
+		if canRead(b.library) {
+			visible = append(visible, b)
+		}
+	}
+	group, heads := f.editions.cluster(visible)
+	return visible, group, func(b *indexedBook) *indexedBook {
+		if h := heads[b]; h != nil {
+			return h
+		}
+		return b
+	}
+}
+
+type BookEditions struct {
+	ShelfPage
+	Representative string `json:"representative"`
+	CollectionID   string `json:"collectionId,omitempty"`
+}
+
+func (idx *recommendationIndex) editionPage(id string, canRead func(string) bool, offset, limit int) (BookEditions, []string, error) {
+	src := idx.books[id]
+	if src == nil || !canRead(src.library) {
+		return BookEditions{}, nil, sql.ErrNoRows
+	}
+	f := idx.family(src.workID, canRead)
+	visible, group, head := f.visibleEditions(canRead)
+	lead := head(src)
+	result := BookEditions{Representative: lead.id}
+	if len(group) > 1 {
+		result.CollectionID = f.id
+	}
+	ids := make([]string, 0, limit)
+	add := func(b *indexedBook) {
+		if result.Total >= offset && len(ids) < limit {
+			ids = append(ids, b.id)
+		}
+		result.Total++
+	}
+	add(lead)
+	for _, b := range visible {
+		if b != lead && head(b) == lead {
+			add(b)
+		}
+	}
+	return result, ids, nil
+}
+
+func (s *Tags) Editions(ctx context.Context, lib *Library, id string, user int64, canRead func(string) bool, offset, limit int) (BookEditions, error) {
+	if err := s.lockWorks(ctx, lib); err != nil {
+		return BookEditions{}, err
+	}
+	result, ids, err := s.recommendations.editionPage(id, canRead, offset, limit)
+	s.recommendations.mu.RUnlock()
+	if err == nil {
+		result.Items, err = s.SeriesCards(ctx, lib, ids, user, canRead)
+	}
+	return result, err
+}
+
 type WorkMembers struct {
 	ShelfPage
-	Tags, Aliases []string
-	Editions      int
+	Tags     []string
+	Editions int
 }
 
 // A label edit replaces its slice under the index lock. Retain the
@@ -337,17 +401,13 @@ type workEntry struct {
 
 type workView struct {
 	workEntry
-	ids   []string
-	tags  collectionTags
-	names map[string]string
+	ids  []string
+	tags collectionTags
 }
 
 // Aggregate only accessible copies, including the ones hidden by clustering.
 func visibleWork(f family, canRead func(string) bool, offset, limit int, all bool) workView {
 	var v workView
-	if limit > 0 {
-		v.names = map[string]string{}
-	}
 	visible := f.books
 	for i, b := range f.books {
 		if !canRead(b.library) {
@@ -378,7 +438,7 @@ func visibleWork(f family, canRead func(string) bool, offset, limit int, all boo
 		return workView{}
 	}
 	v.editions = len(visible)
-	if v.names == nil {
+	if limit == 0 {
 		v.terms = make([]workTerms, len(visible))
 		for i, b := range visible {
 			v.terms[i] = workTerms{b.searchTitle, b.labels}
@@ -387,11 +447,6 @@ func visibleWork(f family, canRead func(string) bool, offset, limit int, all boo
 		v.tags = collectionTags{}
 		for _, b := range visible {
 			v.tags.add(b.labels, CollectionFilter{})
-			if b.workName != "" && (b.stem != v.heading.stem || v.name != v.heading.workName) {
-				if _, exists := v.names[b.stem]; !exists {
-					v.names[b.stem] = b.workName
-				}
-			}
 		}
 	}
 	if !all {
@@ -560,13 +615,8 @@ func (s *Tags) WorkSeriesMembers(ctx context.Context, lib *Library, id string, u
 		return "", WorkMembers{}, sql.ErrNoRows
 	}
 	cards, err := s.SeriesCards(ctx, lib, v.ids, user, canRead)
-	aliases := make([]string, 0, len(v.names))
-	for _, name := range v.names {
-		aliases = append(aliases, name)
-	}
-	slices.Sort(aliases)
 	return v.name, WorkMembers{
 		ShelfPage: ShelfPage{Items: cards, Total: v.count},
-		Tags:      v.tags.sorted(), Editions: v.editions, Aliases: aliases,
+		Tags:      v.tags.sorted(), Editions: v.editions,
 	}, err
 }

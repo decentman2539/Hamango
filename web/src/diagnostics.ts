@@ -8,7 +8,7 @@ function category(src:string):Kind | undefined {
   if (url.searchParams.has('warm')) return
   if (/^\/api\/books\/[^/]+\/pages\/\d+$/.test(url.pathname)) return url.searchParams.has('thumbnail') ? 'thumbnail' : 'page'
   if (url.pathname.endsWith('/cover')) return 'cover'
-  if (/^\/api\/(shelf(?:\/cards)?|series|dashboard|books\/[^/]+(?:\/recommendations)?|me\/marks\/(favorite|later)|me\/series-favorites(?:\/item)?|(?:work-series|manual-series|collections)(?:\/[^/]+)?)$/.test(url.pathname)) return 'catalog'
+  if (/^\/api\/(shelf(?:\/cards)?|series|dashboard|books\/[^/]+(?:\/(?:recommendations|ad-pages|ad-suggestions))?|me\/marks\/(favorite|later)|me\/series-favorites\/item|(?:work-series|manual-series|collections)(?:\/[^/]+)?)$/.test(url.pathname)) return 'catalog'
 }
 
 function report(kind:Kind, failed:boolean, ready:number, entry?:PerformanceResourceTiming) {

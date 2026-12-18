@@ -34,25 +34,111 @@ func (lib *Library) BookMarks(ctx context.Context, user int64, id string) (BookM
 	return marks, err
 }
 
-// MarkedBooks keeps offline marks but only counts and pages currently readable books.
-func (lib *Library) MarkedBooks(ctx context.Context, user int64, libraries []string, kind, search string, page int) (ShelfPage, error) {
+// Page merges readable volumes and resolved series in descending save order.
+// Only the requested page needs book metadata, covers and reading progress.
+func (s PersonalShelf) Page(ctx context.Context, libraries []string, kind, only string, filter CollectionFilter, offset, limit int) ([]any, int, error) {
+	items := make([]any, 0, limit)
+	var series []FavoriteSeries
+	if kind == "favorite" && only != "book" {
+		var err error
+		series, err = s.visibleSeries(ctx, filter)
+		if err != nil {
+			return nil, 0, err
+		}
+		if only == "series" {
+			for _, item := range series[min(offset, len(series)):min(offset+limit, len(series))] {
+				items = append(items, s.seriesCard(item))
+			}
+			return items, len(series), nil
+		}
+	}
 	scope, args := libraryFilter(libraries)
-	selection := shelfQuery{
+	sel := shelfQuery{
 		clause: " FROM book_marks m CROSS JOIN shelf ON shelf.id=m.book_id WHERE m.user_id=? AND m.kind=? AND " + scope,
-		args:   append([]any{user, kind}, args...),
+		args:   append([]any{s.User, kind}, args...),
 	}
-	if term := strings.TrimSpace(search); term != "" {
-		selection.clause += " AND instr(unicode_lower(shelf.title),?)>0"
-		selection.args = append(selection.args, strings.ToLower(term))
+	if term := strings.TrimSpace(filter.Query); term != "" {
+		sel.clause += " AND instr(unicode_lower(shelf.title),?)>0"
+		sel.args = append(sel.args, strings.ToLower(term))
 	}
-	tx, err := lib.sourceReader.BeginTx(ctx, nil)
+	for i, tags := range [][]string{filter.Tags, filter.Excluded} {
+		for _, tag := range tags {
+			sel.clause += " AND "
+			if i == 1 {
+				sel.clause += "NOT "
+			}
+			sel.clause += "EXISTS(SELECT 1 FROM book_tags WHERE book_id=shelf.id AND tag=?)"
+			sel.args = append(sel.args, tag)
+		}
+	}
+	tx, err := s.Library.sourceReader.BeginTx(ctx, nil)
 	if err != nil {
-		return ShelfPage{}, err
+		return nil, 0, err
 	}
 	defer tx.Rollback()
-	const size = 24
-	q := ShelfFilter{UserID: user, IncludeProgress: true, Limit: size, Offset: (page - 1) * size}
-	return queryShelfPage(ctx, tx, q, selection, "m.added DESC,m.book_id")
+	q := ShelfFilter{UserID: s.User, IncludeProgress: true, Limit: limit, Offset: offset}
+	const order = "m.added DESC,m.book_id"
+	if len(series) == 0 {
+		page, err := queryShelfPage(ctx, tx, q, sel, order)
+		for _, b := range page.Items {
+			items = append(items, b)
+		}
+		return items, page.Total, err
+	}
+	// At most len(series) books before the offset can move into the page.
+	// Read only timestamps in that window from the mark index, then fetch
+	// the contiguous slice of volumes belonging to this page.
+	start := max(0, offset-len(series))
+	rows, err := tx.QueryContext(ctx, "SELECT m.added"+sel.clause+" ORDER BY "+order+" LIMIT ? OFFSET ?", append(sel.args, offset+limit-start, start)...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer rows.Close()
+	pos := start
+	addSeries := func() {
+		if pos < offset {
+			q.Offset--
+		} else {
+			items = append(items, s.seriesCard(series[0]))
+			q.Limit--
+		}
+		series = series[1:]
+		pos++
+	}
+	totalSeries := len(series)
+	for pos < offset+limit && rows.Next() {
+		var stamp int64
+		if err := rows.Scan(&stamp); err != nil {
+			return nil, 0, err
+		}
+		for len(series) > 0 && series[0].added > stamp && pos < offset+limit {
+			addSeries()
+		}
+		if pos >= offset && pos < offset+limit {
+			items = append(items, nil)
+		}
+		pos++
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
+	}
+	if err := rows.Close(); err != nil {
+		return nil, 0, err
+	}
+	for len(series) > 0 && pos < offset+limit {
+		addSeries()
+	}
+	books, err := queryShelfPage(ctx, tx, q, sel, order)
+	if err != nil {
+		return nil, 0, err
+	}
+	for i, item := range items {
+		if item == nil {
+			items[i] = books.Items[0]
+			books.Items = books.Items[1:]
+		}
+	}
+	return items, books.Total + totalSeries, nil
 }
 
 func (lib *Library) AddMarks(ctx context.Context, user int64, libraries []string, kind string, books []string) error {

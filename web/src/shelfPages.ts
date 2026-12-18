@@ -37,5 +37,5 @@ function pageLoader<T>(endpoint:string) {
   }
 }
 
-export const loadShelfPage = pageLoader<ShelfCard>('/api/shelf')
+export const loadShelfPage = pageLoader<ShelfCard>('/api/books')
 export const loadSeriesPage = pageLoader<SeriesCard>('/api/series')

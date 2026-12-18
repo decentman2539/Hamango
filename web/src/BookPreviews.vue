@@ -6,6 +6,7 @@ const positions = historyPositions<{page:number; fraction:number}>()
 import {computed, nextTick, onBeforeUnmount, onMounted, ref} from 'vue'
 import {useRoute} from 'vue-router'
 import PageThumbnail from './PageThumbnail.vue'
+import {previewWindow} from './previewWindow'
 
 const props = defineProps<{count:number; url:(page:number) => string}>()
 const emit = defineEmits<{select:[page:number]}>()
@@ -23,19 +24,7 @@ const rows = computed(() => Math.ceil(props.count / columns.value))
 const gridHeight = (n:number) => n * pitch.value - gap
 const lastTopRow = computed(() => Math.max(0, rows.value - visibleRows))
 
-// Include partially visible rows, but not the gaps between them.
-const firstRow = computed(() => Math.floor((scrollTop.value + gap) / pitch.value))
-const afterRow = computed(() => Math.ceil((scrollTop.value - gap) / pitch.value) + visibleRows)
-const start = computed(() => 1 + firstRow.value * columns.value)
-const end = computed(() => Math.min(props.count, afterRow.value * columns.value))
-
-// Keep one extra row on each side, independent of the length of the book.
-const renderRow = computed(() => Math.max(0, firstRow.value - 1))
-const pages = computed(() => {
-  const first = 1 + renderRow.value * columns.value
-  const last = Math.min(props.count, end.value + columns.value)
-  return Array.from({length:last - first + 1}, (_,i) => first + i)
-})
+const windowRows = computed(() => previewWindow(props.count,columns.value,pitch.value,gap,scrollTop.value,gridHeight(visibleRows)))
 
 function scroll() {
   scrollTop.value = Math.max(0, Math.min(strip.value!.scrollTop, lastTopRow.value * pitch.value))
@@ -45,7 +34,7 @@ async function measure() {
   const nextWidth = el.clientWidth
   if (!nextWidth || width.value === nextWidth) return
   const saved = width.value ? undefined : positions.get(entry)
-  const anchor = width.value ? start.value - 1 : saved?.page ?? 0
+  const anchor = width.value ? windowRows.value.start - 1 : saved?.page ?? 0
   width.value = nextWidth
   const row = Math.min(Math.floor(anchor / columns.value) + (saved?.fraction ?? 0), lastTopRow.value)
   scrollTop.value = row * pitch.value
@@ -70,15 +59,15 @@ onBeforeUnmount(() => {
   <section aria-label="内页预览">
     <div ref="heading" class="preview-header">
       <h2>内页预览</h2>
-      <span v-if="width">{{start}}<template v-if="start !== end">–{{end}}</template> / {{count}}</span>
+      <span v-if="width">{{windowRows.start}}<template v-if="windowRows.start !== windowRows.end">–{{windowRows.end}}</template> / {{count}}</span>
     </div>
     <div ref="strip" class="preview-strip" :tabindex="lastTopRow ? 0 : undefined"
       :style="{height:width ? gridHeight(Math.min(rows, visibleRows))+'px' : undefined}" @scroll.passive="scroll">
       <div v-if="width" class="preview-rows" :style="{
-        height:gridHeight(rows)+'px', paddingTop:renderRow * pitch+'px',
+        height:gridHeight(rows)+'px', paddingTop:windowRows.renderRow * pitch+'px',
         gridTemplateColumns:`repeat(${columns}, minmax(0, 1fr))`, gridAutoRows:rowHeight+'px', gap:gap+'px'
       }">
-        <PageThumbnail v-for="page in pages" :key="url(page)" :src="url(page)" :page="page" @select="emit('select',page)"/>
+        <PageThumbnail v-for="page in windowRows.pages" :key="url(page)" :src="url(page)" :page="page" @select="emit('select',page)"/>
       </div>
     </div>
   </section>

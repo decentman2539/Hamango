@@ -30,6 +30,13 @@ type routes interface {
 
 func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts, progress *reader.Progress, lists *catalog.ReadLists, collections *catalog.Collections, jobs *scan.Jobs, covers *reader.Covers) http.Handler {
 	mux := obs.NewMux()
+	registerLibraryRoutes(mux, lib, tags, accounts, progress, lists, collections, jobs, covers)
+	mux.Handle("GET /", staticFiles(http.Dir("web/dist")))
+	return withAccounts(mux, accounts, progress, lib, tags, collections)
+}
+
+func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts, progress *reader.Progress, lists *catalog.ReadLists, collections *catalog.Collections, jobs *scan.Jobs, covers *reader.Covers) {
+	registerBookNavigation(mux, lib, tags)
 	registerShelf(mux, lib, tags)
 	registerMihonBrowserLinks(mux)
 	registerMihonSeries(mux, lib, tags)
@@ -42,6 +49,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 	registerCollections(mux, collections, lib, tags)
 	registerManualSeries(mux, collections, lib, tags)
 	registerCovers(mux, lib, covers)
+	registerAdPages(mux, lib, tags)
 	registerImageCache(mux, lib, covers)
 	registerSeriesCover(mux, lib, tags, covers)
 	mux.HandleFunc("GET /api/readers", func(w http.ResponseWriter, r *http.Request) {
@@ -444,21 +452,6 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		}
 		writeJSON(w, r, detail, true)
 	})
-	mux.HandleFunc("GET /api/books", func(w http.ResponseWriter, r *http.Request) {
-		books, err := tags.Books(lib, r.URL.Query()["tag"])
-		if err != nil {
-			obs.Fail(w, err, "cannot load book tags", 500)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		visible := books[:0]
-		for _, book := range books {
-			if currentUser(r).CanRead(book.LibraryID) {
-				visible = append(visible, book)
-			}
-		}
-		encodeJSON(w, visible)
-	})
 	saveMetadata := func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		if _, ok := lib.Lookup(id); !ok {
@@ -660,7 +653,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 			w.Header().Set("Cache-Control", "private, no-store")
 			if stamp != "" {
 				for _, page := range []int{n, n + 1, n - 1, n + 2} {
-					if page < 1 || page > book.Pages {
+					if page < 1 || page > book.Pages || book.IsAd(page) {
 						continue
 					}
 					key := reader.PageValidator(book.ID, book.Path, page, stamp, reader.ThumbnailVariant)
@@ -800,8 +793,6 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(book.Path)}))
 		http.ServeFile(w, r, book.Path)
 	})
-	mux.Handle("GET /", staticFiles(http.Dir("web/dist")))
-	return withAccounts(mux, accounts, progress, lib, tags, collections)
 }
 
 func pageThumbnail(ctx context.Context, covers *reader.Covers, book catalog.Book, page int, stamp, key string, warm bool) ([]byte, error) {

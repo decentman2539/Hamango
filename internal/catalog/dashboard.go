@@ -15,11 +15,16 @@ func (s *Tags) ReadingCards(user int64, libraries []string, incomplete bool, lim
 		return nil, errors.New("invalid pagination")
 	}
 	scope, args := libraryFilter(libraries)
-	query := "SELECT " + cardColumns + ",min(page,pages),read_at FROM progress JOIN shelf ON shelf.id=progress.book_id WHERE " + scope + " AND user_id=?"
+	// History displays body positions but the stored bookmark is always a file page.
+	query := `SELECT id,library_id,title,series,pages-coalesce(json_array_length(a.hidden),0),modified,
+ CASE WHEN a.hidden IS NULL THEN min(page,pages)
+ ELSE max(1,min(page,pages)-(SELECT count(*) FROM json_each(a.hidden) WHERE value<=page)) END,read_at
+ FROM progress JOIN shelf ON shelf.id=progress.book_id LEFT JOIN book_ads a ON a.book_id=shelf.id
+ WHERE ` + scope + " AND user_id=?"
 	if incomplete {
-		query += " AND page<pages"
+		query += " AND page<coalesce(a.last_page,pages)"
 	}
-	rows, err := s.reads.Query(query+" ORDER BY read_at DESC,book_id LIMIT ? OFFSET ?", append(args, user, limit, offset)...)
+	rows, err := s.reads.Query(query+" ORDER BY read_at DESC,progress.book_id LIMIT ? OFFSET ?", append(args, user, limit, offset)...)
 	if err != nil {
 		return nil, err
 	}

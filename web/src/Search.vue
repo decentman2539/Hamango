@@ -23,7 +23,7 @@ interface Card {source?:string; libraryId?:string; book?:{id:string;pages:number
 const workEndpoint = '/api/work-series'
 const bookGroups=[
   {name:'系列',endpoint:'/api/series'},
-  {name:'卷册',endpoint:'/api/shelf'},
+  {name:'卷册',endpoint:'/api/books'},
   {name:'系列合集',endpoint:workEndpoint},
   {name:'手动合集',endpoint:'/api/manual-series'},
   {name:'目录合集',endpoint:'/api/search/collections'}
@@ -83,7 +83,7 @@ async function load(row:Row, request = signal) {
         row.cards.push({title:item.series,libraryId:item.libraryId,path:seriesPath(item),subtitle:item.volumes+' 卷',image:seriesCoverURL(item.libraryId,item.series)})
       }
       row.more = row.page * 24 < data.total
-    } else if (row.endpoint === '/api/shelf') {
+    } else if (row.endpoint === '/api/books') {
       const data = await loadShelfPage(user.value.id, params.toString(), request)
       if (request.aborted) return
       for (const item of data.items) {
@@ -119,7 +119,7 @@ async function loadResults(row: Row) {
   if (request.aborted) return
   const element = carousel(row.endpoint)
   if (element) element.scrollLeft = saved.left
-  if (row.endpoint === '/api/shelf') {
+  if (row.endpoint === '/api/books') {
     const visible = new Set(row.cards.map(card => card.book?.id))
     selected.value = selected.value.filter(id => visible.has(id))
   }
@@ -187,7 +187,7 @@ watch([()=>route.fullPath, scanRevision, refresh],async ([path], [previousPath],
     <template v-for="row in rows" :key="row.endpoint">
       <section v-if="row.cards.length || row.failed" :aria-label="row.name" class="home-section">
         <h2>{{row.name}}</h2>
-        <VolumeActions select-all-label="全选已加载卷册" v-if="row.endpoint==='/api/shelf' && !row.restore" :key="route.fullPath" v-model="selected" v-model:saving="saving"
+        <VolumeActions select-all-label="全选已加载卷册" v-if="row.endpoint==='/api/books' && !row.restore" :key="route.fullPath" v-model="selected" v-model:saving="saving"
           :books="row.cards.flatMap(card=>card.book ? [card.book] : [])"/>
         <div v-if="row.cards.length" class="carousel" :data-results="row.endpoint">
           <div v-for="card in row.cards" :key="card.path" class="card search-card">

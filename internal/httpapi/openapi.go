@@ -1,0 +1,251 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+	"sync"
+)
+
+// Generated once, independent of the host, credentials and catalog contents.
+// The browser searches this same contract locally.
+var nativeSpec = sync.OnceValue(func() json.RawMessage {
+	paths := &apiPaths{routes: make(map[string]map[string]object)}
+	describeCatalog(paths)
+	describePersonal(paths)
+	describeCollections(paths)
+	describeAdministration(paths)
+	doc := object{
+		"openapi": "3.0.3",
+		"info":    object{"title": "MangaGopher API", "version": "0.1.0", "description": "原生接口。分页从 1 开始，卷册及正文列表每页 24 条。读取范围由当前账号决定。多值筛选重复传参。"},
+		"components": object{"securitySchemes": object{
+			"apiKey":  object{"type": "apiKey", "in": "header", "name": "X-API-Key"},
+			"session": object{"type": "apiKey", "in": "cookie", "name": "mg_session"},
+		}},
+		"security": []object{{"apiKey": []string{}}, {"session": []string{}}},
+		"paths":    paths.routes,
+	}
+	data, err := json.Marshal(doc)
+	if err != nil {
+		panic(err)
+	}
+	return data
+})
+
+func serveOpenAPI(w http.ResponseWriter, r *http.Request) { writeJSON(w, r, nativeSpec(), true) }
+
+type object map[string]any
+
+func (op object) conflict() {
+	op["responses"].(object)["409"] = object{"description": "资源已变化或当前状态冲突，请重新查询"}
+}
+
+type apiPaths struct {
+	routes map[string]map[string]object
+	order  int
+}
+
+func (op object) example(value any) {
+	response := op["responses"].(object)["200"].(object)
+	response["content"] = object{"application/json": object{"example": value, "schema": exampleSchema(value)}}
+}
+
+const (
+	public      = "公开"
+	sessionOnly = "仅登录会话"
+	member      = "读者"
+	adminOnly   = "管理员"
+	download    = "下载权限"
+)
+
+type apiGroup struct {
+	paths *apiPaths
+	name  string
+}
+
+type parameter struct {
+	Name        string `json:"name"`
+	In          string `json:"in"`
+	Required    bool   `json:"required"`
+	Description string `json:"description"`
+	Schema      object `json:"schema"`
+	Example     any    `json:"example,omitempty"`
+}
+
+func pathParam(path, name string) parameter {
+	p := parameter{Name: name, In: "path", Required: true, Schema: object{"type": "string"}}
+	switch name {
+	case "kind":
+		if strings.Contains(path, "/marks/") {
+			p.Description = "favorite 收藏，later 稍后阅读"
+			p.Example = "favorite"
+			p.Schema["enum"] = []string{"favorite", "later"}
+		} else {
+			p.Description = "collections 目录合集，readlists 共享书单"
+			p.Example = "collections"
+			p.Schema["enum"] = []string{"collections", "readlists"}
+		}
+	case "user":
+		p.Description = "读者编号"
+	case "candidate":
+		p.Description = "候选封面编号"
+	case "library":
+		p.Description = "8 位书库标识"
+	case "book":
+		p.Description = "卷册 ID"
+	case "page":
+		p.Description = "从 1 开始的原文件页码"
+		p.Example = 1
+		p.Schema = object{"type": "integer", "minimum": 1}
+	case "id":
+		switch {
+		case strings.HasPrefix(path, "/api/libraries/"):
+			p.Description = "8 位书库标识"
+		case strings.HasPrefix(path, "/api/me/api-keys/"):
+			p.Description = "当前账号的密钥编号"
+		case strings.HasPrefix(path, "/api/books/"), strings.Contains(path, "/marks/"):
+			p.Description = "卷册 ID，可从 GET /api/books 获取"
+		case strings.HasPrefix(path, "/api/readlists/"):
+			p.Description = "共享书单编号"
+		default:
+			p.Description = "合集 ID，取自对应合集列表"
+		}
+	}
+	if name == "user" || name == "candidate" || name == "id" && (strings.HasPrefix(path, "/api/readlists/") || strings.HasPrefix(path, "/api/collections/") || strings.HasPrefix(path, "/api/me/api-keys/")) {
+		p.Schema = object{"type": "integer", "format": "int64", "minimum": 1}
+	}
+	return p
+}
+
+var queryDescriptions = map[string]string{
+	"library": "8 位书库标识，省略时使用可见书库", "series": "目录系列名称", "page": "分页页码，从 1 开始，每页 24 条", "q": "标题或名称片段", "tag": "包含标签，多个标签取交集", "excludeTag": "排除标签，与包含标签合计最多 64 个",
+	"genre": "题材", "releaseYear": "发行年份", "ageRating": "年龄分级", "language": "语言", "publisher": "出版社", "seriesStatus": "系列出版状态", "format": "文件格式，如 zip、pdf、epub", "writer": "作者", "creator": "创作者，格式为 角色:姓名", "state": "阅读状态 unread、reading、read", "complete": "是否收齐，true 或 false", "sort": "排序，如 title、newest、file-size-desc", "collection": "目录合集编号", "readList": "共享书单编号", "excludeList": "排除书单编号，仅管理员", "expand": "metadata 附带当页完整元数据与标签", "mixed": "true 混排散本", "initial": "首字母 A–Z 或 #",
+	"order": "popular 按热度排序", "after": "上一页返回的游标", "id": "资源编号", "limit": "返回 1–24 本，默认 8 本", "overview": "1 附加进度、收藏、稍后阅读和下载权限", "size": "card 返回小封面", "thumbnail": "1 返回缩略图，EPUB 除外", "convert": "png 转换为 PNG", "quality": "ZIP/CBZ 可选 save 省流或 large 大图优化，省略为原图", "warm": "1 预热附近缩略图，返回 204",
+	"location": "true 使用 {page, block} 位置对象", "recorded": "true 未读返回 0", "type": "book 卷册或 series 系列，仅收藏可用", "libraryId": "与 series 一起指定目录系列", "editions": "all 包含同一作品的所有版本", "revision": "当前版本号，冲突时重新获取", "available": "true 仅返回可用书单", "prefix": "服务器目录前缀", "group": "重复组标识", "retryFailed": "true 重试失败项", "kind": "默认普通扫描，deep 深度扫描、metadata 元数据、analysis 分析需要指定书库", "name": "上传文件名，含扩展名", "catalog": "1 同时返回书库和版本",
+}
+
+// Query declarations use ! for required values and [] for repeated keys.
+// Examples are literals from the contract, never values from an account.
+func queryParam(token string) parameter {
+	raw, example, _ := strings.Cut(token, "=")
+	raw, required := strings.CutSuffix(raw, "!")
+	name, repeated := strings.CutSuffix(raw, "[]")
+	schema := object{"type": "string"}
+	switch name {
+	case "page", "limit", "revision", "readList", "collection", "excludeList":
+		schema = object{"type": "integer", "minimum": 1}
+	case "location", "recorded", "mixed", "available", "complete", "retryFailed":
+		schema = object{"type": "boolean"}
+	}
+	if repeated {
+		schema = object{"type": "array", "items": schema}
+	}
+	p := parameter{Name: name, In: "query", Required: required, Description: queryDescriptions[name], Schema: schema}
+	if example != "" {
+		p.Example = example
+	}
+	return p
+}
+
+func (g apiGroup) add(route, access, title, query string, body any, status int, result string) object {
+	method, path, _ := strings.Cut(route, " ")
+	path = "/api/" + path
+	if g.paths.routes[path] == nil {
+		g.paths.routes[path] = map[string]object{}
+	}
+	params := []parameter{}
+	for _, part := range strings.Split(path, "/") {
+		if strings.HasPrefix(part, "{") {
+			params = append(params, pathParam(path, strings.Trim(part, "{}")))
+		}
+	}
+	for _, param := range strings.Fields(query) {
+		p := queryParam(param)
+		if p.Name == "page" && strings.HasSuffix(path, "/cover") {
+			p.Description = "预览指定原文件页作为封面，仅管理员可用"
+		}
+		if p.Name == "id" && (path == "/api/collections" || path == "/api/readlists/summaries") {
+			p.Schema = object{"type": "integer", "format": "int64", "minimum": 1}
+		}
+		params = append(params, p)
+	}
+	responses := object{}
+	g.paths.order++
+	op := object{"x-order": g.paths.order, "summary": title, "tags": []string{g.name}, "x-access": access, "parameters": params, "responses": responses}
+	switch access {
+	case public:
+		op["security"] = []object{}
+	case sessionOnly:
+		op["security"] = []object{{"session": []string{}}}
+	}
+	if body != nil {
+		content := object{}
+		if binary, ok := body.(upload); ok {
+			content[string(binary)] = object{"schema": object{"type": "string", "format": "binary"}}
+		} else {
+			content["application/json"] = object{"example": body, "schema": exampleSchema(body)}
+		}
+		op["requestBody"] = object{"required": true, "content": content}
+	}
+	if len(params) > 0 || body != nil {
+		responses["400"] = object{"description": "参数或请求体无效"}
+	}
+	if access != public {
+		responses["401"] = object{"description": "未登录或凭证失效"}
+	}
+	if access == adminOnly || access == download {
+		responses["403"] = object{"description": "权限不足"}
+	}
+	if strings.Contains(path, "{") {
+		responses["404"] = object{"description": "资源不存在或不可见"}
+	}
+	if method == "GET" && (path == "/api/books" || path == "/api/series" || strings.HasSuffix(path, "/pages/{page}")) {
+		responses["304"] = object{"description": "If-None-Match 命中，可复用本地缓存"}
+	}
+	responses["500"] = object{"description": "服务处理失败，可用 X-Request-ID 排查"}
+	response := object{"description": result}
+	if status != 204 && path != "/api/users" {
+		media := "application/json"
+		schema := object{}
+		if kind, description, ok := strings.Cut(result, " | "); ok {
+			media = kind
+			response["description"] = description
+			schema = object{"type": "string", "format": "binary"}
+		}
+		response["content"] = object{media: object{"schema": schema}}
+	}
+	responses[strconv.Itoa(status)] = response
+	g.paths.routes[path][strings.ToLower(method)] = op
+	return op
+}
+
+type upload string
+
+func exampleSchema(value any) object {
+	switch v := value.(type) {
+	case object:
+		props := object{}
+		for name, field := range v {
+			props[name] = exampleSchema(field)
+		}
+		return object{"type": "object", "properties": props}
+	case []string:
+		return object{"type": "array", "items": object{"type": "string"}}
+	case []int:
+		return object{"type": "array", "items": object{"type": "integer"}}
+	case []object:
+		if len(v) == 0 {
+			return object{"type": "array", "items": object{"type": "object"}}
+		}
+		return object{"type": "array", "items": exampleSchema(v[0])}
+	case int64:
+		return object{"type": "integer", "format": "int64"}
+	case int:
+		return object{"type": "integer"}
+	case bool:
+		return object{"type": "boolean"}
+	default:
+		return object{"type": "string"}
+	}
+}

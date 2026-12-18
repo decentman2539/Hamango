@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"archive/zip"
+	"context"
 	"database/sql"
 	"fmt"
 	"mangagopher/internal/scan"
@@ -440,8 +441,8 @@ func TestCopiedVolumeKeepsIndependentTagsAfterReload(t *testing.T) {
 	if len(books) != 2 || books[0].ID == books[1].ID {
 		t.Fatalf("expected two independent volumes, got %+v", books)
 	}
-	matches, err := tags.Books(reloaded, []string{"favorite"})
-	if err != nil || len(matches) != 1 || matches[0].ID != original || matches[0].Path != filepath.Join(root, "Original.cbz") {
+	matches, err := tags.Shelf(context.Background(), ShelfFilter{Libraries: []string{books[0].LibraryID}, Tags: []string{"favorite"}, Limit: 24})
+	if err != nil || matches.Total != 1 || len(matches.Items) != 1 || matches.Items[0].ID != original {
 		t.Fatalf("favorite books after copying: %+v, %v", matches, err)
 	}
 }

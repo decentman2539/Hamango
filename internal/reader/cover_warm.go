@@ -52,7 +52,7 @@ func (c *Covers) WarmCover(ctx context.Context, id, path, version string, total 
 
 // WarmBatch takes ownership of the consumer's pending set. Drop hits directly
 // from it while scanning the small manifest. Release both cursors before I/O.
-func (c *Covers) WarmBatch(ctx context.Context, ids map[string]struct{}, lookup func(string) (path, version string, pages int)) {
+func (c *Covers) WarmBatch(ctx context.Context, ids map[string]struct{}) {
 	start := time.Now()
 	epoch := c.epoch.Load()
 	state := WarmStats{Running: true, Total: len(ids)}
@@ -70,7 +70,7 @@ func (c *Covers) WarmBatch(ctx context.Context, ids map[string]struct{}, lookup 
 		obs.Event(ctx, "covers.warm", start, firstErr, slog.String("first_failed_book", firstBook), slog.Int("queued", state.Total), slog.Int("checked", state.Checked), slog.Int("ready", state.Ready), slog.Int("failed", state.Failed), slog.Int64("manifest_us", manifest.Microseconds()), slog.Bool("invalidated", c.epoch.Load() != epoch))
 	}()
 	if len(ids) > 1 {
-		firstErr = c.skipReady(ctx, ids, lookup)
+		firstErr = c.skipReady(ctx, ids)
 		manifest = time.Since(start)
 		state.Checked = state.Total - len(ids)
 		state.Ready = state.Checked
@@ -83,7 +83,7 @@ func (c *Covers) WarmBatch(ctx context.Context, ids map[string]struct{}, lookup 
 		if ctx.Err() != nil || c.epoch.Load() != epoch {
 			return
 		}
-		path, version, pages := lookup(id)
+		path, version, pages, _ := c.current(id, 1)
 		state.Checked++
 		if pages == 0 {
 			continue
@@ -102,7 +102,7 @@ func (c *Covers) WarmBatch(ctx context.Context, ids map[string]struct{}, lookup 
 	}
 }
 
-func (c *Covers) skipReady(ctx context.Context, ids map[string]struct{}, lookup func(string) (string, string, int)) error {
+func (c *Covers) skipReady(ctx context.Context, ids map[string]struct{}) error {
 	var filter string
 	var args []any
 	if len(ids) <= 512 {
@@ -154,8 +154,7 @@ func (c *Covers) skipReady(ctx context.Context, ids map[string]struct{}, lookup 
 		if _, ok := ids[id]; !ok {
 			continue
 		}
-		path, stamp, _ := lookup(id)
-		want := max(1, selected[id])
+		path, stamp, _, want := c.current(id, max(1, selected[id]))
 		if want == page && version == coverVersion(path, stamp) {
 			delete(ids, id)
 		}

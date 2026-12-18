@@ -2,11 +2,17 @@ import {defineConfig} from 'vite'
 import vue from '@vitejs/plugin-vue'
 import {writeFileSync} from 'node:fs'
 import {join} from 'node:path'
+import {fileURLToPath} from 'node:url'
 import {brotliCompressSync, gzipSync} from 'node:zlib'
 
 const backend = process.env.MANGAGOPHER_BACKEND || 'http://127.0.0.1:18082'
 
 export default defineConfig({
+  build: {
+    rollupOptions: {
+      input: ['index.html','docs.html'].map(file => fileURLToPath(new URL(file, import.meta.url)))
+    }
+  },
   plugins: [vue(), {
     name: 'precompress-assets',
     apply: 'build',
@@ -26,7 +32,12 @@ export default defineConfig({
   server: {
     host: '127.0.0.1',
     proxy: {
-      '/api': backend,
+      '/api': {
+        target: backend,
+        bypass(req) {
+          if (req.method === 'GET' && req.url?.split('?',1)[0] === '/api/docs') return '/docs.html'
+        }
+      },
       '/opds/': backend,
       '/koreader/': backend
     }

@@ -201,30 +201,6 @@ func (p *Progress) saveLocation(user int64, book string, pos Location, device *D
 	return err
 }
 
-type HistoryEntry struct {
-	BookID string `json:"bookId"`
-	Page   int    `json:"page"`
-	ReadAt int64  `json:"readAt"`
-}
-
-func (p *Progress) History(user int64) ([]HistoryEntry, error) {
-	rows, err := p.reads.Query("SELECT book_id,page,read_at FROM progress WHERE user_id=? ORDER BY read_at DESC,book_id", user)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	history := []HistoryEntry{}
-	for rows.Next() {
-		var entry HistoryEntry
-		if err := rows.Scan(&entry.BookID, &entry.Page, &entry.ReadAt); err != nil {
-			return nil, err
-		}
-		history = append(history, entry)
-	}
-	return history, rows.Err()
-}
-
-// MarkSeries updates all volumes in the selected library and series in one statement.
 func (p *Progress) MarkSeries(user int64, library string, series string, completed bool) error {
 	if !completed {
 		_, err := p.db.Exec(`DELETE FROM progress WHERE user_id=? AND book_id IN

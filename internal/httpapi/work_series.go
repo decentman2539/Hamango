@@ -56,7 +56,7 @@ func registerWorkSeries(mux routes, lib *catalog.Library, store *catalog.Tags) {
 			var members catalog.WorkMembers
 			name, members, err = store.WorkSeriesMembers(r.Context(), lib, id, user.ID, user.CanRead, offset, size, q.Get("editions") == "all")
 			count = len(members.Items)
-			response = map[string]any{"id": id, "name": name, "tags": members.Tags, "editions": members.Editions, "aliases": members.Aliases, "items": members.Items, "total": members.Total}
+			response = map[string]any{"id": id, "name": name, "tags": members.Tags, "editions": members.Editions, "items": members.Items, "total": members.Total}
 		}
 		obs.Note(r.Context(), obs.Elapsed("query_ms", started), slog.Int("items", count))
 		if errors.Is(err, sql.ErrNoRows) {

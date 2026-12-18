@@ -44,6 +44,7 @@ type Book struct {
 	Series          string            `json:"series"`
 	Pages           int               `json:"pages"`
 	Path            string            `json:"-"`
+	ads             *pageMask
 	metadataWarning string
 	digest          string
 	documentID      string
@@ -155,6 +156,9 @@ func OpenWithReader(root string, db, reads *sql.DB) (*Library, error) {
 	err = lib.restoreAnalysis()
 	obs.Event(context.Background(), "catalog.restore", restoreStart, err, slog.Int("books", len(lib.books)))
 	if err != nil {
+		return nil, err
+	}
+	if err := lib.restoreAdPages(); err != nil {
 		return nil, err
 	}
 	edits, err := lib.readEdits()
@@ -833,6 +837,12 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 		return err
 	}
 	defer tx.Rollback()
+	// First-scan checkpoints contain only the new suffix, with fresh IDs.
+	if len(books) == len(byID) {
+		if err := restoreAds(tx, books, byID); err != nil {
+			return err
+		}
+	}
 	previousIDs := lib.byID
 	if newSource != nil {
 		if _, err := tx.Exec("INSERT INTO library_roots(id,name,path,auto_collections) VALUES(?,?,?,?)", newSource.ID, newSource.Name, newSource.Path, newSource.AutoCollections); err != nil {

@@ -3,6 +3,7 @@ package catalog
 import "database/sql"
 
 type BookDetail struct {
+	AdPages          []int             `json:"adPages,omitempty"`
 	TagAliases       map[string]string `json:"tagAliases,omitempty"`
 	ReadingDirection string            `json:"readingDirection"`
 	Format           string            `json:"format"`
@@ -14,7 +15,7 @@ type BookDetail struct {
 }
 
 func (s *Tags) Detail(book Book) (BookDetail, error) {
-	detail := BookDetail{Book: book, Format: shelfFormat(book.Source), FileVersion: book.FileVersion()}
+	detail := BookDetail{Book: book, AdPages: book.AdPages(), Format: shelfFormat(book.Source), FileVersion: book.FileVersion()}
 	tx, err := s.reads.Begin()
 	if err != nil {
 		return detail, err

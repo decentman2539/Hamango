@@ -31,9 +31,18 @@ func TestHistoryMigratesAndSeparatesReaders(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	h, err := p.History(1)
-	if err != nil || len(h) != 2 || h[0].BookID != "new" || h[0].Page != 2 || h[0].ReadAt == 0 || h[1].Page != 3 || h[1].ReadAt != 0 {
-		t.Fatalf("history %+v, %v", h, err)
+	for _, check := range []struct {
+		id       string
+		page     int
+		migrated bool
+	}{{"old", 3, true}, {"new", 2, false}} {
+		pos, _, readAt, err := p.DeviceLocation(1, check.id)
+		if err != nil || pos.Page != check.page || (readAt.UnixMilli() == 0) != check.migrated {
+			t.Fatalf("history %+v, %v, %v", pos, readAt, err)
+		}
+	}
+	if _, _, _, err := p.DeviceLocation(1, "private"); err != sql.ErrNoRows {
+		t.Fatal("unexpected private history", err)
 	}
 }
 

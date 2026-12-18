@@ -57,7 +57,7 @@ func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags) {
 			obs.Fail(w, err, "无法读取书库", 500)
 			return
 		}
-		if r.URL.Path == "/api/series" || (r.URL.Path == "/api/shelf" && !query.Has("excludeList")) {
+		if r.URL.Path == "/api/series" || (r.URL.Path == "/api/books" && !query.Has("excludeList") && !query.Has("expand")) {
 			user := currentUser(r).ID
 			revision, e := store.ShelfRevision(user)
 			if e != nil {
@@ -99,7 +99,7 @@ func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags) {
 				dashboard.Continue, err = store.ReadingCards(user, allowed, true, 12, 0)
 			}
 			response = dashboard
-		case "/api/history":
+		case "/api/me/history":
 			page, valid := optionalPage(query, maxHistoryPage)
 			if !valid {
 				http.Error(w, "无效页码", 400)
@@ -198,6 +198,11 @@ func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags) {
 				filter.Mixed = query.Get("mixed") == "true"
 				response, err = store.FilteredSeriesPage(r.Context(), filter)
 			} else {
+				expand := query.Get("expand")
+				if expand != "" && expand != "metadata" {
+					http.Error(w, "无效的卷册展开选项", 400)
+					return
+				}
 				var exclude int64
 				if query.Has("excludeList") {
 					if !currentUser(r).Admin {
@@ -214,12 +219,19 @@ func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags) {
 				filter.ExcludeList = exclude
 				filter.Series = query.Get("series")
 				shelf, err = store.Shelf(r.Context(), filter)
-				for i, item := range shelf.Items {
-					if book, found := lib.Lookup(item.ID); found && book.LibraryID == item.LibraryID {
-						shelf.Items[i].Source = book.Source
+				if err == nil {
+					obs.Note(r.Context(), slog.Int("items", len(shelf.Items)), slog.Bool("metadata", expand == "metadata"))
+					if expand == "metadata" {
+						response, err = expandedBooks(r, lib, store, shelf)
+					} else {
+						for i, item := range shelf.Items {
+							if book, found := lib.Lookup(item.ID); found && book.LibraryID == item.LibraryID {
+								shelf.Items[i].Source = book.Source
+							}
+						}
+						response = shelf
 					}
 				}
-				response = shelf
 			}
 		}
 		obs.Note(r.Context(), obs.Elapsed("query_ms", started))
@@ -231,7 +243,7 @@ func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags) {
 			obs.Fail(w, err, "书架查询失败", 500)
 			return
 		}
-		writeJSON(w, r, response, r.URL.Path == "/api/series" || r.URL.Path == "/api/shelf" || r.URL.Path == "/api/dashboard")
+		writeJSON(w, r, response, r.URL.Path == "/api/series" || r.URL.Path == "/api/books" || r.URL.Path == "/api/dashboard")
 	}
 	mux.HandleFunc("GET /api/shelf/cards", func(w http.ResponseWriter, r *http.Request) {
 		ids := r.URL.Query()["id"]
@@ -243,9 +255,9 @@ func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags) {
 		encodeJSON(w, lib.BookCards(ids, currentUser(r).CanRead))
 	})
 	mux.HandleFunc("GET /api/dashboard", handler)
-	mux.HandleFunc("GET /api/history", handler)
+	mux.HandleFunc("GET /api/me/history", handler)
 	mux.HandleFunc("GET /api/series", handler)
-	mux.HandleFunc("GET /api/shelf", handler)
+	mux.HandleFunc("GET /api/books", handler)
 	mux.HandleFunc("GET /api/shelf/tags", handler)
 	mux.HandleFunc("GET /api/shelf/writers", handler)
 	mux.HandleFunc("GET /api/shelf/publishers", handler)
@@ -293,4 +305,26 @@ func optionalPage(query url.Values, maximum int) (int, bool) {
 func parsePage(raw string, maximum int) (int, bool) {
 	page, err := strconv.Atoi(raw)
 	return page, err == nil && page >= 1 && page <= maximum
+}
+
+func expandedBooks(r *http.Request, lib *catalog.Library, store *catalog.Tags, shelf catalog.ShelfPage) (any, error) {
+	books := make([]catalog.Book, 0, len(shelf.Items))
+	ids := make([]string, 0, len(shelf.Items))
+	for _, item := range shelf.Items {
+		if book, ok := lib.Lookup(item.ID); ok && book.LibraryID == item.LibraryID {
+			ids = append(ids, book.ID)
+			books = append(books, book)
+		}
+	}
+	tags, err := store.VolumeTags(r.Context(), ids)
+	if err != nil {
+		return nil, err
+	}
+	for i, b := range books {
+		books[i].Tags = tags[b.ID]
+		if books[i].Tags == nil {
+			books[i].Tags = []string{}
+		}
+	}
+	return map[string]any{"items": books, "total": shelf.Total}, nil
 }

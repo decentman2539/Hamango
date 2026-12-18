@@ -21,7 +21,7 @@ type Covers struct {
 	db, catalogReads                          *sql.DB
 	cache, reads                              *sql.DB
 	cachePath                                 string
-	current                                   func(string) (string, string)
+	current                                   func(string, int) (path, version string, total, page int)
 	budget                                    *renderBudget
 	reading, cards                            readingCache
 	cacheMu                                   sync.RWMutex

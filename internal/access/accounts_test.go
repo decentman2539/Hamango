@@ -1,6 +1,7 @@
 package access
 
 import (
+	"crypto/sha256"
 	"database/sql"
 	_ "github.com/mattn/go-sqlite3"
 	"testing"
@@ -167,6 +168,35 @@ func TestDownloadPermissionIsIndependentOfLibraryAccess(t *testing.T) {
 	}
 }
 
+func TestKeyUpgradePreservesIssuedCredentials(t *testing.T) {
+	db := accountsDB(t)
+	db.SetMaxOpenConns(1)
+	digest := sha256.Sum256([]byte("existing-test-credential"))
+	if _, err := db.Exec(`CREATE TABLE api_keys(id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER NOT NULL, label TEXT NOT NULL, hash BLOB UNIQUE NOT NULL);
+ INSERT INTO api_keys(user_id,label,hash) VALUES(1,'Tablet',?)`, digest[:]); err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.Create("reader@example.test", "test password", false); err != nil {
+		t.Fatal(err)
+	}
+	a, err = New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user, err := a.ResolveKey("existing-test-credential")
+	if err != nil || user.ID != 1 {
+		t.Fatal("issued credential lost", err)
+	}
+	keys, err := a.Keys(user.ID)
+	if err != nil || len(keys) != 1 || keys[0] != (APIKey{ID: 1, Label: "Tablet"}) {
+		t.Fatal("unexpected legacy key metadata", err)
+	}
+}
+
 func TestAPIKeyOwnershipAndRevocation(t *testing.T) {
 	db := accountsDB(t)
 	db.SetMaxOpenConns(1)
@@ -189,7 +219,7 @@ func TestAPIKeyOwnershipAndRevocation(t *testing.T) {
 		t.Fatal(u, err)
 	}
 	list, err := a.Keys(1)
-	if err != nil || len(list) != 1 || list[0].Secret != "" {
+	if err != nil || len(list) != 1 || list[0].Secret != "" || list[0].CreatedAt <= 0 || list[0].CreatedAt != key.CreatedAt {
 		t.Fatal("invalid key list", err)
 	}
 	if err = a.DeleteKey(1, key.ID); err != nil {

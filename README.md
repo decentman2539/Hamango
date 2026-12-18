@@ -2,6 +2,8 @@
 
 MangaGopher 是面向私人漫画收藏的自托管书库。用标签和书名查找漫画，浏览系列、维护书单，在不同设备上接着读。Go 服务同时提供 Vue 3 前端和 HTTP API，书目、账号和阅读进度保存在 SQLite。
 
+打开 `/api/docs` 查阅接口，或从 `/api/openapi.json` 读取 OpenAPI 定义。两者均可匿名访问。在「我的账户 → API 密钥」创建密钥，通过 `X-API-Key` 请求头调用受保护的接口，权限随账号。
+
 [架构与模块](ARCHITECTURE.md) · [更新记录](CHANGELOG.md) · [日志排障](doc/logging.md)
 
 ## 启动本地书架

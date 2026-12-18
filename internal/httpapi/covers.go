@@ -163,6 +163,11 @@ func registerCovers(mux routes, lib *catalog.Library, covers *reader.Covers) {
 			http.Error(w, "无效页码", 400)
 			return
 		}
+		// 1 clears the manual choice. The default resolves to the first body page.
+		if page != 1 && book.IsAd(page) {
+			http.Error(w, "广告页不能用作封面，请重新选择", 400)
+			return
+		}
 		if err := covers.Select(book.ID, page, book.Pages); err != nil {
 			obs.Fail(w, err, "无法保存封面", 500)
 			return
