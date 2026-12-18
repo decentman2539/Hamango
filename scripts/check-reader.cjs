@@ -2091,16 +2091,19 @@ with ZipFile(sys.argv[1], 'a') as book:
       await admin.goBack()
       await library.waitFor()
       await board.getByRole('button',{name:'暂停自动刷新'}).click()
-      await board.getByRole('button',{name:'卷册',exact:true}).click()
-      await board.getByRole('img',{name:/卷册.*5 本/}).waitFor()
-      await board.getByRole('button',{name:'系列',exact:true}).click()
-      await board.getByRole('img',{name:/系列.*1 个/}).waitFor()
+      await board.getByRole('img',{name:/占用合计/}).waitFor()
+      assert.equal(await board.getByRole('group',{name:'书库统计指标'}).count(),0,'环图固定按占用统计')
+      assert.match(await library.innerText(),/5 本 · 1 个系列/)
       await admin.route('**/api/admin/dashboard', async route => {
         const response = await route.fetch()
         const snapshot = await response.json()
         snapshot.process.samples = []
         snapshot.process.memory = {source:'unavailable'}
+        snapshot.process.heapBytes = 8192
+        snapshot.indexes = {catalogBytes:1024,tagBytes:512,recommendationBytes:512}
+        snapshot.memoryCache = {cardBytes:512,pageBytes:256,archiveBytes:256}
         snapshot.libraries[0].path = '/books/'+ '目录'.repeat(50)
+        snapshot.libraries.push({...snapshot.libraries[0],id:'shortlib',name:'短路径',path:'/books'})
         const midnight = new Date(2026,11,18).getTime()
         snapshot.traffic.ended = midnight + 3000
         snapshot.traffic.minutes = [{started:midnight-5000,count:210,failed:2}]
@@ -2116,6 +2119,19 @@ with ZipFile(sys.argv[1], 'a') as book:
       await board.getByText('分库乙 · 归档 2/11').waitFor()
       await board.getByText('正在采样…').first().waitFor()
       await board.getByRole('button',{name:'暂停自动刷新'}).click()
+      const heap = board.locator('.heap')
+      assert.equal(await heap.locator('summary').count(),0)
+      assert.match(await heap.innerText(),/Go 堆\s*8.0 KiB\s*索引.*\s*2.0 KiB\s*25%\s*缓存.*\s*1.0 KiB\s*12.5%/)
+      const longPath = library.locator('.path')
+      const shortPath = board.getByRole('link',{name:/短路径/}).locator('.path')
+      const offset = el => el.firstElementChild.getBoundingClientRect().left - el.getBoundingClientRect().left
+      assert(await longPath.evaluate(el=>el.scrollWidth>el.clientWidth && el.clientHeight<25),'长路径应限制在一行内')
+      await admin.waitForFunction(el=>el.firstElementChild.getBoundingClientRect().left < el.getBoundingClientRect().left-3,
+        await longPath.elementHandle())
+      assert.equal(await shortPath.evaluate(offset),0,'短路径保持静止')
+      await admin.emulateMedia({reducedMotion:'reduce'})
+      assert.equal(await longPath.evaluate(offset),0,'减少动态效果时保留路径开头')
+      await admin.emulateMedia({reducedMotion:'no-preference'})
       const table = board.getByRole('table',{name:'接口明细'})
       const firstRoute = table.locator('tbody button').first()
       assert.equal(await table.locator('tbody button').count(),20)

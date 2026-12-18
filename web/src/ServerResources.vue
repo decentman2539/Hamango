@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import {computed, ref} from 'vue'
-import {ChevronDown, Cpu, MemoryStick} from '@lucide/vue'
+import {Cpu, MemoryStick} from '@lucide/vue'
 import {formatBytes, type CacheStatus} from './library'
 import {clock, number, share, type IndexMemory, type MemoryCache, type ProcessStats} from './serverDashboard'
 
@@ -17,21 +17,13 @@ const resident = computed(() => {
 })
 const heap = computed(() => {
   const {indexes, memoryCache, process} = props
-  const groups = [
-    {label:'索引', items:[
-      {label:'书目', bytes:indexes.catalogBytes}, {label:'标签', bytes:indexes.tagBytes},
-      {label:'推荐', bytes:indexes.recommendationBytes},
-    ]},
-    {label:'缓存', items:[
-      {label:'封面', bytes:memoryCache.cardBytes}, {label:'阅读图片', bytes:memoryCache.pageBytes},
-      {label:'空闲归档', bytes:memoryCache.archiveBytes},
-    ]},
-  ]
-  return groups.map(group => {
-    const bytes = group.items.reduce((n,item) => n+item.bytes,0)
-    const percent = process.heapBytes && bytes <= process.heapBytes ? share(bytes/process.heapBytes*100) : '—'
-    return {...group, bytes, percent}
-  })
+  return [
+    {label:'索引', bytes:indexes.catalogBytes + indexes.tagBytes + indexes.recommendationBytes},
+    {label:'缓存', bytes:memoryCache.cardBytes + memoryCache.pageBytes + memoryCache.archiveBytes},
+  ].map(({label,bytes}) => ({
+    label, bytes,
+    percent:process.heapBytes && bytes <= process.heapBytes ? share(bytes/process.heapBytes*100) : '—',
+  }))
 })
 const metrics = [
   {key:'cpuPercent', label:'进程 CPU', color:'#61d9bc', icon:Cpu},
@@ -121,17 +113,13 @@ const readings = computed(() => graphs.value.map(graph => {
       </div>
     </div>
     <small v-else-if="latest?.rssBytes">仅可读取常驻总量{{ process.memory.source === 'statm' ? '（估算）' : '' }}</small>
-    <details class="heap">
-      <summary>
-        <span>Go 堆 <b>{{ formatBytes(process.heapBytes) }}</b><ChevronDown :size="14" aria-hidden="true"/></span>
-        <span v-for="group in heap" :key="group.label">{{ group.label }}约占 <b>{{ group.percent }}</b></span>
-      </summary>
-      <div class="breakdown" v-for="group in heap" :key="group.label">
-        <b>{{ group.label }}约 {{ formatBytes(group.bytes) }}</b>
-        <div><span v-for="item in group.items" :key="item.label">{{ item.label }} {{ formatBytes(item.bytes) }}</span></div>
+    <div class="legend heap">
+      <div><span>Go 堆</span><b>{{ formatBytes(process.heapBytes) }}</b></div>
+      <div v-for="group in heap" :key="group.label">
+        <span>{{ group.label }}（估算）</span>
+        <b>{{ formatBytes(group.bytes) }}</b> {{ group.percent }}
       </div>
-      <p>按索引结构、图片缓冲区和空闲归档目录估算占 Go 堆的比例。堆与常驻内存有重叠，不能相加。</p>
-    </details>
+    </div>
     <div class="details">
       <span>协程 <b>{{ number(process.goroutines) }}</b></span>
       <span>图片缓存（磁盘）<b>{{ formatBytes(cache.fileBytes) }}</b></span>
@@ -150,23 +138,14 @@ small,.details,.resident,.heap {font-size:12px; color:var(--muted);}
 svg[role=img] {width:100%; height:60px; cursor:crosshair; touch-action:pan-y; background:repeating-linear-gradient(to bottom, var(--line) 0 1px, transparent 1px 33%);}
 .resident {margin:16px 0 2px;}
 .bar {display:flex; height:7px; border-radius:4px; overflow:hidden; gap:2px; margin-bottom:8px;}
-.legend,summary,.details,.breakdown div {display:flex; flex-wrap:wrap; gap:6px 10px; justify-content:space-between;}
+.legend {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px;}
+.details {display:flex; flex-wrap:wrap; gap:6px 10px; justify-content:space-between;}
 .legend span {display:block; margin-bottom:1px;}
 .legend i {display:inline-block; width:7px; height:7px; border-radius:2px; margin-right:5px;}
-b {font-weight:550; color:var(--text-primary);}
-.heap {border-block:1px solid var(--line); margin:13px 0 11px;}
-summary {cursor:pointer; list-style:none; padding:11px 0; align-items:center;}
-summary::-webkit-details-marker {display:none;}
-summary span {display:inline-flex; gap:4px; align-items:center;}
-summary svg {transform:rotate(-90deg);}
-details[open] summary svg {transform:none;}
-summary:hover,summary:hover b {color:var(--accent-hover);}
-.breakdown {margin-bottom:9px;}
-.breakdown div {margin-top:4px; justify-content:flex-start;}
-.heap p {margin:0 0 12px; line-height:1.6;}
-@container (max-width:350px) {
+b {font-weight:550; color:var(--text-primary); white-space:nowrap;}
+.heap {border-block:1px solid var(--line); margin:13px 0 11px; padding:11px 0;}
+@container (max-width:380px) {
   .legend {gap:4px;}
   .legend b {display:block; margin:2px 0;}
-  summary span:first-child {width:100%;}
 }
 </style>

@@ -57,7 +57,7 @@ const cards = computed(() => [
         </div>
       </div>
       <div class="board-grid">
-        <LibraryDistribution :libraries="data.libraries" :totals="totals"/>
+        <LibraryDistribution :libraries="data.libraries" :total-bytes="totals.bytes"/>
         <ServerResources :process="data.process" :cache="data.cache" :indexes="data.indexes" :memory-cache="data.memoryCache"/>
         <ServerTraffic :traffic="data.traffic"/>
         <ServerTasks :tasks="data.tasks" :updated="data.updated" :warm="data.cache.warm"/>
@@ -92,7 +92,7 @@ const cards = computed(() => [
   margin-bottom:18px; color:var(--muted); font-size:13px; min-height:30px;
 }
 .server-board h2 {
-  display:flex; align-items:center; gap:9px; font-size:17px;
+  display:flex; align-items:baseline; gap:9px; font-size:17px; line-height:1.4;
   color:var(--text-primary); margin:0; font-weight:650;
 }
 .server-board h2 a { display:inline-flex; align-items:center; gap:3px; }
@@ -107,10 +107,10 @@ const cards = computed(() => [
 <style scoped>
 .board-bar,.board-title,.updates,.uptime { display:flex; align-items:center; flex-wrap:wrap; }
 .board-bar { gap:12px; justify-content:space-between; margin:0 0 20px; }
-.board-title { gap:14px; }
+.board-title { gap:14px; align-items:baseline; }
 h1 { margin:0; font-size:clamp(22px,2.4cqi,28px); }
-.uptime { gap:7px; font-size:13px; color:var(--muted); }
-.uptime i { width:7px; height:7px; border-radius:50%; background:var(--good); box-shadow:0 0 0 4px #61d9bc14; }
+.uptime { gap:7px; font-size:13px; line-height:1.4; color:var(--muted); position:relative; padding-left:14px; }
+.uptime i { position:absolute; left:0; width:7px; height:7px; border-radius:50%; background:var(--good); box-shadow:0 0 0 4px #61d9bc14; }
 .updates { gap:8px; color:var(--muted); font-size:13px; }
 .updates span { margin-right:5px; }
 .updates button { padding:0 11px; height:34px; font-size:13px; }
