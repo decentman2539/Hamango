@@ -49,7 +49,8 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 	registerReadLists(mux, lists, lib)
 	registerCollections(mux, collections, lib, tags)
 	registerManualSeries(mux, collections, lib, tags)
-	registerCovers(mux, lib, covers)
+	checkStamp := sharePageStamps(pageStamp)
+	registerCovers(mux, lib, covers, checkStamp)
 	registerAdPages(mux, lib, tags)
 	registerImageCache(mux, lib, covers)
 	registerServerDashboard(mux, lib, tags, jobs, covers)
@@ -711,13 +712,25 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			http.NotFound(w, r)
 			return
 		}
+		variant, mode := "", "original"
+		switch {
+		case warm:
+			mode = "warm"
+		case thumbnail:
+			variant, mode = reader.ThumbnailVariant, "thumbnail"
+		case convertPNG:
+			variant, mode = "-png-v1", "png"
+		}
+		obs.Note(r.Context(), slog.String("variant", mode))
 		var stamp string
 		// A RAR page may depend on other volumes whose versions are unknown.
 		if thumbnail || (ext != ".rar" && ext != ".cbr") {
-			stamp = pageStamp(book.Path)
+			stamp = checkStamp(r.Context(), book.Path)
+			if r.Context().Err() != nil {
+				return
+			}
 		}
 		if warm {
-			obs.Note(r.Context(), slog.String("variant", "warm"))
 			w.Header().Set("Cache-Control", "private, no-store")
 			if stamp != "" {
 				for _, page := range []int{n, n + 1, n - 1, n + 2} {
@@ -734,17 +747,8 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
-		variant := ""
-		mode := "original"
 		var reading *reader.ReadingPage
-		switch {
-		case thumbnail:
-			variant = reader.ThumbnailVariant
-			mode = "thumbnail"
-		case convertPNG:
-			variant = "-png-v1"
-			mode = "png"
-		case (ext == ".cbz" || ext == ".zip") && !strings.HasPrefix(r.URL.Path, "/api/v1/"):
+		if !thumbnail && !convertPNG && (ext == ".cbz" || ext == ".zip") && !strings.HasPrefix(r.URL.Path, "/api/v1/") {
 			quality := query.Get("quality")
 			if quality == "large" || quality == "save" {
 				reading = &reader.ReadingPage{Path: book.Path, Number: n}
@@ -769,10 +773,9 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			}
 			if quality == "save" {
 				variant = readingVariant
-				mode = "save"
+				obs.Note(r.Context(), slog.String("variant", "save"))
 			}
 		}
-		obs.Note(r.Context(), slog.String("variant", mode))
 		validator := reader.PageValidator(book.ID, book.Path, n, stamp, variant)
 		if validator != "" && r.Header.Get("If-None-Match") == validator {
 			w.Header().Set("ETag", validator)

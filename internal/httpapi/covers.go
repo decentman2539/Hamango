@@ -32,7 +32,7 @@ func writeCover(w http.ResponseWriter, r *http.Request, data []byte) {
 	http.ServeContent(w, r, "cover.jpg", time.Time{}, bytes.NewReader(data))
 }
 
-func registerCovers(mux routes, lib *catalog.Library, covers *reader.Covers) {
+func registerCovers(mux routes, lib *catalog.Library, covers *reader.Covers, checkStamp checkPageStamp) {
 	candidates := func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))
 		if !ok || !currentUser(r).CanRead(book.LibraryID) {
@@ -104,7 +104,11 @@ func registerCovers(mux routes, lib *catalog.Library, covers *reader.Covers) {
 				http.Error(w, "无效页码", http.StatusBadRequest)
 				return
 			}
-			stamp := pageStamp(book.Path)
+			obs.Note(r.Context(), slog.Int("page", page), slog.String("variant", "thumbnail"))
+			stamp := checkStamp(r.Context(), book.Path)
+			if r.Context().Err() != nil {
+				return
+			}
 			var provisional bool
 			data, provisional, err = pageThumbnail(r.Context(), covers, book, page, stamp, reader.PageValidator(book.ID, book.Path, page, stamp, reader.ThumbnailVariant), false)
 			if provisional {

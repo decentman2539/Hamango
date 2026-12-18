@@ -59,6 +59,7 @@ func (c *Covers) variant(ctx context.Context, k coverKey, kind int) ([]byte, err
 func (c *Covers) FirstPreview(ctx context.Context, id, path, version string) ([]byte, error) {
 	start := time.Now()
 	data, err := c.variant(ctx, coverKey{id: id, page: 1, version: coverVersion(path, version)}, coverFirst)
+	obs.AddElapsed(ctx, "preview_read_ms", start)
 	if err != nil && ctx.Err() == nil {
 		obs.Event(ctx, "cache.cover_read", start, err, slog.String("book_id", id))
 		return nil, nil

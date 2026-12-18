@@ -147,6 +147,7 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 		start := time.Now()
 		var data []byte
 		err := c.reads.QueryRowContext(ctx, "SELECT thumbnail FROM page_previews WHERE version=?", version).Scan(&data)
+		obs.AddElapsed(ctx, "preview_read_ms", start)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, nil
 		}
@@ -161,6 +162,7 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 		var ready bool
 		start := time.Now()
 		err := c.reads.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM page_previews WHERE version=?)", version).Scan(&ready)
+		obs.AddElapsed(ctx, "preview_read_ms", start)
 		if err != nil {
 			obs.Event(ctx, "cache.preview_read", start, err)
 		}
@@ -206,14 +208,14 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 		}
 		data, err := c.budget.thumbnail(ctx, path, page, priority, nil, window, verify)
 		if !provisional && err == nil && version != "" && priority != backfill {
-			c.storePreview(ctx, version, epoch, data)
+			c.storePreview(ctx, version, epoch, data, false)
 			err = ctx.Err()
 		}
 		return data, provisional, err
 	})
 }
 
-func (c *Covers) storePreview(ctx context.Context, version string, epoch uint64, data []byte) {
+func (c *Covers) storePreview(ctx context.Context, version string, epoch uint64, data []byte, background bool) {
 	if !c.cacheMu.TryRLock() {
 		return
 	}
@@ -224,6 +226,10 @@ func (c *Covers) storePreview(ctx context.Context, version string, epoch uint64,
 	start := time.Now()
 	_, err := c.cache.ExecContext(ctx, `INSERT OR IGNORE INTO page_previews(version,book_id,thumbnail)
  VALUES(?,?,?)`, version, cacheBook(ctx), data)
+	// Deferred verification retains the request ID but must not mutate its trace.
+	if !background {
+		obs.AddElapsed(ctx, "preview_write_ms", start)
+	}
 	if err != nil {
 		obs.Event(ctx, "cache.preview_write", start, err)
 	}

@@ -80,7 +80,7 @@ func (c *Covers) verifyLater(ctx context.Context, key previewKey, page int, data
 		err := q.verify(ctx, key, page, check, true)
 		b.releaseDecode(cost)
 		if err == nil {
-			c.storePreview(ctx, key.version, key.epoch, data)
+			c.storePreview(ctx, key.version, key.epoch, data, true)
 		}
 		q.mu.Lock()
 		defer q.mu.Unlock()
