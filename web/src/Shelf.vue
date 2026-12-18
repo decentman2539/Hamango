@@ -133,7 +133,7 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
     <span v-if="!error && (!loading || keepVisibleDuringRefresh)" class="shelf-count">{{total}} 本书</span>
   </template>
   <template #pagination>
-    <CatalogPagination v-if="!error && (!loading || keepVisibleDuringRefresh)" top :page="page" :pages="pages" label="书架分页"/>
+    <CatalogPagination v-if="!error && (!loading || keepVisibleDuringRefresh)" :page="page" :pages="pages" label="书架分页"/>
   </template>
   <template #before>
     <SeriesFavorite v-if="series && library" :target="{folder:{libraryId:library,series}}"/>
@@ -159,7 +159,6 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
 <template v-if="!total">
   <EmptyShelfStatus :active="!!showScanStatus" fallback="没有找到书籍"/>
 </template>
-<CatalogPagination :page="page" :pages="pages" label="书架分页"/>
 </template></div></template>
 
 <style scoped>

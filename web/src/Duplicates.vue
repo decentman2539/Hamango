@@ -52,7 +52,7 @@ watch([completedScan, retry, () => user.value?.admin, page, groupID], async ([,,
     <RouterLink v-else to="/manage/libraries">← 管理书库</RouterLink>
     <div class="catalog-title">
       <h1>重复卷册</h1>
-      <CatalogPagination v-if="state === 'ready' && groups.length" top :page="page" :pages="pages" label="重复卷册分页"/>
+      <CatalogPagination v-if="state === 'ready' && groups.length" :page="page" :pages="pages" label="重复卷册分页"/>
     </div>
     <p v-if="!user?.admin">需要管理员权限</p>
     <LoadingIndicator v-else-if="state === 'loading'" label="正在查找重复卷册"/>
@@ -70,7 +70,6 @@ watch([completedScan, retry, () => user.value?.admin, page, groupID], async ([,,
         <RouterLink v-if="!groupID && sizes[index] > group.length" :to="{query: {group: keys[index], overview: route.query.page}}">查看全部 {{ sizes[index] }} 份</RouterLink>
       </li>
     </ol>
-    <CatalogPagination :page="page" :pages="pages" label="重复卷册分页"/>
     </template>
   </div>
 </template>

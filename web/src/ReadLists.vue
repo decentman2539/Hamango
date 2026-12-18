@@ -246,7 +246,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
     <RouterLink to="/shared-lists">← 共享书单</RouterLink>
     <div class="row list-title catalog-title">
       <h1 :title="selected.name">{{selected.name}}</h1>
-      <CatalogPagination top :page="memberPage" :pages="memberPages" label="书单分页"/>
+      <CatalogPagination :page="memberPage" :pages="memberPages" label="书单分页"/>
     </div>
     <div class="actions">
       <RouterLink :to="{path:'/library', query:{readList:String(selected.id)}}">在书架浏览</RouterLink>
@@ -288,7 +288,6 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
         <button :disabled="busy || membersLoading" @click="change(id,'remove')">移出</button>
       </div></div>
     </li></ol>
-    <CatalogPagination :page="memberPage" :pages="memberPages" label="书单分页"/>
     <p v-if="!selected.count">列表中暂无卷册</p>
   </template>
   <p v-else>共享书单不存在</p>

@@ -109,7 +109,7 @@ const sections=computed(()=>[
     <template v-else-if="!error">
     <div v-if="page > 1 || hasNext" class="catalog-title">
       <h1>历史记录</h1>
-      <CatalogPagination top :page="page" :has-next="hasNext" label="历史分页"/>
+      <CatalogPagination :page="page" :has-next="hasNext" label="历史分页"/>
     </div>
     <div class="grid history-grid">
       <RouterLink
@@ -131,7 +131,6 @@ const sections=computed(()=>[
         </small>
       </RouterLink>
     </div>
-    <CatalogPagination :page="page" :has-next="hasNext" label="历史分页"/>
     </template>
   </template>
   <template v-else>

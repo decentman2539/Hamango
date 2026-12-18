@@ -464,19 +464,19 @@ watch([panel, tagsLoading, tagError, pendingOptions], () => {
 .active-filters .chip { margin: 0; max-width: 100%; overflow-wrap: anywhere; }
 .shelf-header, .shelf-details {display:contents}
 /* A long series keeps only the controls pinned. The cover scrolls with its metadata. */
-.has-cover:not(:has(.catalog-pagination.top)), .has-cover:has(.catalog-pagination.top) .shelf-details {
+.has-cover:not(:has(.catalog-pagination)), .has-cover:has(.catalog-pagination) .shelf-details {
  display:grid; grid-template-columns:auto minmax(0,1fr); gap:12px 18px; align-items:start
 }
-.has-cover:not(:has(.catalog-pagination.top)) :slotted(img) {grid-area:1/1/3/2}
-.has-cover:has(.catalog-pagination.top) .shelf-details {margin-top:14px}
+.has-cover:not(:has(.catalog-pagination)) :slotted(img) {grid-area:1/1/3/2}
+.has-cover:has(.catalog-pagination) .shelf-details {margin-top:14px}
 .shelf-tools,.actions {display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0}
 .shelf-heading {flex:1 1 auto}
 .shelf-summary {min-width:0; display:grid; gap:12px; align-self:start}
 .actions :slotted(button),.actions button {height:40px}
 @media(max-width:700px) {
- .shelf-heading:has(.catalog-pagination.top) + .actions {margin-top:8px}
- .has-cover:not(:has(.catalog-pagination.top)) :slotted(img) {grid-row:1}
- .has-cover:not(:has(.catalog-pagination.top)) .shelf-summary {grid-column:1/-1}
+ .shelf-heading:has(.catalog-pagination) + .actions {margin-top:8px}
+ .has-cover:not(:has(.catalog-pagination)) :slotted(img) {grid-row:1}
+ .has-cover:not(:has(.catalog-pagination)) .shelf-summary {grid-column:1/-1}
  .shelf-heading {flex-basis:100%}
  .actions {gap:6px}
  .filter-label {display:none}

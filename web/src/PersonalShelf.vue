@@ -108,7 +108,7 @@ async function remove(id:string) {
           <h1>{{mark.title}}</h1>
           <span v-if="result" class="shelf-count">{{result.total}} {{favorite?'项':'本'}}</span>
         </div>
-        <CatalogPagination v-if="result" top :page="page" :pages="pages" :label="mark.title+'分页'"/>
+        <CatalogPagination v-if="result" :page="page" :pages="pages" :label="mark.title+'分页'"/>
       </div>
       <div v-if="favorite" class="types" role="group" aria-label="收藏类型">
         <label><input type="checkbox" :checked="only!=='series'" :disabled="only==='book'" @change="toggleType('book')">卷册</label>
@@ -148,7 +148,6 @@ async function remove(id:string) {
           </template>
         </div>
       </div>
-      <CatalogPagination :page="page" :pages="pages" :label="mark.title+'分页'"/>
     </template>
   </div>
 </template>
@@ -159,7 +158,7 @@ label svg {position:absolute;left:10px;pointer-events:none}
 .types {display:flex;gap:14px;align-items:center}
 .types label {gap:6px;cursor:pointer;color:inherit;font-size:14px}
 .types input {margin:0;width:16px;height:16px;accent-color:var(--accent)}
-@media(max-width:700px){.personal-heading:has(.catalog-pagination.top) .types {margin-bottom:8px}}
+@media(max-width:700px){.personal-heading:has(.catalog-pagination) .types {margin-bottom:8px}}
 .series-label {position:absolute;bottom:8px;right:8px;padding:3px 7px;color:white;background:#10131ddd;font-size:12px;border-radius:5px}
 input[type=search] {padding-left:32px;width:clamp(140px,22vw,260px);min-width:0}
 .marked-book {position:relative;min-width:0;display:grid}

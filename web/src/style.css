@@ -331,28 +331,28 @@ a:focus-visible {
 .catalog-title {display:flex; align-items:center; gap:10px; min-width:0}
 .catalog-title > h1 {margin:0; min-width:0; overflow-wrap:anywhere}
 /* On small screens the tools scroll away, leaving just the title and pager. */
-.catalog-toolbar:has(.catalog-pagination.top), .catalog-title:has(.catalog-pagination.top) {
+.catalog-toolbar:has(.catalog-pagination), .catalog-title:has(.catalog-pagination) {
   position:sticky;
   top:var(--header-h);
   z-index:10;
   background:var(--bg-canvas);
   padding-block:8px;
 }
-.catalog-toolbar:has(.catalog-pagination.top) {margin-block:-8px}
-html:has(.catalog-pagination.top) {scroll-padding-top:calc(var(--header-h) + 72px)}
-.catalog-title:has(.catalog-pagination.top) h1 {
+.catalog-toolbar:has(.catalog-pagination) {margin-block:-8px}
+html:has(.catalog-pagination) {scroll-padding-top:calc(var(--header-h) + 72px)}
+.catalog-title:has(.catalog-pagination) h1 {
   overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;
 }
 @media(min-width:701px) {
-  .catalog-toolbar > .catalog-title:has(.catalog-pagination.top) {position:static; padding:0; margin:0}
+  .catalog-toolbar > .catalog-title:has(.catalog-pagination) {position:static; padding:0; margin:0}
 }
 @media(max-width:700px) {
-  .catalog-toolbar:has(.catalog-pagination.top) {display:contents}
-  .catalog-title:has(.catalog-pagination.top) {gap:6px}
-  .catalog-toolbar .catalog-title:has(.catalog-pagination.top) {margin-top:-8px}
-  .catalog-title:has(.catalog-pagination.top) > .catalog-pagination.top {margin-left:auto}
-  .catalog-title:has(.catalog-pagination.top) .catalog-heading {gap:0 6px}
-  .catalog-title:has(.catalog-pagination.top) .shelf-count {font-size:12px;white-space:normal}
+  .catalog-toolbar:has(> .catalog-title > .catalog-pagination) {display:contents}
+  .catalog-title:has(.catalog-pagination) {gap:6px}
+  .catalog-toolbar .catalog-title:has(.catalog-pagination) {margin-top:-8px}
+  .catalog-title:has(.catalog-pagination) > .catalog-pagination {margin-left:auto}
+  .catalog-title:has(.catalog-pagination) .catalog-heading {gap:0 6px}
+  .catalog-title:has(.catalog-pagination) .shelf-count {font-size:12px;white-space:normal}
 }
 .empty-state {padding:48px 16px;text-align:center;color:var(--text-secondary)}
 :focus-visible {outline:2px solid var(--accent); outline-offset:3px}

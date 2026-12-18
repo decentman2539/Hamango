@@ -195,7 +195,7 @@ function retryLoad() {
           <h1 :title="view.name">{{ view.name }}</h1>
           <span class="shelf-count">{{ tab === 'folders' ? view.total + ' 个系列' : collectionCount(view.total, view.editions) }}</span>
         </div>
-        <CatalogPagination v-if="view" top :page="page" :pages="pages" label="合集分页"/>
+        <CatalogPagination v-if="view" :page="page" :pages="pages" label="合集分页"/>
       </div>
       <div class="collection-tools">
         <template v-if="!id">
@@ -237,7 +237,6 @@ function retryLoad() {
         </RouterLink>
         </div>
       </div>
-      <CatalogPagination :page="page" :pages="pages" label="合集分页"/>
     </template>
     <CollectionEditor v-if="draft && user?.admin" :draft="draft" @dismiss="draft = undefined" @saved="saved" @conflict="conflict"/>
   </div>
@@ -261,7 +260,7 @@ function retryLoad() {
 small svg {vertical-align:text-bottom; margin-right:1px}
 @media (max-width:740px) {
   .catalog-title {flex:1 1 auto}
-  .catalog-title:has(.catalog-pagination.top) .catalog-heading {flex-wrap:wrap}
+  .catalog-title:has(.catalog-pagination) .catalog-heading {flex-wrap:wrap}
   .create {order:1; margin-left:auto; padding-inline:10px}
   .switcher {order:2}
   .switcher a {padding-inline:9px}
@@ -272,7 +271,7 @@ small svg {vertical-align:text-bottom; margin-right:1px}
   h1 {font-size:22px}
 }
 @media (max-width:700px) {
-  .collection-header:has(.catalog-pagination.top) .collection-tools {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .collection-header:has(.catalog-pagination) .collection-tools {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 }
 @media (max-width:420px) {
   .catalog-heading {gap:5px}

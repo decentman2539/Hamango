@@ -113,7 +113,7 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
       <span v-if="!error && (!loading || keepVisibleDuringRefresh)" class="shelf-count">{{counts}}</span>
     </template>
     <template #pagination>
-      <CatalogPagination v-if="!error && (!loading || keepVisibleDuringRefresh)" top :page="page" :pages="pages" label="系列分页"/>
+      <CatalogPagination v-if="!error && (!loading || keepVisibleDuringRefresh)" :page="page" :pages="pages" label="系列分页"/>
     </template>
     <template #before>
       <ShelfMode :to="{path:shelf, query:{...filters,q:query || undefined,filters:route.query.filters,tagSearch:route.query.tagSearch,sort:route.query.volumeSort,seriesSort:sort || undefined,seriesInitial:initial || undefined,page:route.query.volumePage,seriesPage:route.query.page}}"/>
@@ -142,7 +142,6 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
       <strong class="card-title" :title="s.title || s.series">{{s.title || s.series}}</strong>
       <small><template v-if="s.bookId">{{s.pages}} 页</template><template v-else><Layers :size="14" aria-hidden="true"/> {{s.volumes}} 卷</template> <template v-if="!library">· {{libraries.find(l=>l.id===s.libraryId)?.name}}</template></small>
     </RouterLink></div>
-    <CatalogPagination :page="page" :pages="pages" label="系列分页"/>
   </template>
 </div>
 </template>
