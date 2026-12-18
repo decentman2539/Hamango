@@ -124,6 +124,7 @@ watch(() => route.fullPath, () => {
 
 watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled, state, owner, busy], _, cleanup) => {
   if (!enabled || state !== 'ready' || !owner || busy) return
+  let interval = 2000
   let request: AbortController | undefined
   let timer: ReturnType<typeof setTimeout> | undefined
   function stop() {
@@ -137,17 +138,19 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
     const current = new AbortController()
     request = current
     try {
-      await checkCatalogVersion(current.signal)
+      const changed = await checkCatalogVersion(current.signal)
+      if (request === current) interval = changed === false ? Math.min(interval * 2, 10000) : 2000
     } catch {
       // Keep the current results and retry while the page is visible.
     } finally {
       if (request === current) {
         request = undefined
-        timer = setTimeout(check, 2000)
+        timer = setTimeout(check, interval)
       }
     }
   }
   function visibilityChanged() {
+    interval = 2000
     if (document.visibilityState === 'visible') void check()
     else stop()
   }

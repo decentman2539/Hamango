@@ -583,6 +583,54 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 		w.WriteHeader(http.StatusAccepted)
 		encodeJSON(w, map[string]int64{"id": id})
 	})
+	taskLibraries := func() (map[string]bool, error) {
+		sources, err := lib.Sources()
+		if err != nil {
+			return nil, err
+		}
+		active := make(map[string]bool, len(sources))
+		for _, source := range sources {
+			active[source.ID] = true
+		}
+		return active, nil
+	}
+	mux.HandleFunc("GET /api/tasks/status", func(w http.ResponseWriter, r *http.Request) {
+		if !currentUser(r).Admin {
+			http.Error(w, "需要管理员权限", 403)
+			return
+		}
+		id, ok := optionalPositive(r.URL.Query(), "jobId")
+		if !ok {
+			http.Error(w, "任务编号无效", 400)
+			return
+		}
+		start := time.Now()
+		status, err := jobs.Status(r.Context(), id)
+		obs.Note(r.Context(), obs.Elapsed("query_ms", start))
+		if err != nil {
+			obs.Fail(w, err, "无法读取任务状态", 500)
+			return
+		}
+		w.Header().Set("Cache-Control", "private, no-store")
+		if status == nil {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		obs.Note(r.Context(), slog.Int64("job_id", status.ID))
+		result := struct {
+			*scan.Status
+			ActiveLibraries map[string]bool `json:"activeLibraries,omitempty"`
+		}{Status: status}
+		if id == 0 {
+			result.ActiveLibraries, err = taskLibraries()
+			if err != nil {
+				obs.Fail(w, err, "无法读取书库", 500)
+				return
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		encodeJSON(w, result)
+	})
 	mux.HandleFunc("GET /api/tasks", func(w http.ResponseWriter, r *http.Request) {
 		if !currentUser(r).Admin {
 			http.Error(w, "需要管理员权限", 403)
@@ -595,19 +643,17 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			http.Error(w, "任务页码或起始编号无效", http.StatusBadRequest)
 			return
 		}
+		start := time.Now()
 		history, total, err := jobs.History(r.Context(), scan.HistoryWindow{Page: page, Before: before})
+		obs.Note(r.Context(), obs.Elapsed("history_ms", start))
 		if err != nil {
 			obs.Fail(w, err, "无法读取任务记录", 500)
 			return
 		}
-		sources, err := lib.Sources()
+		active, err := taskLibraries()
 		if err != nil {
 			obs.Fail(w, err, "无法读取书库", 500)
 			return
-		}
-		active := make(map[string]bool, len(sources))
-		for _, source := range sources {
-			active[source.ID] = true
 		}
 		type taskStatus struct {
 			scan.Job

@@ -1,24 +1,35 @@
 <script setup lang="ts">
 import {ref, watch} from 'vue'
-import {taskHistory} from './library'
+import {taskStatus} from './library'
 import {user} from './session'
 
 const props = defineProps<{active:boolean; fallback:string}>()
 const emptyShelfScanning = ref(false)
 watch(() => props.active ? user.value : undefined, async (owner, _, onCleanup) => {
   emptyShelfScanning.value = false
-  if (!owner) return
+  if (!owner?.admin) return
   const controller = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
+  let fetching = false
+  document.addEventListener('visibilitychange', refresh)
   onCleanup(() => {
+    document.removeEventListener('visibilitychange', refresh)
     controller.abort()
     clearTimeout(timer)
   })
   async function refresh() {
-    const tasks = await taskHistory({signal:controller.signal, retryTransient:true}).catch(() => undefined)
-    if (controller.signal.aborted) return
-    if (tasks) emptyShelfScanning.value = tasks.items.some(task => task.state === 'running')
-    if (emptyShelfScanning.value) timer = setTimeout(refresh, 3000)
+    clearTimeout(timer)
+    if (document.hidden || fetching) return
+    fetching = true
+    try {
+      const task = await taskStatus({signal:controller.signal, retryTransient:true})
+      if (!controller.signal.aborted) emptyShelfScanning.value = task?.state === 'running'
+    } catch {
+      // A transient failure does not end a known scan.
+    } finally {
+      fetching = false
+      if (!controller.signal.aborted && !document.hidden && emptyShelfScanning.value) timer = setTimeout(refresh, 3000)
+    }
   }
   await refresh()
 }, {immediate:true})

@@ -2,7 +2,7 @@
 import LoadingIndicator from './LoadingIndicator.vue'
 import {RefreshCw} from '@lucide/vue'
 import {computed, ref, shallowRef, watch} from 'vue'
-import {taskHistory, scan, scanning, scanStateLabels, taskProgress, taskTitle, type ScanJob} from './library'
+import {taskHistory, taskStatus, scan, scanning, scanStateLabels, taskProgress, taskTitle, type ScanJob} from './library'
 import {user} from './session'
 
 const reasonLabels: Record<string, string> = {
@@ -121,6 +121,23 @@ watch(user, (owner, _, cleanup) => {
     fetching = true
     clearTimeout(timer)
     try {
+      if (loaded.value && !error.value) {
+        const latest = await taskStatus({signal})
+        if (signal.aborted) return
+        // Removing a library does not create a job. Update older rows too.
+        const active = latest?.activeLibraries
+        if (active && tasks.value.some(t => t.libraryId && !t.libraryRemoved && !active[t.libraryId])) {
+          tasks.value = tasks.value.map(t => t.libraryId && !active[t.libraryId] ? {...t, libraryRemoved:true} : t)
+        }
+        const first = tasks.value[0]
+        if (!latest && !first) return
+        if (latest && latest.id === first?.id && latest.state === first.state) {
+          if (latest.state === 'running') {
+            tasks.value = [{...first,progress:latest.progress},...tasks.value.slice(1)]
+          }
+          return
+        }
+      }
       const {items, total:count} = await taskHistory({signal})
       if (signal.aborted) return
       // Only the newest batch changes. Keep the older tail at the overlap.

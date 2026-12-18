@@ -1234,7 +1234,7 @@ async function verifyOPDSCollectionPages(admin, reader, base, temp, primary, pri
     if (request.method() === 'POST' && request.url() === base + '/api/library/scan') starts++
   }
   admin.on('request', countStarts)
-  await admin.route('**/api/tasks', route => route.fulfill({status:503}), {times:1})
+  await admin.route('**/api/tasks/status?jobId=*', route => route.fulfill({status:503}), {times:1})
   await admin.getByRole('button', {name:'扫描全部书库', exact:true}).click()
   await admin.getByRole('status').filter({hasText:'扫描完成，书库中有 ' + (before.length + visible.length + 2) + ' 本书'}).waitFor({timeout:6000})
   admin.off('request', countStarts)
@@ -2190,19 +2190,20 @@ with sqlite3.connect(sys.argv[1]) as db:
       const total=await admin.locator('.tasks-count').filter({hasText:'条任务记录'}).innerText()
       assert.match(total,/共 502 条/)
       let taskPolls = 0
-      admin.on('request',r=>{ if (r.url()===base+'/api/tasks') taskPolls++ })
+      admin.on('request',r=>{ if (r.url().startsWith(base+'/api/tasks')) taskPolls++ })
       await admin.evaluate(()=>{
         Object.defineProperty(document,'hidden',{value:true,configurable:true})
         document.dispatchEvent(new Event('visibilitychange'))
       })
       await delay(2200)
       assert.equal(taskPolls,0,'任务页在后台仍在刷新')
-      const visibleRefresh=admin.waitForResponse(r=>r.url()===base+'/api/tasks')
+      const visibleRefresh=admin.waitForResponse(r=>r.url()===base+'/api/tasks/status')
       await admin.evaluate(()=>{
         delete document.hidden
         document.dispatchEvent(new Event('visibilitychange'))
       })
       await visibleRefresh
+      assert.equal(taskPolls,1,'恢复可见时未变的任务只读最新状态')
       const rows=admin.locator('.task-row')
       assert.equal(await admin.locator('.catalog-pagination').count(),0,'任务列表不应分页')
       assert.equal(await rows.count(),50)
@@ -2228,7 +2229,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       await rows.last().scrollIntoViewIfNeeded()
       assert.equal(older.length,11,'到底后应停止加载')
       assert(await admin.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
-      await admin.route('**/api/tasks', r=>r.fulfill({status:403}), {times:1})
+      await admin.route('**/api/tasks/status', r=>r.fulfill({status:403}), {times:1})
       await admin.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
       await admin.locator('.tasks-page [role="alert"]').waitFor()
       assert.equal(await rows.count(),0,'失去管理员权限后清空已加载的任务')
@@ -3746,11 +3747,11 @@ with sqlite3.connect(sys.argv[1]) as db:
       const title = '分批入库样书'
       fs.copyFileSync(path.join(libraryPath, 'Fern Valley.cbz'), path.join(libraryPath, title + '.cbz'))
       let holdCompletion = true
-      await admin.route('**/api/tasks', async route => {
+      await admin.route('**/api/tasks/status?jobId=*', async route => {
         const response = await route.fetch()
-        const tasks = await response.json()
-        if (holdCompletion && tasks[0]) tasks[0].state = 'running'
-        await route.fulfill({response, json:tasks})
+        const task = await response.json()
+        if (holdCompletion) task.state = 'running'
+        await route.fulfill({response, json:task})
       })
       const scanButton = admin.getByRole('button', {name:'扫描全部书库', exact:true})
       await scanButton.click()
@@ -3763,15 +3764,15 @@ with sqlite3.connect(sys.argv[1]) as db:
     if (process.argv.includes('--empty-shelf-scan')) {
       await admin.locator('.volume-card .card').first().waitFor()
       await admin.route(/\/api\/books\?/, route => route.fulfill({json:{items:[], total:0}}))
-      await admin.route('**/api/tasks', route => route.fulfill({json:[{state:'running', id:1}]}))
-      await admin.route('**/api/tasks', route => route.fulfill({status:503}), {times:1})
+      await admin.route('**/api/tasks/status', route => route.fulfill({json:{state:'running', id:1}}))
+      await admin.route('**/api/tasks/status', route => route.fulfill({status:503}), {times:1})
       await admin.reload()
       await admin.getByRole('link', {name:'查看扫描进度', exact:true}).waitFor({timeout:4000})
       await admin.route(/\/api\/series\?/, route => route.fulfill({json:{items:[], total:0}}))
       await admin.getByRole('link', {name:'按系列浏览'}).click()
       await admin.getByRole('link', {name:'查看扫描进度', exact:true}).waitFor({timeout:4000})
-      await admin.unroute('**/api/tasks')
-      await admin.route('**/api/tasks', route => route.fulfill({json:[{state:'done', id:1}]}))
+      await admin.unroute('**/api/tasks/status')
+      await admin.route('**/api/tasks/status', route => route.fulfill({json:{state:'done', id:1}}))
       await admin.getByText('没有找到系列', {exact:true}).waitFor({timeout:6000})
       return
     }
@@ -3973,6 +3974,10 @@ with sqlite3.connect(sys.argv[1]) as db:
       const job = await (await admin.request.post(base+'/api/library/scan?library='+source.id)).json()
       await admin.waitForFunction(async id => (await (await fetch('/api/tasks')).json()).some(task => task.id === id && task.state === 'warning'), job.id)
       fs.renameSync(directory+'-offline', directory)
+      const taskTab = await browser.newPage({storageState:await admin.context().storageState()})
+      await taskTab.goto(base+'/#/tasks')
+      const openTask = taskTab.locator('.task-row').filter({has:taskTab.getByText('#'+job.id, {exact:true})})
+      await openTask.getByRole('button', {name:'重试'}).waitFor()
       await admin.setViewportSize({width:320,height:568})
       await admin.goto(base+'/#/manage/libraries')
       await admin.reload()
@@ -3983,6 +3988,10 @@ with sqlite3.connect(sys.argv[1]) as db:
       await admin.getByRole('button', {name:'移除',exact:true}).click()
       await admin.getByRole('button', {name:'确认移除',exact:true}).click()
       await admin.getByRole('link', {name:'可移除书库',exact:true}).first().waitFor({state:'hidden'})
+      await taskTab.evaluate(()=>document.dispatchEvent(new Event('visibilitychange')))
+      await openTask.getByText('书库已移除', {exact:true}).waitFor({timeout:3000})
+      assert.equal(await openTask.getByRole('button').count(),0)
+      await taskTab.close()
       assert(bytes.equals(fs.readFileSync(file)))
       assert.equal((await admin.request.get(base+'/api/books/'+old.id+'/progress')).status(),404)
       const updated = (await (await admin.request.get(base+'/api/readlists')).json()).find(item => item.id === created.id)
@@ -7470,7 +7479,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     fs.utimesSync(changedFile, changedTime, changedTime)
     let releaseStatus
     const holdStatus = new Promise(resolve => { releaseStatus = resolve })
-    await admin.route('**/api/tasks', async route => {
+    await admin.route('**/api/tasks/status?jobId=*', async route => {
       await holdStatus
       await route.continue()
     }, {times:1})
@@ -7794,7 +7803,7 @@ assert os.stat(sys.argv[1]).st_size != old.st_size
     let releaseTask, taskFetched
     const holdTask = new Promise(resolve => { releaseTask = resolve })
     const fetchedTask = new Promise(resolve => { taskFetched = resolve })
-    await reader.route('**/api/tasks', async route => {
+    await reader.route('**/api/tasks/status?jobId=*', async route => {
       assert((await route.fetch()).ok())
       taskFetched()
       await holdTask
@@ -7834,8 +7843,8 @@ assert os.stat(sys.argv[1]).st_size != old.st_size
     await reader.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))))
     assert(await reader.getByRole('link', {name:'当前库名', exact:true}).isVisible(), '上一账号的改名响应覆盖了当前书库')
     let pollingRequests = 0
-    reader.on('request', req => { if (req.url() === base + '/api/tasks') pollingRequests++ })
-    const taskDelivered = reader.waitForResponse(r => r.url() === base + '/api/tasks')
+    reader.on('request', req => { if (req.url().startsWith(base + '/api/tasks/status?jobId=')) pollingRequests++ })
+    const taskDelivered = reader.waitForResponse(r => r.url().startsWith(base + '/api/tasks/status?jobId='))
     releaseTask()
     await taskDelivered
     // Cover the one-second backoff after a failed scan poll.

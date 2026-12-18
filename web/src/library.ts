@@ -161,23 +161,35 @@ export function taskProgress(progress: NonNullable<ScanJob['progress']>) {
  return progress.libraryName ? progress.libraryName + ' · ' + phase : phase
 }
 
-export async function taskHistory({before, signal, retryTransient = false}: {
- before?:number; signal?:AbortSignal; retryTransient?:boolean
+export async function taskHistory({before, signal}: {
+ before?:number; signal?:AbortSignal
 } = {}): Promise<{items:ScanJob[];total:number}> {
+ const response = await fetch(before ? '/api/tasks?before='+before : '/api/tasks', {signal})
+ if (!response.ok) throw response
+ const items:ScanJob[] = await response.json()
+ return {items,total:Number(response.headers.get('X-Total-Count') ?? items.length)}
+}
+
+type TaskStatus = Pick<ScanJob,'id'|'state'|'progress'> & {
+ books:number; opened:number; unindexed:number; activeLibraries?:Record<string,boolean>
+}
+
+export async function taskStatus({id, signal, retryTransient = false}: {
+ id?:number; signal?:AbortSignal; retryTransient?:boolean
+} = {}): Promise<TaskStatus | undefined> {
  const owner = user.value
  try {
-  const response = await fetch(before ? '/api/tasks?before='+before : '/api/tasks', {signal})
-  if (response.ok) {
-   const items:ScanJob[] = await response.json()
-   return {items,total:Number(response.headers.get('X-Total-Count') ?? items.length)}
-  }
+  const response = await fetch('/api/tasks/status'+(id === undefined ? '' : '?jobId='+id), {signal})
+  if (response.status === 204) return
+  if (response.ok) return await response.json()
   if (!retryTransient || response.status < 500) throw response
  } catch (error) {
   if (!retryTransient || !(error instanceof TypeError)) throw error
  }
  await new Promise(resolve => setTimeout(resolve, 1000))
  if (owner !== user.value) throw Error('登录会话已切换')
- return taskHistory({before, signal})
+ signal?.throwIfAborted()
+ return taskStatus({id, signal})
 }
 
 interface CatalogVersion {version:string; workVersion:number}
@@ -200,7 +212,7 @@ async function readCatalogVersion(signal?: AbortSignal): Promise<CatalogVersion>
 }
 
 export async function checkCatalogVersion(signal?: AbortSignal) {
- if (!scanning.value) await refreshCatalogVersion(signal)
+ if (!scanning.value) return refreshCatalogVersion(signal)
 }
 
 async function refreshCatalogVersion(signal?: AbortSignal) {
@@ -211,13 +223,15 @@ async function refreshCatalogVersion(signal?: AbortSignal) {
   if (next.workVersion !== catalog.workVersion) {
    catalog = next
    workRevision.value++
+   return true
   }
-  return
+  return false
  }
  if (!await load(signal) || signal?.aborted || owner !== user.value) return
  catalog = next
  coverScanRevision.value++
  completedScan.value++
+ return true
 }
 
 export async function initializeCatalogVersion() {
@@ -258,20 +272,19 @@ export async function scan(retryFailed = false, libraryId?: string, kind?: Maint
   jobID=job.id
   message.value='正在扫描书库，可在后台任务中查看结果'
   while (owner === user.value) {
-   const task=(await taskHistory({retryTransient:true})).items.find(item=>item.id===jobID)
+   const task=await taskStatus({id:jobID,retryTransient:true})
    if (owner !== user.value) return
-   if(!task)throw Error()
+   if(!task || task.id!==jobID)throw Error()
    if(task.state!=='running'){
-    const newArchives = task.report.openReasons?.unindexed ?? 0
-    if (task.report.opened > newArchives) coverScanRevision.value++
+    if (task.opened > task.unindexed) coverScanRevision.value++
     await initializeCatalogVersion()
     if (owner !== user.value) return
     await load()
     if (owner !== user.value) return
     completedScan.value++
     if(task.state==='done'){
-     const scope = task.directory ? '目录 ' + task.directory + ' ' : task.libraryName || '书库'
-     message.value='扫描完成，'+scope+'中有 '+task.report.books+' 本书'
+     const scope = directory ? '目录 ' + directory + ' ' : libraries.value.find(lib => lib.id === libraryId)?.name || '书库'
+     message.value='扫描完成，'+scope+'中有 '+task.books+' 本书'
     }else{
      message.value='书库扫描：'+scanStateLabels[task.state]+'，请在后台任务中查看详情'
     }

@@ -173,17 +173,21 @@ func describeAdministration(paths *apiPaths) {
 	op := g.add("POST libraries/{id}/import", adminOnly, "导入卷册文件", "series name", object{"mode": "copy", "source": "/data/source.cbz", "destinationName": "sample.cbz"}, 201, "服务器文件支持 copy、move、hardlink。直接上传时用 name 指定文件名，最大 2 GiB。返回新卷册")
 	op["requestBody"].(object)["content"].(object)["application/octet-stream"] = object{"schema": object{"type": "string", "format": "binary"}}
 	op.conflict()
-	op = g.add("POST library/scan", adminOnly, "发起扫描、元数据刷新或分析", "library directory kind retryFailed", nil, 202, "返回后台任务 id，请在 GET /api/tasks 按 id 查询结果。指定 directory 时，目录不存在、无法读取或经过符号链接会使任务失败，不会扩大扫描范围")
+	op = g.add("POST library/scan", adminOnly, "发起扫描、元数据刷新或分析", "library directory kind retryFailed", nil, 202, "返回后台任务 id，用 GET /api/tasks/status?jobId=编号 查询进度。指定 directory 时，目录不存在、无法读取或经过符号链接会使任务失败，不会扩大扫描范围")
 	op["responses"].(object)["404"] = object{"description": "书库不存在"}
 	op["responses"].(object)["409"] = object{"description": "已有扫描任务，请稍后重试"}
 	op = g.add("GET tasks", adminOnly, "查询后台任务", "page before", nil, 200, "按 id 降序返回任务数组，默认最近 50 条。用 before 接续读取时不含该编号，也可用 page 按页查询。两者同时传入返回 400。超出范围返回空数组。响应头 X-Total-Count 给出全部任务条数。单库任务含 libraryId，指定子目录时含 directory。state 为 running、done、warning、failed 或 interrupted。warning 表示存在异常，查看 report.errors 并按 source 核对目标卷册")
 	op["responses"].(object)["200"].(object)["headers"] = object{"X-Total-Count": object{"description": "任务总数", "schema": object{"type": "integer", "minimum": 0}}}
 	op.example([]object{{"id": 3, "libraryId": "A0000001", "libraryName": "漫画", "directory": "作者/星海", "state": "done", "started": int64(1800000000000), "finished": int64(1800000000150), "report": object{"directories": 1, "books": 2, "opened": 1, "errors": []string{}}}})
+	op = g.add("GET tasks/status", adminOnly, "查询单个任务进度", "jobId", nil, 200, "省略编号返回最新任务及 activeLibraries（当前书库编号到 true 的映射，用于更新历史任务的移除标记）。state 与任务列表一致，运行中可带 progress。结束后 books 为书库册数，opened 为打开的归档数，unindexed 为其中此前未索引的数量。要查看具体异常请读取任务列表。private, no-store")
+	op["responses"].(object)["204"] = object{"description": "没有任务或指定的任务不存在"}
+	op.example(object{"id": 3, "state": "running", "progress": object{"phase": "archives", "processed": 3, "total": 8}, "books": 0, "opened": 0, "unindexed": 0})
 	dashboard := g.add("GET admin/dashboard", adminOnly, "查看服务器看板", "window from until", nil, 200,
 		"管理员快照，private, no-store。时间戳为 Unix 毫秒，容量为字节。libraries 含服务端目录 path 及已发布的卷册、目录系列、原始页数和文件大小。cache 为磁盘图片库大小与预热状态。tasks 为最近 50 项，指定子目录时含 directory，issues 是报错条数，运行中可带 progress，跨库扫描按当前书库显示进度。"+
 			"process 含运行秒数、Go 堆对象、协程数和近 5 分钟的 10 秒采样。单核 CPU 为 100%，缺失指标省略。memory 对应最新样本，source 为 smaps 时返回匿名、可执行文件和其他映射，合计为该样本的 RSS。smaps_rollup 仅给总量，statm 为近似总量，unavailable 表示无数据。"+
 			"indexes 是书目、标签和推荐索引的估算大小。memoryCache 含封面与阅读图片的缓冲区容量和空闲归档索引的估算大小。两者用于估算 Go 堆占比，不能与 RSS 相加。"+
-			"traffic 从 minutes 首项 started 统计至 ended，接口汇总保留 90 天。bucketMinutes 为每段分钟数，30m 按分钟，24h 或指定范围按小时。from 和 until 需对齐整分钟。时间筛选只影响接口概况。routes 仅含匹配模板的 API 与阅读协议请求，排除看板和独立文档页。含失败、拒绝、取消、慢请求（≥500 ms）、写出正文字节及鉴权到处理器返回的平均和最长耗时（毫秒）。HEAD 归入对应 GET，正文为 0。")
+			"traffic 从 minutes 首项 started 统计至 ended，接口汇总保留 90 天。bucketMinutes 为每段分钟数，30m 按分钟，24h 或指定范围按小时。from 和 until 需对齐整分钟。时间筛选只影响接口概况。routes 仅含匹配模板的 API 与阅读协议请求，排除看板和独立文档页。含失败、拒绝、取消、慢请求（≥500 ms）、写出正文字节及鉴权到处理器返回的平均和最长耗时（毫秒）。HEAD 归入对应 GET，正文为 0。"+
+			"平均、最长和慢请求包含取消。p95Ms、p99Ms 为 latencySamples 次未取消请求的分桶估计（毫秒），无样本时为 0。canceledSamples 是有分类记录的取消次数，其中 slowCanceled 次达到慢请求阈值。升级前的记录只计入原指标。")
 	dashboard["responses"].(object)["406"] = object{"description": "不接受 gzip 或 identity 编码"}
 	dashboard.example(object{
 		"updated":     int64(1800000020000),

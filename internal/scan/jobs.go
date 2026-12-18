@@ -71,6 +71,16 @@ type JobSummary struct {
 	Issues int `json:"issues"`
 }
 
+// Status is the small part of a job used while polling and on completion.
+type Status struct {
+	ID        int64     `json:"id"`
+	State     string    `json:"state"`
+	Progress  *Progress `json:"progress,omitempty"`
+	Books     int       `json:"books"`
+	Opened    int       `json:"opened"`
+	Unindexed int       `json:"unindexed"`
+}
+
 type refreshFunc func(libraryID string, retryFailed bool, update func(Progress), directories ...string) (Report, error)
 
 type Jobs struct {
@@ -319,6 +329,38 @@ type jobReader interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
+func (j *Jobs) progress(id int64, state string) *Progress {
+	if live := j.live.Load(); state == "running" && live != nil && live.id == id {
+		return &live.progress
+	}
+	return nil
+}
+
+// Status reads one job by primary key, or the latest one when id is zero.
+// Keep file errors out of status responses even when the report is large.
+func (j *Jobs) Status(ctx context.Context, id int64) (*Status, error) {
+	query := `SELECT id,state,coalesce(json_extract(report,'$.books'),0),
+ coalesce(json_extract(report,'$.opened'),0),coalesce(json_extract(report,'$.openReasons.unindexed'),0)
+ FROM scan_jobs`
+	var args []any
+	if id != 0 {
+		query += " WHERE id=?"
+		args = append(args, id)
+	} else {
+		query += " ORDER BY id DESC LIMIT 1"
+	}
+	var s Status
+	err := j.reads.QueryRowContext(ctx, query, args...).Scan(&s.ID, &s.State, &s.Books, &s.Opened, &s.Unindexed)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	s.Progress = j.progress(s.ID, s.State)
+	return &s, nil
+}
+
 func (j *Jobs) readPage(ctx context.Context, db jobReader, window HistoryWindow, column string, dest any, add func(jobStatus) error) error {
 	query := "SELECT id,state,started,finished,library_id,library_name,kind,directory," + column + " FROM scan_jobs"
 	var args []any
@@ -338,9 +380,7 @@ func (j *Jobs) readPage(ctx context.Context, db jobReader, window HistoryWindow,
 		if err := rows.Scan(&job.ID, &job.State, &job.Started, &job.Finished, &job.LibraryID, &job.LibraryName, &job.Kind, &job.Directory, dest); err != nil {
 			return err
 		}
-		if live := j.live.Load(); job.State == "running" && live != nil && live.id == job.ID {
-			job.Progress = &live.progress
-		}
+		job.Progress = j.progress(job.ID, job.State)
 		if err := add(job); err != nil {
 			return err
 		}

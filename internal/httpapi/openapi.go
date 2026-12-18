@@ -120,7 +120,8 @@ func pathParam(path, name string) parameter {
 
 var queryDescriptions = map[string]string{
 	"keyId": "本人的密钥编号，可查询已撤销的密钥，默认全部", "before": "上一页返回的 next，读取更早的记录",
-	"from": "起始 Unix 毫秒，含该时刻。须与 until 一起使用，最多 25 小时", "until": "结束 Unix 毫秒，不含该时刻。须与 from 一起使用",
+	"jobId": "扫描任务编号，省略时查询最新任务",
+	"from":  "起始 Unix 毫秒，含该时刻。须与 until 一起使用，最多 25 小时", "until": "结束 Unix 毫秒，不含该时刻。须与 from 一起使用",
 	"window":    "30m 最近 30 个自然分钟，24h 最近 24 个自然小时，含当前时段。默认 30m，与 from、until 互斥",
 	"source":    "须同时指定一个 library。按库内相对文件路径精确匹配，区分大小写，含扩展名，如 星海/01.cbz。用 / 分隔，不含空段、点路径段、反斜杠或盘符。可重复传入最多 24 条，取并集，再与其他筛选取交集",
 	"directory": "须同时指定一个 library，仅普通扫描可用。递归扫描一个相对子目录，如 作者/星海。用 / 分隔，不含空段、点路径段、反斜杠或盘符。省略时扫描整个所选范围",
@@ -138,7 +139,7 @@ func queryParam(token string) parameter {
 	name, repeated := strings.CutSuffix(raw, "[]")
 	schema := object{"type": "string"}
 	switch name {
-	case "keyId", "before", "from", "until":
+	case "keyId", "jobId", "before", "from", "until":
 		schema = object{"type": "integer", "format": "int64", "minimum": 1}
 	case "window":
 		schema = object{"type": "string", "enum": []string{"30m", "24h"}, "default": "30m"}

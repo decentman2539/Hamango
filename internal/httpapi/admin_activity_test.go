@@ -98,6 +98,34 @@ func TestTaskPagesAndKeyActivity(t *testing.T) {
 		request(t, "GET", "/api/tasks?before=3", "session", sessions[1], 403)
 		request(t, "GET", "/api/tasks?page=2", "session", sessions[1], 403)
 	})
+	t.Run("status", func(t *testing.T) {
+		const path = "/api/tasks/status"
+		if _, err := db.Exec(`UPDATE scan_jobs SET report='{"books":17,"opened":9,"openReasons":{"unindexed":3},"errors":["private path"]}' WHERE id=1`); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			query                    string
+			id                       int
+			books, opened, unindexed int
+		}{
+			{"", 52, 0, 0, 0}, {"?jobId=1", 1, 17, 9, 3},
+		} {
+			w := request(t, "GET", path+tc.query, "session", sessions[0], 200)
+			var status struct {
+				ID, Books, Opened, Unindexed int
+				State                        string
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &status); err != nil || status.ID != tc.id || status.State != "done" ||
+				status.Books != tc.books || status.Opened != tc.opened || status.Unindexed != tc.unindexed || strings.Contains(w.Body.String(), "private") {
+				t.Errorf("unexpected status %s", w.Body)
+			}
+		}
+		request(t, "GET", path+"?jobId=53", "session", sessions[0], 204)
+		for _, q := range []string{"?jobId=", "?jobId=0", "?jobId=-1", "?jobId=1&jobId=2"} {
+			request(t, "GET", path+q, "session", sessions[0], 400)
+		}
+		request(t, "GET", path, "session", sessions[1], 403)
+	})
 	t.Run("activity", func(t *testing.T) {
 		const endpoint = "/api/me/api-keys"
 		start := time.Now().UnixMilli()
