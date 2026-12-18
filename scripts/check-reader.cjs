@@ -2085,6 +2085,12 @@ with ZipFile(sys.argv[1], 'a') as book:
       const library = board.getByRole('link',{name:/我的书库/})
       await library.waitFor()
       await board.getByRole('button',{name:'暂停自动刷新'}).click()
+      await library.getByText(libraryPath,{exact:true}).waitFor()
+      await board.getByRole('heading',{name:/书库分布/}).getByRole('link').click()
+      await admin.waitForURL('**/#/manage/libraries')
+      await admin.goBack()
+      await library.waitFor()
+      await board.getByRole('button',{name:'暂停自动刷新'}).click()
       await board.getByRole('button',{name:'卷册',exact:true}).click()
       await board.getByRole('img',{name:/卷册.*5 本/}).waitFor()
       await board.getByRole('button',{name:'系列',exact:true}).click()
@@ -2093,6 +2099,15 @@ with ZipFile(sys.argv[1], 'a') as book:
         const response = await route.fetch()
         const snapshot = await response.json()
         snapshot.process.samples = []
+        snapshot.process.memory = {source:'unavailable'}
+        snapshot.libraries[0].path = '/books/'+ '目录'.repeat(50)
+        const midnight = new Date(2026,11,18).getTime()
+        snapshot.traffic.ended = midnight + 3000
+        snapshot.traffic.minutes = [{started:midnight-5000,count:210,failed:2}]
+        snapshot.traffic.routes = Array.from({length:20},(_,i)=>({
+          route:'GET /api/widgets/'+String(i).padStart(2,'0'),count:i+1,avgMs:20-i,maxMs:500,
+          bytes:1000+i,slow:i===4?1:0,failed:i===6?2:0,rejected:0,canceled:0
+        }))
         snapshot.tasks = [{id:42, state:'running', started:snapshot.updated-1000, finished:0, issues:0,
           progress:{libraryName:'分库乙',phase:'archives',processed:2,total:11}}]
         await route.fulfill({response,json:snapshot})
@@ -2101,6 +2116,24 @@ with ZipFile(sys.argv[1], 'a') as book:
       await board.getByText('分库乙 · 归档 2/11').waitFor()
       await board.getByText('正在采样…').first().waitFor()
       await board.getByRole('button',{name:'暂停自动刷新'}).click()
+      const table = board.getByRole('table',{name:'接口明细'})
+      const firstRoute = table.locator('tbody button').first()
+      assert.equal(await table.locator('tbody button').count(),20)
+      assert.match(await firstRoute.innerText(),/19$/)
+      await board.getByText(/12\/17 23:59:55.*12\/18 00:00:03/).waitFor()
+      assert(await table.evaluate(t=>t.parentElement.scrollHeight>t.parentElement.clientHeight),'接口应在卡片内滚动')
+      for (const [label,first] of [['请求','00'],['平均耗时','00'],['失败','06'],['慢请求','04'],['响应流量','19'],['接口','00']]) {
+        await table.getByRole('button',{name:label,exact:true}).click()
+        assert((await firstRoute.innerText()).endsWith(first),label+' 排序')
+      }
+      await table.getByRole('button',{name:'平均耗时',exact:true}).press('Enter')
+      await table.getByRole('button',{name:'平均耗时',exact:true}).press('Enter')
+      assert.match(await firstRoute.innerText(),/19$/)
+      await firstRoute.click()
+      await table.getByText(/最长 500 ms/).waitFor()
+      await admin.setViewportSize({width:320,height:810})
+      assert(await admin.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'窄屏长路径与接口表横向溢出')
+      await admin.setViewportSize({width:1327,height:810})
       await admin.route('**/api/admin/dashboard',r=>r.fulfill({status:503}),{times:1})
       await refresh.click()
       await board.getByRole('alert').waitFor()
@@ -2117,7 +2150,7 @@ with ZipFile(sys.argv[1], 'a') as book:
         await admin.setViewportSize({width,height:810})
         assert(await admin.evaluate(()=>document.documentElement.scrollWidth<=innerWidth), '看板横向溢出 '+width)
       }
-      await board.getByRole('link',{name:'查看全部任务'}).click()
+      await board.getByRole('heading',{name:/后台任务/}).getByRole('link').click()
       await admin.waitForURL('**/#/tasks')
       await admin.goBack()
       await library.waitFor()

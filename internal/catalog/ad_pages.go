@@ -205,7 +205,9 @@ func (lib *Library) SetAdPages(ctx context.Context, id, version string, previous
 		return err
 	}
 	lib.mu.Lock()
-	lib.books[lib.byID[id]].ads = mask
+	book := &lib.books[lib.byID[id]]
+	lib.bookPayloadBytes += mask.payloadBytes() - book.ads.payloadBytes()
+	book.ads = mask
 	lib.version = strconv.FormatInt(time.Now().UnixNano(), 36)
 	lib.booksChanged(id)
 	lib.mu.Unlock()

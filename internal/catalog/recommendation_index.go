@@ -23,7 +23,7 @@ type recommendationInput struct {
 type indexedBook struct {
 	recommendationInput
 	slot                                     int
-	periodical, taggedSeries                 bool
+	periodical, taggedSeries, sharedLabels   bool
 	characterKey, branch, chapter, storyTail string
 	key, stem, searchTitle                   string
 	workID, workName, workOrder              string
@@ -99,6 +99,7 @@ type recommendationIndex struct {
 	postings      map[string][]*indexedBook
 	manual        map[string][]ManualSeries
 	works         map[string][]*indexedBook
+	payloadBytes  int64
 	links         map[string][]workLink
 	editions      editionLinks
 	matchWake     chan struct{}
@@ -199,12 +200,17 @@ func (idx *recommendationIndex) changes(lib *Library, reset bool, dirty map[stri
 }
 
 // Postings have separate namespaces for title pairs, creators, and tags.
-func addPostings(lists map[string][]*indexedBook, b *indexedBook) {
+func addPostings(lists map[string][]*indexedBook, b *indexedBook) int64 {
+	var growth int64
 	for _, keys := range [][]string{b.pairs, b.creators, b.tags} {
 		for _, k := range keys {
-			lists[k] = append(lists[k], b)
+			list := lists[k]
+			next := append(list, b)
+			growth += sliceBytes(next) - sliceBytes(list)
+			lists[k] = next
 		}
 	}
+	return growth
 }
 
 // Prepare replacement lists outside the publication lock. Each affected
@@ -215,13 +221,14 @@ func (idx *recommendationIndex) publish(ctx context.Context, updates, retained [
 	// Non-credit label changes do not affect the identity used by the matcher.
 	// Keep the book pointer and publish only its protected label fields.
 	var labels []*indexedBook
+	var payloadBytes int64
 	rematch := rebuild
 	if rebuild {
 		// Keep consecutive records together in hot posting lists.
 		add := func(b *indexedBook) {
 			b.slot = len(books)
 			books[b.id] = b
-			addPostings(lists, b)
+			payloadBytes += b.payloadBytes() + addPostings(lists, b)
 		}
 		for _, b := range updates {
 			add(b)
@@ -232,6 +239,7 @@ func (idx *recommendationIndex) publish(ctx context.Context, updates, retained [
 			add(&copy)
 		}
 	} else {
+		payloadBytes = idx.payloadBytes
 		slot := len(idx.books)
 		for _, b := range updates {
 			books[b.id] = b
@@ -242,6 +250,9 @@ func (idx *recommendationIndex) publish(ctx context.Context, updates, retained [
 					old.characterKey == b.characterKey && old.taggedSeries == b.taggedSeries {
 					labels = append(labels, b)
 					books[b.id] = old
+					payloadBytes += b.labelBytes() - old.labelBytes()
+				} else {
+					payloadBytes += b.payloadBytes() - old.payloadBytes()
 				}
 				for _, keys := range [][]string{old.pairs, old.creators, old.tags} {
 					for _, k := range keys {
@@ -249,6 +260,7 @@ func (idx *recommendationIndex) publish(ctx context.Context, updates, retained [
 					}
 				}
 			} else {
+				payloadBytes += b.payloadBytes()
 				b.slot = slot
 				slot++
 			}
@@ -265,9 +277,19 @@ func (idx *recommendationIndex) publish(ctx context.Context, updates, retained [
 				}
 			}
 			lists[k] = kept
+			payloadBytes -= sliceBytes(old)
+			if len(kept) > 0 {
+				payloadBytes += sliceBytes(kept)
+			}
 		}
 	}
 	works := idx.changedWorks(books, rebuild)
+	for id, group := range works {
+		payloadBytes += sliceBytes(group)
+		if !rebuild {
+			payloadBytes -= sliceBytes(idx.works[id])
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -278,7 +300,7 @@ func (idx *recommendationIndex) publish(ctx context.Context, updates, retained [
 	}
 	for _, b := range labels {
 		old := idx.books[b.id]
-		old.tags, old.labels = b.tags, b.labels
+		old.tags, old.labels, old.sharedLabels = b.tags, b.labels, b.sharedLabels
 	}
 	if rematch {
 		idx.matchRevision++
@@ -310,9 +332,10 @@ func (idx *recommendationIndex) publish(ctx context.Context, updates, retained [
 			}
 		}
 		for _, b := range updates {
-			addPostings(idx.postings, books[b.id])
+			payloadBytes += addPostings(idx.postings, books[b.id])
 		}
 	}
+	idx.payloadBytes = payloadBytes
 	return nil
 }
 
@@ -351,6 +374,7 @@ func (s *Tags) buildRecommendations(ctx context.Context, lib *Library, reset boo
 		for i, in := range group {
 			if tags, ok := labels[in.id]; ok {
 				updates[offset+i] = indexRecommendation(in, tags)
+				updates[offset+i].sharedLabels = true
 				reused++
 				continue
 			}

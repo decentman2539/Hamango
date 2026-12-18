@@ -23,8 +23,8 @@ function started(at:number) {
 <template>
   <section class="panel">
     <div class="panel-heading">
-      <h2>后台任务</h2>
-      <RouterLink class="more" to="/tasks" aria-label="查看全部任务">查看全部 <ChevronRight :size="14"/></RouterLink>
+      <h2><RouterLink to="/tasks" title="查看全部任务">后台任务<ChevronRight :size="16" aria-hidden="true"/></RouterLink></h2>
+      <span v-if="tasks.length" title="最近已结束任务的累计耗时，不含中断任务">累计耗时 {{ duration(finishedTime) }}</span>
     </div>
     <div v-if="warm.running" class="warm">
       封面预热 · {{ warm.checked }} / {{ warm.total }} <span v-if="warm.failed" class="bad">失败 {{ warm.failed }}</span>
@@ -39,7 +39,7 @@ function started(at:number) {
         <span :class="{warning:issues}">{{ issues }} 需关注</span>
       </div>
       <ul>
-        <li v-for="task in tasks.slice(0,5)" :key="task.id">
+        <li v-for="task in tasks" :key="task.id">
           <component :is="icons[task.state]" :size="18" :class="task.state" aria-hidden="true"/>
           <div class="info">
             <strong>{{ taskTitle(task) }}</strong>
@@ -53,9 +53,6 @@ function started(at:number) {
           <span :class="task.state">{{ scanStateLabels[task.state] }}</span>
         </li>
       </ul>
-      <div v-if="finishedTime" class="total muted">
-        <span>已结束任务累计耗时</span><b>{{ duration(finishedTime) }}</b>
-      </div>
     </template>
   </section>
 </template>
@@ -65,15 +62,13 @@ function started(at:number) {
 .warm {margin-bottom:8px;}
 progress {flex:1; accent-color:var(--accent); max-width:100%; height:6px;}
 .summary span:first-child {margin-right:auto;}
-ul {list-style:none; padding:0; margin:6px 0 0;}
+ul {list-style:none; padding:0; margin:6px 0 0; overflow:auto; max-height:420px;}
 li {display:grid; grid-template-columns:18px 1fr auto; align-items:center; gap:10px; padding:12px 0; font-size:13px;}
 li:last-child {padding-bottom:0;}
 li + li {border-top:1px solid var(--line);}
 .info {min-width:0;}
 strong {font-size:14px; font-weight:550; overflow-wrap:anywhere;}
 .meta {margin-top:3px; font-size:12px; color:var(--muted); display:flex; gap:2px 10px; flex-wrap:wrap; overflow-wrap:anywhere;}
-.total {display:flex; justify-content:space-between; margin-top:18px; border-top:1px solid var(--line); padding-top:14px;}
-.total b {font-weight:550; color:var(--text-primary);}
 .done {color:var(--good);}
 .warning,.interrupted {color:var(--accent-hover);}
 .failed {color:var(--bad);}

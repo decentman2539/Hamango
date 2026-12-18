@@ -65,8 +65,61 @@ func TestRecentTrafficRoutes(t *testing.T) {
 	if logs := records(t, &out, "http.summary"); len(logs) != 7 {
 		t.Fatalf("expected all registered routes, including dashboard, in logs: %s", out.String())
 	}
-	if data, err := json.Marshal(RecentTraffic()); err != nil || string(data) != `{"minutes":[],"routes":[]}` {
+	if data, err := json.Marshal(RecentTraffic()); err != nil || string(data) != `{"ended":0,"minutes":[],"routes":[]}` {
 		t.Fatalf("without logger: %s, %v", data, err)
+	}
+}
+
+func TestTrafficResponseBodyAndDuration(t *testing.T) {
+	var out bytes.Buffer
+	stop := Start(&out, "info")
+	mux := NewMux()
+	mux.HandleFunc("GET /api/books/{id}", func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		time.Sleep(2 * time.Millisecond)
+		io.Copy(w, io.LimitReader(strings.NewReader("abcdef"), 3))
+	})
+	server := httptest.NewServer(HTTP(mux))
+	defer server.Close()
+	for _, method := range []string{"GET", "HEAD"} {
+		r, err := http.NewRequest(method, server.URL+"/api/books/1", nil)
+		if err != nil {
+			stop()
+			t.Fatal(err)
+		}
+		resp, err := server.Client().Do(r)
+		if err != nil {
+			stop()
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil || method == "GET" && string(body) != "abc" || method == "HEAD" && len(body) != 0 {
+			stop()
+			t.Fatalf("%s body %q: %v", method, body, err)
+		}
+	}
+	got := RecentTraffic()
+	stop()
+	if len(got.Routes) != 1 || got.Routes[0].Count != 2 || got.Routes[0].Bytes != 3 || got.Routes[0].AvgMS < 2 || got.Routes[0].MaxMS < got.Routes[0].AvgMS {
+		t.Errorf("GET and HEAD should count only transmitted bodies and include work after headers: %+v", got)
+	}
+	if logs := records(t, &out, "http.summary"); len(logs) != 1 || logs[0]["bytes"] != float64(3) || len(records(t, &out, "http.request")) != 0 {
+		t.Fatal(out.String())
+	}
+}
+
+func TestTrafficSnapshotTimeAndPrecision(t *testing.T) {
+	start := time.Unix(1700000000, 0)
+	l := &logger{started: start, totals: make(routeTotals)}
+	l.totals["GET /api/books"] = &summary{timing: timing{count: 2, total: 1501, longest: 999}}
+	got := l.recentTraffic(start.Add(12345 * time.Millisecond))
+	if len(got.Routes) != 1 || got.Routes[0].AvgMS != 0.0007505 || got.Routes[0].MaxMS != 0.000999 {
+		t.Errorf("sub-microsecond precision lost: %+v", got)
+	}
+	data, err := json.Marshal(got)
+	if err != nil || !bytes.Contains(data, []byte(`"ended":1700000012345`)) {
+		t.Errorf("snapshot end: %s, %v", data, err)
 	}
 }
 

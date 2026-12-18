@@ -204,6 +204,24 @@ type readingCache struct {
 
 func (c *Covers) clearPageMemory() { c.reading.clear() }
 
+type MemoryCache struct {
+	CardBytes    int   `json:"cardBytes"`
+	PageBytes    int   `json:"pageBytes"`
+	ArchiveBytes int64 `json:"archiveBytes"`
+}
+
+// MemoryCache reports retained image buffer capacities and idle archive
+// weights. Original-page decisions have no image buffer.
+func (c *Covers) MemoryCache() MemoryCache {
+	return MemoryCache{CardBytes: c.cards.bufferBytes(), PageBytes: c.reading.bufferBytes(), ArchiveBytes: archive.IdleIndexBytes()}
+}
+
+func (c *readingCache) bufferBytes() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.bytes
+}
+
 func (c *readingCache) clear() {
 	c.mu.Lock()
 	defer c.mu.Unlock()

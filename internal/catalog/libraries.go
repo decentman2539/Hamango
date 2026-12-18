@@ -101,6 +101,7 @@ func (lib *Library) Sources() ([]Source, error) {
 type LibraryStats struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
+	Path   string `json:"path"`
 	Books  int    `json:"books"`
 	Series int    `json:"series"`
 	Bytes  int64  `json:"bytes"`
@@ -120,7 +121,7 @@ func (lib *Library) LibraryStats() ([]LibraryStats, error) {
 	stats := make([]LibraryStats, len(sources))
 	for i, source := range sources {
 		stats[i] = totals[source.ID]
-		stats[i].ID, stats[i].Name = source.ID, source.Name
+		stats[i].ID, stats[i].Name, stats[i].Path = source.ID, source.Name, source.Path
 	}
 	return stats, nil
 }

@@ -2,18 +2,15 @@
 import {computed, ref} from 'vue'
 import {ChevronRight} from '@lucide/vue'
 import {formatBytes, libraryPath} from './library'
-import {number, type LibraryStats} from './serverDashboard'
+import {number, share, type LibraryStats} from './serverDashboard'
 
-const props = defineProps<{libraries:LibraryStats[]; totals:Omit<LibraryStats,'name'|'id'>}>()
+const props = defineProps<{libraries:LibraryStats[]; totals:Omit<LibraryStats,'name'|'id'|'path'>}>()
 const labels = {bytes:'占用', books:'卷册', series:'系列'}
 const metric = ref<keyof typeof labels>('bytes')
 const colors = ['#ffb454','#61d9bc','#a99bff','#70baff','#ff8597','#f5dc79','#72d5ef']
 const focus = ref('')
 const total = computed(() => props.totals[metric.value])
 const format = (n:number) => metric.value === 'bytes' ? formatBytes(n) : number(n) + (metric.value === 'books' ? ' 本' : ' 个')
-function share(n:number) {
-  return n > 0 && n < .1 ? '<0.1%' : n < 100 && n > 99.9 ? '>99.9%' : Number(n.toFixed(1))+'%'
-}
 const rows = computed(() => {
   let offset = 0
   return [...props.libraries].sort((a,b)=>b.bytes-a.bytes).map((library, i) => {
@@ -29,7 +26,10 @@ const active = computed(() => rows.value.find(row => row.library.id === focus.va
 <template>
   <section class="panel distribution">
     <div class="panel-heading">
-      <h2>书库分布 <span class="muted">{{ libraries.length }} 个库</span></h2>
+      <h2>
+        <RouterLink to="/manage/libraries" title="管理书库">书库分布<ChevronRight :size="16" aria-hidden="true"/></RouterLink>
+        <span class="muted">{{ libraries.length }} 个库</span>
+      </h2>
       <div class="switch" role="group" aria-label="书库统计指标">
         <button v-for="(name,key) in labels" :key="key" type="button" :aria-pressed="metric === key"
                 @click="metric = key">{{ name }}</button>
@@ -59,6 +59,7 @@ const active = computed(() => rows.value.find(row => row.library.id === focus.va
           <strong>{{ l.name }}</strong>
           <b>{{ format(l[metric]) }}</b>
           <span>{{ share(percent) }}</span>
+          <small class="path" :title="l.path"><template v-for="(part,i) in l.path.split(/(?<=[/\\])/)" :key="i">{{ part }}<wbr></template></small>
           <small>
             <template v-if="metric !== 'bytes'">{{ formatBytes(l.bytes) }} · </template>
             <template v-if="metric !== 'books'">{{ number(l.books) }} 本 · </template>
@@ -68,10 +69,6 @@ const active = computed(() => rows.value.find(row => row.library.id === focus.va
         </RouterLink>
         <span v-if="!rows.length" class="muted">暂无书库</span>
       </div>
-    </div>
-    <div class="foot">
-      <span>{{ metric === 'series' ? '目录系列不含散本' : '按已收录的文件统计' }}</span>
-      <RouterLink class="more" to="/manage/libraries">管理书库 <ChevronRight :size="14"/></RouterLink>
     </div>
   </section>
 </template>
@@ -88,8 +85,8 @@ const active = computed(() => rows.value.find(row => row.library.id === focus.va
 .ring div {position:absolute; pointer-events:none; width:68%; text-align:center;}
 .ring strong {display:block; font-size:clamp(16px,3.5cqi,24px); letter-spacing:-.04em;}
 .ring span {display:block; color:var(--muted); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
-.libraries {flex:1; min-width:0; max-height:290px; overflow:auto;}
-.libraries a {display:grid; grid-template-columns:9px minmax(0,1fr) auto 55px; align-items:center; padding:10px 6px; gap:3px 9px;}
+.libraries {flex:1; min-width:0; max-height:355px; overflow:auto;}
+.libraries a {display:grid; grid-template-columns:9px minmax(0,1fr) auto 55px; align-items:center; padding:14px 6px; gap:5px 9px;}
 .libraries a + a {border-top:1px solid var(--line);}
 .libraries a.highlight {background:var(--bg-elevated);}
 .libraries i {width:9px; height:9px; background:var(--color); border-radius:3px;}
@@ -97,8 +94,7 @@ const active = computed(() => rows.value.find(row => row.library.id === focus.va
 .libraries b {font-size:14px; font-weight:600;}
 .libraries span {color:var(--color); font-size:13px; text-align:right;}
 .libraries small {grid-column:2/-1; color:var(--muted); font-size:12px;}
-.foot {border-top:1px solid var(--line); padding-top:13px; margin-top:6px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:6px; color:var(--muted); font-size:12px;}
-.more {font-size:13px; color:var(--text-secondary);}
+.libraries .path {overflow-wrap:anywhere; color:var(--text-secondary); font-family:monospace;}
 @container (max-width:480px) {
   .distribution-body {flex-direction:column; gap:8px;}
   .ring {width:154px;}

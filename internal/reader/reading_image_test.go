@@ -134,6 +134,22 @@ func TestReadingCacheBounds(t *testing.T) {
 	}
 }
 
+func TestMemoryCacheAccountsForEvictionAndClear(t *testing.T) {
+	c := &Covers{}
+	c.cards.put("cover", make([]byte, 1, 1024))
+	c.reading.put("first", make([]byte, 5<<20))
+	c.reading.put("second", make([]byte, 4<<20))
+	c.reading.put("second", make([]byte, 1024))
+	c.reading.put("original", nil)
+	if got := c.MemoryCache(); got.CardBytes != 1024 || got.PageBytes != 4<<20 {
+		t.Fatalf("expected retained encoded buffers only, got %+v", got)
+	}
+	c.clearPageMemory()
+	if got := c.MemoryCache(); got.CardBytes != 1024 || got.PageBytes != 0 {
+		t.Fatalf("clearing pages should retain only the cover buffer, got %+v", got)
+	}
+}
+
 func TestReadingCacheRestart(t *testing.T) {
 	c := testCovers(t)
 	path := filepath.Join(t.TempDir(), "large.cbz")

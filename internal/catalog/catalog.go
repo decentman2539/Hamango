@@ -66,6 +66,8 @@ type Library struct {
 	documents         map[string][]string
 	series            map[SeriesRef]bool // All known names. True if any member is a directory volume.
 	libraryStats      map[string]LibraryStats
+	bookPayloadBytes  int64
+	documentListBytes int64
 	byID              map[string]int
 	fileChanges       chan map[string]struct{} // Single producer under scanMu.
 	version           string
@@ -638,8 +640,13 @@ func (lib *Library) publishInitialCheckpoint(books []Book, edits map[string]Meta
 
 // publishBooks requires scanMu.
 func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChanged bool) {
+	if len(books) == 0 {
+		books = nil // Do not retain the previous scan's allocation on an empty shelf.
+	}
 	documents, series, totals := lib.documents, lib.series, lib.libraryStats
+	documentListBytes := lib.documentListBytes
 	if documents == nil || !sameIndexEntries(lib.books, books) {
+		documentListBytes = 0
 		documents = make(map[string][]string)
 		series = make(map[SeriesRef]bool)
 		totals = make(map[string]LibraryStats)
@@ -659,15 +666,20 @@ func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChang
 			}
 			totals[book.LibraryID] = stats
 			if book.documentID != "" {
-				documents[book.documentID] = append(documents[book.documentID], book.ID)
+				documentListBytes += appendDocument(documents, book)
 			}
 		}
 	}
 	changed := lib.version == "" || sourcesChanged || !reflect.DeepEqual(lib.books, books)
 	var pending map[string]struct{}
-	if changed && lib.fileChanges != nil {
+	var bookPayloadBytes int64
+	if changed {
 		for i := range books {
 			b := &books[i]
+			bookPayloadBytes += b.payloadBytes()
+			if lib.fileChanges == nil {
+				continue
+			}
 			if j, ok := lib.byID[b.ID]; ok && lib.books[j].version == b.version && lib.books[j].analysisVersion == b.analysisVersion && lib.books[j].Path == b.Path {
 				continue
 			}
@@ -679,6 +691,7 @@ func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChang
 	}
 	lib.mu.Lock()
 	if changed {
+		lib.bookPayloadBytes = bookPayloadBytes
 		lib.duplicates = nil
 		lib.booksChanged("")
 		lib.version = strconv.FormatInt(time.Now().UnixNano(), 36)
@@ -686,11 +699,19 @@ func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChang
 	lib.series = series
 	lib.libraryStats = totals
 	lib.documents = documents
+	lib.documentListBytes = documentListBytes
 	lib.books, lib.byID = books, byID
 	lib.mu.Unlock()
 	if pending != nil {
 		lib.fileChanges <- pending
 	}
+}
+
+func appendDocument(documents map[string][]string, book *Book) int64 {
+	before := documents[book.documentID]
+	after := append(before, book.ID)
+	documents[book.documentID] = after
+	return sliceBytes(after) - sliceBytes(before)
 }
 
 // FileChanges provides a single consumer with initial IDs and coalesced changes.

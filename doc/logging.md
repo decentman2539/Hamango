@@ -37,9 +37,11 @@ journalctl --user -u hamango.service --since '1 hour ago' -o cat |
   jq -Rc --arg run '替换为运行号' 'fromjson? | select(.run_id==$run)'
 ```
 
-管理员可先在服务器看板按耗时、失败或流量排序，再按路由查日志。看板和 `http.summary` 共用请求计量。看板只保留本次启动后最近 30 个分钟桶，包含当前分钟。它按已匹配的 API 和阅读协议模板归组，排除看板自身、独立文档页、静态资源、健康检查及仅匹配到鉴权前缀的请求。拒绝和取消分别计数，耗时达到 500 ms 也计入慢请求。日志写出延迟时一条汇总可以包含多个桶。
+管理员可先在服务器看板点列头按耗时、失败或流量排序，再按路由查日志。HTTP 中间件从进入到处理器返回直接计时，含鉴权和写响应，不含客户端接收和渲染。内存计数先于逐条日志的级别和限流判断，关闭 debug 仍能统计。看板和 `http.summary` 共用计量。日志写出延迟时一条汇总可以包含多个桶。
 
-看板刷新慢时查 `GET /api/admin/dashboard` 的 `http.request`，对照 `query_ms`、`json_ms` 和 `duration_ms`。资源曲线缺失时检查 `process_samples`、`cpu_available` 和 `rss_available`。CPU 至少需要两次连续采样，Linux 常驻内存取自 `/proc/self/statm`。快速成功请求需开启 debug 才有逐次记录。
+看板保留本次启动后最近 30 个分钟桶，含当前未结束的桶，起止时间见接口卡片右上角。按原生 API、Mihon、OPDS 和 KOReader 的注册模板归组。鉴权、跨站检查提前拒绝时也按注册模板计数。排除看板自身、独立文档页、静态资源、健康检查及找不到方法与模板的请求。HEAD 按对应 GET 模板归组，响应正文计零。4xx 拒绝和取消另计，失败包括 5xx、处理失败、异常和中止，耗时达到 500 ms 也计入慢请求。
+
+看板刷新慢时查 `GET /api/admin/dashboard` 的 `http.request`，对照 `query_ms`、`json_ms` 和 `duration_ms`。快速成功请求需开启 debug 才有逐次记录。资源曲线缺失时检查 `process_samples`、`cpu_available` 和 `rss_available`。CPU 至少需要两次连续采样。Linux 上 `memory_source=smaps` 表示从进程映射读取 RSS 分布。读不到分布时，`smaps_rollup` 只提供总量，`statm` 只提供近似总量，`unavailable` 表示未采样或不可用。核对索引时用 `index.tags`、`index.recommendations` 的发布时间区分旧快照和重建结果。书库目录只在管理员看板返回，不写入日志。
 
 ```sh
 docker logs --since 1h Hamango 2>&1 |

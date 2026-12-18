@@ -170,15 +170,24 @@ func describeAdministration(paths *apiPaths) {
 	g.add("POST library/scan", adminOnly, "发起扫描、元数据刷新或分析", "library kind retryFailed", nil, 202, "返回后台任务 id").conflict()
 	g.add("GET tasks", adminOnly, "查询后台任务", "", nil, 200, "任务状态、进度和结果数组")
 	dashboard := g.add("GET admin/dashboard", adminOnly, "查看服务器看板", "", nil, 200,
-		"管理员快照，private, no-store。时间戳为 Unix 毫秒。libraries 按已发布书目合计文件字节、卷册、目录系列和原始页数。cache 为图片库文件字节和预热状态。tasks 为最近 50 项任务，issues 是报错条数，运行中可带 progress，跨库扫描按当前书库显示进度。process 含运行秒数、Go 堆字节、协程数和近 5 分钟的 10 秒采样，单核 CPU 为 100%，常驻内存以字节计，缺失采样省略相应字段。traffic 按进程启动后的分钟统计最近 30 桶（含当前桶），重启清空，排除看板自身。routes 按已匹配接口模板统计请求、失败、拒绝、取消、慢请求（≥500 ms）、响应字节及平均和最长耗时（毫秒）。")
+		"管理员快照，private, no-store。时间戳为 Unix 毫秒，容量为字节。libraries 含服务端目录 path 及已发布的卷册、目录系列、原始页数和文件大小。cache 为磁盘图片库大小与预热状态。tasks 为最近 50 项，issues 是报错条数，运行中可带 progress，跨库扫描按当前书库显示进度。"+
+			"process 含运行秒数、Go 堆对象、协程数和近 5 分钟的 10 秒采样。单核 CPU 为 100%，缺失指标省略。memory 对应最新样本，source 为 smaps 时返回匿名、可执行文件和其他映射，合计为该样本的 RSS。smaps_rollup 仅给总量，statm 为近似总量，unavailable 表示无数据。"+
+			"indexes 是书目、标签和推荐索引的估算大小。memoryCache 含封面与阅读图片的缓冲区容量和空闲归档索引的估算大小。两者用于估算 Go 堆占比，不能与 RSS 相加。"+
+			"traffic 从 minutes 首项 started 统计至 ended，保留启动后最近 30 个分钟桶（含当前桶），重启清空。routes 仅含匹配模板的 API 与阅读协议请求，排除看板和独立文档页。含失败、拒绝、取消、慢请求（≥500 ms）、写出正文字节及鉴权到处理器返回的平均和最长耗时（毫秒）。HEAD 归入对应 GET，正文为 0。")
 	dashboard["responses"].(object)["406"] = object{"description": "不接受 gzip 或 identity 编码"}
 	dashboard.example(object{
-		"updated":   int64(1800000020000),
-		"libraries": []object{{"id": "A0000001", "name": "漫画", "books": 8, "series": 2, "pages": 960, "bytes": int64(900000000)}},
-		"cache":     object{"fileBytes": int64(3276800), "warm": object{"running": false, "total": 8, "checked": 8, "ready": 8, "failed": 0}},
-		"tasks":     []object{{"id": 3, "kind": "deep", "libraryId": "A0000001", "libraryName": "漫画", "state": "running", "started": int64(1800000019000), "finished": int64(0), "issues": 0, "progress": object{"phase": "archives", "libraryName": "漫画", "processed": 3, "total": 8}}},
-		"process":   object{"uptimeSeconds": int64(20), "heapBytes": int64(4194304), "goroutines": 32, "samples": []object{{"at": int64(1800000020000), "cpuPercent": 12.5, "rssBytes": int64(16777216)}}},
-		"traffic":   object{"minutes": []object{{"started": int64(1800000000000), "count": 2, "failed": 0}}, "routes": []object{{"route": "GET /api/books", "count": 2, "failed": 0, "rejected": 0, "canceled": 0, "slow": 0, "bytes": int64(8152), "avgMs": 3.5, "maxMs": 4.2}}},
+		"updated":     int64(1800000020000),
+		"libraries":   []object{{"id": "A0000001", "name": "漫画", "path": "/data/manga", "books": 8, "series": 2, "pages": 960, "bytes": int64(900000000)}},
+		"cache":       object{"fileBytes": int64(3276800), "warm": object{"running": false, "total": 8, "checked": 8, "ready": 8, "failed": 0}},
+		"tasks":       []object{{"id": 3, "kind": "deep", "libraryId": "A0000001", "libraryName": "漫画", "state": "running", "started": int64(1800000019000), "finished": int64(0), "issues": 0, "progress": object{"phase": "archives", "libraryName": "漫画", "processed": 3, "total": 8}}},
+		"indexes":     object{"catalogBytes": int64(65536), "tagBytes": int64(16384), "recommendationBytes": int64(131072)},
+		"memoryCache": object{"cardBytes": int64(10240), "pageBytes": int64(131072), "archiveBytes": int64(32768)},
+		"process": object{
+			"uptimeSeconds": int64(20), "heapBytes": int64(4194304), "goroutines": 32,
+			"memory":  object{"source": "smaps", "anonymousBytes": int64(8388608), "executableBytes": int64(5242880), "mappedBytes": int64(3145728)},
+			"samples": []object{{"at": int64(1800000020000), "cpuPercent": 12.5, "rssBytes": int64(16777216)}},
+		},
+		"traffic": object{"ended": int64(1800000020000), "minutes": []object{{"started": int64(1800000000000), "count": 2, "failed": 0}}, "routes": []object{{"route": "GET /api/books", "count": 2, "failed": 0, "rejected": 0, "canceled": 0, "slow": 0, "bytes": int64(8152), "avgMs": 3.5, "maxMs": 4.2}}},
 	})
 	g.add("GET duplicates", adminOnly, "查找重复卷册", "page! group", nil, 200, "重复文件分组 groups、sizes、keys 和 pages")
 	g.add("GET admin/image-cache", adminOnly, "查询图片缓存使用情况", "", nil, 200, "封面、缩略图、阅读图片的缓存统计")

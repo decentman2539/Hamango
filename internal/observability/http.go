@@ -25,12 +25,39 @@ func (m *Mux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.Reque
 	m.Handle(pattern, http.HandlerFunc(h))
 }
 func (m *Mux) Handle(pattern string, h http.Handler) {
-	m.ServeMux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
-		if t := traceOf(r.Context()); t != nil {
-			t.route = pattern
+	m.ServeMux.Handle(pattern, &registeredRoute{pattern, h})
+}
+
+type registeredRoute struct {
+	pattern string
+	http.Handler
+}
+
+func (h *registeredRoute) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if t := traceOf(r.Context()); t != nil {
+		t.route = h.pattern
+	}
+	h.Handler.ServeHTTP(w, r)
+}
+
+// TraceRejectedRoute matches a request stopped before dispatch. Use only our
+// registrations: ServeMux.Handler can also return a redirect with a URL path.
+func TraceRejectedRoute(r *http.Request, handlers ...http.Handler) {
+	t := traceOf(r.Context())
+	if t == nil {
+		return
+	}
+	for _, handler := range handlers {
+		mux, ok := handler.(*Mux)
+		if !ok {
+			continue
 		}
-		h.ServeHTTP(w, r)
-	})
+		h, _ := mux.Handler(r)
+		if route, ok := h.(*registeredRoute); ok && strings.Contains(route.pattern, " ") && route.pattern != "GET /" {
+			t.route = route.pattern
+			return
+		}
+	}
 }
 
 type traceKey struct{}
@@ -200,6 +227,10 @@ func (l *logger) finish(w *response, r *http.Request, t *trace, p any) {
 	}
 	if w.status == 0 && result != "canceled" && result != "aborted" {
 		w.status = 200
+	}
+	// net/http accepts HEAD writes to calculate headers but drops the body.
+	if r.Method == http.MethodHead {
+		w.bytes = 0
 	}
 	l.mu.Lock()
 	l.advance(now)

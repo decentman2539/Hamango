@@ -49,6 +49,7 @@ func withAccounts(app http.Handler, accounts *access.Accounts, progress *reader.
 		if strings.HasPrefix(r.URL.Path, "/api/") || strings.HasPrefix(r.URL.Path, "/opds/") {
 			w.Header().Set("Cache-Control", "private, no-store")
 			if r.Method != "GET" && r.Method != "HEAD" && r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+				obs.TraceRejectedRoute(r, mux, app)
 				http.Error(w, "cross-site request", 403)
 				return
 			}
@@ -175,6 +176,7 @@ func registerAccountRoutes(mux routes, app http.Handler, accounts *access.Accoun
 	protected := func(w http.ResponseWriter, r *http.Request) {
 		u, err := requestUser(accounts, r)
 		if err != nil {
+			obs.TraceRejectedRoute(r, app)
 			if opdsCredentialRequest(r) {
 				w.Header().Set("WWW-Authenticate", `Basic realm="Hamango OPDS", charset="UTF-8"`)
 			}
@@ -183,6 +185,7 @@ func registerAccountRoutes(mux routes, app http.Handler, accounts *access.Accoun
 		}
 		readOnlyPost := r.Method == http.MethodPost && (r.URL.Path == mihonSeriesListPath || r.URL.Path == mihonBooksListPath)
 		if r.Method != "GET" && r.Method != "HEAD" && !readOnlyPost && !u.Admin {
+			obs.TraceRejectedRoute(r, app)
 			http.Error(w, "需要管理员权限", 403)
 			return
 		}

@@ -64,9 +64,10 @@ func compareTagBooks(a, b *tagBook) int {
 }
 
 type tagIndex struct {
-	revision int64
-	books    []*tagBook
-	postings map[string][]int
+	revision     int64
+	books        []*tagBook
+	postings     map[string][]int
+	payloadBytes int64
 }
 
 func (s *Tags) WarmTagIndex(ctx context.Context) error {
@@ -108,11 +109,11 @@ func (idx *tagIndex) load(ctx context.Context, tx *sql.Tx, old *tagIndex) (int, 
  (SELECT json_group_array(tag) FROM book_tags WHERE book_id=shelf.id)`
 	query := "SELECT id," + columns + " FROM shelf"
 	var args []any
-	var changes map[string]bool
+	var changes map[string]*tagBook
 	if old != nil {
 		query = "SELECT c.book_id," + columns + " FROM tag_filter_changes c LEFT JOIN shelf ON shelf.id=c.book_id WHERE c.revision>?"
 		args = []any{old.revision}
-		changes = make(map[string]bool)
+		changes = make(map[string]*tagBook)
 	}
 	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -130,10 +131,11 @@ func (idx *tagIndex) load(ctx context.Context, tx *sql.Tx, old *tagIndex) (int, 
 		}
 		changed++
 		if changes != nil {
-			changes[b.id] = true
-		}
-		if !library.Valid {
-			continue
+			if !library.Valid {
+				changes[b.id] = nil // Deleted from the shelf.
+				continue
+			}
+			changes[b.id] = b
 		}
 		b.library, b.series, b.title = library.String, series.String, title.String
 		if len(encoded) > 2 {
@@ -158,8 +160,11 @@ func (idx *tagIndex) load(ctx context.Context, tx *sql.Tx, old *tagIndex) (int, 
 			return changed, ctx.Err()
 		}
 		for _, b := range old.books {
-			if !changes[b.id] {
+			if next, changed := changes[b.id]; !changed {
 				idx.books = append(idx.books, b)
+			} else if next != nil && slices.Equal(next.tags, b.tags) {
+				// Moving a book in shelf order leaves its shared labels intact.
+				next.tags = b.tags
 			}
 		}
 	}
@@ -168,8 +173,12 @@ func (idx *tagIndex) load(ctx context.Context, tx *sql.Tx, old *tagIndex) (int, 
 		if i%1024 == 0 && ctx.Err() != nil {
 			return changed, ctx.Err()
 		}
+		idx.payloadBytes += b.payloadBytes()
 		for _, tag := range b.tags {
-			idx.postings[tag] = append(idx.postings[tag], i)
+			list := idx.postings[tag]
+			next := append(list, i)
+			idx.payloadBytes += tagPostingBytes(tag, next) - tagPostingBytes(tag, list)
+			idx.postings[tag] = next
 		}
 	}
 	return changed, ctx.Err()
@@ -190,11 +199,17 @@ func (idx *tagIndex) updatePostings(old *tagIndex) bool {
 	}
 	idx.books = slices.Clone(old.books)
 	idx.postings = maps.Clone(old.postings)
+	idx.payloadBytes = old.payloadBytes
 	copied := make(map[string]bool)
 	for i, b := range changes {
 		pos := positions[i]
 		before := old.books[pos]
 		idx.books[pos] = b
+		if slices.Equal(before.tags, b.tags) {
+			b.tags = before.tags
+			continue
+		}
+		idx.payloadBytes += b.payloadBytes() - before.payloadBytes()
 		delta := make(map[string]bool, len(before.tags))
 		for _, name := range before.tags {
 			delta[name] = false
@@ -208,6 +223,7 @@ func (idx *tagIndex) updatePostings(old *tagIndex) bool {
 		}
 		for name, add := range delta {
 			list := idx.postings[name]
+			idx.payloadBytes -= tagPostingBytes(name, list)
 			if !copied[name] {
 				list = slices.Clone(list)
 				copied[name] = true
@@ -222,6 +238,7 @@ func (idx *tagIndex) updatePostings(old *tagIndex) bool {
 				delete(idx.postings, name)
 			} else {
 				idx.postings[name] = list
+				idx.payloadBytes += tagPostingBytes(name, list)
 			}
 		}
 	}

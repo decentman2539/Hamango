@@ -10,6 +10,7 @@ const trafficMinutes = 30
 
 // Traffic is the current minute and up to 29 preceding minutes since Start.
 type Traffic struct {
+	Ended   int64           `json:"ended"`
 	Minutes []TrafficMinute `json:"minutes"`
 	Routes  []TrafficRoute  `json:"routes"`
 }
@@ -126,11 +127,12 @@ func (l *logger) recentTraffic(now time.Time) Traffic {
 		routes = append(routes, TrafficRoute{
 			Route: route, Count: s.count, Failed: s.failed, Rejected: s.rejected,
 			Canceled: s.canceled, Slow: s.slow, Bytes: s.bytes,
-			AvgMS: ms(s.total / time.Duration(s.count)), MaxMS: ms(s.longest),
+			AvgMS: float64(s.total) / (float64(s.count) * float64(time.Millisecond)),
+			MaxMS: float64(s.longest) / float64(time.Millisecond),
 		})
 	}
 	slices.SortFunc(routes, func(a, b TrafficRoute) int { return strings.Compare(a.Route, b.Route) })
-	return Traffic{Minutes: minutes, Routes: routes}
+	return Traffic{Ended: now.UnixMilli(), Minutes: minutes, Routes: routes}
 }
 
 func (totals routeTotals) addMinute(minute *TrafficMinute, sources routeTotals) {

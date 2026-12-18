@@ -5,12 +5,14 @@ import {libraries, load, type CacheStatus, type ScanJob} from './library'
 export interface LibraryStats {
   id: string
   name: string
+  path: string
   bytes: number
   books: number
   series: number
   pages: number
 }
 export interface Traffic {
+  ended:number
   minutes: {started:number; count:number; failed:number}[]
   routes: {
     route:string; count:number; avgMs:number; maxMs:number; bytes:number
@@ -22,13 +24,19 @@ export interface ProcessStats {
   goroutines: number
   heapBytes: number
   samples: {at:number; cpuPercent?:number; rssBytes?:number}[]
+  memory: {source:'smaps'; anonymousBytes:number; executableBytes:number; mappedBytes:number}
+    | {source:'smaps_rollup'|'statm'|'unavailable'}
 }
+export interface IndexMemory {catalogBytes:number; tagBytes:number; recommendationBytes:number}
+export interface MemoryCache {cardBytes:number; pageBytes:number; archiveBytes:number}
 export type ServerTask = Omit<ScanJob, 'report'> & {issues:number}
 interface Dashboard {
   updated: number
   libraries: LibraryStats[]
   tasks: ServerTask[]
   cache: CacheStatus
+  indexes: IndexMemory
+  memoryCache: MemoryCache
   process: ProcessStats
   traffic: Traffic
 }
@@ -98,6 +106,9 @@ export function useServerDashboard() {
 
 export const number = (n: number) => n.toLocaleString('zh-CN')
 export const clock = (ms: number) => new Date(ms).toLocaleTimeString('zh-CN', {hour12:false})
+export function share(n:number) {
+  return n > 0 && n < .1 ? '<0.1%' : n < 100 && n > 99.9 ? '>99.9%' : Number(n.toFixed(1))+'%'
+}
 export function elapsed(seconds: number) {
   if (seconds < 60) return Math.floor(seconds) + ' 秒'
   const minutes = Math.floor(seconds / 60)

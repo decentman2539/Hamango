@@ -394,9 +394,11 @@ func (lib *Library) saveBackfilledDigest(ctx context.Context, b Book, ids archiv
 	lib.mu.Lock()
 	book := &lib.books[lib.byID[b.ID]]
 	book.digest = ids.digest
+	lib.bookPayloadBytes += int64(len(ids.digest))
 	if book.documentID == "" {
 		book.documentID = ids.documentID
-		lib.documents[ids.documentID] = append(lib.documents[ids.documentID], b.ID)
+		lib.bookPayloadBytes += int64(len(ids.documentID))
+		lib.documentListBytes += appendDocument(lib.documents, book)
 	}
 	lib.duplicates = nil
 	lib.mu.Unlock()

@@ -16,6 +16,16 @@ import (
 // Only readers populate this cache. A library scan should not evict a book in use.
 var reading = newReadingCache(8, 8<<20)
 
+// IdleIndexBytes is the estimated weight of retained ZIP directories. In-use
+// volumes are not charged to the cache until their last reader releases them.
+func IdleIndexBytes() int64 { return reading.idleBytes() }
+
+func (c *readingCache) idleBytes() int64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.bytes
+}
+
 type readingCache struct {
 	mu            sync.Mutex
 	entries       map[string]*readingIndex

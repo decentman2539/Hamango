@@ -24,7 +24,7 @@ func TestServerDashboard(t *testing.T) {
 		if t.Failed() {
 			return
 		}
-		for _, field := range []string{`"query_ms":`, `"json_ms":`, `"process_samples":0`, `"cpu_available":false`, `"rss_available":false`, `"result":"failed"`} {
+		for _, field := range []string{`"query_ms":`, `"json_ms":`, `"process_samples":0`, `"cpu_available":false`, `"rss_available":false`, `"memory_source":"unavailable"`, `"result":"failed"`} {
 			if !strings.Contains(logs.String(), field) {
 				t.Errorf("missing log field %s", field)
 			}
@@ -38,7 +38,8 @@ func TestServerDashboard(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	lib, err := catalog.Load(t.TempDir(), db)
+	root := t.TempDir()
+	lib, err := catalog.Load(root, db)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,14 +85,23 @@ func TestServerDashboard(t *testing.T) {
 	const path = "/api/admin/dashboard"
 	request(path, keys[0], 401)
 	request(path, keys[2], 403)
-	request("/api/libraries", keys[1], 200)
+	if err := accounts.SetPermission(2, primaryLibrary(t, lib), true); err != nil {
+		t.Fatal(err)
+	}
+	list := request("/api/libraries", keys[2], 200).Body.String()
+	if !strings.Contains(list, primaryLibrary(t, lib)) || strings.Contains(list, `"path"`) {
+		t.Fatal("reader must see the library but not its server path")
+	}
 	w := request(path, keys[1], 200)
 	var got struct {
 		Libraries []struct {
 			ID    string
+			Path  string
 			Bytes *int64
 		}
-		Tasks []struct {
+		Indexes     struct{ CatalogBytes, TagBytes, RecommendationBytes *int64 }
+		MemoryCache struct{ CardBytes, PageBytes, ArchiveBytes *int64 }
+		Tasks       []struct {
 			State  string
 			Issues int
 		}
@@ -101,6 +111,7 @@ func TestServerDashboard(t *testing.T) {
 			Samples    []obs.ProcessSample
 		}
 		Traffic struct {
+			Ended  int64
 			Routes []struct {
 				Route string
 				Count int
@@ -115,6 +126,11 @@ func TestServerDashboard(t *testing.T) {
 	}
 	if got.Process.Samples == nil {
 		t.Fatal("process.samples must be an array before the first sample")
+	}
+	if got.Libraries[0].Path != root || got.Traffic.Ended <= 0 ||
+		got.Indexes.CatalogBytes == nil || got.Indexes.TagBytes == nil || got.Indexes.RecommendationBytes == nil ||
+		got.MemoryCache.CardBytes == nil || got.MemoryCache.PageBytes == nil || got.MemoryCache.ArchiveBytes == nil {
+		t.Fatalf("missing library path, time range or memory accounting: %s", w.Body)
 	}
 	if len(got.Tasks) != 1 || got.Tasks[0].State != "warning" || got.Tasks[0].Issues != 1 || strings.Contains(w.Body.String(), "private-path") {
 		t.Fatalf("expected only a warning count: %s", w.Body)

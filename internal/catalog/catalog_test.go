@@ -142,9 +142,9 @@ func TestLibraryStatsFollowPublishedBooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []LibraryStats{
-		{ID: lib.primaryID, Name: "我的书库", Books: 4, Series: 1, Bytes: 4 * file.Size(), Pages: 4},
-		{ID: empty.ID, Name: "Empty"},
-		{ID: other.ID, Name: "Other", Books: 1, Series: 1, Bytes: file.Size(), Pages: 1},
+		{ID: lib.primaryID, Name: "我的书库", Path: root, Books: 4, Series: 1, Bytes: 4 * file.Size(), Pages: 4},
+		{ID: empty.ID, Name: "Empty", Path: empty.Path},
+		{ID: other.ID, Name: "Other", Path: other.Path, Books: 1, Series: 1, Bytes: file.Size(), Pages: 1},
 	}
 	check := func() {
 		t.Helper()

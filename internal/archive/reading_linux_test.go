@@ -129,7 +129,13 @@ func TestReadingIndexEviction(t *testing.T) {
 			return v
 		}
 		held := open(a)
+		if cache.idleBytes() != 0 {
+			t.Fatal("active archive included in idle cache")
+		}
 		open(b).Close()
+		if (cache.idleBytes() > 0) != (limit > 1) {
+			t.Fatal("idle archive accounting ignores budget")
+		}
 		next := open(a)
 		if held.Pages[0].memberSource != next.Pages[0].memberSource {
 			t.Fatal("reparsed a directory while still in use")
