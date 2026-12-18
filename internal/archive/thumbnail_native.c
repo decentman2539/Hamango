@@ -289,11 +289,11 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
 }
 
 unsigned long mgJPEG(uintptr_t input, uint64_t size, uint8_t *pixels, int w, int h, int width, int height,
-                     int denom, int rowsOnly, int quality, uint8_t **output, uint64_t limit) {
+                     int denom, int rowsOnly, int quality, uint8_t **output, uint64_t limit, void **pending) {
     struct jpeg_decompress_struct d = {0};
     struct jpeg_compress_struct c = {0};
     block_store store = {0};
-    row_scans scans = {0};
+    row_scans scans = {.may_defer = pending != NULL};
     d.client_data = &store;
     unsigned long length = 1;
     int ok = read_jpeg(&d, &scans, input, size, pixels, w, h, width, height, denom, rowsOnly,
@@ -306,9 +306,21 @@ unsigned long mgJPEG(uintptr_t input, uint64_t size, uint8_t *pixels, int w, int
     free_scans(&scans);
     free_blocks(&store);
     jpeg_destroy_decompress(&d);
+    if (ok == 1 && scans.pending && scans.pending->count)
+        *pending = scans.pending;
+    else free(scans.pending);
     if (ok == 2) return (unsigned long)limit + 1;
     return ok ? length : 0;
 }
+
+int mgCheckJPEG(void *ptr, uintptr_t input) {
+    pending_bands *pending = ptr;
+    for (int i = 0; i < pending->count; ++i)
+        if (!validate_band(&pending->scans[i], input)) return 0;
+    return 1;
+}
+
+size_t mgBandOverhead(void) { return sizeof(pending_bands) + 8; }
 
 static int write_jpeg(j_compress_ptr c, uint8_t *pixels, int w, int h, int stride,
                       int quality, uint8_t **output, unsigned long *length) {

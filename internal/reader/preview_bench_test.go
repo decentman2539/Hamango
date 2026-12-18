@@ -13,7 +13,10 @@ import (
 
 // Run with -benchtime=1x in a fresh process for cold-start and peak RSS measurements.
 func BenchmarkPreviewBatch(b *testing.B) {
-	benchmarkPageBatch(b, 24, (*Covers).Preview)
+	benchmarkPageBatch(b, 24, func(c *Covers, ctx context.Context, path string, page int, version string) ([]byte, error) {
+		data, _, err := c.Preview(ctx, path, page, version)
+		return data, err
+	})
 }
 
 // Use an archive whose first 48 pages qualify for the saving mode.
@@ -54,12 +57,16 @@ func benchmarkPageBatch(b *testing.B, pages int, render func(*Covers, context.Co
 		wg.Wait()
 		return time.Since(start)
 	}
-	var cold, hot time.Duration
+	var cold, verified, hot time.Duration
 	b.ResetTimer()
 	for i := range b.N {
+		start := time.Now()
 		cold += batch(i)
+		c.checks.wg.Wait()
+		verified += time.Since(start)
 		hot += batch(i)
 	}
 	b.ReportMetric(float64(cold.Microseconds())/1000/float64(b.N), "cold-ms")
+	b.ReportMetric(float64(verified.Microseconds())/1000/float64(b.N), "verified-ms")
 	b.ReportMetric(float64(hot.Microseconds())/1000/float64(b.N), "hot-ms")
 }

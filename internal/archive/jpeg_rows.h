@@ -4,6 +4,14 @@
 // consume the same row of every required scan before the first IDCT.
 #include "jpeg_refine.h"
 enum { max_row_scans = 16, max_row_tables = 4096, max_row_sos = 8 + 2*3 };
+// All pointers in these scans refer to the same allocation. Nothing
+// borrows a libjpeg pool or an open archive after the foreground call.
+typedef struct {
+    int count;
+    ac_scan scans[max_row_scans-1];
+    JOCTET data[];
+} pending_bands;
+
 typedef struct {
     JBLOCKARRAY blocks;
     JDIMENSION width, height;
@@ -17,6 +25,8 @@ typedef struct {
     uintptr_t input;
     JDIMENSION row;
     int plane, created;
+    int may_defer;
+    pending_bands *pending;
 } row_scans;
 
 static void free_scans(row_scans *s) {
@@ -65,7 +75,7 @@ static JBLOCKARRAY access_row(j_common_ptr common, jvirt_barray_ptr plane,
                 for (JDIMENSION y = 0; y < ac->height && s->row*ac->height+y < c->height_in_blocks; ++y) {
                     JBLOCKROW blocks = ac->blocks[y];
                     int ok = scan->Ah ? refine_row(s->order, r, blocks, c->width_in_blocks, 1 << scan->Al)
-                                      : band_blocks(scan, r, blocks, c->width_in_blocks, NULL);
+                                      : band_blocks(r, blocks, c->width_in_blocks, NULL);
                     if (!ok) jpeg_fail(common);
                 }
             } else if (jpeg_consume_input(scan) != expected) jpeg_fail(common);
@@ -180,7 +190,14 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
     s->input = stream->input;
     if (!mgReserveJPEG(s->input, work)) jpeg_fail((j_common_ptr)d);
     size_t length = size - offset, have = d->src->bytes_in_buffer;
-    JOCTET *data = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, length+8);
+    int dc_only = d->scale_denom == 8 && compact_blocks(d) &&
+                  d->comps_in_scan == d->num_components && !d->Al;
+    if (dc_only && s->may_defer) {
+        s->pending = malloc(sizeof(pending_bands) + length + 8);
+        if (s->pending) s->pending->count = 0;
+    }
+    JOCTET *data = s->pending ? s->pending->data :
+        d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, length+8);
     memset(data+length, 0, 8);
     memcpy(data, d->src->next_input_byte, have);
     if (have < length && mgReadImage(s->input, data+have, length-have) != length-have)
@@ -204,8 +221,6 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
     size_t capacity = used + max_row_tables + max_row_sos;
     JOCTET *header = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, capacity);
     memcpy(header, stream->buffer, used);
-    int dc_only = d->scale_denom == 8 && compact_blocks(d) &&
-                  d->comps_in_scan == d->num_components && !d->Al;
     for (int i = 1; i < count; ++i) {
         size_t n = starts[i] - ends[i-1];
         if (used + n > capacity) jpeg_fail((j_common_ptr)d);
@@ -241,11 +256,14 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
         if (refine && !s->order) s->order = prepare_order(d);
         ac_scan *r = prepare_ac(child, starts[i+1], ends[i+1]);
         if (dc_only) {
-            if (!validate_band(child, r, s->input)) jpeg_fail((j_common_ptr)d);
-        } else s->ac[i] = r;
+            if (s->pending) s->pending->scans[s->pending->count++] = *r;
+            else if (!validate_band(r, s->input)) jpeg_fail((j_common_ptr)d);
+        } else {
+            unstuff_ac(r);
+            s->ac[i] = r;
+        }
     }
-    // All AC scans have already been checked. Only the first decoder,
-    // which owns the shared row buffers, needs to participate in output.
+    // Independent AC scans have been checked or detached for validation.
     if (dc_only) free_scans(s);
     // For separate DC scans libjpeg latches only the first component's
     // quantizer in the output decoder. No later DQT passed index_scans.

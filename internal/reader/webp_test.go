@@ -60,7 +60,7 @@ func TestAnimatedWebPVariants(t *testing.T) {
 			case "cover":
 				got, err = c.Image(ctx, "sample", path, "v1", 1)
 			case "preview":
-				got, err = c.Preview(ctx, path, 1, "p1")
+				got, _, err = c.Preview(ctx, path, 1, "p1")
 			case "upload":
 				got, err = c.UploadThumbnail(ctx, data)
 			case "png":
@@ -204,7 +204,7 @@ func TestLargeWebPPreview(t *testing.T) {
 	if _, err := c.PNGPage(ctx, path, 1, "png"); !errors.Is(err, ErrPageConversion) {
 		t.Fatal("oversized PNG conversion accepted", err)
 	}
-	got, err := c.Preview(ctx, path, 1, "preview")
+	got, _, err := c.Preview(ctx, path, 1, "preview")
 	if archive.MaxScaledPagePixels == archive.MaxThumbnailPixels {
 		if err == nil {
 			t.Fatal("portable decoder attempted full-size image")

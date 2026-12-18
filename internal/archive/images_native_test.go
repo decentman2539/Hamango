@@ -641,6 +641,71 @@ func TestProgressiveBands(t *testing.T) {
 	}
 }
 
+func TestProgressivePreviewDefersOnlyIndependentBands(t *testing.T) {
+	data, err := os.ReadFile("testdata/bands-444.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var check *JPEGCheck
+	decode := func(r io.Reader, size, scale int) (image.Image, error) {
+		return DecodeThumbnail(r, "jpeg", cfg, cfg.Width/scale, cfg.Height/scale,
+			DecodeOptions{Size: uint64(size), Deferred: &check})
+	}
+	want, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, cfg.Width/8, cfg.Height/8, DecodeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := decode(bytes.NewReader(data), len(data), 8)
+	if err != nil || check == nil || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) {
+		t.Fatalf("first scan did not give the reference pixels and a pending check: %v", err)
+	}
+	if err := check.Verify(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	check.Close()
+	check = nil
+	for _, scale := range []int{4, 2, 1} {
+		if _, err := decode(bytes.NewReader(data), len(data), scale); err != nil || check != nil {
+			t.Fatalf("unexpected deferred work at 1/%d: %v", scale, err)
+		}
+	}
+	r := io.MultiReader(bytes.NewReader(data), iotest.ErrReader(zip.ErrChecksum))
+	if got, err := decode(r, len(data), 8); !errors.Is(err, zip.ErrChecksum) || got != nil || check != nil {
+		t.Fatalf("returned a preview before CRC: %v", err)
+	}
+	scans := bytes.Split(data, []byte{0xff, 0xc4})
+	for i := len(scans) - 6; i < len(scans); i++ {
+		s := scans[i]
+		scans[i] = append(bytes.Clone(s[:len(s)/2]), s[len(s)-2:]...)
+		bad := bytes.Join(scans, []byte{0xff, 0xc4})
+		scans[i] = s
+		got, err = decode(bytes.NewReader(bad), len(bad), 8)
+		if err != nil || check == nil || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) {
+			t.Fatalf("band %d affected DC preview: %v", i, err)
+		}
+		clear(bad)
+		if err := check.Verify(context.Background()); err == nil {
+			t.Fatalf("missed truncated band %d", i)
+		}
+		check.Close()
+		check = nil
+	}
+	_, err = decode(bytes.NewReader(data), len(data), 8)
+	if err != nil || check == nil {
+		t.Fatal(err)
+	}
+	defer check.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := check.Verify(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+}
+
 func TestProgressiveBandDamage(t *testing.T) {
 	data, err := os.ReadFile("testdata/bands-444.jpg")
 	if err != nil {

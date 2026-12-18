@@ -23,6 +23,7 @@ type Covers struct {
 	cachePath                                 string
 	current                                   func(string, int) (path, version string, total, page int)
 	budget                                    *renderBudget
+	checks                                    previewChecks
 	reading, cards                            readingCache
 	cacheMu                                   sync.RWMutex
 	publishMu                                 sync.Mutex
@@ -150,6 +151,7 @@ func (c *Covers) openCache() error {
 }
 
 func (c *Covers) Close() error {
+	c.checks.stop()
 	if c.reads == c.cache {
 		return c.cache.Close()
 	}

@@ -679,7 +679,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 						continue
 					}
 					key := reader.PageValidator(book.ID, book.Path, page, stamp, reader.ThumbnailVariant)
-					if _, err := pageThumbnail(r.Context(), covers, book, page, stamp, key, true); err != nil {
+					if _, _, err := pageThumbnail(r.Context(), covers, book, page, stamp, key, true); err != nil {
 						obs.Note(r.Context(), slog.Bool("warm_incomplete", true))
 						break
 					}
@@ -753,10 +753,14 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			}
 		}
 		if thumbnail {
-			data, err := pageThumbnail(r.Context(), covers, book, n, stamp, validator, false)
+			data, provisional, err := pageThumbnail(r.Context(), covers, book, n, stamp, validator, false)
 			if err != nil {
 				obs.Fail(w, err, "cannot render page thumbnail", http.StatusInternalServerError)
 				return
+			}
+			if provisional {
+				validator = ""
+				obs.Note(r.Context(), slog.Bool("preview_pending", true))
 			}
 			serveImage(w, r, data, validator)
 			return
@@ -817,17 +821,17 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 	})
 }
 
-func pageThumbnail(ctx context.Context, covers *reader.Covers, book catalog.Book, page int, stamp, key string, warm bool) ([]byte, error) {
+func pageThumbnail(ctx context.Context, covers *reader.Covers, book catalog.Book, page int, stamp, key string, warm bool) ([]byte, bool, error) {
 	ctx = reader.WithCacheBook(ctx, book.ID)
 	// Match the current file, even if it changed since the last catalog scan.
 	if page == 1 && stamp != "" {
 		data, err := covers.FirstPreview(ctx, book.ID, book.Path, catalog.StampedVersion(archive.AnalysisVersion(book.Path), stamp))
 		if err != nil || data != nil {
-			return data, err
+			return data, false, err
 		}
 	}
 	if warm {
-		return nil, covers.WarmPreview(ctx, book.Path, page, key)
+		return nil, false, covers.WarmPreview(ctx, book.Path, page, key)
 	}
 	return covers.Preview(ctx, book.Path, page, key)
 }
@@ -840,9 +844,11 @@ func pageStamp(path string) string {
 }
 
 func serveImage(w http.ResponseWriter, r *http.Request, data []byte, validator string) {
-	w.Header().Set("Cache-Control", "private, no-cache")
 	if validator != "" {
+		w.Header().Set("Cache-Control", "private, no-cache")
 		w.Header().Set("ETag", validator)
+	} else {
+		w.Header().Set("Cache-Control", "private, no-store")
 	}
 	contentType := http.DetectContentType(data)
 	obs.Note(r.Context(), slog.String("output_type", contentType))

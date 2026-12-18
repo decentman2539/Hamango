@@ -130,7 +130,7 @@ func TestPreviewReusesWarmedPage(t *testing.T) {
 	if err := c.WarmPreview(ctx, "testdata/jpeg-orientation.cbz", 2, "v1"); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := c.Preview(ctx, "missing", 2, "v1"); err != nil || len(got) == 0 {
+	if got, _, err := c.Preview(ctx, "missing", 2, "v1"); err != nil || len(got) == 0 {
 		t.Fatal("cold after warmup", err)
 	}
 	if err := c.WarmPreview(ctx, "missing", 2, "v1"); err != nil {

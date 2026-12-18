@@ -26,10 +26,20 @@ type DecodeOptions struct {
 	Context      context.Context
 	Size         uint64
 	Reserve      func(int64) error
-	MaxJPEGBytes uint64 // inclusive limit for row transcoding, zero means unlimited
+	MaxJPEGBytes uint64      // inclusive limit for row transcoding, zero means unlimited
+	Deferred     **JPEGCheck // optional output for first-scan previews only
+}
+
+// JPEGCheck owns the remaining independent bands of a provisional preview.
+// Verify once before caching. Always Close, even if the preview is abandoned.
+type JPEGCheck struct {
+	Bytes  int64
+	Verify func(context.Context) error
+	Close  func()
 }
 
 var ErrJPEGOutputLimit = errors.New("JPEG output exceeds byte limit")
+var ErrJPEGBand = errors.New("invalid progressive JPEG band")
 
 // ImageHeader leaves the page ready for decoding unless consumed is true.
 func ImageHeader(r *bufio.Reader) (cfg image.Config, format string, orientation int, consumed bool, err error) {

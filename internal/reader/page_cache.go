@@ -120,10 +120,12 @@ func (w *IndexWindow) Page(ctx context.Context, page int) ([]byte, error) {
 			return data, err
 		}
 	}
-	return w.c.preview(ctx, w.path, page, PageValidator(w.id, w.path, page, w.stamp, ThumbnailVariant), backfill, w)
+	data, _, err := w.c.preview(ctx, w.path, page, PageValidator(w.id, w.path, page, w.stamp, ThumbnailVariant), backfill, w)
+	return data, err
 }
 
-func (c *Covers) Preview(ctx context.Context, path string, page int, version string) ([]byte, error) {
+// Preview returns a provisional flag for images that must not be cached by clients.
+func (c *Covers) Preview(ctx context.Context, path string, page int, version string) ([]byte, bool, error) {
 	return c.preview(ctx, path, page, version, foreground, nil)
 }
 
@@ -132,11 +134,11 @@ func (c *Covers) WarmPreview(ctx context.Context, path string, page int, version
 	if version == "" {
 		return nil
 	}
-	_, err := c.preview(ctx, path, page, version, speculative, nil)
+	_, _, err := c.preview(ctx, path, page, version, speculative, nil)
 	return err
 }
 
-func (c *Covers) preview(ctx context.Context, path string, page int, version string, priority renderPriority, window *IndexWindow) ([]byte, error) {
+func (c *Covers) preview(ctx context.Context, path string, page int, version string, priority renderPriority, window *IndexWindow) ([]byte, bool, error) {
 	epoch := c.epoch.Load()
 	cached := func() ([]byte, error) {
 		if version == "" {
@@ -163,46 +165,66 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 			obs.Event(ctx, "cache.preview_read", start, err)
 		}
 		if ready || err != nil {
-			return nil, err
+			return nil, false, err
 		}
 	} else {
 		var hit []byte
 		hit, readErr = cached()
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, false, ctx.Err()
 		}
 		if version != "" {
 			c.previewCounts.record(hit != nil)
 		}
 		noteCache(ctx, hit != nil)
 		if hit != nil {
-			return hit, nil
+			return hit, false, nil
 		}
 	}
-	return c.budget.run(ctx, version, priority, func() ([]byte, error) {
+	return c.budget.runImage(ctx, version, priority, func() ([]byte, bool, error) {
 		if readErr == nil {
 			// Another request may have finished while we waited for a CPU slot.
 			hit, err := cached()
 			if hit != nil || (err != nil && (priority == speculative || ctx.Err() != nil)) {
-				return hit, err
+				return hit, false, err
 			}
 		}
-		data, err := c.budget.thumbnail(ctx, path, page, priority, nil, window)
-		if err != nil || version == "" || priority == backfill {
-			return data, err
-		}
-		if !c.cacheMu.TryRLock() {
-			return data, ctx.Err()
-		}
-		defer c.cacheMu.RUnlock()
-		if c.epoch.Load() == epoch {
-			start := time.Now()
-			_, err = c.cache.ExecContext(ctx, `INSERT OR IGNORE INTO page_previews(version,book_id,thumbnail)
- VALUES(?,?,?)`, version, cacheBook(ctx), data)
-			if err != nil {
-				obs.Event(ctx, "cache.preview_write", start, err)
+		var provisional bool
+		var verify func([]byte, *archive.JPEGCheck) error
+		if priority == foreground && version != "" {
+			if data, err := c.checks.lookup(version, epoch); data != nil || err != nil {
+				return data, data != nil, err
+			}
+			key := previewKey{version, epoch}
+			verify = func(data []byte, check *archive.JPEGCheck) error {
+				provisional = c.verifyLater(ctx, key, page, data, check)
+				if provisional {
+					return nil
+				}
+				return c.checks.verify(ctx, key, page, check, false)
 			}
 		}
-		return data, ctx.Err()
+		data, err := c.budget.thumbnail(ctx, path, page, priority, nil, window, verify)
+		if !provisional && err == nil && version != "" && priority != backfill {
+			c.storePreview(ctx, version, epoch, data)
+			err = ctx.Err()
+		}
+		return data, provisional, err
 	})
+}
+
+func (c *Covers) storePreview(ctx context.Context, version string, epoch uint64, data []byte) {
+	if !c.cacheMu.TryRLock() {
+		return
+	}
+	defer c.cacheMu.RUnlock()
+	if c.epoch.Load() != epoch {
+		return
+	}
+	start := time.Now()
+	_, err := c.cache.ExecContext(ctx, `INSERT OR IGNORE INTO page_previews(version,book_id,thumbnail)
+ VALUES(?,?,?)`, version, cacheBook(ctx), data)
+	if err != nil {
+		obs.Event(ctx, "cache.preview_write", start, err)
+	}
 }

@@ -313,7 +313,7 @@ func failure(err error, frames string) []slog.Attr {
 	case err != nil:
 		// Only fixed diagnostics, never a partial match on external messages.
 		switch msg := err.Error(); msg {
-		case "invalid JPEG input", "cannot encode JPEG", "cannot transcode JPEG", "cannot decode jpeg thumbnail", "cannot decode png thumbnail", "invalid thumbnail dimensions", "image too large for full-frame decoding", "unsupported thumbnail format", "cannot convert page image to PNG", "incomplete image", "封面页不存在",
+		case "invalid JPEG input", "invalid progressive JPEG band", "cannot encode JPEG", "cannot transcode JPEG", "cannot decode jpeg thumbnail", "cannot decode png thumbnail", "invalid thumbnail dimensions", "image too large for full-frame decoding", "unsupported thumbnail format", "cannot convert page image to PNG", "incomplete image", "封面页不存在",
 			"invalid WebP input", "cannot encode WebP page", "invalid WebP size", "invalid WebP animation", "cannot decode WebP frame", "encoded AVIF too large", "encoded image too large", "encoded image size mismatch", "invalid encoded image size", "cannot allocate AVIF decoder", "invalid AVIF header", "cannot decode AVIF frame", "cannot resize AVIF frame", "cannot convert AVIF frame",
 			"archive contains no readable pages", "压缩包仅含视频，没有漫画页", "ZIP 目录与文件头不一致，请检查归档",
 			"ComicInfo.xml 超出大小限制", "PDF 页面或资料过大", "PDF 没有可读页面", "page count changed", "missing PDF page size", "分析期间文件发生变化，请重新扫描", "读取期间文件发生变化", "EPUB 没有可读页面", "sql: database is closed", "sql: transaction has already been committed or rolled back":

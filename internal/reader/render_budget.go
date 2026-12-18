@@ -28,9 +28,10 @@ var errBusy = errors.New("thumbnail renderer busy")
 var errDecodeGrowth = errors.New("image must restart with a larger reservation")
 
 type renderJob struct {
-	done chan struct{}
-	data []byte
-	err  error
+	provisional bool
+	done        chan struct{}
+	data        []byte
+	err         error
 }
 
 type renderBudget struct {
@@ -239,15 +240,24 @@ func (q *renderQueue) acquire(ctx context.Context, mu *sync.Mutex, priority rend
 // Background renders share at most half the CPU slots (at least one job).
 // Stop admitting them as soon as any interactive work arrives.
 func (b *renderBudget) run(ctx context.Context, key string, priority renderPriority, generate func() ([]byte, error)) ([]byte, error) {
+	data, _, err := b.runImage(ctx, key, priority, func() ([]byte, bool, error) {
+		data, err := generate()
+		return data, false, err
+	})
+	return data, err
+}
+
+// Requests sharing a render must also share its cacheability decision.
+func (b *renderBudget) runImage(ctx context.Context, key string, priority renderPriority, generate func() ([]byte, bool, error)) ([]byte, bool, error) {
 	started := time.Now()
 	for {
 		if err := ctx.Err(); err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		b.mu.Lock()
 		if b.pending > 0 && priority == speculative {
 			b.mu.Unlock()
-			return nil, errBusy
+			return nil, false, errBusy
 		}
 		if priority == backfill && (b.pending > b.background || b.background >= max(1, int(b.cpu.limit/(2*b.slots(backfill))))) {
 			if b.changed == nil {
@@ -257,7 +267,7 @@ func (b *renderBudget) run(ctx context.Context, key string, priority renderPrior
 			b.mu.Unlock()
 			select {
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return nil, false, ctx.Err()
 			case <-changed:
 				continue
 			}
@@ -266,14 +276,14 @@ func (b *renderBudget) run(ctx context.Context, key string, priority renderPrior
 			b.mu.Unlock()
 			select {
 			case <-ctx.Done():
-				return nil, ctx.Err()
+				return nil, false, ctx.Err()
 			case <-j.done:
 				// An abandoned request must not cancel another reader's image.
 				if errors.Is(j.err, context.Canceled) || errors.Is(j.err, context.DeadlineExceeded) {
 					continue
 				}
 				obs.Note(ctx, obs.Elapsed("queue_ms", started), slog.String("cache", "shared"))
-				return j.data, j.err
+				return j.data, j.provisional, j.err
 			}
 		}
 		job := &renderJob{done: make(chan struct{})}
@@ -306,8 +316,8 @@ func (b *renderBudget) run(ctx context.Context, key string, priority renderPrior
 		}()
 		obs.Note(ctx, obs.Elapsed("queue_ms", started))
 		if acquired {
-			job.data, job.err = generate()
+			job.data, job.provisional, job.err = generate()
 		}
-		return job.data, job.err
+		return job.data, job.provisional, job.err
 	}
 }

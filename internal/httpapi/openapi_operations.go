@@ -40,7 +40,7 @@ func describeCatalog(paths *apiPaths) {
 	detail["source"] = book["source"]
 	g.add("GET books/{id}", member, "卷册详情与前后卷", "overview=1", nil, 200, "book 为完整卷册，示例节选常用字段。adPages 为广告原页码。overview=1 增加原文件进度 recordedPage、favorite、later 和 download").example(object{"book": detail, "format": "zip", "fileVersion": "FILE_VERSION", "adPages": []int{1}, "previous": "", "next": "NEXT_BOOK_ID", "position": 1, "readingDirection": "rtl", "recordedPage": 12, "favorite": true, "later": false, "download": true})
 	g.add("GET "+bookPath+"pages", member, "正文页列表与缩略图", "page", nil, 200, "按正文分页，跳过广告页。读取图片、保存进度请使用 number 原文件页码。url、thumbnail 是相对地址，EPUB 无缩略图。total 为正文页数，fileVersion 为文件版本").example(object{"items": []object{{"number": 2, "url": "/api/books/BOOK_ID/pages/2", "thumbnail": "/api/books/BOOK_ID/pages/2?thumbnail=1"}}, "total": 1, "fileVersion": "FILE_VERSION"})
-	op := g.add("GET "+bookPath+"pages/{page}", member, "读取原页、缩略图或省流图", "thumbnail quality convert warm", nil, 200, "*/* | 原文件页码对应的图像或章节，支持 ETag 校验")
+	op := g.add("GET "+bookPath+"pages/{page}", member, "读取原页、缩略图或省流图", "thumbnail quality convert warm", nil, 200, "*/* | 原文件页码对应的图像或章节，支持 ETag 校验。渐进式 JPEG 的首轮缩略图在后台校验完成前返回 private, no-store，不带 ETag。校验失败后再次请求该页缩略图可能返回 500")
 	op["responses"].(object)["204"] = object{"description": "已处理预热请求"}
 	g.add("GET "+bookPath+"page-sizes", member, "获取原页尺寸", "", nil, 200, "按原页顺序返回尺寸数组，EPUB 除外")
 	g.add("GET "+bookPath+"contents", member, "读取章节目录", "", nil, 200, "EPUB 章节及页码")
@@ -68,10 +68,12 @@ func describeCatalog(paths *apiPaths) {
 		}
 		base := prefix + "cover"
 		coverQuery := q
+		description := "image/jpeg | 封面图片"
 		if prefix == bookPath {
 			coverQuery = "page"
+			description += "。管理员用 page 预览指定页时，尚在校验的缩略图返回 private, no-store"
 		}
-		g.add("GET "+base, member, "读取"+name+"封面", coverQuery+" size", nil, 200, "image/jpeg | 封面图片")
+		g.add("GET "+base, member, "读取"+name+"封面", coverQuery+" size", nil, 200, description)
 		g.add("POST "+base, adminOnly, "上传"+name+"封面", q, upload("application/octet-stream"), 204, "上传图片原始字节，最大 10 MiB")
 		g.add("GET "+base+"-candidates", adminOnly, "列出"+name+"候选封面", q, nil, 200, "候选封面数组")
 		candidate := base + "-candidates/{candidate}"

@@ -9,13 +9,16 @@ package archive
 #include <jmorecfg.h>
 int mgJPEGDimensions(uintptr_t input, int *w, int *h);
 unsigned long mgEncodeJPEG(uint8_t *pixels, int w, int h, int stride, int quality, uint8_t **output);
-unsigned long mgJPEG(uintptr_t input, uint64_t size, uint8_t *pixels, int w, int h, int width, int height, int denom, int rowsOnly, int quality, uint8_t **output, uint64_t limit);
+unsigned long mgJPEG(uintptr_t input, uint64_t size, uint8_t *pixels, int w, int h, int width, int height, int denom, int rowsOnly, int quality, uint8_t **output, uint64_t limit, void **pending);
+int mgCheckJPEG(void *ptr, uintptr_t input);
+size_t mgBandOverhead(void);
 int mgPNG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height, int interlaced);
 */
 import "C"
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"image"
 	"image/color"
@@ -183,7 +186,7 @@ func TranscodeJPEG(r io.Reader, cfg image.Config, width, height, quality int, op
 	input := cgo.NewHandle(in)
 	defer input.Delete()
 	var output *C.uint8_t
-	n := C.mgJPEG(C.uintptr_t(input), C.uint64_t(opts.Size), nil, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), rowsOnly, C.int(quality), &output, C.uint64_t(opts.MaxJPEGBytes))
+	n := C.mgJPEG(C.uintptr_t(input), C.uint64_t(opts.Size), nil, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), rowsOnly, C.int(quality), &output, C.uint64_t(opts.MaxJPEGBytes), nil)
 	defer C.free(unsafe.Pointer(output))
 	exceeded := opts.MaxJPEGBytes != 0 && uint64(n) > opts.MaxJPEGBytes
 	if err := in.result(n != 0 && !exceeded); err != nil {
@@ -282,16 +285,49 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 	defer input.Delete()
 	pixels := (*C.uint8_t)(&out.Pix[0])
 	var ok C.int
+	var pending unsafe.Pointer
 	if format == "jpeg" {
-		ok = C.int(C.mgJPEG(C.uintptr_t(input), C.uint64_t(opts.Size), pixels, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), rowsOnly, 0, nil, 0))
+		var dst *unsafe.Pointer
+		if opts.Deferred != nil && denom == 8 {
+			dst = &pending
+		}
+		ok = C.int(C.mgJPEG(C.uintptr_t(input), C.uint64_t(opts.Size), pixels, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), rowsOnly, 0, nil, 0, dst))
 	} else {
 		ok = C.mgPNG(C.uintptr_t(input), pixels, C.int(w), C.int(h), C.int(width), C.int(height), interlaced)
 	}
 	if err := in.result(ok != 0); err != nil {
+		C.free(pending)
 		return nil, err
 	}
 	if ok == 0 {
 		return nil, errors.New("cannot decode " + format + " thumbnail")
 	}
+	if pending != nil {
+		*opts.Deferred = pendingJPEG(pending, int64(opts.Size)+int64(C.mgBandOverhead()))
+	}
 	return out, nil
+}
+
+func pendingJPEG(ptr unsafe.Pointer, size int64) *JPEGCheck {
+	used := false
+	return &JPEGCheck{
+		Bytes: size,
+		Close: func() { C.free(ptr); ptr = nil },
+		Verify: func(ctx context.Context) error {
+			if used || ptr == nil {
+				return errors.New("JPEG check already consumed")
+			}
+			used = true
+			in := &thumbnailInput{opts: DecodeOptions{Context: ctx}}
+			h := cgo.NewHandle(in)
+			defer h.Delete()
+			if C.mgCheckJPEG(ptr, C.uintptr_t(h)) == 0 {
+				if in.err != nil {
+					return in.err
+				}
+				return ErrJPEGBand
+			}
+			return ctx.Err()
+		},
+	}
 }

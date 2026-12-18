@@ -47,7 +47,7 @@ func TestCacheClearAndRecovery(t *testing.T) {
 		if _, err := c.BookCard(ctx, id, src, "v", 8); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := c.Preview(WithCacheBook(ctx, id), src, 3, "page-"+id); err != nil {
+		if _, _, err := c.Preview(WithCacheBook(ctx, id), src, 3, "page-"+id); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -180,7 +180,7 @@ func TestClearingDoesNotBlockForeground(t *testing.T) {
 	go func() {
 		_, err := c.BookCard(context.Background(), "a", "testdata/jpeg-orientation.cbz", "v", 8)
 		if err == nil {
-			_, err = c.Preview(context.Background(), "testdata/jpeg-orientation.cbz", 2, "p2")
+			_, _, err = c.Preview(context.Background(), "testdata/jpeg-orientation.cbz", 2, "p2")
 		}
 		done <- err
 	}()

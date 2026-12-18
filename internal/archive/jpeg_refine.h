@@ -12,8 +12,9 @@ enum { lookup_bits = 10 };
 typedef struct {
     uint16_t codes[1 << lookup_bits];
     unsigned first[17], base[17];
-    const JHUFF_TBL *table;
-    const JOCTET *data;
+    JHUFF_TBL table;
+    JOCTET *data;
+    unsigned start, end, blocks;
     unsigned bit, limit, run;
 } ac_scan;
 
@@ -23,7 +24,11 @@ static ac_scan *prepare_ac(j_decompress_ptr d, JOCTET *p, JOCTET *end) {
         jpeg_fail((j_common_ptr)d);
     ac_scan *r = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, sizeof(*r));
     memset(r, 0, sizeof(*r));
-    r->table = d->ac_huff_tbl_ptrs[id];
+    r->table = *d->ac_huff_tbl_ptrs[id];
+    r->start = d->Ss;
+    r->end = d->Se;
+    jpeg_component_info *c = d->cur_comp_info[0];
+    r->blocks = c->width_in_blocks * c->height_in_blocks;
     // Expand only short prefixes. Longer codes share the canonical ranges
     // defined by the DHT instead of requiring a full 16-bit table per scan.
     unsigned code = 0, symbol = 0;
@@ -31,12 +36,12 @@ static ac_scan *prepare_ac(j_decompress_ptr d, JOCTET *p, JOCTET *end) {
         code *= 2;
         r->first[len] = code;
         r->base[len] = symbol;
-        unsigned count = r->table->bits[len];
+        unsigned count = r->table.bits[len];
         if (code+count >= (1u << len) || symbol+count > 256) jpeg_fail((j_common_ptr)d);
         if (len <= lookup_bits) {
             unsigned repeat = 1u << (lookup_bits-len);
             for (unsigned i = 0; i < count; ++i) {
-                uint16_t entry = (len << 8) | r->table->huffval[symbol+i];
+                uint16_t entry = (len << 8) | r->table.huffval[symbol+i];
                 for (unsigned j = 0; j < repeat; ++j)
                     r->codes[(code+i)*repeat+j] = entry;
             }
@@ -45,9 +50,15 @@ static ac_scan *prepare_ac(j_decompress_ptr d, JOCTET *p, JOCTET *end) {
         symbol += count;
     }
 
-    // index_scans has already checked that every FF is followed by 00.
-    // Compact in place now that no other decoder can need this scan.
     r->data = p;
+    r->limit = (end-p)*8;
+    return r;
+}
+
+// index_scans has already checked that every FF is followed by 00.
+// Compact only when consuming the scan, off the request path if deferred.
+static void unstuff_ac(ac_scan *r) {
+    JOCTET *p = r->data, *end = p + r->limit/8;
     JOCTET *out = p;
     while (p < end) {
         JOCTET *ff = memchr(p, 0xff, end-p);
@@ -58,7 +69,6 @@ static ac_scan *prepare_ac(j_decompress_ptr d, JOCTET *p, JOCTET *end) {
         p = ff+2;
     }
     r->limit = (out-r->data)*8;
-    return r;
 }
 
 static inline unsigned ac_code(const ac_scan *r, uint64_t bits) {
@@ -66,8 +76,8 @@ static inline unsigned ac_code(const ac_scan *r, uint64_t bits) {
     if (entry) return entry;
     for (unsigned len = lookup_bits+1; len <= 16; ++len) {
         unsigned offset = (unsigned)(bits >> (64-len)) - r->first[len];
-        if (offset < r->table->bits[len])
-            return (len << 8) | r->table->huffval[r->base[len]+offset];
+        if (offset < r->table.bits[len])
+            return (len << 8) | r->table.huffval[r->base[len]+offset];
     }
     return 0;
 }
@@ -106,9 +116,9 @@ static void band_prefixes(const ac_scan *r, uint16_t *table, unsigned width) {
 // A full-precision band is transmitted exactly once. Decode into the
 // current row, or validate without writing coefficients for a 1x1 IDCT.
 // EOB runs include the current block and may extend into the next row.
-static inline int band_blocks(j_decompress_ptr d, ac_scan *r, JBLOCKROW blocks,
+static inline int band_blocks(ac_scan *r, JBLOCKROW blocks,
                               unsigned count, const uint16_t *table) {
-    unsigned first = d->Ss, last = d->Se;
+    unsigned first = r->start, last = r->end;
     unsigned bit = r->bit, run = r->run;
     for (unsigned x = 0; x < count; ++x) {
         if (run) {
@@ -159,14 +169,14 @@ static int ac_complete(const ac_scan *r) {
     return !r->run && r->bit <= r->limit && r->limit - r->bit <= 7;
 }
 
-static int validate_band(j_decompress_ptr d, ac_scan *r, uintptr_t input) {
-    jpeg_component_info *c = d->cur_comp_info[0];
-    unsigned blocks = c->width_in_blocks * c->height_in_blocks;
+static int validate_band(ac_scan *r, uintptr_t input) {
+    unstuff_ac(r);
+    unsigned blocks = r->blocks;
     uint16_t table[1 << band_bits] = {0};
-    if (r->limit > 32768) band_prefixes(r, table, d->Se - d->Ss + 1);
+    if (r->limit > 32768) band_prefixes(r, table, r->end - r->start + 1);
     while (blocks) {
         unsigned count = blocks < 4096 ? blocks : 4096;
-        if (!mgJPEGActive(input) || !band_blocks(d, r, NULL, count, table)) return 0;
+        if (!mgJPEGActive(input) || !band_blocks(r, NULL, count, table)) return 0;
         blocks -= count;
     }
     return ac_complete(r);

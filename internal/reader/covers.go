@@ -126,10 +126,10 @@ func noteCache(ctx context.Context, hit bool) {
 // For an automatic front cover, firstPreview receives the uncropped page
 // from the same decode. A nil destination requests an ordinary thumbnail.
 func (b *renderBudget) renderThumbnail(ctx context.Context, path string, page int, priority renderPriority, firstPreview *[]byte) ([]byte, error) {
-	return b.thumbnail(ctx, path, page, priority, firstPreview, nil)
+	return b.thumbnail(ctx, path, page, priority, firstPreview, nil, nil)
 }
 
-func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, priority renderPriority, firstPreview *[]byte, window *IndexWindow) ([]byte, error) {
+func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, priority renderPriority, firstPreview *[]byte, window *IndexWindow, verify func([]byte, *archive.JPEGCheck) error) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -196,7 +196,27 @@ func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, pri
 		ctx = context.WithValue(ctx, warmBookKey{}, window.id)
 	}
 	data, err := b.withDecode(ctx, priority, size, memory, func(opts archive.DecodeOptions) ([]byte, error) {
-		return b.decodeImage(file.Open, archive.MaxScaledPagePixels, priority, opts, firstPreview)
+		var check *archive.JPEGCheck
+		if verify != nil {
+			opts.Deferred = &check
+		}
+		data, err := b.decodeImage(file.Open, archive.MaxScaledPagePixels, priority, opts, firstPreview)
+		if check == nil {
+			return data, err
+		}
+		if err == nil {
+			err = ctx.Err()
+		}
+		if err != nil {
+			check.Close()
+			return nil, err
+		}
+		// Keep the original reservation until validation finishes or
+		// ownership has transferred to the bounded background queue.
+		if err := verify(data, check); err != nil {
+			return nil, err
+		}
+		return data, nil
 	})
 	if err == nil || window == nil || ctx.Err() != nil || file.ImageBytes() == 0 || size > archive.MaxEncodedImageBytes ||
 		errors.Is(err, archive.ErrFullFrameLimit) || errors.Is(err, zip.ErrChecksum) || errors.Is(err, zip.ErrFormat) {

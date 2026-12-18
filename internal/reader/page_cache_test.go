@@ -30,7 +30,7 @@ func TestPageCacheIndependentOfCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	const path = "testdata/jpeg-orientation.cbz"
-	if got, err := c.Preview(context.Background(), path, 1, "test"); err != nil || len(got) == 0 {
+	if got, _, err := c.Preview(context.Background(), path, 1, "test"); err != nil || len(got) == 0 {
 		t.Fatalf("catalog unavailable blocked preview: %d bytes, %v", len(got), err)
 	}
 }
@@ -110,7 +110,7 @@ func TestPageCachePreviewFallback(t *testing.T) {
 	if _, err := c.cache.Exec("INSERT INTO reading_images(version,book_id,image) VALUES ('page','book',x'01')"); err != nil {
 		t.Fatalf("preview failure disabled the reading cache: %v", err)
 	}
-	if data, err := c.Preview(ctx, path, 2, "preview"); err != nil || len(data) == 0 {
+	if data, _, err := c.Preview(ctx, path, 2, "preview"); err != nil || len(data) == 0 {
 		t.Fatalf("failed to serve preview after cache failure: %d bytes, %v", len(data), err)
 	}
 	if err := c.WarmPreview(ctx, path, 2, "preview"); err == nil {
@@ -118,7 +118,7 @@ func TestPageCachePreviewFallback(t *testing.T) {
 	}
 	canceled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err := c.Preview(canceled, path, 2, "preview"); !errors.Is(err, context.Canceled) {
+	if _, _, err := c.Preview(canceled, path, 2, "preview"); !errors.Is(err, context.Canceled) {
 		t.Fatalf("canceled request returned %v", err)
 	}
 	if _, err := c.cache.Exec("DELETE FROM page_cache_stats WHERE name='reading_images'"); err != nil {
@@ -155,7 +155,7 @@ func TestPageCacheClearDuringRender(t *testing.T) {
 	}
 	done := make(chan error, 1)
 	go func() {
-		data, err := c.Preview(ctx, "testdata/jpeg-orientation.cbz", 1, "queued")
+		data, _, err := c.Preview(ctx, "testdata/jpeg-orientation.cbz", 1, "queued")
 		if err == nil && len(data) == 0 {
 			err = errors.New("clearing the cache prevented foreground delivery")
 		}

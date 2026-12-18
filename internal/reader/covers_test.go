@@ -209,7 +209,7 @@ func TestAVIFConcurrentPreviews(t *testing.T) {
 				case 1:
 					data, err = covers.Image(ctx, "cover", path, "v1", 2)
 				default:
-					data, err = covers.Preview(ctx, path, i-1, "")
+					data, _, err = covers.Preview(ctx, path, i-1, "")
 				}
 				if err != nil {
 					t.Error(err)
@@ -283,7 +283,7 @@ func TestSpreadFirstPageOnlyCropsGeneratedCover(t *testing.T) {
 			t.Errorf("lost right panel of full spread: %v red=%d blue=%d", got.Bounds(), r, b)
 		}
 	}
-	preview, err := store.Preview(ctx, path, 1, "preview")
+	preview, _, err := store.Preview(ctx, path, 1, "preview")
 	check(false, preview, err)
 	if _, err := store.cache.Exec("INSERT INTO cover_state(book_id,page,version,thumbnail) VALUES('book',1,'cover-4:v1',?); INSERT INTO cover_images VALUES('book',0,?)", len(preview), preview); err != nil {
 		t.Fatal(err)
@@ -415,7 +415,7 @@ func TestCoverSelectionAndCache(t *testing.T) {
 	if err := file.Close(); err != nil {
 		t.Fatal(err)
 	}
-	preview, err := store.Preview(context.Background(), path, 1, "v1")
+	preview, _, err := store.Preview(context.Background(), path, 1, "v1")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -424,10 +424,10 @@ func TestCoverSelectionAndCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reopened.Close()
-	if hit, err := reopened.Preview(context.Background(), "missing", 1, "v1"); err != nil || !bytes.Equal(hit, preview) {
+	if hit, _, err := reopened.Preview(context.Background(), "missing", 1, "v1"); err != nil || !bytes.Equal(hit, preview) {
 		t.Fatal("preview not reused", err)
 	}
-	if _, err := reopened.Preview(context.Background(), "missing", 1, "v2"); err == nil {
+	if _, _, err := reopened.Preview(context.Background(), "missing", 1, "v2"); err == nil {
 		t.Fatal("stale preview")
 	}
 	first, err := store.Image(context.Background(), "demo", path, "1", 2)
@@ -613,7 +613,7 @@ func TestCanceledPreviewLeavesBusyQueue(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() {
-		_, err := covers.Preview(ctx, "missing.cbz", 1, "")
+		_, _, err := covers.Preview(ctx, "missing.cbz", 1, "")
 		done <- err
 	}()
 	select {

@@ -17,7 +17,132 @@ import (
 	"time"
 
 	"hamango/internal/archive"
+	obs "hamango/internal/observability"
 )
+
+func previewBook(t *testing.T, damaged bool) string {
+	t.Helper()
+	data, err := os.ReadFile("../archive/testdata/preview-gray.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if damaged {
+		data = append(data[:len(data)-90], 0xff, 0xd9)
+	}
+	var buf bytes.Buffer
+	z := zip.NewWriter(&buf)
+	w, err := z.Create("1.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err = z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(t.TempDir(), "sample.cbz")
+	if err := os.WriteFile(path, buf.Bytes(), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func TestPreviewCheckUnderLoad(t *testing.T) {
+	c := testCovers(t)
+	c.budget = newRenderBudget(2)
+	path := previewBook(t, true)
+	ctx := context.Background()
+	_, err := c.budget.run(ctx, "read", readingPage, func() ([]byte, error) {
+		data, provisional, err := c.Preview(ctx, path, 1, "busy")
+		if err == nil || provisional || data != nil {
+			t.Error("deferred damaged preview alongside a reading page on two cores")
+		}
+		return nil, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.checks.wg.Wait()
+	if data, pending, err := c.Preview(ctx, path, 1, "busy"); !errors.Is(err, archive.ErrJPEGBand) || data != nil || pending {
+		t.Fatal("replayed a version rejected during synchronous fallback")
+	}
+	c.budget.memory.limit = 128 << 10
+	if data, pending, err := c.Preview(ctx, path, 1, "limited"); err == nil || pending || data != nil {
+		t.Fatal("exceeded verification memory budget")
+	}
+	if c.budget.memory.used != 0 {
+		t.Fatal("leaked decode reservation")
+	}
+	if data, _, err := c.Preview(ctx, path, 1, ""); err == nil || data != nil {
+		t.Fatal("unversioned preview bypassed verification")
+	}
+	if err := c.WarmPreview(ctx, path, 1, "warm"); err == nil {
+		t.Fatal("preheated an invalid preview")
+	}
+}
+
+func TestPreviewCheckAfterResponse(t *testing.T) {
+	c := testCovers(t)
+	c.budget = newRenderBudget(4)
+	c.budget.memory.limit = 32 << 20
+	ctx, cancel := context.WithCancel(WithCacheBook(context.Background(), "test-book"))
+	defer cancel()
+	path := previewBook(t, false)
+	// Occupy the worker so the HTTP request can finish and the user can
+	// clear the cache before validation. No decoder or database lock is held.
+	q := &c.checks
+	q.slots = make(chan struct{}, 1)
+	q.pending = make(map[previewKey][]byte)
+	q.slots <- struct{}{}
+	defer func() {
+		if len(q.slots) > 0 {
+			<-q.slots
+		}
+	}()
+	first, pending, err := c.Preview(ctx, path, 1, "test")
+	if err != nil || !pending || len(first) == 0 {
+		t.Fatalf("first scan: %v", err)
+	}
+	cancel()
+	second, pending, err := c.Preview(context.Background(), "missing", 1, "test")
+	if err != nil || !pending || !bytes.Equal(first, second) {
+		t.Fatal("pending request did not share preview", err)
+	}
+	if n, _, err := c.pageStats(context.Background(), "page_previews"); err != nil || n != 0 {
+		t.Fatal("persisted unverified data", n, err)
+	}
+	if err := c.ClearCache(context.Background(), "previews", ""); err != nil {
+		t.Fatal(err)
+	}
+	<-q.slots
+	q.wg.Wait()
+	if n, _, err := c.pageStats(context.Background(), "page_previews"); err != nil || n != 0 || c.budget.memory.used != 0 {
+		t.Fatal("repopulated cleared cache or retained the image", n, err)
+	}
+	bad := previewBook(t, true)
+	var logs bytes.Buffer
+	stop := obs.Start(&logs, "info")
+	_, pending, err = c.Preview(WithCacheBook(context.Background(), "test-book"), bad, 1, "bad")
+	q.wg.Wait()
+	stop()
+	if err != nil || !pending || !bytes.Contains(logs.Bytes(), []byte(`"msg":"image.verify"`)) ||
+		!bytes.Contains(logs.Bytes(), []byte(`"book_id":"test-book"`)) || !bytes.Contains(logs.Bytes(), []byte(`"error":"invalid progressive JPEG band"`)) || bytes.Contains(logs.Bytes(), []byte(bad)) {
+		t.Fatalf("verification log: %v %s", err, logs.String())
+	}
+	if data, _, err := c.Preview(context.Background(), bad, 1, "bad"); err == nil || data != nil {
+		t.Fatal("served a known damaged preview")
+	}
+	if _, pending, err := c.Preview(context.Background(), path, 1, "replacement"); err != nil || !pending {
+		t.Fatal("old failure blocked a new file version", err)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if c.budget.memory.used != 0 || q.bytes != 0 {
+		t.Fatal("shutdown left checks running")
+	}
+}
 
 func TestRotatedJPEGWaitsBeforeAllocatingFrame(t *testing.T) {
 	var img bytes.Buffer
@@ -162,7 +287,7 @@ func TestLargeSingleScanJPEGPreview(t *testing.T) {
 	if _, err := c.UploadThumbnail(ctx, data.Bytes()); !errors.Is(err, ErrInvalidCover) {
 		t.Fatalf("oversized upload accepted: %v", err)
 	}
-	thumb, err := c.Preview(ctx, path, 1, "")
+	thumb, _, err := c.Preview(ctx, path, 1, "")
 	if err != nil {
 		t.Fatal(err)
 	}
