@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"mangagopher/internal/catalog"
+	"hamango/internal/catalog"
 )
 
 func TestWatchSourcesReload(t *testing.T) {

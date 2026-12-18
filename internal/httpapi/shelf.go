@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"mangagopher/internal/archive"
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/archive"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
 )
 
 const maxTagFilters = 64

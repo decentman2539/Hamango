@@ -9,9 +9,9 @@ import (
 	"strconv"
 	"time"
 
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
-	"mangagopher/internal/reader"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
+	"hamango/internal/reader"
 )
 
 func registerSeriesCover(mux routes, lib *catalog.Library, store *catalog.Tags, covers *reader.Covers) {

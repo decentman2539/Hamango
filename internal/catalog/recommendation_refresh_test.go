@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"mangagopher/internal/reader"
+	"hamango/internal/reader"
 )
 
 // Different titles in these tests represent distinct files. The generic

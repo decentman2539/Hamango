@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"mangagopher/internal/archive"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/archive"
+	obs "hamango/internal/observability"
 )
 
 // Bare volume numbers and 第N卷 titles share the numeric series order.

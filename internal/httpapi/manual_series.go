@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
 )
 
 func registerManualSeries(mux routes, store *catalog.Collections, lib *catalog.Library, tags *catalog.Tags) {

@@ -17,7 +17,7 @@ function report(kind:Kind, failed:boolean, ready:number, entry?:PerformanceResou
   if (now - (last.get(key) ?? -Infinity) < 15000) return
   last.set(key, now)
   // A memory/disk cache hit can carry the ID of an earlier response.
-  const timing = entry?.transferSize ? entry.serverTiming?.find(t => t.name === 'mg') : undefined
+  const timing = entry?.transferSize ? entry.serverTiming?.find(t => t.name === 'hamango') : undefined
   const wait = entry?.responseStart ? Math.round(entry.responseStart - entry.startTime) : 0
   const transfer = entry?.responseStart ? Math.round(entry.responseEnd - entry.responseStart) : 0
   const body = JSON.stringify({kind,failed,ready:Math.round(ready),wait,transfer,

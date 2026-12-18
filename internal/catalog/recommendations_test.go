@@ -10,7 +10,7 @@ import (
 	"sync"
 	"testing"
 
-	"mangagopher/internal/reader"
+	"hamango/internal/reader"
 )
 
 func TestRecommendationTitle(t *testing.T) {

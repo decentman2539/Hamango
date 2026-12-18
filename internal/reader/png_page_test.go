@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"mangagopher/internal/archive"
+	"hamango/internal/archive"
 )
 
 func TestPNGPageReserveBeforeOpen(t *testing.T) {

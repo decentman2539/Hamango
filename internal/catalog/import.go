@@ -11,8 +11,8 @@ import (
 	"syscall"
 	"time"
 
-	"mangagopher/internal/archive"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/archive"
+	obs "hamango/internal/observability"
 )
 
 var ErrInvalidImport = errors.New("无法读取卷册文件")

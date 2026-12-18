@@ -13,9 +13,9 @@ import (
 	"strconv"
 	"time"
 
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
-	"mangagopher/internal/reader"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
+	"hamango/internal/reader"
 )
 
 func bookCover(r *http.Request, covers *reader.Covers, book catalog.Book) ([]byte, error) {

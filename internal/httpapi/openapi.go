@@ -18,10 +18,10 @@ var nativeSpec = sync.OnceValue(func() json.RawMessage {
 	describeAdministration(paths)
 	doc := object{
 		"openapi": "3.0.3",
-		"info":    object{"title": "MangaGopher API", "version": "0.1.0", "description": "原生接口。分页从 1 开始，卷册及正文列表每页 24 条。读取范围由当前账号决定。多值筛选重复传参。"},
+		"info":    object{"title": "Hamango API", "version": "0.1.0", "description": "原生接口。分页从 1 开始，卷册及正文列表每页 24 条。读取范围由当前账号决定。多值筛选重复传参。"},
 		"components": object{"securitySchemes": object{
 			"apiKey":  object{"type": "apiKey", "in": "header", "name": "X-API-Key"},
-			"session": object{"type": "apiKey", "in": "cookie", "name": "mg_session"},
+			"session": object{"type": "apiKey", "in": "cookie", "name": sessionCookieName},
 		}},
 		"security": []object{{"apiKey": []string{}}, {"session": []string{}}},
 		"paths":    paths.routes,

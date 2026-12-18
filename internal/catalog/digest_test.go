@@ -11,7 +11,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"mangagopher/internal/archive"
+	"hamango/internal/archive"
 )
 
 func TestCancelArchiveIdentityDuringShortRead(t *testing.T) {

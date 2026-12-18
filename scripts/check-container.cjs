@@ -13,7 +13,7 @@ const credentials = {email: 'container-check@example.test', password: 'container
 
 async function check() {
   assert(image && revision, 'Usage: node scripts/check-container.cjs IMAGE REVISION [SSH_HOST]')
-  const sampleDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'mg-container-'))
+  const sampleDirectory = fs.mkdtempSync(path.join(os.tmpdir(), 'hamango-container-'))
   let remoteDirectory
   try {
     fs.chmodSync(sampleDirectory, 0o755)

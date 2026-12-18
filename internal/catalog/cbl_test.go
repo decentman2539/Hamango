@@ -8,7 +8,7 @@ import (
 	"testing"
 	"unicode/utf16"
 
-	"mangagopher/internal/archive"
+	"hamango/internal/archive"
 )
 
 func TestPreviewCBL(t *testing.T) {

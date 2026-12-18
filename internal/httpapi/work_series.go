@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"time"
 
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
 )
 
 func collectionSearch(w http.ResponseWriter, r *http.Request, s *catalog.Tags) (catalog.CollectionFilter, bool) {

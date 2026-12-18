@@ -173,8 +173,8 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
     <aside v-if="user" class="sidebar" :aria-hidden="!sidebarOpen" :inert="!sidebarOpen" @keydown.esc="dismissSidebar">
       <div class="sidebar-brand">
         <RouterLink to="/" class="brand" @click="closeSidebarOnMobile">
-          <img src="/logo.png" alt="MangaGopher" class="brand-logo">
-          <span class="brand-text">MangaGopher</span>
+          <img src="/logo.png" alt="Hamango" class="brand-logo">
+          <span class="brand-text">Hamango</span>
         </RouterLink>
       </div>
 
@@ -301,8 +301,8 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
         </button>
         <RouterLink v-if="!user || !sidebarOpen" to="/" class="brand topbar-brand">
-          <img src="/logo.png" alt="MangaGopher" class="brand-logo">
-          <span class="brand-text">MangaGopher</span>
+          <img src="/logo.png" alt="Hamango" class="brand-logo">
+          <span class="brand-text">Hamango</span>
         </RouterLink>
         <MixedSearch v-if="user" :key="user.id"/>
       </header>

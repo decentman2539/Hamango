@@ -9,11 +9,11 @@ import (
 	"strconv"
 	"strings"
 
-	"mangagopher/internal/access"
-	"mangagopher/internal/archive"
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
-	"mangagopher/internal/reader"
+	"hamango/internal/access"
+	"hamango/internal/archive"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
+	"hamango/internal/reader"
 )
 
 type syncDocument struct {
@@ -113,7 +113,7 @@ func registerKOReader(mux routes, accounts *access.Accounts, lib *catalog.Librar
 		}
 		doc.Device, doc.DeviceID = device.Name, device.ID
 		if doc.Device == "" {
-			doc.Device = "MangaGopher"
+			doc.Device = "Hamango"
 		}
 		encodeJSON(w, doc)
 	}

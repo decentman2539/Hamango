@@ -10,7 +10,7 @@ import (
 	"io"
 	"time"
 
-	"mangagopher/internal/archive"
+	"hamango/internal/archive"
 )
 
 var ErrPageConversion = errors.New("cannot convert page image to PNG")

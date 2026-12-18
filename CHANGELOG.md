@@ -1,6 +1,7 @@
 # 迭代记录
 
 ## 未发布（目标 0.1.0）
+- 项目更名为 Hamango（漫仓），保留仓鼠图标。升级后用原账号重新登录，OPDS 客户端可能需要刷新目录。部署时同步更换镜像、命令及环境变量前缀，沿用已有数据目录内容。
 - API 密钥页支持按设备管理密钥、复制阅读器地址、按用途和路径检索接口、复制 cURL 及下载 OpenAPI。独立文档 `/api/docs` 和接口定义 `/api/openapi.json` 无需登录。旧密钥可以继续使用。新增 `GET /api/books/{id}/pages` 正文目录和 `GET /api/books/{id}/editions` 同卷版本查询。
 - **原生接口有不兼容变更。** 卷册查询统一用 `GET /api/books?page=1` 替代 `GET /api/shelf` 和原全量数组，读取 `{items,total}`，每页 24 本。完整元数据与标签加 `expand=metadata`。历史由 `/api/history` 改用 `/api/me/history?page=1`，读取 `{items,hasNext}`。外部脚本请同步修改。
 - 阅读器缩略图打开时定位当前页，支持连续滚动。拖动进度条可预览目标页，松手后跳转。修复非全屏时大图超出视口导致滑动翻页失效的问题。

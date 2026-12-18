@@ -31,7 +31,7 @@ func (a *Accounts) CreateKey(user int64, label string) (APIKey, error) {
 	if _, err := rand.Read(raw[:]); err != nil {
 		return APIKey{}, err
 	}
-	key.Secret = "mg_" + base64.RawURLEncoding.EncodeToString(raw[:])
+	key.Secret = "hamango_" + base64.RawURLEncoding.EncodeToString(raw[:])
 	digest := sha256.Sum256([]byte(key.Secret))
 	err := a.db.QueryRow("INSERT INTO api_keys(user_id,label,hash,created_at) SELECT id,?,?,unixepoch() FROM users WHERE id=? RETURNING id,created_at", key.Label, digest[:], user).Scan(&key.ID, &key.CreatedAt)
 	if err != nil {

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"mangagopher/internal/access"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/access"
+	obs "hamango/internal/observability"
 )
 
 func requestUser(accounts *access.Accounts, r *http.Request) (access.User, error) {

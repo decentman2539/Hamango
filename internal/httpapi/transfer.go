@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"mangagopher/internal/archive"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/archive"
+	obs "hamango/internal/observability"
 )
 
 // An explicit preference overrides a wildcard, including q=0.

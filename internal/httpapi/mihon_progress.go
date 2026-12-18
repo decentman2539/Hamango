@@ -6,10 +6,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"mangagopher/internal/access"
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
-	"mangagopher/internal/reader"
+	"hamango/internal/access"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
+	"hamango/internal/reader"
 )
 
 func registerMihonProgress(mux routes, accounts *access.Accounts, lib *catalog.Library, progress *reader.Progress) {

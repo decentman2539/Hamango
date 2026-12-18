@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"mangagopher/internal/catalog"
-	"mangagopher/internal/scan"
+	"hamango/internal/catalog"
+	"hamango/internal/scan"
 )
 
 func TestScheduledScanPublishesNewVolume(t *testing.T) {

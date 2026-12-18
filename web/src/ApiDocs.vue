@@ -87,8 +87,8 @@ async function select(key:string) {
 function curl(op:Endpoint) {
   const options=['curl -sS']
   if(op.method!=='GET') options.push('-X '+op.method)
-  if(!op.security) options.push('-H "X-API-Key: $MG_API_KEY"')
-  else if(op.security.length) options.push('-b "mg_session=$MG_SESSION"')
+  if(!op.security) options.push('-H "X-API-Key: $HAMANGO_API_KEY"')
+  else if(op.security.length) options.push('-b "hamango_session=$HAMANGO_SESSION"')
   const body=op.requestBody?.content
   if(body) {
     const mime=body['application/json']?'application/json':Object.keys(body)[0]
@@ -110,13 +110,13 @@ function curl(op:Endpoint) {
   <section class="api-docs" :class="{standalone}">
     <div class="doc-heading">
       <template v-if="standalone">
-        <img class="brand-logo" src="/logo.png" alt=""><h1>MangaGopher API 文档</h1>
+        <img class="brand-logo" src="/logo.png" alt=""><h1>Hamango API 文档</h1>
       </template>
       <template v-else><BookOpen :size="20"/><h2>API 文档</h2></template>
       <span v-if="endpoints.length" aria-live="polite">{{results.length}} 个接口</span>
       <div class="doc-actions">
         <a v-if="!standalone" href="/api/docs" target="_blank" rel="noopener"><ExternalLink :size="15"/>独立文档</a>
-        <a :href="url" download="mangagopher-openapi.json"><Download :size="15"/>下载 OpenAPI</a>
+        <a :href="url" download="hamango-openapi.json"><Download :size="15"/>下载 OpenAPI</a>
       </div>
     </div>
     <div class="spec-link">
@@ -144,8 +144,8 @@ function curl(op:Endpoint) {
         <section ref="detail" class="operation" aria-label="接口详情">
           <div class="operation-title"><h3>{{active.summary}}</h3><span>{{active['x-access']}}</span></div>
           <div class="path"><span class="verb" :data-verb="active.method">{{active.method}}</span><code>{{active.path}}</code><CopyButton :text="active.path" label="复制路径" compact/></div>
-          <p v-if="!active.security">将密钥设为环境变量 <code>MG_API_KEY</code>，通过 <code>X-API-Key</code> 请求头发送。</p>
-          <p v-else-if="active.security.length">仅接受登录会话。示例中的 <code>MG_SESSION</code> 为会话 Cookie 的值。</p>
+          <p v-if="!active.security">将密钥设为环境变量 <code>HAMANGO_API_KEY</code>，通过 <code>X-API-Key</code> 请求头发送。</p>
+          <p v-else-if="active.security.length">仅接受登录会话。示例中的 <code>HAMANGO_SESSION</code> 为会话 Cookie 的值。</p>
           <div class="example">
             <strong>请求示例</strong>
             <CopyButton :text="curl(active)" label="复制 cURL"/>

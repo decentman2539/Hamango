@@ -16,7 +16,7 @@ COPY internal ./internal
 COPY cmd ./cmd
 ARG VERSION
 ARG REVISION
-RUN test -n "$VERSION" && test -n "$REVISION" && CGO_ENABLED=1 go build -tags nativeimages -trimpath -ldflags "-X main.version=$VERSION -X main.revision=$REVISION" -o /out/mangagopher ./cmd/mangagopher
+RUN test -n "$VERSION" && test -n "$REVISION" && CGO_ENABLED=1 go build -tags nativeimages -trimpath -ldflags "-X main.version=$VERSION -X main.revision=$REVISION" -o /out/hamango ./cmd/hamango
 
 FROM ${RUNTIME_IMAGE} AS runtime
 RUN apt-get update && apt-get install -y --no-install-recommends curl poppler-utils libavif16 libwebp7 libjpeg62-turbo libpng16-16t64 zlib1g && rm -rf /var/lib/apt/lists/* && install -d -o 65532 -g 65532 /data /books
@@ -32,17 +32,17 @@ LABEL org.opencontainers.image.version=$VERSION org.opencontainers.image.revisio
 USER 65532:65532
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=4s CMD curl -fsS http://127.0.0.1:8080/healthz || exit 1
-ENTRYPOINT ["mangagopher"]
+ENTRYPOINT ["hamango"]
 CMD ["-listen", ":8080", "-library", "/books", "-database", "/data/catalog.sqlite"]
 
 FROM configured AS checked-application
 COPY web/dist ./web/dist
-COPY .local/check-server /usr/local/bin/mangagopher
+COPY .local/check-server /usr/local/bin/hamango
 
 FROM configured AS checked-frontend
 COPY web/dist ./web/dist
-COPY --from=backend /out/mangagopher /usr/local/bin/mangagopher
+COPY --from=backend /out/hamango /usr/local/bin/hamango
 
 FROM configured AS application
 COPY --from=frontend /src/web/dist ./web/dist
-COPY --from=backend /out/mangagopher /usr/local/bin/mangagopher
+COPY --from=backend /out/hamango /usr/local/bin/hamango

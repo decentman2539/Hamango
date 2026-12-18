@@ -100,7 +100,7 @@ func describePersonal(paths *apiPaths) {
 	g.add("GET session", public, "查询登录状态", "catalog", nil, 200, "claim 表示能否初始化，已登录时包含 user")
 	for _, action := range [][2]string{{"login", "登录"}, {"claim", "初始化首个管理员"}, {"users", "创建读者账号"}} {
 		route, title := action[0], action[1]
-		access, status, result := public, 204, "设置 mg_session 会话 Cookie"
+		access, status, result := public, 204, "设置 "+sessionCookieName+" 会话 Cookie"
 		if route == "users" {
 			access, status, result = adminOnly, 201, "已创建读者"
 		}

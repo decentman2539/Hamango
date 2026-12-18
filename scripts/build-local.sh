@@ -16,4 +16,4 @@ if command -v pkg-config >/dev/null && pkg-config --atleast-version=1.2 libavif 
     "$(go env CC)" $(pkg-config --cflags libjpeg) -x c -fsyntax-only - >/dev/null 2>&1; then
   tags=nativeimages
 fi
-go build -tags "$tags" -ldflags "-X main.version=$version -X main.revision=$revision" -o .local/mangagopher ./cmd/mangagopher
+go build -tags "$tags" -ldflags "-X main.version=$version -X main.revision=$revision" -o .local/hamango ./cmd/hamango

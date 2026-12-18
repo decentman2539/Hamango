@@ -5,10 +5,10 @@ import (
 	"net/url"
 	"strconv"
 
-	"mangagopher/internal/access"
-	"mangagopher/internal/archive"
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/access"
+	"hamango/internal/archive"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
 )
 
 const opdsType = "application/opds+json"
@@ -30,7 +30,7 @@ type publication struct {
 func opdsBook(book catalog.Book, download bool) publication {
 	base := "/api/books/" + book.ID
 	pub := publication{
-		Metadata: map[string]any{"title": book.Title, "identifier": "urn:mangagopher:book:" + book.ID, "numberOfPages": book.Pages},
+		Metadata: map[string]any{"title": book.Title, "identifier": "urn:hamango:book:" + book.ID, "numberOfPages": book.Pages},
 		Links:    []opdsLink{{Href: "/#/book/" + book.ID, Type: "text/html", Rel: "alternate"}},
 		Images:   []opdsLink{{Href: base + "/cover", Type: "image/jpeg"}},
 	}
@@ -92,7 +92,7 @@ func registerOPDS(mux routes, lib *catalog.Library, store *catalog.Tags) {
 			}
 		}
 		w.Header().Set("Content-Type", opdsType)
-		encodeJSON(w, map[string]any{"metadata": map[string]string{"title": "MangaGopher"}, "links": []opdsLink{{Href: opdsRoot, Rel: "self", Type: opdsType}, opdsSearchLink}, "navigation": navigation})
+		encodeJSON(w, map[string]any{"metadata": map[string]string{"title": "Hamango"}, "links": []opdsLink{{Href: opdsRoot, Rel: "self", Type: opdsType}, opdsSearchLink}, "navigation": navigation})
 	})
 	feedHandler := func(browse bool) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {

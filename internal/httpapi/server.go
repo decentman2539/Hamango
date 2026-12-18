@@ -16,12 +16,12 @@ import (
 	"strings"
 	"time"
 
-	"mangagopher/internal/access"
-	"mangagopher/internal/archive"
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
-	"mangagopher/internal/reader"
-	"mangagopher/internal/scan"
+	"hamango/internal/access"
+	"hamango/internal/archive"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
+	"hamango/internal/reader"
+	"hamango/internal/scan"
 )
 
 type routes interface {

@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	obs "mangagopher/internal/observability"
+	obs "hamango/internal/observability"
 )
 
 // Keep direct evidence, not a global cluster id. Each reader can see a

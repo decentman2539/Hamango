@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"mangagopher/internal/archive"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/archive"
+	obs "hamango/internal/observability"
 )
 
 // ReadingPage owns at most one open archive for selection, rendering and

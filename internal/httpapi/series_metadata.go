@@ -6,8 +6,8 @@ import (
 	"errors"
 	"net/http"
 
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
 )
 
 func registerSeriesMetadata(mux routes, lib *catalog.Library, store *catalog.Tags) {

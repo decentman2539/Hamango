@@ -10,7 +10,7 @@ import (
 	"slices"
 	"testing"
 
-	"mangagopher/internal/reader"
+	"hamango/internal/reader"
 )
 
 func adVolume(t *testing.T, root, name string, pages int) {

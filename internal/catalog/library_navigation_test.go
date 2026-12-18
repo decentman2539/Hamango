@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/mattn/go-sqlite3"
-	"mangagopher/internal/reader"
+	"hamango/internal/reader"
 )
 
 func TestLibraryIDRetriesInvalidAndTakenCandidates(t *testing.T) {

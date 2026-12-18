@@ -6,8 +6,8 @@ import (
 	"net/http"
 	"strconv"
 
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
 )
 
 func visibleCollections(store *catalog.Collections, lib *catalog.Library, canRead func(string) bool, id int64) ([]catalog.Collection, error) {

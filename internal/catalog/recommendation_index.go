@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	obs "mangagopher/internal/observability"
+	obs "hamango/internal/observability"
 )
 
 type recommendationInput struct {

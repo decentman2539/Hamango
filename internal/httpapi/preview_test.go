@@ -14,9 +14,9 @@ import (
 	"strings"
 	"testing"
 
-	"mangagopher/internal/access"
-	"mangagopher/internal/catalog"
-	"mangagopher/internal/reader"
+	"hamango/internal/access"
+	"hamango/internal/catalog"
+	"hamango/internal/reader"
 )
 
 func TestCardCoverVariant(t *testing.T) {

@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/mattn/go-sqlite3"
-	"mangagopher/internal/scan"
+	"hamango/internal/scan"
 )
 
 // Observe real SQLite accesses on the single application connection.

@@ -12,22 +12,22 @@ steps:
     environment:
       GOPROXY: "https://goproxy.cn|https://proxy.golang.org"
     volumes:
-      - mangagopher-gomod-${CI_PIPELINE_EVENT}:/go/pkg/mod
-      - mangagopher-go-build-${CI_PIPELINE_EVENT}:/root/.cache/go-build
-      - mangagopher-apt-trixie-${CI_PIPELINE_EVENT}-archives:/var/cache/apt/archives
-      - mangagopher-apt-trixie-${CI_PIPELINE_EVENT}-lists:/var/lib/apt/lists
+      - hamango-gomod-${CI_PIPELINE_EVENT}:/go/pkg/mod
+      - hamango-go-build-${CI_PIPELINE_EVENT}:/root/.cache/go-build
+      - hamango-apt-trixie-${CI_PIPELINE_EVENT}-archives:/var/cache/apt/archives
+      - hamango-apt-trixie-${CI_PIPELINE_EVENT}-lists:/var/lib/apt/lists
     commands:
       - sh scripts/ci-install-deps.sh poppler-utils libavif-dev libwebp-dev libjpeg62-turbo-dev libpng-dev zlib1g-dev
       - go test -tags nativeimages -count=1 ./...
       - go test -tags nodynamic ./internal/archive ./internal/reader
       - go vet -tags nativeimages ./...
       - mkdir -p .local
-      - CGO_ENABLED=1 go build -tags nativeimages -trimpath -ldflags "-X main.version=$(cat VERSION)-dev.$CI_PIPELINE_NUMBER -X main.revision=$CI_COMMIT_SHA" -o .local/check-server ./cmd/mangagopher
+      - CGO_ENABLED=1 go build -tags nativeimages -trimpath -ldflags "-X main.version=$(cat VERSION)-dev.$CI_PIPELINE_NUMBER -X main.revision=$CI_COMMIT_SHA" -o .local/check-server ./cmd/hamango
 
   - name: frontend
     image: node:22-bookworm-slim
     volumes:
-      - mangagopher-npm-${CI_PIPELINE_EVENT}:/root/.npm
+      - hamango-npm-${CI_PIPELINE_EVENT}:/root/.npm
     commands:
       - cd web
       - npm ci --prefer-offline --no-fund
@@ -39,12 +39,12 @@ steps:
     when:
       - event: manual
     environment:
-      MG_CHECK_SERVER: .local/check-server
+      HAMANGO_CHECK_SERVER: .local/check-server
       CHROME_BIN: /usr/bin/chromium
     volumes:
-      - mangagopher-npm-${CI_PIPELINE_EVENT}:/root/.npm
-      - mangagopher-apt-trixie-${CI_PIPELINE_EVENT}-archives:/var/cache/apt/archives
-      - mangagopher-apt-trixie-${CI_PIPELINE_EVENT}-lists:/var/lib/apt/lists
+      - hamango-npm-${CI_PIPELINE_EVENT}:/root/.npm
+      - hamango-apt-trixie-${CI_PIPELINE_EVENT}-archives:/var/cache/apt/archives
+      - hamango-apt-trixie-${CI_PIPELINE_EVENT}-lists:/var/lib/apt/lists
     commands:
       - sh scripts/ci-install-deps.sh chromium fonts-noto-cjk fonts-dejavu-core poppler-utils python3-pil debianutils libavif16 libwebp7 libjpeg62-turbo libpng16-16t64 zlib1g
       - npm install --prefer-offline --no-fund --prefix /tmp/reader-js playwright@1.62.1
@@ -106,7 +106,7 @@ steps:
         branch: main
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
-      - mangagopher-promotion:/promotion
+      - hamango-promotion:/promotion
     commands:
-      - docker build --label "io.mangagopher.pipeline=$CI_PIPELINE_NUMBER" --target checked-application --build-arg RUNTIME_IMAGE=docker.m.daocloud.io/library/debian:trixie-slim --build-arg "VERSION=$(cat VERSION)-dev.$CI_PIPELINE_NUMBER" --build-arg "REVISION=$CI_COMMIT_SHA" -t "mangagopher:sha-$CI_COMMIT_SHA" .
+      - docker build --label "io.hamango.pipeline=$CI_PIPELINE_NUMBER" --target checked-application --build-arg RUNTIME_IMAGE=docker.m.daocloud.io/library/debian:trixie-slim --build-arg "VERSION=$(cat VERSION)-dev.$CI_PIPELINE_NUMBER" --build-arg "REVISION=$CI_COMMIT_SHA" -t "hamango:sha-$CI_COMMIT_SHA" .
       - sh scripts/promote-local.sh

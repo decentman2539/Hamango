@@ -12,12 +12,12 @@ import (
 	"strings"
 	"time"
 
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
 )
 
 func main() {
-	stop := obs.Start(os.Stderr, os.Getenv("MG_LOG_LEVEL"))
+	stop := obs.Start(os.Stderr, os.Getenv("HAMANGO_LOG_LEVEL"))
 	code := run()
 	stop()
 	if code != 0 {
@@ -30,7 +30,7 @@ func run() int {
 		obs.Event(context.Background(), "komga.import", start, err, slog.String("stage", stage))
 		return 1
 	}
-	dbPath := flag.String("database", "", "existing MangaGopher SQLite database (stop the service before applying)")
+	dbPath := flag.String("database", "", "existing Hamango SQLite database (stop the service before applying)")
 	source := flag.String("input", "", "JSON Lines from scripts/export_komga.py")
 	dict := flag.String("dictionary", "", "install a compact v1 dictionary and translate matching tags across the catalog")
 	apply := flag.Bool("apply", false, "commit changes (default: preview and roll back)")

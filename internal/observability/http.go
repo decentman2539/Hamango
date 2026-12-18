@@ -91,7 +91,7 @@ func (w *response) mark(code int) {
 		w.status = code
 		w.first = time.Since(w.start)
 		if w.timing {
-			w.Header().Set("Server-Timing", "mg;dur="+strconv.FormatFloat(ms(w.first), 'f', 3, 64)+";desc=\""+w.Header().Get("X-Request-ID")+"\"")
+			w.Header().Set("Server-Timing", "hamango;dur="+strconv.FormatFloat(ms(w.first), 'f', 3, 64)+";desc=\""+w.Header().Get("X-Request-ID")+"\"")
 		}
 		if code >= 500 && w.frames == nil {
 			w.frames = callers()

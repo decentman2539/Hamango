@@ -41,8 +41,8 @@ async function submit() {
   <div class="auth-stage">
     <form class="auth-card" @submit.prevent="submit">
       <div class="auth-header">
-        <img src="/logo.png" alt="MangaGopher" class="auth-logo">
-        <h1 class="auth-title">{{ createReader ? '添加读者' : claim ? '欢迎使用 MangaGopher' : 'MangaGopher' }}</h1>
+        <img src="/logo.png" alt="Hamango" class="auth-logo">
+        <h1 class="auth-title">{{ createReader ? '添加读者' : claim ? '欢迎使用 Hamango' : 'Hamango' }}</h1>
       </div>
 
       <div class="auth-fields">

@@ -9,9 +9,9 @@ import (
 	"net/http"
 	"time"
 
-	"mangagopher/internal/access"
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/access"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
 )
 
 func registerMarks(mux routes, accounts *access.Accounts, lib *catalog.Library, tags *catalog.Tags, collections *catalog.Collections) {

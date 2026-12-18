@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"mangagopher/internal/catalog"
-	"mangagopher/internal/reader"
+	"hamango/internal/catalog"
+	"hamango/internal/reader"
 )
 
 func TestWarmCoversOnStartupAndAdd(t *testing.T) {

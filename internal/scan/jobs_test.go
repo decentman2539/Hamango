@@ -13,7 +13,7 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 
-	obs "mangagopher/internal/observability"
+	obs "hamango/internal/observability"
 )
 
 func TestConcurrentRequestsShareScan(t *testing.T) {

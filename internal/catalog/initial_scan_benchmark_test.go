@@ -3,19 +3,19 @@ package catalog
 import (
 	"database/sql"
 	"fmt"
-	"mangagopher/internal/scan"
+	"hamango/internal/scan"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 )
 
-// Point MG_BENCH_LIBRARY at a read-only directory containing one volume.
+// Point HAMANGO_BENCH_LIBRARY at a read-only directory containing one volume.
 // The database lives outside the source and starts empty for every run.
 func BenchmarkScanSingleVolume(b *testing.B) {
-	root := os.Getenv("MG_BENCH_LIBRARY")
+	root := os.Getenv("HAMANGO_BENCH_LIBRARY")
 	if root == "" {
-		b.Skip("set MG_BENCH_LIBRARY to a single-volume directory")
+		b.Skip("set HAMANGO_BENCH_LIBRARY to a single-volume directory")
 	}
 	var first, unchanged, deep time.Duration
 	b.ResetTimer()

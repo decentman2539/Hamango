@@ -4,8 +4,8 @@ import (
 	"net/http"
 	"strings"
 
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
 )
 
 func registerGroupSearch(mux routes, lib *catalog.Library, lists *catalog.ReadLists, collections *catalog.Collections, tags *catalog.Tags) {

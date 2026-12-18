@@ -39,14 +39,14 @@ async function run() {
   const browser = await chromium.launch({executablePath:process.env.CHROME_BIN})
   try {
     const page = await browser.newPage()
-    await page.addInitScript(mode => localStorage.setItem('reader.quality', mode), process.env.MG_BENCH_QUALITY)
-    const base = process.env.MG_BENCH_URL
+    await page.addInitScript(mode => localStorage.setItem('reader.quality', mode), process.env.HAMANGO_BENCH_QUALITY)
+    const base = process.env.HAMANGO_BENCH_URL
     const claim = await page.request.post(base + '/api/claim', {data:{email:'bench@example.test',password:'benchmark-reader'}})
     if (!claim.ok()) throw Error('claim failed: ' + claim.status())
     const {items:[book]} = await (await page.request.get(base + '/api/books')).json()
     if (!book || book.pages < 3) throw Error('expected a book with at least three pages')
-    const mbps = Number(process.env.MG_BENCH_DOWNLINK)
-    const latency = Number(process.env.MG_BENCH_LATENCY)
+    const mbps = Number(process.env.HAMANGO_BENCH_DOWNLINK)
+    const latency = Number(process.env.HAMANGO_BENCH_LATENCY)
     if (mbps || latency) {
       const session = await page.context().newCDPSession(page)
       await session.send('Network.enable')
@@ -54,7 +54,7 @@ async function run() {
         offline:false, latency, downloadThroughput:mbps ? mbps * 125000 : -1, uploadThroughput:-1
       })
     }
-    if (process.env.MG_BENCH_CACHED) {
+    if (process.env.HAMANGO_BENCH_CACHED) {
       await page.goto(base + '/')
       await page.locator('.topbar').waitFor()
       await page.goto('about:blank')
@@ -97,7 +97,7 @@ async function run() {
         assetBytes:assets.reduce((sum, e) => sum + e.encodedBodySize, 0),
         networkAssetBytes:assets.reduce((sum, e) => sum + e.transferSize, 0)}
     }, first)))
-    const staging = process.env.MG_BENCH_SCAN
+    const staging = process.env.HAMANGO_BENCH_SCAN
     let jobID
     if (staging) {
       renameSync(staging, join(staging, '../books/Scan sample'))
@@ -195,10 +195,10 @@ with tempfile.TemporaryDirectory() as folder:
         else:
             raise RuntimeError("service unavailable")
         subprocess.run(["node", "-e", browser_check], check=True, cwd=root,
-                       env={**os.environ, "MG_BENCH_URL": base, "MG_BENCH_CACHED": "1" if args.cached_assets else "",
-                            "MG_BENCH_QUALITY": args.quality,
-                            "MG_BENCH_DOWNLINK": str(args.downlink_mbps), "MG_BENCH_LATENCY": str(args.latency_ms),
-                            "MG_BENCH_SCAN": str(staging) if args.scan_sample else ""}, timeout=150)
+                       env={**os.environ, "HAMANGO_BENCH_URL": base, "HAMANGO_BENCH_CACHED": "1" if args.cached_assets else "",
+                            "HAMANGO_BENCH_QUALITY": args.quality,
+                            "HAMANGO_BENCH_DOWNLINK": str(args.downlink_mbps), "HAMANGO_BENCH_LATENCY": str(args.latency_ms),
+                            "HAMANGO_BENCH_SCAN": str(staging) if args.scan_sample else ""}, timeout=150)
     finally:
         server.terminate()
         server.wait(timeout=10)

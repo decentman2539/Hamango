@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"mangagopher/internal/archive"
+	"hamango/internal/archive"
 )
 
 func TestReadingVariants(t *testing.T) {

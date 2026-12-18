@@ -5,9 +5,9 @@ import (
 	"errors"
 	"net/http"
 
-	"mangagopher/internal/access"
-	obs "mangagopher/internal/observability"
-	"mangagopher/internal/reader"
+	"hamango/internal/access"
+	obs "hamango/internal/observability"
+	"hamango/internal/reader"
 )
 
 func readerPreferences(accounts *access.Accounts, progress *reader.Progress) http.HandlerFunc {

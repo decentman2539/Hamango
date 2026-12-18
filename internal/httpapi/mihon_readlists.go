@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
 )
 
 const mihonReadListsPath = "/api/v1/readlists"

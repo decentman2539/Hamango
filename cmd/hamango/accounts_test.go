@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"mangagopher/internal/catalog"
-	"mangagopher/internal/reader"
-	"mangagopher/internal/scan"
+	"hamango/internal/catalog"
+	"hamango/internal/reader"
+	"hamango/internal/scan"
 )
 
 func TestRequestReadsDuringDatabaseWrite(t *testing.T) {

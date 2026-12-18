@@ -14,9 +14,9 @@ import (
 	"strings"
 	"time"
 
-	"mangagopher/internal/archive"
-	obs "mangagopher/internal/observability"
-	"mangagopher/internal/scan"
+	"hamango/internal/archive"
+	obs "hamango/internal/observability"
+	"hamango/internal/scan"
 )
 
 const identitySchema = `CREATE TABLE IF NOT EXISTS volume_identity (

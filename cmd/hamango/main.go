@@ -12,15 +12,15 @@ import (
 	"syscall"
 	"time"
 
-	"mangagopher/internal/catalog"
-	"mangagopher/internal/httpapi"
-	obs "mangagopher/internal/observability"
-	"mangagopher/internal/reader"
-	"mangagopher/internal/scan"
+	"hamango/internal/catalog"
+	"hamango/internal/httpapi"
+	obs "hamango/internal/observability"
+	"hamango/internal/reader"
+	"hamango/internal/scan"
 )
 
 func main() {
-	stopLogs := obs.Start(os.Stderr, os.Getenv("MG_LOG_LEVEL"))
+	stopLogs := obs.Start(os.Stderr, os.Getenv("HAMANGO_LOG_LEVEL"))
 	code := run()
 	stopLogs()
 	if code != 0 {

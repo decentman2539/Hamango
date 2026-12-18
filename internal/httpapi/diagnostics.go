@@ -7,8 +7,8 @@ import (
 	"net/http"
 	"regexp"
 
-	"mangagopher/internal/access"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/access"
+	obs "hamango/internal/observability"
 )
 
 var requestID = regexp.MustCompile("^[a-f0-9]{16}-[0-9a-z]{1,13}$")

@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"mangagopher/internal/archive"
+	"hamango/internal/archive"
 )
 
 func metadataBook(t *testing.T, file, title, writer string) {

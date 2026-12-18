@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"mangagopher/internal/archive"
+	"hamango/internal/archive"
 )
 
 func TestRotatedJPEGWaitsBeforeAllocatingFrame(t *testing.T) {

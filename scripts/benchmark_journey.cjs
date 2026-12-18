@@ -51,7 +51,7 @@ async function journey(browser, base, token, round) {
   const errors = []
   page.on('pageerror', e => errors.push(e.name))
   page.on('response', r => { if (r.status() >= 400) errors.push(r.status()) })
-  await page.context().addCookies([{name:'mg_session',value:token,url:base}])
+  await page.context().addCookies([{name:'hamango_session',value:token,url:base}])
   const session = await page.context().newCDPSession(page)
   await session.send('Network.enable')
   await session.send('Network.emulateNetworkConditions', {
@@ -137,14 +137,14 @@ async function journey(browser, base, token, round) {
 }
 
 async function main() {
-  const dir = mkdtempSync(join(tmpdir(),'mg-journey-'))
+  const dir = mkdtempSync(join(tmpdir(),'hamango-journey-'))
   let server, browser, loadError, running = true
   const load = []
   try {
     const {tokens,root,port} = snapshot(dir)
     const addr = '127.0.0.1:'+port
     const base = 'http://'+addr
-    server = spawn(resolve(process.env.MG_SERVER || '.local/mangagopher'),
+    server = spawn(resolve(process.env.HAMANGO_SERVER || '.local/hamango'),
       ['-database',join(dir,'catalog.sqlite'),'-listen',addr,'-library',root],{stdio:['ignore','ignore','inherit']})
     for (let i=0; ;i++) {
       if (server.exitCode !== null || i>=400) throw Error('server not ready')
@@ -154,7 +154,7 @@ async function main() {
     browser = await chromium.launch({executablePath:process.env.CHROME_BIN})
     for (let i=0; i<Number(workers); i++) load.push((async()=>{
       while (running) {
-        const res = await fetch(base+'/api/books?page=1',{headers:{Cookie:'mg_session='+tokens[0]}})
+        const res = await fetch(base+'/api/books?page=1',{headers:{Cookie:'hamango_session='+tokens[0]}})
         assert.equal(res.status,200)
         await res.arrayBuffer()
         await delay(15)

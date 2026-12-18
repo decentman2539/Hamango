@@ -1,4 +1,4 @@
-module mangagopher
+module hamango
 
 go 1.22.0
 

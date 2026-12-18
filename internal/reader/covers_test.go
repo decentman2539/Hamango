@@ -19,7 +19,7 @@ import (
 	"testing"
 	"time"
 
-	"mangagopher/internal/archive"
+	"hamango/internal/archive"
 )
 
 type cancelPageStream struct {

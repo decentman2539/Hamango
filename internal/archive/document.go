@@ -15,7 +15,7 @@ import (
 	"strings"
 	"time"
 
-	obs "mangagopher/internal/observability"
+	obs "hamango/internal/observability"
 )
 
 func IsPDF(path string) bool { return strings.EqualFold(filepath.Ext(path), ".pdf") }

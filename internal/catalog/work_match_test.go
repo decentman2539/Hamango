@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
-	"mangagopher/internal/archive"
+	"hamango/internal/archive"
 	"math/rand/v2"
 	"os"
 	"slices"

@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	obs "mangagopher/internal/observability"
+	obs "hamango/internal/observability"
 )
 
 // Only readers populate this cache. A library scan should not evict a book in use.

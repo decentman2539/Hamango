@@ -104,7 +104,7 @@ func TestAnalyzeZIPDoesNotAllocateSortKeys(t *testing.T) {
 }
 
 func BenchmarkAnalyzeZIP(b *testing.B) {
-	if filename := os.Getenv("MG_BENCH_BOOK"); filename != "" {
+	if filename := os.Getenv("HAMANGO_BENCH_BOOK"); filename != "" {
 		benchmarkAnalysis(b, filename, 0)
 		return
 	}

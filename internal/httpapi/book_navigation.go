@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
 )
 
 func registerBookNavigation(mux routes, lib *catalog.Library, store *catalog.Tags) {

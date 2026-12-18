@@ -23,9 +23,9 @@ func BenchmarkReadingBatch(b *testing.B) {
 }
 
 func benchmarkPageBatch(b *testing.B, pages int, render func(*Covers, context.Context, string, int, string) ([]byte, error)) {
-	path := os.Getenv("MG_BENCH_BOOK")
+	path := os.Getenv("HAMANGO_BENCH_BOOK")
 	if path == "" {
-		b.Skipf("set MG_BENCH_BOOK to an archive with at least %d pages", pages)
+		b.Skipf("set HAMANGO_BENCH_BOOK to an archive with at least %d pages", pages)
 	}
 	db, err := sql.Open("sqlite3", filepath.Join(b.TempDir(), "preview.sqlite"))
 	if err != nil {

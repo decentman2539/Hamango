@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
 )
 
 func registerSeriesDownload(mux routes, lib *catalog.Library, store *catalog.Tags) {

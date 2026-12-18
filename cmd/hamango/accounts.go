@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"runtime"
 
-	"mangagopher/internal/access"
-	"mangagopher/internal/catalog"
+	"hamango/internal/access"
+	"hamango/internal/catalog"
 )
 
 func openAccounts(db *sql.DB, path string) (*access.Accounts, *sql.DB, error) {

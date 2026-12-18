@@ -1,7 +1,7 @@
 package httpapi
 
 import (
-	"mangagopher/internal/catalog"
+	"hamango/internal/catalog"
 	"net/url"
 	"strconv"
 	"testing"

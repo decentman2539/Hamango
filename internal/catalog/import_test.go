@@ -136,7 +136,7 @@ func (r notifyImportRead) Read(p []byte) (int, error) {
 func TestMoveServerVolumeRollsBackFailedIndexWrite(t *testing.T) {
 	t.Run("same filesystem", func(t *testing.T) { checkMoveRollback(t, "") })
 	t.Run("different filesystem", func(t *testing.T) {
-		dir, err := os.MkdirTemp("/dev/shm", "mg-move-")
+		dir, err := os.MkdirTemp("/dev/shm", "hamango-move-")
 		if err != nil {
 			t.Skipf("second filesystem unavailable: %v", err)
 		}

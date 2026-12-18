@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
-	obs "mangagopher/internal/observability"
+	obs "hamango/internal/observability"
 )
 
 // Check the candidate set against exhaustive alignment, including the

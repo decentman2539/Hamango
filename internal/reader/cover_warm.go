@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	obs "mangagopher/internal/observability"
+	obs "hamango/internal/observability"
 )
 
 // WarmCover checks just one manifest row. Startup uses WarmBatch instead.

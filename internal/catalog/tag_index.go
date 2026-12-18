@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	obs "mangagopher/internal/observability"
+	obs "hamango/internal/observability"
 )
 
 // Keep just the latest change per volume, including deletions. The generated

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"mangagopher/internal/reader"
+	"hamango/internal/reader"
 )
 
 func TestSeriesWithLooseNamesake(t *testing.T) {

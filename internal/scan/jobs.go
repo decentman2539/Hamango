@@ -10,7 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	obs "mangagopher/internal/observability"
+	obs "hamango/internal/observability"
 )
 
 type Report struct {

@@ -13,9 +13,9 @@ import (
 
 // Use a fresh test process and -benchtime=1x to include the first directory read.
 func BenchmarkReadingSession(b *testing.B) {
-	path := os.Getenv("MG_BENCH_BOOK")
+	path := os.Getenv("HAMANGO_BENCH_BOOK")
 	if path == "" {
-		b.Skip("set MG_BENCH_BOOK to a readable ZIP or CBZ")
+		b.Skip("set HAMANGO_BENCH_BOOK to a readable ZIP or CBZ")
 	}
 	book, err := Open(path)
 	if err != nil {

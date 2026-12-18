@@ -7,11 +7,13 @@ import (
 	"net/http"
 	"strings"
 
-	"mangagopher/internal/access"
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
-	"mangagopher/internal/reader"
+	"hamango/internal/access"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
+	"hamango/internal/reader"
 )
+
+const sessionCookieName = "hamango_session"
 
 type scopeKey struct{}
 
@@ -32,7 +34,7 @@ func readableSources(lib *catalog.Library, user access.User) ([]catalog.Source, 
 }
 
 func sessionToken(r *http.Request) string {
-	cookie, err := r.Cookie("mg_session")
+	cookie, err := r.Cookie(sessionCookieName)
 	if err != nil {
 		return ""
 	}
@@ -135,7 +137,7 @@ func registerAccountRoutes(mux routes, app http.Handler, accounts *access.Accoun
 			if credentials.Remember {
 				maxAge = int(access.SessionLifetime.Seconds())
 			}
-			http.SetCookie(w, &http.Cookie{Name: "mg_session", Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil, MaxAge: maxAge})
+			http.SetCookie(w, &http.Cookie{Name: sessionCookieName, Value: token, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Secure: r.TLS != nil, MaxAge: maxAge})
 			w.WriteHeader(204)
 		})
 	}
@@ -159,7 +161,7 @@ func registerAccountRoutes(mux routes, app http.Handler, accounts *access.Accoun
 			obs.Fail(w, err, "无法修改密码", 500)
 			return
 		}
-		http.SetCookie(w, &http.Cookie{Name: "mg_session", Path: "/", MaxAge: -1, HttpOnly: true})
+		http.SetCookie(w, &http.Cookie{Name: sessionCookieName, Path: "/", MaxAge: -1, HttpOnly: true})
 		w.WriteHeader(204)
 	})
 	mux.HandleFunc("POST /api/logout", func(w http.ResponseWriter, r *http.Request) {
@@ -167,14 +169,14 @@ func registerAccountRoutes(mux routes, app http.Handler, accounts *access.Accoun
 			obs.Fail(w, err, "退出失败", 500)
 			return
 		}
-		http.SetCookie(w, &http.Cookie{Name: "mg_session", Path: "/", MaxAge: -1, HttpOnly: true})
+		http.SetCookie(w, &http.Cookie{Name: sessionCookieName, Path: "/", MaxAge: -1, HttpOnly: true})
 		w.WriteHeader(204)
 	})
 	protected := func(w http.ResponseWriter, r *http.Request) {
 		u, err := requestUser(accounts, r)
 		if err != nil {
 			if opdsCredentialRequest(r) {
-				w.Header().Set("WWW-Authenticate", `Basic realm="MangaGopher OPDS", charset="UTF-8"`)
+				w.Header().Set("WWW-Authenticate", `Basic realm="Hamango OPDS", charset="UTF-8"`)
 			}
 			http.Error(w, "请登录", 401)
 			return

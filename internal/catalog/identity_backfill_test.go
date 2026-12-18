@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"mangagopher/internal/scan"
+	"hamango/internal/scan"
 )
 
 func TestBulkStartupBackfillsDocumentAndDigest(t *testing.T) {

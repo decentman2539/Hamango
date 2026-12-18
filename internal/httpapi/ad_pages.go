@@ -9,8 +9,8 @@ import (
 	"net/http"
 	"time"
 
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
 )
 
 func registerAdPages(mux routes, lib *catalog.Library, tags *catalog.Tags) {

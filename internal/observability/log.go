@@ -327,11 +327,11 @@ func stack(pc []uintptr) string {
 	var b strings.Builder
 	for {
 		frame, more := f.Next()
-		if !strings.HasPrefix(frame.Function, "mangagopher/internal/observability.") || strings.HasSuffix(frame.File, "_test.go") {
+		if !strings.HasPrefix(frame.Function, "hamango/internal/observability.") || strings.HasSuffix(frame.File, "_test.go") {
 			if b.Len() > 0 {
 				b.WriteByte('\n')
 			}
-			fmt.Fprintf(&b, "%s %s:%d", strings.TrimPrefix(frame.Function, "mangagopher/internal/"), filepath.Base(frame.File), frame.Line)
+			fmt.Fprintf(&b, "%s %s:%d", strings.TrimPrefix(frame.Function, "hamango/internal/"), filepath.Base(frame.File), frame.Line)
 		}
 		if !more || b.Len() > 1800 {
 			break

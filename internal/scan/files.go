@@ -4,7 +4,7 @@ package scan
 import (
 	"fmt"
 	"io/fs"
-	"mangagopher/internal/archive"
+	"hamango/internal/archive"
 	"os"
 	"path/filepath"
 	"runtime"

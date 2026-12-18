@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"mangagopher/internal/reader"
+	"hamango/internal/reader"
 )
 
 // Each volume has two very popular tags plus two more selective ones. Use

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"mangagopher/internal/catalog"
+	"hamango/internal/catalog"
 )
 
 type nativePatterns map[string]bool
@@ -32,8 +32,12 @@ func TestNativeContractMatchesRoutes(t *testing.T) {
 	w := httptest.NewRecorder()
 	serveOpenAPI(w, httptest.NewRequest("GET", "/api/openapi.json", nil))
 	var doc struct {
-		OpenAPI string
-		Paths   map[string]map[string]struct {
+		OpenAPI    string
+		Info       struct{ Title string }
+		Components struct {
+			SecuritySchemes map[string]struct{ Name string }
+		}
+		Paths map[string]map[string]struct {
 			Summary    string
 			Access     string `json:"x-access"`
 			Parameters []struct {
@@ -46,6 +50,9 @@ func TestNativeContractMatchesRoutes(t *testing.T) {
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil || !strings.HasPrefix(doc.OpenAPI, "3.") {
 		t.Fatal("invalid OpenAPI document", err)
+	}
+	if doc.Info.Title != "Hamango API" || doc.Components.SecuritySchemes["session"].Name != "hamango_session" {
+		t.Fatalf("title=%q session=%q", doc.Info.Title, doc.Components.SecuritySchemes["session"].Name)
 	}
 	for _, path := range []string{"/api/docs", "/api/openapi.json"} {
 		op := doc.Paths[path]["get"]

@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"time"
 
-	obs "mangagopher/internal/observability"
+	obs "hamango/internal/observability"
 )
 
 type coverKey struct {

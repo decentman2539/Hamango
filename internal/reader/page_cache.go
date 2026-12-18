@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"time"
 
-	"mangagopher/internal/archive"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/archive"
+	obs "hamango/internal/observability"
 )
 
 // Entries are immutable. Keeping the payload length before the BLOB lets

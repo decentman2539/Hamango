@@ -23,8 +23,8 @@ import (
 	"github.com/disintegration/imaging"
 	xdraw "golang.org/x/image/draw"
 
-	"mangagopher/internal/archive"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/archive"
+	obs "hamango/internal/observability"
 )
 
 func (c *Covers) Select(id string, page, total int) error {

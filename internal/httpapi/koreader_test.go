@@ -11,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"mangagopher/internal/access"
-	"mangagopher/internal/archive"
-	"mangagopher/internal/catalog"
-	"mangagopher/internal/reader"
+	"hamango/internal/access"
+	"hamango/internal/archive"
+	"hamango/internal/catalog"
+	"hamango/internal/reader"
 )
 
 func TestKOReaderSyncWithCopiesAcrossLibraries(t *testing.T) {
@@ -154,7 +154,7 @@ func TestKOReaderEPUBProgress(t *testing.T) {
 			if device {
 				req.Header.Set("X-Auth-User", key.Secret)
 			} else {
-				req.AddCookie(&http.Cookie{Name: "mg_session", Value: session})
+				req.AddCookie(&http.Cookie{Name: "hamango_session", Value: session})
 			}
 			w := httptest.NewRecorder()
 			mux.ServeHTTP(w, req)

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	obs "mangagopher/internal/observability"
+	obs "hamango/internal/observability"
 )
 
 func TestPreviewDiagnostics(t *testing.T) {

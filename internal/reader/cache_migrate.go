@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"time"
 
-	obs "mangagopher/internal/observability"
+	obs "hamango/internal/observability"
 )
 
 type coverMigration struct {

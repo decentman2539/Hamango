@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/fsnotify/fsnotify"
-	"mangagopher/internal/archive"
+	"hamango/internal/archive"
 )
 
 // WatchDirectory batches notifications for a library until ctx is canceled.

@@ -51,27 +51,27 @@ function preparePdf(temp) {
   fs.copyFileSync(path.join(root, 'internal/archive/testdata/colors.pdf'),
     path.join(temp, '.local/library/Colors.pdf'))
   fs.writeFileSync(path.join(bin, 'pdftoppm'), `#!/bin/sh
-if [ "$2" = 2 ] && [ -f "$MG_DELAY_RENDER" ]; then
-  echo $$ > "$MG_RENDER_PID"
+if [ "$2" = 2 ] && [ -f "$HAMANGO_DELAY_RENDER" ]; then
+  echo $$ > "$HAMANGO_RENDER_PID"
   exec sleep 30
 fi
-exec "$MG_PDFTOPPM" "$@"
+exec "$HAMANGO_PDFTOPPM" "$@"
 `, {mode: 0o755})
   return {...process.env, PATH: bin + path.delimiter + process.env.PATH,
-    MG_PDFTOPPM: real, MG_DELAY_RENDER: path.join(temp, 'delay'), MG_RENDER_PID: path.join(temp, 'pid')}
+    HAMANGO_PDFTOPPM: real, HAMANGO_DELAY_RENDER: path.join(temp, 'delay'), HAMANGO_RENDER_PID: path.join(temp, 'pid')}
 }
 
 async function checkCancellation(env, start, leave) {
-  fs.rmSync(env.MG_RENDER_PID, {force: true})
-  fs.writeFileSync(env.MG_DELAY_RENDER, '')
+  fs.rmSync(env.HAMANGO_RENDER_PID, {force: true})
+  fs.writeFileSync(env.HAMANGO_DELAY_RENDER, '')
   await start()
   let pid
   for (let attempt = 0; attempt < 200 && !pid; attempt++) {
     await delay(25)
-    if (fs.existsSync(env.MG_RENDER_PID)) pid = Number(fs.readFileSync(env.MG_RENDER_PID, 'utf8'))
+    if (fs.existsSync(env.HAMANGO_RENDER_PID)) pid = Number(fs.readFileSync(env.HAMANGO_RENDER_PID, 'utf8'))
   }
   assert(pid > 0, 'PDF 第 2 页未开始渲染')
-  fs.unlinkSync(env.MG_DELAY_RENDER)
+  fs.unlinkSync(env.HAMANGO_DELAY_RENDER)
   await leave()
   for (let attempt = 0; attempt < 80; attempt++) {
     try { process.kill(pid, 0) } catch (error) {
@@ -1020,7 +1020,7 @@ async function verifyReaderConnection(page, base, email, temp) {
     assert((await saved).ok())
     const pulled = await (await fetch(sync + '/' + document, {headers:deviceHeaders})).json()
     assert.equal(pulled.progress, '1')
-    assert.equal(pulled.device, 'MangaGopher')
+    assert.equal(pulled.device, 'Hamango')
   } finally {
     await webReader.close()
   }
@@ -1904,8 +1904,8 @@ async function checkCatalogRetry(admin, base) {
 }
 
 async function verify() {
-  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'mg-reader-'))
-  const executable = process.env.MG_CHECK_SERVER ? path.resolve(process.env.MG_CHECK_SERVER) : path.join(temp, 'mangagopher')
+  const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hamango-reader-'))
+  const executable = process.env.HAMANGO_CHECK_SERVER ? path.resolve(process.env.HAMANGO_CHECK_SERVER) : path.join(temp, 'hamango')
   let server, browser
   async function stop() {
     if (!server) return
@@ -2021,7 +2021,7 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
     book.comment = bytes(8192)
 `], {cwd:temp})
     const env = preparePdf(temp)
-    if (!process.env.MG_CHECK_SERVER) execFileSync('go', ['build', '-o', executable, './cmd/mangagopher'], {cwd: root})
+    if (!process.env.HAMANGO_CHECK_SERVER) execFileSync('go', ['build', '-o', executable, './cmd/hamango'], {cwd: root})
     const probe = net.createServer()
     probe.listen(0, '127.0.0.1')
     await once(probe, 'listening')
@@ -2095,7 +2095,7 @@ with ZipFile(sys.argv[1], 'a') as book:
       await guest.getByRole('button',{name:/推荐相关漫画/}).click()
       assert.match(await guest.locator('.example pre').innerText(),/X-API-Key/)
       await publicSearch.fill('/api/openapi.json')
-      assert.doesNotMatch(await guest.locator('.example pre').innerText(),/MG_API_KEY|MG_SESSION/)
+      assert.doesNotMatch(await guest.locator('.example pre').innerText(),/HAMANGO_API_KEY|HAMANGO_SESSION/)
       assert.deepEqual(apiLoads,['/api/docs','/api/openapi.json'])
       assert.equal((await guest.request.get(base+'/api/me/api-keys')).status(),401)
       assert.equal((await guest.request.get(base+'/api/books')).status(),401)
@@ -2115,7 +2115,7 @@ with ZipFile(sys.argv[1], 'a') as book:
       const downloadPromise = admin.waitForEvent('download')
       await docs.getByRole('link',{name:'下载 OpenAPI'}).click()
       const download = await downloadPromise
-      assert.equal(download.suggestedFilename(),'mangagopher-openapi.json')
+      assert.equal(download.suggestedFilename(),'hamango-openapi.json')
       const downloaded = JSON.parse(fs.readFileSync(await download.path(),'utf8'))
       assert(downloaded.paths['/api/books/{id}/pages'].get)
       await admin.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>window.copiedExample=text}}))
@@ -2139,7 +2139,7 @@ with ZipFile(sys.argv[1], 'a') as book:
       await search.fill('get /api/libraries')
       await docs.getByRole('button',{name:/列出可读书库/}).click()
       const command = await sample.innerText()
-      assert(command.includes('$MG_API_KEY') && command.includes(base+'/api/libraries'))
+      assert(command.includes('$HAMANGO_API_KEY') && command.includes(base+'/api/libraries'))
       await docs.getByRole('button',{name:'复制 cURL'}).click()
       assert.equal(await admin.evaluate(()=>window.copiedExample),command)
       const name=admin.getByLabel('密钥名称')
@@ -2864,7 +2864,7 @@ with ZipFile(sys.argv[1], 'a') as book:
         requestStart:49001, responseStart:49006, responseEnd:49037, encodedBodySize:15272, transferSize:15572}
       const delayed = startTime => ({name:base+'/api/session', initiatorType:'fetch', startTime,
         requestStart:startTime+1, responseStart:startTime+101, responseEnd:startTime+103,
-        encodedBodySize:200, transferSize:500, serverTiming:[{name:'mg',duration:1}]})
+        encodedBodySize:200, transferSize:500, serverTiming:[{name:'hamango',duration:1}]})
       await networkCase('慢网低延迟', 'large', null, 4.3, [script])
       await networkCase('快网高延迟', 'original', null, 10, [
         delayed(48000), delayed(48500), {...script, responseStart:49101, responseEnd:49106}])
@@ -7149,8 +7149,8 @@ with sqlite3.connect(sys.argv[1]) as db:
     await verifyFinishFromDashboard(reader, base)
     // Exercise the connection URLs shown when Vue and Go run on different ports.
     const {createServer} = await import(require.resolve('vite', {paths:[path.join(root, 'web')]}))
-    const previousBackend = process.env.MANGAGOPHER_BACKEND
-    process.env.MANGAGOPHER_BACKEND = base
+    const previousBackend = process.env.HAMANGO_BACKEND
+    process.env.HAMANGO_BACKEND = base
     let frontend
     try {
       frontend = await createServer({root:path.join(root, 'web'), server:{port:0}, logLevel:'error'})
@@ -7158,8 +7158,8 @@ with sqlite3.connect(sys.argv[1]) as db:
       await verifyReaderConnection(reader, frontend.resolvedUrls.local[0].replace(/\/$/, ''), credentials.email, temp)
     } finally {
       await frontend?.close()
-      if (previousBackend === undefined) delete process.env.MANGAGOPHER_BACKEND
-      else process.env.MANGAGOPHER_BACKEND = previousBackend
+      if (previousBackend === undefined) delete process.env.HAMANGO_BACKEND
+      else process.env.HAMANGO_BACKEND = previousBackend
     }
     await verifyDashboardRename(admin, base)
     await verifyScanWarning(admin, base, temp)

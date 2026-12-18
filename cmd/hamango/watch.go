@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
 )
 
 func watchSources(ctx context.Context, ticks <-chan time.Time, sources func() ([]catalog.Source, error), watch func(context.Context, catalog.Source, bool)) {

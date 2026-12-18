@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"testing"
 
-	"mangagopher/internal/reader"
+	"hamango/internal/reader"
 )
 
 func longSeriesStore(b *testing.B) *Tags {

@@ -5,7 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"mangagopher/internal/scan"
+	"hamango/internal/scan"
 	"os"
 	"path/filepath"
 	"slices"

@@ -51,7 +51,7 @@ def migrate(db):
     columns = {row[1]: row[2] for row in db.execute("PRAGMA table_info(library_roots)")}
     text = columns.get("id") == "TEXT" and "is_primary" in columns
     if not text and columns.get("id") != "INTEGER":
-        raise ValueError("expected a MangaGopher catalog")
+        raise ValueError("expected a Hamango catalog")
     if text:
         schema, = db.execute("SELECT sql FROM sqlite_master WHERE name='library_roots'").fetchone()
         if re.search(r"\blength\(id\)\s*=\s*8\b", schema, re.I):

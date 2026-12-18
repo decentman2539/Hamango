@@ -3,7 +3,7 @@ package catalog
 import (
 	"context"
 	"database/sql"
-	"mangagopher/internal/reader"
+	"hamango/internal/reader"
 	"path/filepath"
 	"testing"
 )

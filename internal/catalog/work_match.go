@@ -19,8 +19,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"mangagopher/internal/archive"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/archive"
+	obs "hamango/internal/observability"
 )
 
 const workPrintSchema = `

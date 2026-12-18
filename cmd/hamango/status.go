@@ -7,7 +7,7 @@ import (
 	"net/http"
 	"time"
 
-	obs "mangagopher/internal/observability"
+	obs "hamango/internal/observability"
 )
 
 var version = "dev"

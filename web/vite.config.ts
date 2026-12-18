@@ -5,7 +5,7 @@ import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {brotliCompressSync, gzipSync} from 'node:zlib'
 
-const backend = process.env.MANGAGOPHER_BACKEND || 'http://127.0.0.1:18082'
+const backend = process.env.HAMANGO_BACKEND || 'http://127.0.0.1:18082'
 
 export default defineConfig({
   build: {

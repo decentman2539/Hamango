@@ -12,7 +12,7 @@ import (
 	"io"
 	"testing"
 
-	"mangagopher/internal/archive"
+	"hamango/internal/archive"
 )
 
 func TestLargePNGUsesBoundedRows(t *testing.T) {

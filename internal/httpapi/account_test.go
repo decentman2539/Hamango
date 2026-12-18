@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"mangagopher/internal/access"
-	"mangagopher/internal/catalog"
+	"hamango/internal/access"
+	"hamango/internal/catalog"
 )
 
 func TestRememberMeControlsCookiePersistence(t *testing.T) {

@@ -17,8 +17,8 @@ import (
 	"testing"
 	"testing/iotest"
 
-	"mangagopher/internal/archive"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/archive"
+	obs "hamango/internal/observability"
 )
 
 // A 16x8 half-transparent blue VP8 frame at (4,2), followed by an opaque

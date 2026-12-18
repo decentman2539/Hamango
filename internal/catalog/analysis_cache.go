@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"mangagopher/internal/archive"
-	"mangagopher/internal/scan"
+	"hamango/internal/archive"
+	"hamango/internal/scan"
 )
 
 const analysisSchema = `CREATE TABLE IF NOT EXISTS archive_analysis (

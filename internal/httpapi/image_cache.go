@@ -9,9 +9,9 @@ import (
 	"net/http"
 	"time"
 
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
-	"mangagopher/internal/reader"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
+	"hamango/internal/reader"
 )
 
 func registerImageCache(mux routes, lib *catalog.Library, covers *reader.Covers) {

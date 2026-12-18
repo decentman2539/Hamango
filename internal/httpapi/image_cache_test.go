@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"mangagopher/internal/access"
+	"hamango/internal/access"
 )
 
 func TestAdminImageCache(t *testing.T) {

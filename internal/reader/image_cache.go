@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/mattn/go-sqlite3"
-	obs "mangagopher/internal/observability"
+	obs "hamango/internal/observability"
 )
 
 type Covers struct {

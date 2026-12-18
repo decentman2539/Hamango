@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"mangagopher/internal/access"
-	"mangagopher/internal/catalog"
+	"hamango/internal/access"
+	"hamango/internal/catalog"
 )
 
 func primaryLibrary(t *testing.T, lib *catalog.Library) string {

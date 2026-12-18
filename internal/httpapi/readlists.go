@@ -10,8 +10,8 @@ import (
 	"net/http"
 	"strconv"
 
-	"mangagopher/internal/catalog"
-	obs "mangagopher/internal/observability"
+	"hamango/internal/catalog"
+	obs "hamango/internal/observability"
 )
 
 const maxMemberPage = 10_000_000
