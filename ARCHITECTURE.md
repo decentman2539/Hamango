@@ -50,7 +50,7 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `web/src/readingQuality.ts` | 设备画质偏好、同源传输测速和预取策略 | Reader 按页选择原图或省流图，单页、双页和连续滚动共用同一 URL 规则 |
 | `internal/archive/jpeg_encode.go` | 缩放后的封面、预览和阅读图 JPEG 编码，原生构建复用 libjpeg-turbo | reader 选择输出尺寸、方向和画质，archive 校验像素布局并编码 |
 | `internal/archive/webp.go`、`webp_native.go`、`images_portable.go` | WebP 静图和动画首帧 | reader 生成封面、预览和兼容 PNG 时调用 DecodeWebP。archive 校验帧边界和画布，按构建选择 libwebp 或 Go 解码。原图流不经过此入口。 |
-| `internal/archive/thumbnail_native.c`、`jpeg_rows.h`、`jpeg_refine.h`、`jpeg_blocks.h` | 原生 JPEG 系数存储、逐行缩放和编码 | libjpeg 校验图像头后向 reader 申请预算。按分量、频段和精度核对渐进扫描，各轮共用一个 iMCU 行。完整频段的 AC 细化按非零位置处理。 |
+| `internal/archive/thumbnail_native.c`、`jpeg_rows.h`、`jpeg_refine.h`、`jpeg_blocks.h` | 原生 JPEG 系数存储、逐行缩放和编码 | libjpeg 校验图像头后向 reader 申请预算。按分量、频段和精度核对渐进扫描，各轮共用一个 iMCU 行。完整频段的 AC 细化按非零位置处理。全精度 AC 频带逐行解码，当各分量只需 DC 且没有细化时只校验 AC 码流。 |
 | `internal/reader/render_budget.go` | 读图、预览和后台任务共用 CPU 与内存预算 | Covers 合并同页生成。正文按可用逻辑 CPU 数扩展，预览在容量充足时给正文留出名额。CPU 和解码内存用同一排队规则，正文优先，连续三次后轮到等待最久的预览。 |
 | `internal/reader/png_page.go`、`reading_image.go` | 兼容 PNG 转换、省流图和原图决定缓存 | HTTP 鉴权后调用 Covers。archive.LookupPage 延迟打开图片流。reader 统筹预算与输出体积，archive 负责图像头、原生转码和固实 RAR 顺读。 |
 | `web/src/cancelImage.ts` | 移除未加载的图片时取消请求 | PageThumbnail 和 Webtoon 共用。分页阅读由 ComicPage 管理预取和取消 |

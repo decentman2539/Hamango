@@ -1,7 +1,7 @@
 // Give each progressive scan its own buffered libjpeg input, sharing
 // a single iMCU row across them. Bound the number of decoder contexts.
 // The first scan drives output. Once it has written the DC coefficients,
-// consume the same row of every later scan before the first IDCT reads it.
+// consume the same row of every required scan before the first IDCT.
 #include "jpeg_refine.h"
 enum { max_row_scans = 16, max_row_tables = 4096, max_row_sos = 8 + 2*3 };
 typedef struct {
@@ -12,7 +12,7 @@ typedef struct {
 typedef struct {
     struct jpeg_decompress_struct later[max_row_scans-1];
     scan_order *order;
-    refinement *refine[max_row_scans-1];
+    ac_scan *ac[max_row_scans-1];
     row_plane planes[3];
     uintptr_t input;
     JDIMENSION row;
@@ -20,8 +20,8 @@ typedef struct {
 } row_scans;
 
 static void free_scans(row_scans *s) {
-    for (int i = 0; i < s->created; ++i)
-        jpeg_destroy_decompress(&s->later[i]);
+    while (s->created)
+        jpeg_destroy_decompress(&s->later[--s->created]);
 }
 
 static jvirt_barray_ptr request_row(j_common_ptr common, int pool, boolean zero,
@@ -57,14 +57,17 @@ static JBLOCKARRAY access_row(j_common_ptr common, jvirt_barray_ptr plane,
         int expected = s->row+1 == d->total_iMCU_rows ? JPEG_SCAN_COMPLETED : JPEG_ROW_COMPLETED;
         for (int i = 0; i < s->created; ++i) {
             j_decompress_ptr scan = &s->later[i];
-            refinement *r = s->refine[i];
+            ac_scan *r = s->ac[i];
             if (r) {
                 jpeg_component_info *c = scan->cur_comp_info[0];
                 row_plane *ac = &s->planes[c->component_index];
                 // Non-interleaved scans omit dummy blocks at both edges.
-                for (JDIMENSION y = 0; y < ac->height && s->row*ac->height+y < c->height_in_blocks; ++y)
-                    if (!refine_row(s->order, r, ac->blocks[y], c->width_in_blocks, 1 << scan->Al))
-                        jpeg_fail(common);
+                for (JDIMENSION y = 0; y < ac->height && s->row*ac->height+y < c->height_in_blocks; ++y) {
+                    JBLOCKROW blocks = ac->blocks[y];
+                    int ok = scan->Ah ? refine_row(s->order, r, blocks, c->width_in_blocks, 1 << scan->Al)
+                                      : band_blocks(scan, r, blocks, c->width_in_blocks, NULL);
+                    if (!ok) jpeg_fail(common);
+                }
             } else if (jpeg_consume_input(scan) != expected) jpeg_fail(common);
         }
     }
@@ -141,6 +144,11 @@ static void start_row_scan(j_decompress_ptr d, row_scans *s) {
     if (!jpeg_start_decompress(d) || s->plane != d->num_components) jpeg_fail((j_common_ptr)d);
 }
 
+// check_scan ensures no later refinement can depend on this band.
+static int full_ac_band(j_decompress_ptr d) {
+    return d->Ss && !d->Ah && !d->Al;
+}
+
 // The first header and tables are common to all scans. Append only the
 // intervening Huffman definitions and each scan's own SOS. libjpeg consumes
 // this scratch header synchronously, then reads the original entropy bytes.
@@ -196,6 +204,8 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
     size_t capacity = used + max_row_tables + max_row_sos;
     JOCTET *header = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, capacity);
     memcpy(header, stream->buffer, used);
+    int dc_only = d->scale_denom == 8 && compact_blocks(d) &&
+                  d->comps_in_scan == d->num_components && !d->Al;
     for (int i = 1; i < count; ++i) {
         size_t n = starts[i] - ends[i-1];
         if (used + n > capacity) jpeg_fail((j_common_ptr)d);
@@ -209,6 +219,7 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
             child->num_components != d->num_components) jpeg_fail((j_common_ptr)d);
         size_t sos = 8 + 2*child->comps_in_scan;
         if (sos > n) jpeg_fail((j_common_ptr)d);
+        if (!full_ac_band(child)) dc_only = 0;
         used += n - sos;
         child->scale_num = 1;
         child->scale_denom = d->scale_denom;
@@ -225,11 +236,17 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
     for (int i = 0; i < s->created; ++i) {
         j_decompress_ptr child = &s->later[i];
         start_row_scan(child, s);
-        if (child->Ss == 1 && child->Se == 63 && child->Ah) {
-            if (!s->order) s->order = prepare_order(d);
-            s->refine[i] = prepare_refinement(child, starts[i+1], ends[i+1]);
-        }
+        int refine = child->Ss == 1 && child->Se == 63 && child->Ah;
+        if (!full_ac_band(child) && !refine) continue;
+        if (refine && !s->order) s->order = prepare_order(d);
+        ac_scan *r = prepare_ac(child, starts[i+1], ends[i+1]);
+        if (dc_only) {
+            if (!validate_band(child, r, s->input)) jpeg_fail((j_common_ptr)d);
+        } else s->ac[i] = r;
     }
+    // All AC scans have already been checked. Only the first decoder,
+    // which owns the shared row buffers, needs to participate in output.
+    if (dc_only) free_scans(s);
     // For separate DC scans libjpeg latches only the first component's
     // quantizer in the output decoder. No later DQT passed index_scans.
     for (int i = 0; i < d->num_components; ++i) {

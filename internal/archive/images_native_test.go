@@ -596,6 +596,110 @@ func TestProgressiveLayouts(t *testing.T) {
 	}
 }
 
+func TestProgressiveBands(t *testing.T) {
+	// jpegtran of refine-444.jpg with one DC scan, then 1..5 and 6..63
+	// for Cb, Cr and Y in that order, all at full precision.
+	data, err := os.ReadFile("testdata/bands-444.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := DecodeOptions{Size: uint64(len(data))}
+	for _, scale := range []int{8, 4, 2, 1} {
+		w, h := cfg.Width/scale, cfg.Height/scale
+		want, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, w, h, DecodeOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, w, h, opts)
+		if err != nil || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) {
+			t.Fatalf("pixel mismatch at 1/%d: %v", scale, err)
+		}
+		encoded, err := EncodeJPEG(want, 85)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := TranscodeJPEG(bytes.NewReader(data), cfg, w, h, 85, opts)
+		if err != nil || !bytes.Equal(out, encoded) {
+			t.Fatalf("encoding mismatch at 1/%d: %v", scale, err)
+		}
+	}
+	w, h := cfg.Width/8, cfg.Height/8
+	r := io.MultiReader(bytes.NewReader(data), iotest.ErrReader(zip.ErrChecksum))
+	if got, err := DecodeThumbnail(r, "jpeg", cfg, w, h, opts); got != nil || !errors.Is(err, zip.ErrChecksum) {
+		t.Fatalf("lost trailing checksum error: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	opts.Context = ctx
+	opts.Reserve = func(int64) error { cancel(); return nil }
+	if got, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, w, h, opts); got != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("lost cancellation after admission: %v", err)
+	}
+}
+
+func TestProgressiveBandDamage(t *testing.T) {
+	data, err := os.ReadFile("testdata/bands-444.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(input []byte, damage string) {
+		t.Helper()
+		for _, scale := range []int{8, 4} {
+			opts := DecodeOptions{Size: uint64(len(input))}
+			out, err := TranscodeJPEG(bytes.NewReader(input), cfg, cfg.Width/scale, cfg.Height/scale, 85, opts)
+			if damage == "" {
+				if err != nil || len(out) == 0 {
+					t.Fatalf("rejected exact EOB runs at 1/%d: %v", scale, err)
+				}
+			} else if out != nil || err == nil {
+				t.Errorf("accepted %s at 1/%d", damage, scale)
+			}
+		}
+	}
+	// Cut each AC scan independently, retaining all subsequent markers.
+	scans := bytes.Split(data, []byte{0xff, 0xc4})
+	for i := len(scans) - 6; i < len(scans); i++ {
+		s := scans[i]
+		scans[i] = append(bytes.Clone(s[:len(s)/2]), s[len(s)-2:]...)
+		check(bytes.Join(scans, []byte{0xff, 0xc4}), "truncated AC scan")
+		scans[i] = s
+	}
+	// Replace the final AC table and scan with two EOB runs. Codes 0
+	// and 10 cover 32767 + 3413 = 201 * 180 blocks, with four pad bits.
+	last := bytes.LastIndex(data, []byte{0xff, 0xc4})
+	header := append(bytes.Clone(data[:last]), 0xff, 0xc4, 0, 21, 0x10, 1, 1)
+	header = append(header, make([]byte, 14)...)
+	header = append(header, 0xe0, 0xb0, 0xff, 0xda, 0, 8, 1, 1, 0, 6, 63, 0)
+	valid := append(bytes.Clone(header), 0x7f, 0xff, 0, 0x55, 0x5f, 0xff, 0xd9)
+	check(valid, "")
+	for _, damage := range []string{"excess run", "trailing byte", "invalid code", "oversubscribed table", "invalid magnitude", "excess zeros"} {
+		bad := bytes.Clone(valid)
+		switch damage {
+		case "excess run":
+			bad[len(header)+4] += 0x10
+		case "trailing byte":
+			bad = append(bad[:len(bad)-2], 0, 0xff, 0xd9)
+		case "invalid code":
+			bad[len(header)] = 0xc0
+		case "oversubscribed table":
+			bad[last+5], bad[last+6] = 2, 0
+		case "invalid magnitude":
+			bad[last+21] = 0x0b
+		case "excess zeros":
+			bad[last+21], bad[len(header)] = 0xf0, 0 // four ZRLs exceed 58 positions
+		}
+		check(bad, damage)
+	}
+}
+
 func TestProgressiveRefinement(t *testing.T) {
 	data, err := os.ReadFile("testdata/refine-444.jpg")
 	if err != nil {

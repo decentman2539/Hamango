@@ -1,6 +1,6 @@
-// ITU T.81 Annex G. Only full-band, non-interleaved AC refinement
-// without restart markers reaches here. libjpeg reads and validates the
-// tables and handles the initial coefficients, DC refinement and IDCT.
+// ITU T.81 Annex G. Share bounded Huffman lookups and bit reads between
+// full-band AC refinement and validation of full-precision AC scans.
+// index_scans excludes restart markers and checks the progression first.
 static const uint8_t zigzag[64] = {
      0, 1, 8,16, 9, 2, 3,10,17,24,32,25,18,11, 4, 5,
     12,19,26,33,40,48,41,34,27,20,13, 6, 7,14,21,28,
@@ -15,13 +15,13 @@ typedef struct {
     const JHUFF_TBL *table;
     const JOCTET *data;
     unsigned bit, limit, run;
-} refinement;
+} ac_scan;
 
-static refinement *prepare_refinement(j_decompress_ptr d, JOCTET *p, JOCTET *end) {
+static ac_scan *prepare_ac(j_decompress_ptr d, JOCTET *p, JOCTET *end) {
     int id = d->cur_comp_info[0]->ac_tbl_no;
     if (id < 0 || id >= NUM_HUFF_TBLS || !d->ac_huff_tbl_ptrs[id])
         jpeg_fail((j_common_ptr)d);
-    refinement *r = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, sizeof(*r));
+    ac_scan *r = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, sizeof(*r));
     memset(r, 0, sizeof(*r));
     r->table = d->ac_huff_tbl_ptrs[id];
     // Expand only short prefixes. Longer codes share the canonical ranges
@@ -61,7 +61,7 @@ static refinement *prepare_refinement(j_decompress_ptr d, JOCTET *p, JOCTET *end
     return r;
 }
 
-static inline unsigned refinement_code(const refinement *r, uint64_t bits) {
+static inline unsigned ac_code(const ac_scan *r, uint64_t bits) {
     unsigned entry = r->codes[bits >> (64-lookup_bits)];
     if (entry) return entry;
     for (unsigned len = lookup_bits+1; len <= 16; ++len) {
@@ -74,13 +74,102 @@ static inline unsigned refinement_code(const refinement *r, uint64_t bits) {
 
 // Up to 56 lookahead bits. The last load may include the next marker
 // or the padding on the shared buffer. Only consumed bits count.
-static inline uint64_t peek_bits(const refinement *r, unsigned bit) {
+static inline uint64_t peek_bits(const ac_scan *r, unsigned bit) {
     uint64_t word;
     memcpy(&word, r->data + bit/8, sizeof(word));
 #if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
     word = __builtin_bswap64(word);
 #endif
     return word << (bit % 8);
+}
+
+// For a 1x1 IDCT, AC amplitudes never affect the pixels. With no later
+// refinements we only need their lengths. Pack consecutive ordinary
+// symbols as (coefficient positions, bits). The last amplitude may extend
+// beyond the prefix, but every Huffman code must fit inside it.
+enum { band_bits = 12 };
+static void band_prefixes(const ac_scan *r, uint16_t *table, unsigned width) {
+    for (unsigned i = 0; i < (1u << band_bits); ++i) {
+        uint64_t bits = (uint64_t)i << (64-band_bits);
+        unsigned positions = 0, used = 0;
+        while (used < band_bits) {
+            unsigned entry = ac_code(r, bits << used);
+            unsigned len = entry >> 8, size = entry & 15, count = 1 + ((entry >> 4) & 15);
+            if (!len || used + len > band_bits || !size || size > 10 || positions + count > width) break;
+            positions += count;
+            used += len + size;
+        }
+        table[i] = (positions << 8) | used;
+    }
+}
+
+// A full-precision band is transmitted exactly once. Decode into the
+// current row, or validate without writing coefficients for a 1x1 IDCT.
+// EOB runs include the current block and may extend into the next row.
+static inline int band_blocks(j_decompress_ptr d, ac_scan *r, JBLOCKROW blocks,
+                              unsigned count, const uint16_t *table) {
+    unsigned first = d->Ss, last = d->Se;
+    unsigned bit = r->bit, run = r->run;
+    for (unsigned x = 0; x < count; ++x) {
+        if (run) {
+            --run;
+            continue;
+        }
+        unsigned k = first;
+        while (k <= last) {
+            if (bit >= r->limit) return 0;
+            uint64_t bits = peek_bits(r, bit);
+            if (table) {
+                unsigned batch = table[bits >> (64-band_bits)];
+                if (batch && k + (batch >> 8) <= last + 1) {
+                    k += batch >> 8;
+                    bit += batch & 255;
+                    continue;
+                }
+            }
+            unsigned entry = ac_code(r, bits);
+            unsigned len = entry >> 8, size = entry & 15, n = (entry >> 4) & 15;
+            if (!len || size > 10) return 0;
+            bits <<= len;
+            bit += len;
+            if (!size && n < 15) {
+                run = (1u << n) + (n ? bits >> (64-n) : 0) - 1;
+                bit += n;
+                break;
+            }
+            k += n;
+            if (k > last) return 0;
+            // ZRL skips 16 zeros. For a nonzero coefficient, extend
+            // the JPEG amplitude to a signed value (T.81, F.2.2.1).
+            if (blocks && size) {
+                int value = bits >> (64-size);
+                if (value < (1 << (size-1))) value += 1 - (1 << size);
+                blocks[x][zigzag[k]] = value;
+            }
+            ++k;
+            bit += size;
+        }
+    }
+    r->bit = bit;
+    r->run = run;
+    return bit <= r->limit;
+}
+
+static int ac_complete(const ac_scan *r) {
+    return !r->run && r->bit <= r->limit && r->limit - r->bit <= 7;
+}
+
+static int validate_band(j_decompress_ptr d, ac_scan *r, uintptr_t input) {
+    jpeg_component_info *c = d->cur_comp_info[0];
+    unsigned blocks = c->width_in_blocks * c->height_in_blocks;
+    uint16_t table[1 << band_bits] = {0};
+    if (r->limit > 32768) band_prefixes(r, table, d->Se - d->Ss + 1);
+    while (blocks) {
+        unsigned count = blocks < 4096 ? blocks : 4096;
+        if (!mgJPEGActive(input) || !band_blocks(d, r, NULL, count, table)) return 0;
+        blocks -= count;
+    }
+    return ac_complete(r);
 }
 
 // Map each byte of the natural-order nonzero mask into zigzag positions.
@@ -106,7 +195,7 @@ static inline uint64_t ordered(const scan_order *order, uint64_t mask) {
     return bits;
 }
 
-static int refine_row(const scan_order *order, refinement *r, JBLOCKROW blocks, unsigned width, int step) {
+static int refine_row(const scan_order *order, ac_scan *r, JBLOCKROW blocks, unsigned width, int step) {
     unsigned bit = r->bit, run = r->run;
     for (unsigned x = 0; x < width; ++x) {
         JCOEF *block = blocks[x];
@@ -122,7 +211,7 @@ static int refine_row(const scan_order *order, refinement *r, JBLOCKROW blocks, 
             if (!run) {
                 if (bit >= r->limit) return 0;
                 uint64_t bits = peek_bits(r, bit);
-                unsigned entry = refinement_code(r, bits);
+                unsigned entry = ac_code(r, bits);
                 unsigned len = entry >> 8, size = entry & 15, n = (entry >> 4) & 15;
                 if (!len || size > 1) return 0;
                 bits <<= len;

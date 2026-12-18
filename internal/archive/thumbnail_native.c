@@ -277,9 +277,9 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
     if (rows) {
         if (scans->row != d->total_iMCU_rows || !jpeg_finish_output(d)) return 0;
         for (int i = 0; i < scans->created; ++i) {
-            refinement *r = scans->refine[i];
+            ac_scan *r = scans->ac[i];
             if (r) {
-                if (r->run || r->limit - r->bit > 7) return 0;
+                if (!ac_complete(r)) return 0;
             } else if (!jpeg_finish_decompress(&scans->later[i])) return 0;
         }
     }
