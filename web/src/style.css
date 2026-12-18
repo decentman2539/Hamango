@@ -327,6 +327,33 @@ a:focus-visible {
 .catalog-heading h1 {margin:0; min-width:0; overflow-wrap:anywhere}
 .shelf-count {white-space:nowrap; font-size:14px; color:var(--text-secondary); font-variant-numeric:tabular-nums}
 .shelf-header select {height:40px;padding-block:0}
+
+.catalog-title {display:flex; align-items:center; gap:10px; min-width:0}
+.catalog-title > h1 {margin:0; min-width:0; overflow-wrap:anywhere}
+/* On small screens the tools scroll away, leaving just the title and pager. */
+.catalog-toolbar:has(.catalog-pagination.top), .catalog-title:has(.catalog-pagination.top) {
+  position:sticky;
+  top:var(--header-h);
+  z-index:10;
+  background:var(--bg-canvas);
+  padding-block:8px;
+}
+.catalog-toolbar:has(.catalog-pagination.top) {margin-block:-8px}
+html:has(.catalog-pagination.top) {scroll-padding-top:calc(var(--header-h) + 72px)}
+.catalog-title:has(.catalog-pagination.top) h1 {
+  overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;
+}
+@media(min-width:701px) {
+  .catalog-toolbar > .catalog-title:has(.catalog-pagination.top) {position:static; padding:0; margin:0}
+}
+@media(max-width:700px) {
+  .catalog-toolbar:has(.catalog-pagination.top) {display:contents}
+  .catalog-title:has(.catalog-pagination.top) {gap:6px}
+  .catalog-toolbar .catalog-title:has(.catalog-pagination.top) {margin-top:-8px}
+  .catalog-title:has(.catalog-pagination.top) > .catalog-pagination.top {margin-left:auto}
+  .catalog-title:has(.catalog-pagination.top) .catalog-heading {gap:0 6px}
+  .catalog-title:has(.catalog-pagination.top) .shelf-count {font-size:12px;white-space:normal}
+}
 .empty-state {padding:48px 16px;text-align:center;color:var(--text-secondary)}
 :focus-visible {outline:2px solid var(--accent); outline-offset:3px}
 
@@ -355,7 +382,6 @@ h2 {
 }
 
 /* Cards & Grid */
-.catalog-pagination.top + .grid { margin-top:0; }
 .grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));

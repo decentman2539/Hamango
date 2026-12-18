@@ -244,12 +244,18 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
   </template>
   <template v-else-if="selected">
     <RouterLink to="/shared-lists">← 共享书单</RouterLink>
-    <div class="row list-title"><h1>{{selected.name}}</h1>
+    <div class="row list-title catalog-title">
+      <h1 :title="selected.name">{{selected.name}}</h1>
+      <CatalogPagination top :page="memberPage" :pages="memberPages" label="书单分页"/>
+    </div>
+    <div class="actions">
       <RouterLink :to="{path:'/library', query:{readList:String(selected.id)}}">在书架浏览</RouterLink>
-      <a v-if="selected.count" :href="`/api/readlists/${selected.id}/cbl`" download>导出 CBL</a><div v-if="user?.admin && !editMode" class="actions">
-      <button :disabled="busy" @click="editName=selected.name;editMode='rename'">重命名</button>
-      <button :disabled="busy" @click="editMode='delete'">删除书单</button>
-    </div></div>
+      <a v-if="selected.count" :href="`/api/readlists/${selected.id}/cbl`" download>导出 CBL</a>
+      <div v-if="user?.admin && !editMode" class="actions">
+        <button :disabled="busy" @click="editName=selected.name;editMode='rename'">重命名</button>
+        <button :disabled="busy" @click="editMode='delete'">删除书单</button>
+      </div>
+    </div>
     <RouterLink v-if="reading?.bookId" class="primary" :to="readerLink(reading.bookId)">
       {{reading.page?'继续阅读':'开始阅读'}}
     </RouterLink>
@@ -271,7 +277,6 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
     <p v-if="candidateError" role="alert">{{candidateError}} <button @click="retryCandidates++">重试</button></p>
     <p v-if="memberError" role="alert">{{memberError}} <button @click="retryMembers++">重试</button></p>
     <LoadingIndicator v-if="membersLoading && !members.length" label="正在加载书单成员"/>
-    <CatalogPagination top :page="memberPage" :pages="memberPages" label="书单分页"/>
     <ol ref="memberList" :start="memberOffset+1" class="lists"><li v-for="(id,i) in members" :key="id">
       <div class="actions"><template v-if="byID.has(id)">
         <img v-nearby-cover="coverURL(byID.get(id)!)" alt="" width="48" height="68">
@@ -295,7 +300,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
 .wrap { overflow-wrap: anywhere; }
 .row { flex-wrap: wrap; gap: 8px 18px; }
 .row h1 { min-width: 0; margin:0; }
-.list-title { margin: 4px 0 12px; align-items:flex-end; }
+.list-title { margin:4px 0 12px; flex-wrap:nowrap; }
 ol img { object-fit: contain; }
 a.primary { margin: 8px 0 16px; }
 .volume-field { min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 8px; }

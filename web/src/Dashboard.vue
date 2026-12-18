@@ -107,7 +107,10 @@ const sections=computed(()=>[
     <LoadingIndicator v-if="loading" label="正在加载阅读记录"/>
     <p v-else-if="!error && !history.length" class="empty-state">暂无阅读记录</p>
     <template v-else-if="!error">
-    <CatalogPagination top :page="page" :has-next="hasNext" label="历史分页"/>
+    <div v-if="page > 1 || hasNext" class="catalog-title">
+      <h1>历史记录</h1>
+      <CatalogPagination top :page="page" :has-next="hasNext" label="历史分页"/>
+    </div>
     <div class="grid history-grid">
       <RouterLink
         v-for="entry in history"

@@ -102,14 +102,17 @@ async function remove(id:string) {
 </script>
 <template>
   <div class="wrap" :class="{'shelf-ready':!!result}">
-    <div class="row personal-heading">
-      <div class="catalog-heading">
-        <h1>{{mark.title}}</h1>
-        <span v-if="result" class="shelf-count">{{result.total}} {{favorite?'项':'本'}}</span>
-        <div v-if="favorite" class="types" role="group" aria-label="收藏类型">
-          <label><input type="checkbox" :checked="only!=='series'" :disabled="only==='book'" @change="toggleType('book')">卷册</label>
-          <label><input type="checkbox" :checked="only!=='book'" :disabled="only==='series'" @change="toggleType('series')">系列</label>
+    <div class="row personal-heading catalog-toolbar">
+      <div class="catalog-title">
+        <div class="catalog-heading">
+          <h1>{{mark.title}}</h1>
+          <span v-if="result" class="shelf-count">{{result.total}} {{favorite?'项':'本'}}</span>
         </div>
+        <CatalogPagination v-if="result" top :page="page" :pages="pages" :label="mark.title+'分页'"/>
+      </div>
+      <div v-if="favorite" class="types" role="group" aria-label="收藏类型">
+        <label><input type="checkbox" :checked="only!=='series'" :disabled="only==='book'" @change="toggleType('book')">卷册</label>
+        <label><input type="checkbox" :checked="only!=='book'" :disabled="only==='series'" @change="toggleType('series')">系列</label>
       </div>
       <MixedSearch v-if="favorite" collections label="搜索我的收藏" placeholder="书名、系列或标签"/>
       <label v-else><Search :size="16" aria-hidden="true"/><input v-model="search" type="search" placeholder="搜索书名" :aria-label="'搜索'+mark.title"></label>
@@ -119,7 +122,6 @@ async function remove(id:string) {
     <LoadingIndicator v-else-if="!result" :label="'正在加载'+mark.title"/>
     <p v-else-if="!result.total" class="empty-state">{{filtered?(favorite?'没有匹配的收藏':'没有匹配的漫画'):favorite?'暂无收藏':'暂无稍后阅读的漫画'}}</p>
     <template v-else>
-      <CatalogPagination top :page="page" :pages="pages" :label="mark.title+'分页'"/>
       <div ref="grid" class="grid">
         <div v-for="book in result.items" :key="'title' in book ? book.id : 'series:'+('folder' in book ? seriesPath(book.folder) : book.id)" class="marked-book">
           <template v-if="'name' in book">
@@ -157,6 +159,7 @@ label svg {position:absolute;left:10px;pointer-events:none}
 .types {display:flex;gap:14px;align-items:center}
 .types label {gap:6px;cursor:pointer;color:inherit;font-size:14px}
 .types input {margin:0;width:16px;height:16px;accent-color:var(--accent)}
+@media(max-width:700px){.personal-heading:has(.catalog-pagination.top) .types {margin-bottom:8px}}
 .series-label {position:absolute;bottom:8px;right:8px;padding:3px 7px;color:white;background:#10131ddd;font-size:12px;border-radius:5px}
 input[type=search] {padding-left:32px;width:clamp(140px,22vw,260px);min-width:0}
 .marked-book {position:relative;min-width:0;display:grid}

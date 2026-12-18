@@ -129,22 +129,22 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
     <img v-image-placeholder class="series-cover" :src="seriesCoverURL(library, series)" alt="系列封面">
   </template>
   <template #heading>
-    <h1>{{series || current?.name || (library ? '书库不可用' : route.query.q ? '搜索结果' : '全部书库')}}</h1>
+    <h1 :title="series || current?.name">{{series || current?.name || (library ? '书库不可用' : route.query.q ? '搜索结果' : '全部书库')}}</h1>
+    <span v-if="!error && (!loading || keepVisibleDuringRefresh)" class="shelf-count">{{total}} 本书</span>
+  </template>
+  <template #pagination>
+    <CatalogPagination v-if="!error && (!loading || keepVisibleDuringRefresh)" top :page="page" :pages="pages" label="书架分页"/>
+  </template>
+  <template #before>
     <SeriesFavorite v-if="series && library" :target="{folder:{libraryId:library,series}}"/>
     <button v-if="series && user?.admin" class="edit-series" :disabled="!seriesMetadata?.ready"
       aria-label="编辑系列资料" title="编辑系列资料" @click="seriesMetadata?.edit()"><Pencil :size="17" aria-hidden="true"/></button>
-    <span v-if="!error && (!loading || keepVisibleDuringRefresh)" class="shelf-count">{{total}} 本书</span>
-  </template>
-  <template #before>
     <ShelfMode v-if="!series" :to="seriesView" volumes/>
     <ShelfSort ref="sortSelect" v-model="sort"/>
   </template>
   <template v-if="series" #summary>
-    <div class="series-row">
     <SeriesReading v-if="series" :key="JSON.stringify([route.path, scanRevision])" ref="seriesReading"
       :library="library" :series="series" @changed="afterSeriesProgressChange"/>
-    <CatalogPagination v-if="!error && (!loading || keepVisibleDuringRefresh)" top :page="page" :pages="pages" label="书架分页"/>
-    </div>
     <SeriesMetadata ref="seriesMetadata" :key="route.path" :library="library" :series="series" :revision="scanRevision"/>
   </template>
   <template #after><ShelfScan/></template>
@@ -153,7 +153,6 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
 <p v-if="error" role="alert">{{error.message}} <button v-if="!(error instanceof ShelfFilterError)" @click="retryShelf">重试</button></p>
 <LoadingIndicator v-else-if="loading && !keepVisibleDuringRefresh" label="正在加载书架"/>
 <template v-else>
-<CatalogPagination v-if="!series" top :page="page" :pages="pages" label="书架分页"/>
 <div ref="shelfGrid" class="grid" :class="{'shelf-ready':layoutReady}"><div class="volume-card" v-for="b in results" :key="b.id">
 <label class="cover-select"><input type="checkbox" v-model="selectedBooks" :value="b.id" :aria-label="'选择 '+b.title" :disabled="savingSelection"></label>
 <RouterLink class="card" @click.capture="rememberKeyboardLink" :to="{path:'/book/'+b.id, query:{list:route.query.readList, shelf:route.fullPath}}"><div class="card-cover"><img v-nearby-cover="coverURL(b)" alt=""><ReadBadge v-if="b.completed"/></div><strong class="card-title" :title="b.title">{{series ? seriesVolumeTitle(b) : b.title}}</strong><small class="card-meta"><span v-if="subtitles.get(b)" class="series-name" :title="subtitles.get(b)">{{subtitles.get(b)}}</span><span>{{subtitles.get(b) ? '· ' : ''}}{{b.pages}} 页</span></small></RouterLink></div></div>
@@ -164,8 +163,6 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
 </template></div></template>
 
 <style scoped>
-.series-row { display:flex; align-items:flex-end; justify-content:space-between; flex-wrap:wrap; gap:8px; }
-.series-row .catalog-pagination { margin:0 0 0 auto; }
 .series-cover { display:block; width:100px; aspect-ratio:2/3; object-fit:cover; border-radius:var(--radius-sm); box-shadow:var(--shadow-sm); }
 .edit-series { padding:8px; color:var(--text-secondary); flex:none; }
 .card-meta { display:flex; align-items:baseline; gap:4px; min-width:0; }
@@ -173,7 +170,6 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
 .card-meta > :last-child { flex:none; }
 .volume-card { position:relative; min-width:0 }
 @media (max-width:600px) {
-  .series-row .catalog-pagination { margin-inline:auto; }
   .series-cover { width:clamp(72px,22vw,96px); }
 }
 </style>

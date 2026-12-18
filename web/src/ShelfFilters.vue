@@ -20,10 +20,7 @@ const tagCounts = ref<Record<string, number>>({})
 const tagAliases = ref<Record<string, string>>({})
 const tagRetry = ref(0)
 const afterTag = ref(''), hasMoreTags = ref(false), tagsLoading = ref(false)
-const panel = computed({
- get: () => route.query.filters === 'open',
- set: open => router.replace({query: {...route.query, filters: open ? 'open' : undefined}})
-})
+const panel = computed(() => route.query.filters === 'open')
 const tagSearch = computed({
  get: () => typeof route.query.tagSearch === 'string' ? route.query.tagSearch : '',
  set: term => router.replace({query: {...route.query, tagSearch: term || undefined}})
@@ -99,6 +96,8 @@ async function fetchShelfOptions<T>(endpoint: string, params: string | URLSearch
  if (!response.ok) throw new Error(`Could not load shelf options: ${response.status}`)
  return response.json()
 }
+// Optional fields change the height above the book grid while restoring a shelf.
+const pendingOptions = ref(0)
 function shelfOptions<T = string>(endpoint: string, active = () => panel.value) {
  const options = ref<T[]>([])
  const failed = ref(false)
@@ -109,11 +108,14 @@ watch([active, scope, () => user.value?.id, scanRevision, panel, retry], async (
  if (!open) return
  const controller = new AbortController()
  cleanup(() => controller.abort())
+ pendingOptions.value++
  try {
   const values = await fetchShelfOptions<T>(endpoint, params, controller.signal)
   if (!controller.signal.aborted) options.value = values
  } catch {
   if (!controller.signal.aborted) failed.value = true
+ } finally {
+  pendingOptions.value--
  }
 }, {immediate: true})
  return {options, failed, retry}
@@ -228,6 +230,16 @@ watch([panel,scope,tagSearch,afterTag,tagRetry,scanRevision,() => user.value?.id
  }
 },{immediate:true})
 const filterButton = ref<HTMLButtonElement>()
+const filterGrid = ref<HTMLElement>()
+async function toggleFilters() {
+ if (panel.value) return closeFilters()
+ const failure = await router.replace({query: {...route.query, filters: 'open'}})
+ if (failure || !filterGrid.value || !filterButton.value) return
+ const top = filterGrid.value.getBoundingClientRect().top
+ if (top < filterButton.value.getBoundingClientRect().bottom || top >= innerHeight) {
+  filterGrid.value.scrollIntoView({block:'start'})
+ }
+}
 async function closeFilters() {
  const failure = await router.replace({query: {...route.query, filters: undefined}})
  if (!failure) filterButton.value?.focus()
@@ -254,23 +266,30 @@ function toggle(key: 'tag' | 'excludeTag' | 'state' | 'seriesStatus' | 'releaseY
  const query = {...route.query, page: undefined, seriesPage: undefined, volumePage: undefined, [key]: adding ? [...current, value] : current.filter(item => !matches(item))}
  return applyFilterQuery(query, event)
 }
-watch([panel, tagsLoading, tagError], () => {
-  ready.value = !panel.value || (!tagsLoading.value && !tagError.value)
+watch([panel, tagsLoading, tagError, pendingOptions], () => {
+  ready.value = !panel.value || (!pendingOptions.value && !tagsLoading.value && !tagError.value)
 }, {immediate: true})
 </script>
 
 <template>
   <div class="shelf-header" :class="{'has-cover':$slots.cover}">
-    <slot name="cover"/>
-    <div class="shelf-tools">
-    <div class="shelf-heading catalog-heading"><slot name="heading"/></div>
-    <div class="actions">
-      <slot name="before"/>
-<button ref="filterButton" title="筛选" :aria-label="filterCount ? '筛选 · '+filterCount : '筛选'" @click="panel=!panel" :aria-expanded="panel"><SlidersHorizontal :size="16" aria-hidden="true"/><span class="filter-label">筛选</span>{{filterCount ? " · "+filterCount : ""}}</button><button v-if="filterCount" @click="clearFilters">清除筛选</button>
-      <slot name="after"/>
+    <div class="shelf-tools catalog-toolbar">
+      <div class="shelf-heading catalog-title">
+        <div class="catalog-heading"><slot name="heading"/></div>
+        <slot name="pagination"/>
+      </div>
+      <div class="actions">
+        <slot name="before"/>
+        <button ref="filterButton" title="筛选" :aria-label="filterCount ? '筛选 · '+filterCount : '筛选'" @click="toggleFilters" :aria-expanded="panel">
+          <SlidersHorizontal :size="16" aria-hidden="true"/><span class="filter-label">筛选</span>{{filterCount ? " · "+filterCount : ""}}
+        </button>
+        <button v-if="filterCount" @click="clearFilters">清除筛选</button>
+        <slot name="after"/>
+      </div>
     </div>
-    </div>
-    <div v-if="$slots.summary" class="shelf-summary"><slot name="summary"/>
+    <div v-if="$slots.summary" class="shelf-details">
+      <slot name="cover"/>
+      <div class="shelf-summary"><slot name="summary"/></div>
     </div>
   </div>
   <div v-if="(!panel && summaryCount) || writer" class="active-filters" role="group" aria-label="当前筛选">
@@ -299,7 +318,7 @@ watch([panel, tagsLoading, tagError], () => {
   <button v-if="collection" type="button" class="chip" :aria-label="activeCollectionName ? '移除合集筛选 ' + activeCollectionName : '移除合集筛选'"
     @click="removeFilter('collection', $event)">{{activeCollectionName || '合集'}} ×</button>
 </div>
-<div v-if="panel" class="filter-grid" @keydown.esc.prevent.stop="closeFilters">
+<div v-if="panel" ref="filterGrid" class="filter-grid" @keydown.esc.prevent.stop="closeFilters">
 <slot name="extra"/>
 <fieldset class="shelf-filter tag-filter">
   <legend>标签</legend>
@@ -443,18 +462,21 @@ watch([panel, tagsLoading, tagError], () => {
 .compact-filter select { width: 100%; min-height: 36px; }
 .active-filters > button { max-inline-size: 100%; overflow-wrap: anywhere; }
 .active-filters .chip { margin: 0; max-width: 100%; overflow-wrap: anywhere; }
-.shelf-header {display:grid; gap:12px; align-items:start}
-.has-cover {grid-template-columns:auto minmax(0,1fr); grid-template-rows:auto 1fr; column-gap:18px; align-content:start}
-.has-cover > :slotted(img) {grid-row:1/3}
+.shelf-header, .shelf-details {display:contents}
+/* A long series keeps only the controls pinned. The cover scrolls with its metadata. */
+.has-cover:not(:has(.catalog-pagination.top)), .has-cover:has(.catalog-pagination.top) .shelf-details {
+ display:grid; grid-template-columns:auto minmax(0,1fr); gap:12px 18px; align-items:start
+}
+.has-cover:not(:has(.catalog-pagination.top)) :slotted(img) {grid-area:1/1/3/2}
+.has-cover:has(.catalog-pagination.top) .shelf-details {margin-top:14px}
 .shelf-tools,.actions {display:flex; align-items:center; flex-wrap:wrap; gap:8px; min-width:0}
 .shelf-heading {flex:1 1 auto}
-.shelf-heading :slotted(button){align-self:center}
 .shelf-summary {min-width:0; display:grid; gap:12px; align-self:start}
 .actions :slotted(button),.actions button {height:40px}
 @media(max-width:700px) {
- .has-cover {column-gap:14px}
- .has-cover > :slotted(img) {grid-row:1}
- .shelf-summary {grid-column:1/-1}
+ .shelf-heading:has(.catalog-pagination.top) + .actions {margin-top:8px}
+ .has-cover:not(:has(.catalog-pagination.top)) :slotted(img) {grid-row:1}
+ .has-cover:not(:has(.catalog-pagination.top)) .shelf-summary {grid-column:1/-1}
  .shelf-heading {flex-basis:100%}
  .actions {gap:6px}
  .filter-label {display:none}

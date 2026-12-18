@@ -184,45 +184,45 @@ function retryLoad() {
 
 <template>
   <div class="wrap" :class="{'shelf-ready':!!view}">
-    <div ref="header" class="collection-header" tabindex="-1">
-      <template v-if="!id">
-        <div class="catalog-heading">
+    <div ref="header" class="collection-header catalog-toolbar" tabindex="-1">
+      <div class="catalog-title">
+        <RouterLink v-if="id" class="back" :to="back" :aria-label="fromFavorites?'返回我的收藏':'返回系列合集'" :title="fromFavorites?'返回我的收藏':'返回系列合集'" @click.capture="returnToList"><ArrowLeft :size="20" aria-hidden="true"/></RouterLink>
+        <div v-if="!id" class="catalog-heading">
           <h1>系列合集</h1>
           <span v-if="view" class="shelf-count">{{ view.total }} 个合集</span>
         </div>
-        <div class="switcher" role="group" aria-label="合集类型">
-          <RouterLink v-for="mode in tabs" :key="mode.key" :to="indexLink(mode.key,query)"
-            :class="{active:tab === mode.key}" :aria-current="tab === mode.key ? 'page' : undefined">
-            <component :is="mode.icon" :size="16" aria-hidden="true"/>{{ mode.label }}
-          </RouterLink>
+        <div v-else-if="view" class="catalog-heading">
+          <h1 :title="view.name">{{ view.name }}</h1>
+          <span class="shelf-count">{{ tab === 'folders' ? view.total + ' 个系列' : collectionCount(view.total, view.editions) }}</span>
         </div>
-        <MixedSearch collections :key="tab"/>
-        <button v-if="user?.admin" class="primary create" @click="create"><Plus :size="17" aria-hidden="true"/>创建合集</button>
-      </template>
-      <template v-else>
-        <RouterLink class="back" :to="back" :aria-label="fromFavorites?'返回我的收藏':'返回系列合集'" :title="fromFavorites?'返回我的收藏':'返回系列合集'" @click.capture="returnToList"><ArrowLeft :size="20" aria-hidden="true"/></RouterLink>
-        <template v-if="view">
-          <div class="catalog-heading">
-            <h1>{{ view.name }}</h1>
-            <span class="shelf-count">{{ tab === 'folders' ? view.total + ' 个系列' : collectionCount(view.total, view.editions) }}</span>
-          </div>
-          <div class="actions">
-            <SeriesFavorite v-if="view.total" :target="{id}"/>
-            <RouterLink v-if="view.editions && (view.editions > view.total || allEditions)"
-              :to="{query:{...route.query, page:undefined, editions:allEditions ? undefined : 'all'}}">
-              <Layers :size="16" aria-hidden="true"/>{{ allEditions ? '合并版本' : '全部版本' }}
+        <CatalogPagination v-if="view" top :page="page" :pages="pages" label="合集分页"/>
+      </div>
+      <div class="collection-tools">
+        <template v-if="!id">
+          <div class="switcher" role="group" aria-label="合集类型">
+            <RouterLink v-for="mode in tabs" :key="mode.key" :to="indexLink(mode.key,query)"
+              :class="{active:tab === mode.key}" :aria-current="tab === mode.key ? 'page' : undefined">
+              <component :is="mode.icon" :size="16" aria-hidden="true"/>{{ mode.label }}
             </RouterLink>
-            <RouterLink v-if="tab === 'folders'" :to="{path:'/browse-series', query:{collection:id}}">在书架浏览</RouterLink>
-            <button v-if="user?.admin && view.draft" @click="draft = view.draft"><Pencil :size="16" aria-hidden="true"/>编辑合集</button>
           </div>
+          <MixedSearch collections :key="tab"/>
+          <button v-if="user?.admin" class="primary create" @click="create"><Plus :size="17" aria-hidden="true"/>创建合集</button>
         </template>
-      </template>
+        <div v-else-if="view" class="actions">
+          <SeriesFavorite v-if="view.total" :target="{id}"/>
+          <RouterLink v-if="view.editions && (view.editions > view.total || allEditions)"
+            :to="{query:{...route.query, page:undefined, editions:allEditions ? undefined : 'all'}}">
+            <Layers :size="16" aria-hidden="true"/>{{ allEditions ? '合并版本' : '全部版本' }}
+          </RouterLink>
+          <RouterLink v-if="tab === 'folders'" :to="{path:'/browse-series', query:{collection:id}}">在书架浏览</RouterLink>
+          <button v-if="user?.admin && view.draft" @click="draft = view.draft"><Pencil :size="16" aria-hidden="true"/>编辑合集</button>
+        </div>
+      </div>
     </div>
     <p v-if="error" role="alert">{{ error }} <button v-if="error !== '找不到合集'" @click="retryLoad">重试</button></p>
     <LoadingIndicator v-else-if="!view" label="正在加载合集"/>
     <template v-else>
       <BookTags v-if="view.tags?.length" :tags="view.tags" path="/collections" :query="{tab:tab==='auto'?undefined:tab}"/>
-      <CatalogPagination top :page="page" :pages="pages" label="合集分页"/>
       <p v-if="!view.total" class="empty-state">{{ id ? (tab === 'folders' ? '暂无系列' : '暂无卷册') : filtered ? '没有匹配的合集' : '暂无合集' }}</p>
       <div v-else ref="grid" class="grid" :class="{directory:tab === 'folders'}">
         <div v-for="card in view.cards" :key="typeof card.to === 'string' ? card.to : card.to.path" class="card-entry">
@@ -247,7 +247,10 @@ function retryLoad() {
 .card-entry {display:contents}
 .collection-header, .switcher, .switcher a, .back {display:flex; align-items:center; gap:10px}
 .collection-header {flex-wrap:wrap; outline:none}
-.back + .catalog-heading {flex:1 1 min(280px, calc(100% - 46px));flex-wrap:nowrap}
+.collection-tools {display:contents}
+.catalog-title:has(.back) {flex:1 1 min(330px, 100%)}
+.back {flex:none}
+.back + .catalog-heading {flex:1;flex-wrap:nowrap}
 .actions {margin-left:auto; gap:8px}
 .switcher {padding:3px; gap:0; background:var(--bg-input); border:1px solid var(--border-subtle); border-radius:var(--radius-md)}
 .switcher a {height:32px; padding:0 10px; gap:6px; border-radius:5px; color:var(--text-secondary); font-size:14px}
@@ -257,7 +260,8 @@ function retryLoad() {
 .no-cover {display:grid; place-items:center; aspect-ratio:2/3; background:var(--bg-input); color:var(--text-muted); border-radius:var(--radius-sm)}
 small svg {vertical-align:text-bottom; margin-right:1px}
 @media (max-width:740px) {
-  .catalog-heading {flex:1 1 auto}
+  .catalog-title {flex:1 1 auto}
+  .catalog-title:has(.catalog-pagination.top) .catalog-heading {flex-wrap:wrap}
   .create {order:1; margin-left:auto; padding-inline:10px}
   .switcher {order:2}
   .switcher a {padding-inline:9px}
@@ -266,6 +270,9 @@ small svg {vertical-align:text-bottom; margin-right:1px}
   .collection-header {gap:8px}
   .actions {margin-left:0}
   h1 {font-size:22px}
+}
+@media (max-width:700px) {
+  .collection-header:has(.catalog-pagination.top) .collection-tools {display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 }
 @media (max-width:420px) {
   .catalog-heading {gap:5px}

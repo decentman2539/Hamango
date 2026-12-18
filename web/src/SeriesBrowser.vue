@@ -20,9 +20,11 @@ import {loadSeriesPage,ShelfFilterError,type SeriesCard} from './shelfPages'
 const route=useRoute(), router=useRouter()
 const items=ref<SeriesCard[]>([]), total=ref(0), loading=ref(true), error=ref<Error>(), retry=ref(0)
 const library=computed(()=>String(route.params.library || ''))
+const title=computed(()=>libraries.value.find(l=>l.id===library.value)?.name || (library.value ? '书库不可用' : '全部书库'))
 const shelf=computed(()=>library.value ? '/library/'+library.value+'/volumes' : '/library')
 const counts=ref('')
 const page=computed(()=>routePage(route.query.page))
+const pages=computed(()=>Math.max(1,Math.ceil(total.value/24)))
 const query=computed(()=>String(route.query.q || ''))
 
 const randomSort = computed(() => typeof route.query.sort === 'string' && /^random-[0-9a-f]{8}$/i.test(route.query.sort))
@@ -77,7 +79,7 @@ watch([requestQuery,userId,retry,completedScan],async ([params,owner],_,cleanup)
     total.value=data.total
     counts.value = [data.seriesTotal ?? data.total, data.bookTotal].map((n,i) =>
       n ? (i ? '散本 ' + n + ' 本' : n + ' 个系列') : '').filter(Boolean).join(' · ')
-    const last=Math.max(1,Math.ceil(data.total/24))
+    const last=pages.value
     if(requestedPage>last)await router.replace({query:{...route.query,page:String(last)}})
   } catch (cause) {
     if (!controller.signal.aborted) error.value = cause instanceof ShelfFilterError ? cause : new Error('无法加载系列')
@@ -107,8 +109,11 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
 <div class="wrap">
   <ShelfFilters v-model:ready="filtersReady" :revision="completedScan">
     <template #heading>
-      <h1>{{libraries.find(l=>l.id===library)?.name || (library ? '书库不可用' : '全部书库')}}</h1>
+      <h1 :title="title">{{title}}</h1>
       <span v-if="!error && (!loading || keepVisibleDuringRefresh)" class="shelf-count">{{counts}}</span>
+    </template>
+    <template #pagination>
+      <CatalogPagination v-if="!error && (!loading || keepVisibleDuringRefresh)" top :page="page" :pages="pages" label="系列分页"/>
     </template>
     <template #before>
       <ShelfMode :to="{path:shelf, query:{...filters,q:query || undefined,filters:route.query.filters,tagSearch:route.query.tagSearch,sort:route.query.volumeSort,seriesSort:sort || undefined,seriesInitial:initial || undefined,page:route.query.volumePage,seriesPage:route.query.page}}"/>
@@ -132,13 +137,12 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
   <LoadingIndicator v-else-if="loading && !keepVisibleDuringRefresh" label="正在加载书架"/>
   <template v-else>
     <EmptyShelfStatus v-if="!total" :active="!!user?.admin && !library && !query && !filterParams && page === 1" fallback="没有找到系列"/>
-    <CatalogPagination top :page="page" :pages="Math.ceil(total/24)" label="系列分页"/>
     <div ref="seriesGrid" class="grid" :class="{'shelf-ready': filtersReady && !loading}"><RouterLink class="card" v-for="s in items" :key="s.bookId || seriesPath(s)" @click.capture="rememberKeyboardLink" :to="s.bookId ? {path:'/book/'+s.bookId,query:{list:route.query.readList,shelf:route.fullPath}} : {path:seriesPath(s), query:{...filters,q:query || undefined,filters:route.query.filters,tagSearch:route.query.tagSearch}}">
       <div class="card-cover"><img v-nearby-cover="s.bookId ? coverURL({id:s.bookId,modified:s.modified}) : seriesCoverURL(s.libraryId,s.series)" alt=""><ReadBadge v-if="s.completed"/></div>
       <strong class="card-title" :title="s.title || s.series">{{s.title || s.series}}</strong>
       <small><template v-if="s.bookId">{{s.pages}} 页</template><template v-else><Layers :size="14" aria-hidden="true"/> {{s.volumes}} 卷</template> <template v-if="!library">· {{libraries.find(l=>l.id===s.libraryId)?.name}}</template></small>
     </RouterLink></div>
-    <CatalogPagination :page="page" :pages="Math.ceil(total/24)" label="系列分页"/>
+    <CatalogPagination :page="page" :pages="pages" label="系列分页"/>
   </template>
 </div>
 </template>

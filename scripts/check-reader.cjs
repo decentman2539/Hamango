@@ -1519,6 +1519,62 @@ updated.replace(volume)
 
 }
 
+async function verifyStickyPager(page, base) {
+  const library = await primaryLibraryID(page, base)
+  for (const [path, width, label] of [['', 1487, '系列'], ['/volumes', 390, '书架'], ['/volumes', 320, '书架']]) {
+    await page.setViewportSize({width, height:600})
+    await page.goto(base + '/#/library/' + library + path + '?state=unread')
+    const top = page.getByRole('navigation', {name:label+'分页（顶部）'})
+    await top.waitFor()
+    const next = top.getByRole('link', {name:'下一页'})
+    await page.evaluate(() => scrollTo(0, 450))
+    assert(await next.evaluate(link => {
+      const r = link.getBoundingClientRect()
+      const header = document.querySelector('.topbar').getBoundingClientRect()
+      return scrollY > 100 && r.top >= header.bottom && r.top < header.bottom + 65 &&
+        link.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2))
+    }), width+'px 滚动后应能在搜索栏下直接点击下一页')
+    assert(await top.evaluate(nav => {
+      const title = document.querySelector('main h1').getBoundingClientRect()
+      const box = nav.getBoundingClientRect()
+      return title.top < box.bottom && box.top < title.bottom && document.documentElement.scrollWidth <= innerWidth
+    }), width+'px 页码应在标题旁且不溢出')
+    const trigger = top.getByRole('button', {name:/跳转到指定页/})
+    const input = top.getByRole('spinbutton')
+    await trigger.click()
+    await input.fill('2')
+    await input.press('Escape')
+    assert(await trigger.evaluate(el => el === document.activeElement))
+    assert(!page.url().includes('page='))
+    if (width === 1487) {
+      const filter = page.getByRole('button', {name:'筛选 · 1', exact:true})
+      await filter.click()
+      const search = page.getByRole('searchbox', {name:'搜索标签'})
+      await search.waitFor()
+      assert(await search.evaluate(el => {
+        const r = el.getBoundingClientRect()
+        return document.elementFromPoint(r.x+r.width/2, r.y+r.height/2) === el
+      }), '点击吸顶的筛选按钮后，筛选面板应在视口中')
+      await filter.click()
+      await search.waitFor({state:'hidden'})
+      await page.evaluate(() => scrollTo(0, 450))
+    }
+    await next.click()
+    await top.getByTitle('第 2 / 2 页').waitFor()
+    await page.waitForFunction(() => scrollY === 0)
+    await trigger.click()
+    await input.fill('3')
+    await input.press('Enter')
+    assert(await input.evaluate(el => !el.validity.valid))
+    await input.fill('1')
+    if (width === 390) await top.getByRole('button', {name:'跳转', exact:true}).click()
+    else await input.press('Enter')
+    await top.getByTitle('第 1 / 2 页').waitFor()
+    assert(await trigger.evaluate(el => el === document.activeElement))
+    assert(page.url().endsWith('?state=unread'))
+  }
+}
+
 async function verifyPagedShelfReturn(page, base, temp) {
   const folder = path.join(temp, '.local/library/分页验收')
   fs.mkdirSync(folder)
@@ -1784,12 +1840,14 @@ async function verifyPagedShelfReturn(page, base, temp) {
   // Series selection moved from the detail picker to the paginated series shelf.
   await page.locator('.hero-toolbar .series-name').click()
   const topPages = page.locator('.catalog-pagination.top')
+  const jumpTrigger = topPages.getByRole('button', {name:/跳转到指定页/})
+  await jumpTrigger.click()
   const range = topPages.getByRole('spinbutton')
   await range.fill('2')
   await range.press('Enter')
   const volume25 = page.locator('.volume-card .card').filter({hasText:'分页样书25'})
   await volume25.waitFor()
-  assert(await range.evaluate(input => document.activeElement === input), '切换卷册范围后应保留键盘焦点')
+  assert(await jumpTrigger.evaluate(button => document.activeElement === button), '切换卷册范围后应保留键盘焦点')
   await topPages.getByRole('link', {name:'上一页', exact:true}).press('Enter')
   await page.locator('.volume-card .card').filter({hasText:'分页样书01'}).waitFor()
   await topPages.getByRole('link', {name:'下一页', exact:true}).press('Enter')
@@ -2868,7 +2926,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       await admin.locator('.reader-stage img').first().waitFor()
       await admin.keyboard.press('m')
       await admin.emulateMedia({reducedMotion:'reduce'})
-      await delayed(/\/api\/shelf\?/, () => admin.getByText('返回书架').click(), async () => {
+      await delayed(/\/api\/books\?/, () => admin.getByText('返回书架').click(), async () => {
         const loader = admin.getByRole('status',{name:'正在加载书架'})
         await loader.waitFor()
         assert.equal(await loader.innerText(),'')
@@ -3665,6 +3723,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     }
     if (liveShelf) {
       await admin.locator('.shelf-ready .volume-card .card').first().waitFor()
+      await verifyStickyPager(admin, base)
       const credentialFile = path.join(temp, 'shelf-credentials.json')
       fs.writeFileSync(credentialFile, JSON.stringify({email:'admin@example.test', password:'test-reader'}), {mode:0o600})
       const args = [path.join(root, 'scripts/check-live-shelf.cjs'), base, credentialFile]
@@ -3697,7 +3756,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     }
     if (process.argv.includes('--empty-shelf-scan')) {
       await admin.locator('.volume-card .card').first().waitFor()
-      await admin.route(/\/api\/shelf\?/, route => route.fulfill({json:{items:[], total:0}}))
+      await admin.route(/\/api\/books\?/, route => route.fulfill({json:{items:[], total:0}}))
       await admin.route('**/api/tasks', route => route.fulfill({json:[{state:'running', id:1}]}))
       await admin.route('**/api/tasks', route => route.fulfill({status:503}), {times:1})
       await admin.reload()
@@ -5659,7 +5718,7 @@ for i in range(24):
       assert.equal(await members.count(), 2)
       const duplicatePage = new URL(admin.url()).hash
       await members.first().click()
-      await admin.getByRole('link', {name:'← 重复卷册', exact:true}).click({timeout:4000})
+      await admin.getByRole('link', {name:'返回', exact:true}).click({timeout:4000})
       assert.equal(new URL(admin.url()).hash, duplicatePage)
       await admin.locator('.catalog-pagination.top').getByTitle('第 2 / 2 页', {exact:true}).waitFor()
       fs.renameSync(path.join(folder, preview[0].source), path.join(temp, 'removed-duplicate.cbz'))
@@ -6416,7 +6475,21 @@ for i in range(24):
         const ordinaryShelfTop = await reader.evaluate(() => window.scrollY)
         assert(ordinaryShelfTop > 0)
         await firstListedVolume.press('Enter')
-        await reader.getByRole('link', {name:'返回', exact:true}).click({timeout:3000})
+        // Returning near the end must not clamp the scroll while optional filters are missing.
+        let releaseLists
+        const listsHeld = new Promise(resolve => { releaseLists = resolve })
+        await reader.route('**/api/readlists/summaries?*', async route => {
+          await listsHeld
+          await route.continue()
+        }, {times:1})
+        try {
+          await reader.getByRole('link', {name:'返回', exact:true}).click({timeout:3000})
+          await reader.locator('.volume-card .card').first().waitFor()
+          await reader.locator('.tag-options[aria-busy="false"]').waitFor()
+          assert.equal(await reader.evaluate(() => window.scrollY), ordinaryShelfTop)
+        } finally {
+          releaseLists()
+        }
         assert.equal(reader.url(), ordinaryShelf)
         await firstListedVolume.waitFor()
         await reader.waitForFunction(top => Math.abs(window.scrollY - top) <= 1, ordinaryShelfTop, {timeout:3000})
@@ -6554,7 +6627,7 @@ for i in range(24):
         assert.equal(await reader.locator(cards).filter({hasText:restrictedTitle}).count(), 0)
         let releaseSearch
         const searchHeld = new Promise(resolve => { releaseSearch = resolve })
-        await reader.route(/\/api\/shelf\?.*q=Fern\+Valley/, async route => {
+        await reader.route(/\/api\/books\?.*q=Fern\+Valley/, async route => {
           await searchHeld
           await route.continue()
         }, {times:1})

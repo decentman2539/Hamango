@@ -50,13 +50,15 @@ watch([completedScan, retry, () => user.value?.admin, page, groupID], async ([,,
   <div class="wrap" :class="{'shelf-ready': state === 'ready'}">
     <RouterLink v-if="groupID" :to="{query: {page: route.query.overview}}">← 重复卷册</RouterLink>
     <RouterLink v-else to="/manage/libraries">← 管理书库</RouterLink>
-    <h1>重复卷册</h1>
+    <div class="catalog-title">
+      <h1>重复卷册</h1>
+      <CatalogPagination v-if="state === 'ready' && groups.length" top :page="page" :pages="pages" label="重复卷册分页"/>
+    </div>
     <p v-if="!user?.admin">需要管理员权限</p>
     <LoadingIndicator v-else-if="state === 'loading'" label="正在查找重复卷册"/>
     <p v-else-if="state === 'error'" role="alert">无法读取重复卷册 <button @click="retry++">重试</button></p>
     <p v-else-if="!groups.length">{{ groupID ? '此组已无重复卷册' : '没有重复卷册' }}</p>
     <template v-else>
-    <CatalogPagination top :page="page" :pages="pages" label="重复卷册分页"/>
     <ol class="duplicate-groups">
       <li v-for="(group, index) in groups" :key="group[0].id">
         <ul>
