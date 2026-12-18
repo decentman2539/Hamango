@@ -116,6 +116,7 @@ func run() int {
 	}
 	stopping, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	go obs.TrackProcess(stopping)
 	served := make(chan error, 1)
 	go func() { served <- server.Serve(listener) }()
 	obs.Event(context.Background(), "service.start", boot, nil,

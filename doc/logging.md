@@ -37,7 +37,9 @@ journalctl --user -u hamango.service --since '1 hour ago' -o cat |
   jq -Rc --arg run '替换为运行号' 'fromjson? | select(.run_id==$run)'
 ```
 
-看哪些请求慢、失败多或传输量大。输出按有效时间窗口和路由汇总。时间单位由字段后缀标明。
+管理员可先在服务器看板按耗时、失败或流量排序，再按路由查日志。看板和 `http.summary` 共用请求计量。看板只保留本次启动后最近 30 个分钟桶，包含当前分钟。它按已匹配的 API 和阅读协议模板归组，排除看板自身、独立文档页、静态资源、健康检查及仅匹配到鉴权前缀的请求。拒绝和取消分别计数，耗时达到 500 ms 也计入慢请求。日志写出延迟时一条汇总可以包含多个桶。
+
+看板刷新慢时查 `GET /api/admin/dashboard` 的 `http.request`，对照 `query_ms`、`json_ms` 和 `duration_ms`。资源曲线缺失时检查 `process_samples`、`cpu_available` 和 `rss_available`。CPU 至少需要两次连续采样，Linux 常驻内存取自 `/proc/self/statm`。快速成功请求需开启 debug 才有逐次记录。
 
 ```sh
 docker logs --since 1h Hamango 2>&1 |

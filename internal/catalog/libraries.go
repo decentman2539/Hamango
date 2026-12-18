@@ -98,6 +98,33 @@ func (lib *Library) Sources() ([]Source, error) {
 	return sources, rows.Err()
 }
 
+type LibraryStats struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Books  int    `json:"books"`
+	Series int    `json:"series"`
+	Bytes  int64  `json:"bytes"`
+	Pages  int    `json:"pages"`
+}
+
+// LibraryStats joins current names (including empty libraries) with the
+// immutable totals from the last published scan, without touching the files.
+func (lib *Library) LibraryStats() ([]LibraryStats, error) {
+	sources, err := lib.Sources()
+	if err != nil {
+		return nil, err
+	}
+	lib.mu.RLock()
+	totals := lib.libraryStats
+	lib.mu.RUnlock()
+	stats := make([]LibraryStats, len(sources))
+	for i, source := range sources {
+		stats[i] = totals[source.ID]
+		stats[i].ID, stats[i].Name = source.ID, source.Name
+	}
+	return stats, nil
+}
+
 func (lib *Library) AddLibrary(name, path string, autoCollections bool) (Source, error) {
 	var source Source
 	name = strings.TrimSpace(name)

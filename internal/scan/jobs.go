@@ -51,14 +51,23 @@ type liveProgress struct {
 	progress Progress
 }
 
-type Job struct {
+type jobStatus struct {
 	Progress *Progress `json:"progress,omitempty"`
 	Scope
 	ID       int64  `json:"id"`
 	State    string `json:"state"`
 	Started  int64  `json:"started"`
 	Finished int64  `json:"finished"`
-	Report   Report `json:"report"`
+}
+
+type Job struct {
+	jobStatus
+	Report Report `json:"report"`
+}
+
+type JobSummary struct {
+	jobStatus
+	Issues int `json:"issues"`
 }
 
 type Jobs struct {
@@ -255,25 +264,47 @@ func (j *Jobs) RecordStartup(started time.Time, report Report) error {
 func (j *Jobs) Wait() { j.workers.Wait() }
 
 func (j *Jobs) Recent(ctx context.Context) ([]Job, error) {
-	rows, err := j.reads.QueryContext(ctx, "SELECT id,state,started,finished,report,library_id,library_name,kind FROM scan_jobs ORDER BY id DESC LIMIT 50")
+	jobs := []Job{}
+	var report []byte
+	err := j.readRecent(ctx, "report", &report, func(status jobStatus) error {
+		job := Job{jobStatus: status}
+		if err := json.Unmarshal(report, &job.Report); err != nil {
+			return err
+		}
+		jobs = append(jobs, job)
+		return nil
+	})
+	return jobs, err
+}
+
+// RecentSummaries keeps potentially large lists of file errors out of dashboard polls.
+func (j *Jobs) RecentSummaries(ctx context.Context) ([]JobSummary, error) {
+	jobs := []JobSummary{}
+	var issues int
+	err := j.readRecent(ctx, "COALESCE(json_array_length(report,'$.errors'),0)", &issues, func(status jobStatus) error {
+		jobs = append(jobs, JobSummary{jobStatus: status, Issues: issues})
+		return nil
+	})
+	return jobs, err
+}
+
+func (j *Jobs) readRecent(ctx context.Context, column string, dest any, add func(jobStatus) error) error {
+	rows, err := j.reads.QueryContext(ctx, "SELECT id,state,started,finished,library_id,library_name,kind,"+column+" FROM scan_jobs ORDER BY id DESC LIMIT 50")
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer rows.Close()
-	jobs := []Job{}
 	for rows.Next() {
-		var job Job
-		var report string
-		if err := rows.Scan(&job.ID, &job.State, &job.Started, &job.Finished, &report, &job.LibraryID, &job.LibraryName, &job.Kind); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(report), &job.Report); err != nil {
-			return nil, err
+		var job jobStatus
+		if err := rows.Scan(&job.ID, &job.State, &job.Started, &job.Finished, &job.LibraryID, &job.LibraryName, &job.Kind, dest); err != nil {
+			return err
 		}
 		if live := j.live.Load(); job.State == "running" && live != nil && live.id == job.ID {
 			job.Progress = &live.progress
 		}
-		jobs = append(jobs, job)
+		if err := add(job); err != nil {
+			return err
+		}
 	}
-	return jobs, rows.Err()
+	return rows.Err()
 }

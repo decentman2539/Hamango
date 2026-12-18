@@ -179,7 +179,8 @@ func HTTP(app http.Handler) http.Handler {
 	})
 }
 func (l *logger) finish(w *response, r *http.Request, t *trace, p any) {
-	d := time.Since(w.start)
+	now := time.Now()
+	d := now.Sub(w.start)
 	level, result := slog.LevelDebug, "ok"
 	switch {
 	case p != nil && p != http.ErrAbortHandler:
@@ -201,6 +202,7 @@ func (l *logger) finish(w *response, r *http.Request, t *trace, p any) {
 		w.status = 200
 	}
 	l.mu.Lock()
+	l.advance(now)
 	s := l.totals[t.route]
 	if s == nil {
 		s = &summary{}

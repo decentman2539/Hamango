@@ -31,12 +31,26 @@ func libraryWith50kBooks(b *testing.B) *Library {
 	if err != nil {
 		b.Fatal(err)
 	}
-	for i := range 50000 {
+	books := make([]Book, 50000)
+	for i := range books {
 		id := fmt.Sprint(i)
 		lib.byID[id] = i
-		lib.books = append(lib.books, Book{ID: id, Added: 1, LibraryID: lib.primaryID})
+		books[i] = Book{ID: id, Added: 1, LibraryID: lib.primaryID}
 	}
+	lib.publishBooks(books, lib.byID, false)
 	return lib
+}
+
+func BenchmarkLibraryStats50k(b *testing.B) {
+	lib := libraryWith50kBooks(b)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		stats, err := lib.LibraryStats()
+		if err != nil || len(stats) != 1 || stats[0].Books != 50000 {
+			b.Fatal(stats, err)
+		}
+	}
 }
 
 func BenchmarkAddLibrary50k(b *testing.B) {

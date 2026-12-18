@@ -171,13 +171,17 @@ func indexBook(tx *sql.Tx, b Book) error {
 	return writer.flush(tx)
 }
 
+func (b *Book) isLoose() bool {
+	return b.Source != "" && !strings.Contains(b.Source, "/")
+}
+
 // Batch the shelf writes so SQLite can share a statement journal across rows
 // with triggers. Flush the final partial batch before committing the transaction.
 func (w *bookIndexWriter) queueBook(tx *sql.Tx, b Book) error {
 	if err := w.indexCreators(tx, b.ID, b.Creators()); err != nil {
 		return err
 	}
-	w.args = append(w.args, b.ID, b.LibraryID, b.Series, b.Title, searchText(b), b.Pages, b.Modified, volumeKey(b.Number), writerKey(b.Writer), b.ReleaseDate, b.Source != "" && !strings.Contains(b.Source, "/"))
+	w.args = append(w.args, b.ID, b.LibraryID, b.Series, b.Title, searchText(b), b.Pages, b.Modified, volumeKey(b.Number), writerKey(b.Writer), b.ReleaseDate, b.isLoose())
 	w.rows++
 	if w.rows == shelfBatchSize {
 		return w.flush(tx)

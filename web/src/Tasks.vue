@@ -2,7 +2,7 @@
 import LoadingIndicator from './LoadingIndicator.vue'
 import {RefreshCw} from '@lucide/vue'
 import {computed, onMounted, onUnmounted, ref} from 'vue'
-import {recentTasks, scan, scanning, scanStateLabels, type ScanJob} from './library'
+import {recentTasks, scan, scanning, scanStateLabels, taskProgress, taskTitle, type ScanJob} from './library'
 import {user} from './session'
 
 const reasonLabels: Record<string, string> = {
@@ -13,16 +13,6 @@ const reasonLabels: Record<string, string> = {
   forced: '强制重析',
   metadata: '刷新元数据',
   analysis: '分析卷册',
-}
-
-function taskTitle(task: ScanJob): string {
-  const kindMap: Record<string, string> = {
-    analysis: '分析书库',
-    metadata: '刷新元数据',
-    deep: '深度扫描',
-  }
-  const suffix = (task.kind && kindMap[task.kind]) || '增量扫描'
-  return task.libraryName ? `${task.libraryName} · ${suffix}` : `全部书库 · ${suffix}`
 }
 
 function reasonChips(report: ScanJob['report']): string[] {
@@ -99,12 +89,7 @@ onUnmounted(() => {
 
           <div class="task-metrics">
             <template v-if="task.progress">
-              <span class="metric-chip metric-active">
-                <template v-if="task.progress.libraryName">{{ task.progress.libraryName }} · </template>
-                <template v-if="task.progress.phase === 'directories'">检查目录</template>
-                <template v-else-if="task.progress.phase === 'archives'">归档 {{ task.progress.processed }}/{{ task.progress.total }}</template>
-                <template v-else>更新书目</template>
-              </span>
+              <span class="metric-chip metric-active">{{ taskProgress(task.progress) }}</span>
               <progress v-if="task.progress.phase === 'archives'" class="inline-progress" :value="task.progress.processed" :max="task.progress.total"/>
             </template>
 

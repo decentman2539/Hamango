@@ -169,6 +169,17 @@ func describeAdministration(paths *apiPaths) {
 	op.conflict()
 	g.add("POST library/scan", adminOnly, "发起扫描、元数据刷新或分析", "library kind retryFailed", nil, 202, "返回后台任务 id").conflict()
 	g.add("GET tasks", adminOnly, "查询后台任务", "", nil, 200, "任务状态、进度和结果数组")
+	dashboard := g.add("GET admin/dashboard", adminOnly, "查看服务器看板", "", nil, 200,
+		"管理员快照，private, no-store。时间戳为 Unix 毫秒。libraries 按已发布书目合计文件字节、卷册、目录系列和原始页数。cache 为图片库文件字节和预热状态。tasks 为最近 50 项任务，issues 是报错条数，运行中可带 progress，跨库扫描按当前书库显示进度。process 含运行秒数、Go 堆字节、协程数和近 5 分钟的 10 秒采样，单核 CPU 为 100%，常驻内存以字节计，缺失采样省略相应字段。traffic 按进程启动后的分钟统计最近 30 桶（含当前桶），重启清空，排除看板自身。routes 按已匹配接口模板统计请求、失败、拒绝、取消、慢请求（≥500 ms）、响应字节及平均和最长耗时（毫秒）。")
+	dashboard["responses"].(object)["406"] = object{"description": "不接受 gzip 或 identity 编码"}
+	dashboard.example(object{
+		"updated":   int64(1800000020000),
+		"libraries": []object{{"id": "A0000001", "name": "漫画", "books": 8, "series": 2, "pages": 960, "bytes": int64(900000000)}},
+		"cache":     object{"fileBytes": int64(3276800), "warm": object{"running": false, "total": 8, "checked": 8, "ready": 8, "failed": 0}},
+		"tasks":     []object{{"id": 3, "kind": "deep", "libraryId": "A0000001", "libraryName": "漫画", "state": "running", "started": int64(1800000019000), "finished": int64(0), "issues": 0, "progress": object{"phase": "archives", "libraryName": "漫画", "processed": 3, "total": 8}}},
+		"process":   object{"uptimeSeconds": int64(20), "heapBytes": int64(4194304), "goroutines": 32, "samples": []object{{"at": int64(1800000020000), "cpuPercent": 12.5, "rssBytes": int64(16777216)}}},
+		"traffic":   object{"minutes": []object{{"started": int64(1800000000000), "count": 2, "failed": 0}}, "routes": []object{{"route": "GET /api/books", "count": 2, "failed": 0, "rejected": 0, "canceled": 0, "slow": 0, "bytes": int64(8152), "avgMs": 3.5, "maxMs": 4.2}}},
+	})
 	g.add("GET duplicates", adminOnly, "查找重复卷册", "page! group", nil, 200, "重复文件分组 groups、sizes、keys 和 pages")
 	g.add("GET admin/image-cache", adminOnly, "查询图片缓存使用情况", "", nil, 200, "封面、缩略图、阅读图片的缓存统计")
 	g.add("POST admin/image-cache/clear", adminOnly, "清理图片缓存", "", object{"kind": "previews", "library": "LIBRARY_ID"}, 204, "kind 可取 covers、previews、reading 或 all。省略 library 操作全部书库")

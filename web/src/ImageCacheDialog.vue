@@ -3,7 +3,7 @@ import {computed, onMounted, onUnmounted, ref} from 'vue'
 import {RefreshCw, Trash2} from '@lucide/vue'
 import AdminDialog from './AdminDialog.vue'
 import LoadingIndicator from './LoadingIndicator.vue'
-import {formatBytes, libraries} from './library'
+import {formatBytes, libraries, type CacheStatus} from './library'
 import {accountError, connectionError} from './session'
 
 const props = defineProps<{initialLibrary: string}>()
@@ -12,10 +12,7 @@ defineEmits<{dismiss: []}>()
 const kinds = {covers: '封面与书卡', previews: '内页预览', reading: '阅读转码'}
 type Kind = keyof typeof kinds
 type Group = {count: number; bytes: number; hits: number; misses: number}
-type Stats = Record<Kind, Group> & {
-  fileBytes: number
-  warm: {running: boolean; total: number; checked: number; ready: number; failed: number}
-}
+type Stats = Record<Kind, Group> & CacheStatus
 const stats = ref<Stats>()
 const library = ref(props.initialLibrary)
 const scope = computed(() => library.value === '' ? '全部书库' : libraries.value.find(l => l.id === library.value)?.name)

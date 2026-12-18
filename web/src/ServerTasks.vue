@@ -1,0 +1,86 @@
+<script setup lang="ts">
+import {computed} from 'vue'
+import {CircleCheck, CircleAlert, CircleX, LoaderCircle, ChevronRight} from '@lucide/vue'
+import {scanStateLabels, taskTitle, taskProgress, type CacheStatus} from './library'
+import {clock, elapsed, type ServerTask} from './serverDashboard'
+const props = defineProps<{tasks:ServerTask[]; updated:number; warm:CacheStatus['warm']}>()
+const icons = {done:CircleCheck, warning:CircleAlert, running:LoaderCircle, failed:CircleX, interrupted:CircleAlert}
+const completed = computed(() => props.tasks.filter(t => t.state === 'done').length)
+const running = computed(() => props.tasks.filter(t => t.state === 'running').length)
+const issues = computed(() => props.tasks.length - running.value - completed.value)
+const finishedTime = computed(() => props.tasks.reduce((sum,t) =>
+  t.finished && t.state !== 'interrupted' ? sum + Math.max(0,t.finished - t.started) : sum, 0))
+function duration(ms:number) {
+  return ms < 1000 ? ms+' ms' : ms < 60000 ? (ms/1000).toFixed(1)+' 秒' : elapsed(ms/1000)
+}
+function started(at:number) {
+  const date = new Date(at)
+  return date.toDateString() === new Date(props.updated).toDateString() ? clock(at) :
+    (date.getMonth()+1)+'/'+date.getDate()+' '+clock(at).slice(0,5)
+}
+</script>
+
+<template>
+  <section class="panel">
+    <div class="panel-heading">
+      <h2>后台任务</h2>
+      <RouterLink class="more" to="/tasks" aria-label="查看全部任务">查看全部 <ChevronRight :size="14"/></RouterLink>
+    </div>
+    <div v-if="warm.running" class="warm">
+      封面预热 · {{ warm.checked }} / {{ warm.total }} <span v-if="warm.failed" class="bad">失败 {{ warm.failed }}</span>
+      <progress v-if="warm.total" :value="warm.checked" :max="warm.total" aria-label="封面预热"/>
+    </div>
+    <p v-if="!tasks.length" class="muted">暂无扫描记录</p>
+    <template v-else>
+      <div class="summary">
+        <span>最近 {{ tasks.length }} 项</span>
+        <span class="good">{{ completed }} 完成</span>
+        <span v-if="running" class="running">{{ running }} 运行中</span>
+        <span :class="{warning:issues}">{{ issues }} 需关注</span>
+      </div>
+      <ul>
+        <li v-for="task in tasks.slice(0,5)" :key="task.id">
+          <component :is="icons[task.state]" :size="18" :class="task.state" aria-hidden="true"/>
+          <div class="info">
+            <strong>{{ taskTitle(task) }}</strong>
+            <div class="meta">
+              <time :title="new Date(task.started).toLocaleString()">{{ started(task.started) }}</time>
+              <span v-if="task.issues">{{ task.issues }} 条异常</span>
+              <span v-else-if="task.progress">{{ taskProgress(task.progress) }}</span>
+              <span v-else-if="task.state !== 'interrupted'">{{ duration(Math.max(0,(task.finished || updated)-task.started)) }}</span>
+            </div>
+          </div>
+          <span :class="task.state">{{ scanStateLabels[task.state] }}</span>
+        </li>
+      </ul>
+      <div v-if="finishedTime" class="total muted">
+        <span>已结束任务累计耗时</span><b>{{ duration(finishedTime) }}</b>
+      </div>
+    </template>
+  </section>
+</template>
+
+<style scoped>
+.summary,.warm {display:flex; align-items:center; gap:6px 14px; flex-wrap:wrap; font-size:13px; color:var(--muted); padding:10px 12px; background:var(--bg-input); border-radius:8px;}
+.warm {margin-bottom:8px;}
+progress {flex:1; accent-color:var(--accent); max-width:100%; height:6px;}
+.summary span:first-child {margin-right:auto;}
+ul {list-style:none; padding:0; margin:6px 0 0;}
+li {display:grid; grid-template-columns:18px 1fr auto; align-items:center; gap:10px; padding:12px 0; font-size:13px;}
+li:last-child {padding-bottom:0;}
+li + li {border-top:1px solid var(--line);}
+.info {min-width:0;}
+strong {font-size:14px; font-weight:550; overflow-wrap:anywhere;}
+.meta {margin-top:3px; font-size:12px; color:var(--muted); display:flex; gap:2px 10px; flex-wrap:wrap; overflow-wrap:anywhere;}
+.total {display:flex; justify-content:space-between; margin-top:18px; border-top:1px solid var(--line); padding-top:14px;}
+.total b {font-weight:550; color:var(--text-primary);}
+.done {color:var(--good);}
+.warning,.interrupted {color:var(--accent-hover);}
+.failed {color:var(--bad);}
+.running {color:#72baff;}
+@container (max-width:360px) {
+  li {gap:7px; font-size:12px;}
+  li>span {max-width:70px; text-align:right;}
+  .summary {gap:5px 10px; font-size:12px;}
+}
+</style>

@@ -114,6 +114,79 @@ func TestSeparateLibraryVolumes(t *testing.T) {
 	}
 }
 
+func TestLibraryStatsFollowPublishedBooks(t *testing.T) {
+	root, second := t.TempDir(), t.TempDir()
+	for _, name := range []string{"Moon.cbz", "Moon/01.cbz", "Moon/02.cbz", "Loose.cbz"} {
+		fixture(t, root, name)
+	}
+	fixture(t, second, "Moon/01.cbz")
+	file, err := os.Stat(filepath.Join(root, "Moon.cbz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := lib.AddLibrary("Other", second, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	empty, err := lib.AddLibrary("Empty", t.TempDir(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []LibraryStats{
+		{ID: lib.primaryID, Name: "我的书库", Books: 4, Series: 1, Bytes: 4 * file.Size(), Pages: 4},
+		{ID: empty.ID, Name: "Empty"},
+		{ID: other.ID, Name: "Other", Books: 1, Series: 1, Bytes: file.Size(), Pages: 1},
+	}
+	check := func() {
+		t.Helper()
+		got, err := lib.LibraryStats()
+		if err != nil || !slices.Equal(got, want) {
+			t.Fatalf("got %+v, %v, want %+v", got, err, want)
+		}
+	}
+	check()
+	if !lib.SeriesLookup()(SeriesRef{lib.primaryID, "Loose"}) {
+		t.Fatal("loose books must still be discoverable by series reference")
+	}
+	if err := os.Remove(filepath.Join(second, "Moon/01.cbz")); err != nil {
+		t.Fatal(err)
+	}
+	renamed := "Renamed"
+	if _, err := lib.UpdateLibrary(other.ID, LibraryPatch{Name: &renamed}); err != nil {
+		t.Fatal(err)
+	}
+	want[2].Name = renamed
+	check() // Renames take effect immediately, file changes only after publication.
+	adVolume(t, second, "Moon/01.cbz", 3)
+	if _, err := lib.ScanLibrary(other.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	file, err = os.Stat(filepath.Join(second, "Moon/01.cbz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want[2].Bytes, want[2].Pages = file.Size(), 3
+	check()
+	// Moving a volume out of a directory can preserve its ID and series name.
+	if err := os.Rename(filepath.Join(second, "Moon/01.cbz"), filepath.Join(second, "Moon.cbz")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lib.ScanLibrary(other.ID, false); err != nil {
+		t.Fatal(err)
+	}
+	want[2].Series = 0
+	check()
+}
+
 func TestStartupOnlyOpensChangedArchives(t *testing.T) {
 	root := t.TempDir()
 	fixture(t, root, "Moon/01.cbz")

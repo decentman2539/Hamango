@@ -75,6 +75,10 @@ func TestStartupWarningInTaskHistory(t *testing.T) {
 	if err != nil || len(history) != 1 || history[0].State != "warning" || history[0].Started >= history[0].Finished || !reflect.DeepEqual(history[0].Report, report) {
 		t.Fatal(history, err)
 	}
+	summaries, err := jobs.RecentSummaries(context.Background())
+	if err != nil || len(summaries) != 1 || summaries[0].Issues != 1 || summaries[0].ID != history[0].ID {
+		t.Fatal(summaries, err)
+	}
 }
 
 func TestRetryDuringScanRechecksFailedArchives(t *testing.T) {
@@ -205,6 +209,10 @@ func TestRecentShowsLiveScanProgress(t *testing.T) {
 	tasks, err := jobs.Recent(context.Background())
 	if err != nil || len(tasks) != 1 || tasks[0].Progress == nil || tasks[0].Progress.Processed != 1 || tasks[0].Progress.Total != 3 {
 		t.Fatalf("live progress = %+v, %v", tasks, err)
+	}
+	summaries, err := jobs.RecentSummaries(context.Background())
+	if err != nil || len(summaries) != 1 || summaries[0].Issues != 0 || !reflect.DeepEqual(summaries[0].Progress, tasks[0].Progress) {
+		t.Fatalf("live summary = %+v, %v", summaries, err)
 	}
 }
 

@@ -29,6 +29,7 @@ const router=createRouter({history:createWebHashHistory(),routes:[
  {path:'/',component:Dashboard,meta:watchedCatalog},
  {path:'/history',component:Dashboard,props:{historyOnly:true},meta:watchedCatalog},
  {path:'/manage/libraries',component:()=>import('./Libraries.vue'),meta:{keepMountedDuringLibraryRefresh:true}},
+ {path:'/manage/dashboard',component:()=>import('./ServerDashboard.vue'),meta:{keepMountedDuringLibraryRefresh:true}},
  {path:'/tasks',component:()=>import('./Tasks.vue')},
  {path:'/library',component:Shelf,meta:{...scopedShelf, volumeShelf:true}},
  {path:'/library/:library/series/:series',component:Shelf,meta:{...scopedShelf, volumeShelf:true}},

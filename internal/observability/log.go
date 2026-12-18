@@ -34,14 +34,18 @@ const burst = 10
 var current atomic.Pointer[logger]
 
 type logger struct {
-	debug  bool
-	log    *slog.Logger
-	queue  chan []byte
-	lost   atomic.Uint64
-	mu     sync.Mutex
-	limits map[bucket]int
-	totals map[string]*summary
-	stages map[stageKey]*stageSummary
+	debug   bool
+	log     *slog.Logger
+	queue   chan []byte
+	lost    atomic.Uint64
+	mu      sync.Mutex
+	limits  map[bucket]int
+	started time.Time
+	minute  int
+	totals  routeTotals
+	pending routeTotals
+	history [trafficMinutes - 1]trafficBucket
+	stages  map[stageKey]*stageSummary
 }
 
 type bucket struct{ event, route, result string }
@@ -92,8 +96,8 @@ func (s *timing) add(d time.Duration, result string) {
 // Start installs one process-wide logger. Stop after the HTTP server and workers.
 func Start(out io.Writer, level string) func() {
 	l := &logger{
-		debug: strings.EqualFold(level, "debug"), queue: make(chan []byte, 256),
-		limits: make(map[bucket]int), totals: make(map[string]*summary), stages: make(map[stageKey]*stageSummary),
+		started: time.Now(), debug: strings.EqualFold(level, "debug"), queue: make(chan []byte, 256),
+		limits: make(map[bucket]int), totals: make(routeTotals), stages: make(map[stageKey]*stageSummary),
 	}
 	l.log = jsonLogger(l)
 	current.Store(l)
@@ -109,12 +113,12 @@ func Start(out io.Writer, level string) func() {
 			case p := <-l.queue:
 				dest.Write(p)
 			case <-tick.C:
-				l.flush(direct)
+				l.flush(direct, time.Now(), false)
 			case <-stop:
 				for len(l.queue) > 0 {
 					dest.Write(<-l.queue)
 				}
-				l.flush(direct)
+				l.flush(direct, time.Now(), true)
 				return
 			}
 		}
@@ -149,10 +153,14 @@ func (l *logger) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func (l *logger) flush(out *slog.Logger) {
+func (l *logger) flush(out *slog.Logger, now time.Time, final bool) {
 	l.mu.Lock()
-	totals, stages, limits := l.totals, l.stages, l.limits
-	l.totals, l.stages, l.limits = make(map[string]*summary), make(map[stageKey]*stageSummary), make(map[bucket]int)
+	l.advance(now)
+	if final {
+		l.archive()
+	}
+	totals, stages, limits := l.pending, l.stages, l.limits
+	l.pending, l.stages, l.limits = nil, make(map[stageKey]*stageSummary), make(map[bucket]int)
 	l.mu.Unlock()
 	for route, s := range totals {
 		out.Info("http.summary", "route", route, "count", s.count, "failed", s.failed, "rejected", s.rejected,

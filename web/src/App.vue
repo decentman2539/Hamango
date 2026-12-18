@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import LoadingIndicator from './LoadingIndicator.vue'
-import {Heart, Bookmark, ListOrdered} from '@lucide/vue'
+import {Heart, Bookmark, LayoutDashboard, ListOrdered} from '@lucide/vue'
 import {nextTick, onMounted, onUnmounted, ref, watch} from 'vue'
 import MixedSearch from './MixedSearch.vue'
 import {useRouter, useRoute} from 'vue-router'
@@ -259,6 +259,10 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
         <template v-if="user?.admin">
           <div class="menu-divider" role="separator"></div>
           <span class="menu-section-label">服务器</span>
+          <RouterLink to="/manage/dashboard" class="nav-item" @click="closeSidebarOnMobile">
+            <LayoutDashboard class="menu-icon" aria-hidden="true"/>
+            <span>服务器看板</span>
+          </RouterLink>
           <RouterLink to="/shared-lists" class="nav-item" @click="closeSidebarOnMobile">
             <ListOrdered class="menu-icon" aria-hidden="true"/>
             <span>共享书单</span>

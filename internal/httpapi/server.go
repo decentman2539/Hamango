@@ -51,6 +51,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 	registerCovers(mux, lib, covers)
 	registerAdPages(mux, lib, tags)
 	registerImageCache(mux, lib, covers)
+	registerServerDashboard(mux, lib, jobs, covers)
 	registerSeriesCover(mux, lib, tags, covers)
 	mux.HandleFunc("GET /api/readers", func(w http.ResponseWriter, r *http.Request) {
 		if !currentUser(r).Admin {

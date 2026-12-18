@@ -243,6 +243,8 @@ func exampleSchema(value any) object {
 		return object{"type": "integer", "format": "int64"}
 	case int:
 		return object{"type": "integer"}
+	case float64:
+		return object{"type": "number"}
 	case bool:
 		return object{"type": "boolean"}
 	default:

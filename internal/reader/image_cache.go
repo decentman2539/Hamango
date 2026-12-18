@@ -179,15 +179,19 @@ type WarmStats struct {
 	Ready   int  `json:"ready"`
 	Failed  int  `json:"failed"`
 }
+type CacheStatus struct {
+	FileBytes int64     `json:"fileBytes"`
+	Warm      WarmStats `json:"warm"`
+}
 type CacheStats struct {
-	FileBytes int64      `json:"fileBytes"`
-	Covers    ImageStats `json:"covers"`
-	Previews  ImageStats `json:"previews"`
-	Reading   ImageStats `json:"reading"`
-	Warm      WarmStats  `json:"warm"`
+	CacheStatus
+	Covers   ImageStats `json:"covers"`
+	Previews ImageStats `json:"previews"`
+	Reading  ImageStats `json:"reading"`
 }
 
-func (c *Covers) CacheStats(ctx context.Context) (s CacheStats, err error) {
+// CacheStatus can be polled without querying the image tables.
+func (c *Covers) CacheStatus() (s CacheStatus, err error) {
 	if c.cachePath != "" {
 		for _, suffix := range []string{"", "-wal", "-shm"} {
 			info, e := os.Stat(c.cachePath + suffix)
@@ -203,6 +207,14 @@ func (c *Covers) CacheStats(ctx context.Context) (s CacheStats, err error) {
 	c.warmMu.Lock()
 	s.Warm = c.warm
 	c.warmMu.Unlock()
+	return s, nil
+}
+
+func (c *Covers) CacheStats(ctx context.Context) (s CacheStats, err error) {
+	s.CacheStatus, err = c.CacheStatus()
+	if err != nil {
+		return s, err
+	}
 	s.Covers.Hits, s.Covers.Misses = c.coverCounts.hits.Load(), c.coverCounts.misses.Load()
 	s.Previews.Hits, s.Previews.Misses = c.previewCounts.hits.Load(), c.previewCounts.misses.Load()
 	s.Reading.Hits, s.Reading.Misses = c.readingCounts.hits.Load(), c.readingCounts.misses.Load()

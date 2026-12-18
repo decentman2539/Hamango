@@ -27,6 +27,10 @@ export interface Book extends VolumeMetadata {
   tags: string[]
 }
 export interface LibrarySource { id:string; primary:boolean; name:string; scanHours:number; autoCollections:boolean }
+export interface CacheStatus {
+ fileBytes: number
+ warm: {running:boolean; total:number; checked:number; ready:number; failed:number}
+}
 export const libraries=ref<LibrarySource[]>([])
 export function formatBytes(bytes: number) {
   if (bytes < 1024) return bytes + ' B'
@@ -142,6 +146,17 @@ export interface ScanJob {
 
 export const scanStateLabels:Record<ScanJob['state'],string>={
  running:'运行中',done:'已完成',warning:'部分文件失败',failed:'失败',interrupted:'服务重启时中断'
+}
+
+export function taskTitle(task: Pick<ScanJob, 'kind' | 'libraryName'>) {
+ const labels = {analysis:'分析书库', metadata:'刷新元数据', deep:'深度扫描'}
+ return (task.libraryName || '全部书库') + ' · ' + (task.kind && labels[task.kind] || '增量扫描')
+}
+
+export function taskProgress(progress: NonNullable<ScanJob['progress']>) {
+ const phase = progress.phase === 'directories' ? '检查目录' : progress.phase === 'archives'
+  ? '归档 ' + progress.processed + '/' + progress.total : '更新书目'
+ return progress.libraryName ? progress.libraryName + ' · ' + phase : phase
 }
 
 export async function recentTasks(retryTransient = false, signal?: AbortSignal): Promise<ScanJob[]> {

@@ -9,6 +9,30 @@ import (
 	"time"
 )
 
+func TestCacheStatusWithoutImageQueries(t *testing.T) {
+	c := testCovers(t)
+	if err := c.reads.Close(); err != nil {
+		t.Fatal(err)
+	}
+	files, err := os.ReadDir(filepath.Dir(c.cachePath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var total int64
+	for _, entry := range files {
+		file, err := entry.Info()
+		if err != nil {
+			t.Fatal(err)
+		}
+		total += file.Size()
+	}
+	c.warm = WarmStats{Running: true, Total: 7, Checked: 5, Ready: 3, Failed: 1}
+	status, err := c.CacheStatus()
+	if err != nil || status.FileBytes != total || status.Warm != c.warm {
+		t.Fatal(status, err)
+	}
+}
+
 func TestCacheClearAndRecovery(t *testing.T) {
 	c := testCovers(t)
 	const src = "testdata/jpeg-orientation.cbz"

@@ -64,7 +64,8 @@ type Library struct {
 	books             []Book
 	duplicates        []DuplicateGroup
 	documents         map[string][]string
-	series            map[SeriesRef]bool
+	series            map[SeriesRef]bool // All known names. True if any member is a directory volume.
+	libraryStats      map[string]LibraryStats
 	byID              map[string]int
 	fileChanges       chan map[string]struct{} // Single producer under scanMu.
 	version           string
@@ -637,13 +638,26 @@ func (lib *Library) publishInitialCheckpoint(books []Book, edits map[string]Meta
 
 // publishBooks requires scanMu.
 func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChanged bool) {
-	documents, series := lib.documents, lib.series
+	documents, series, totals := lib.documents, lib.series, lib.libraryStats
 	if documents == nil || !sameIndexEntries(lib.books, books) {
 		documents = make(map[string][]string)
 		series = make(map[SeriesRef]bool)
+		totals = make(map[string]LibraryStats)
 		for i := range books {
 			book := &books[i]
-			series[SeriesRef{book.LibraryID, book.Series}] = true
+			stats := totals[book.LibraryID]
+			stats.Books++
+			stats.Bytes += book.Bytes
+			stats.Pages += book.Pages
+			ref := SeriesRef{book.LibraryID, book.Series}
+			if !series[ref] {
+				directory := !book.isLoose()
+				series[ref] = directory
+				if directory {
+					stats.Series++
+				}
+			}
+			totals[book.LibraryID] = stats
 			if book.documentID != "" {
 				documents[book.documentID] = append(documents[book.documentID], book.ID)
 			}
@@ -670,6 +684,7 @@ func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChang
 		lib.version = strconv.FormatInt(time.Now().UnixNano(), 36)
 	}
 	lib.series = series
+	lib.libraryStats = totals
 	lib.documents = documents
 	lib.books, lib.byID = books, byID
 	lib.mu.Unlock()
@@ -753,7 +768,7 @@ func (lib *Library) matchesScan(source Source, files []scan.File, edits map[stri
 	return true
 }
 
-// Both indexes are immutable once published. Compare the fields they reference
+// The indexes are immutable once published. Compare the fields they reference
 // so a rescan can reuse them even when other book metadata changed.
 func sameIndexEntries(previous, next []Book) bool {
 	if len(previous) != len(next) {
@@ -761,7 +776,8 @@ func sameIndexEntries(previous, next []Book) bool {
 	}
 	for i := range next {
 		a, b := &previous[i], &next[i]
-		if a.ID != b.ID || a.LibraryID != b.LibraryID || a.Series != b.Series || a.documentID != b.documentID {
+		if a.ID != b.ID || a.LibraryID != b.LibraryID || a.Series != b.Series || a.documentID != b.documentID ||
+			a.Bytes != b.Bytes || a.Pages != b.Pages || a.Source != b.Source {
 			return false
 		}
 	}
@@ -784,7 +800,10 @@ func (lib *Library) SeriesLookup() func(SeriesRef) bool {
 	lib.mu.RLock()
 	series := lib.series
 	lib.mu.RUnlock()
-	return func(ref SeriesRef) bool { return series[ref] }
+	return func(ref SeriesRef) bool {
+		_, known := series[ref]
+		return known
+	}
 }
 
 func (lib *Library) List() []Book {

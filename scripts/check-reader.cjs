@@ -2076,6 +2076,57 @@ with ZipFile(sys.argv[1], 'a') as book:
     await admin.getByLabel('邮箱').fill('admin@example.test')
     await admin.getByLabel('密码', {exact: true}).fill('test-reader')
     await admin.getByText('创建并登录').click()
+    if (process.argv.includes('--server-dashboard')) {
+      admin.setDefaultTimeout(5000)
+      await admin.locator('main .card').first().waitFor()
+      await admin.getByRole('link', {name:'服务器看板'}).click()
+      const board = admin.locator('main')
+      const refresh = board.getByRole('button',{name:'刷新看板',exact:true})
+      const library = board.getByRole('link',{name:/我的书库/})
+      await library.waitFor()
+      await board.getByRole('button',{name:'暂停自动刷新'}).click()
+      await board.getByRole('button',{name:'卷册',exact:true}).click()
+      await board.getByRole('img',{name:/卷册.*5 本/}).waitFor()
+      await board.getByRole('button',{name:'系列',exact:true}).click()
+      await board.getByRole('img',{name:/系列.*1 个/}).waitFor()
+      await admin.route('**/api/admin/dashboard', async route => {
+        const response = await route.fetch()
+        const snapshot = await response.json()
+        snapshot.process.samples = []
+        snapshot.tasks = [{id:42, state:'running', started:snapshot.updated-1000, finished:0, issues:0,
+          progress:{libraryName:'分库乙',phase:'archives',processed:2,total:11}}]
+        await route.fulfill({response,json:snapshot})
+      }, {times:1})
+      await board.getByRole('button',{name:'开启自动刷新'}).click()
+      await board.getByText('分库乙 · 归档 2/11').waitFor()
+      await board.getByText('正在采样…').first().waitFor()
+      await board.getByRole('button',{name:'暂停自动刷新'}).click()
+      await admin.route('**/api/admin/dashboard',r=>r.fulfill({status:503}),{times:1})
+      await refresh.click()
+      await board.getByRole('alert').waitFor()
+      assert(await library.isVisible(), '刷新失败时保留上次数据')
+      await refresh.click()
+      await board.getByRole('alert').waitFor({state:'detached'})
+      const extraPath = path.join(temp, 'dashboard-extra')
+      fs.mkdirSync(extraPath)
+      assert((await admin.request.post(base+'/api/libraries',{data:{name:'新增空库',path:extraPath}})).ok())
+      await refresh.click()
+      await board.getByRole('link',{name:/新增空库/}).waitFor()
+      await admin.locator('aside').getByRole('link',{name:'新增空库'}).waitFor()
+      for (const width of [1327, 940, 768, 390, 320]) {
+        await admin.setViewportSize({width,height:810})
+        assert(await admin.evaluate(()=>document.documentElement.scrollWidth<=innerWidth), '看板横向溢出 '+width)
+      }
+      await board.getByRole('link',{name:'查看全部任务'}).click()
+      await admin.waitForURL('**/#/tasks')
+      await admin.goBack()
+      await library.waitFor()
+      await admin.route('**/api/admin/dashboard',r=>r.fulfill({status:403}),{times:1})
+      await refresh.click()
+      await board.getByRole('alert').waitFor()
+      assert.equal(await library.count(),0,'失去权限后清空看板')
+      return
+    }
     if (process.argv.includes('--api-center')) {
       admin.setDefaultTimeout(4500)
       await admin.locator('main .card').first().waitFor()
