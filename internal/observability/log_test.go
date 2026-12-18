@@ -81,6 +81,26 @@ func TestHTTPTrace(t *testing.T) {
 	}
 }
 
+func TestHTTPRepeatedStageTiming(t *testing.T) {
+	var out bytes.Buffer
+	stop := Start(&out, "debug")
+	h := HTTP(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		AddElapsed(r.Context(), "read_ms", time.Now().Add(-2*time.Second))
+		Note(r.Context(), slog.String("cache", "miss"))
+		AddElapsed(r.Context(), "read_ms", time.Now().Add(-3*time.Second))
+		Note(r.Context(), slog.String("cache", "hit"))
+	}))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/", nil))
+	stop()
+	lines := records(t, &out, "http.request")
+	if len(lines) != 1 || lines[0]["cache"] != "hit" || strings.Count(out.String(), `"read_ms"`) != 1 {
+		t.Fatal(out.String())
+	}
+	if total, ok := lines[0]["read_ms"].(float64); !ok || total < 5000 {
+		t.Fatalf("missing cumulative stage time: %s", out.String())
+	}
+}
+
 func TestHTTPStreaming(t *testing.T) {
 	var out bytes.Buffer
 	stop := Start(&out, "debug")

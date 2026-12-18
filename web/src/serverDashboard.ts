@@ -19,6 +19,7 @@ export interface Traffic {
   routes: {
     route:string; count:number; avgMs:number; maxMs:number; bytes:number
     failed:number; rejected:number; canceled:number; slow:number
+    latencySamples:number; p95Ms:number; p99Ms:number; canceledSamples:number; slowCanceled:number
   }[]
 }
 export interface ProcessStats {

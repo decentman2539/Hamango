@@ -1,12 +1,43 @@
 package observability
 
 import (
+	"bytes"
+	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"testing"
 	"testing/fstest"
 	"time"
 )
+
+func TestSystemSummaryDeltas(t *testing.T) {
+	proc := fstest.MapFS{
+		"stat":    {Data: []byte("cpu  20 0 10 50 10 0 5 5 11 0\ncpu0 2 0 1 5 1 0 0 0\n")},
+		"self/io": {Data: []byte("rchar: 900\nread_bytes: 100\nwrite_bytes: 50\ncancelled_write_bytes: 90\n")},
+	}
+	old := systemSample{at: time.Now().Add(-time.Minute), io: readSystemIO(proc), cpu: time.Second,
+		reads: sql.DBStats{WaitCount: 3, WaitDuration: 10 * time.Millisecond}}
+	proc["stat"].Data = []byte("cpu  40 0 20 100 30 0 5 5 40 0\n")
+	proc["self/io"].Data = []byte("read_bytes: 600\nwrite_bytes: 51\n")
+	next := systemSample{at: old.at.Add(time.Minute), io: readSystemIO(proc), cpu: 31 * time.Second,
+		reads: sql.DBStats{WaitCount: 5, WaitDuration: 13 * time.Millisecond}}
+	var out bytes.Buffer
+	stop := Start(&out, "info")
+	next.log(context.Background(), old)
+	bad := systemSample{at: next.at.Add(time.Minute), io: readSystemIO(fstest.MapFS{}), cpu: -1}
+	bad.log(context.Background(), next)
+	stop()
+	got := records(t, &out, "system.summary")
+	if len(got) != 2 {
+		t.Fatal(out.String())
+	}
+	for k, want := range map[string]float64{"host_iowait_percent": 20, "read_bytes": 500, "write_bytes": 1, "cpu_percent": 50, "db_read_waits": 2, "db_read_wait_ms": 3} {
+		if got[0][k] != want || got[1][k] != nil {
+			t.Errorf("%s: valid=%v, missing or reset=%v", k, got[0][k], got[1][k])
+		}
+	}
+}
 
 func TestProcessResidentBreakdown(t *testing.T) {
 	// Private copies of file pages are anonymous, even on an executable mapping.

@@ -56,6 +56,7 @@ type stageSummary struct {
 }
 type summary struct {
 	timing
+	latency                                   latencyHistogram
 	hits, misses, shared, validated, rejected int
 	bytes                                     int64
 }
@@ -162,10 +163,18 @@ func (l *logger) flush(out *slog.Logger, now time.Time, final bool) {
 	totals, stages, limits := l.pending, l.stages, l.limits
 	l.pending, l.stages, l.limits = nil, make(map[stageKey]*stageSummary), make(map[bucket]int)
 	l.mu.Unlock()
-	for route, s := range totals {
-		out.Info("http.summary", "route", route, "count", s.count, "failed", s.failed, "rejected", s.rejected,
-			"canceled", s.canceled, "slow", s.slow, "bytes", s.bytes, "cache_hits", s.hits, "cache_misses", s.misses,
-			"shared", s.shared, "validated", s.validated, "avg_ms", ms(s.total/time.Duration(s.count)), "max_ms", ms(s.longest))
+	for key, s := range totals {
+		event := "http.summary"
+		log := out
+		if key.variant != "" {
+			event = "page.summary"
+			log = out.With("variant", key.variant)
+		}
+		r := s.traffic(key.route)
+		log.Info(event, "route", r.Route, "count", r.Count, "failed", r.Failed, "rejected", r.Rejected,
+			"canceled", r.Canceled, "slow", r.Slow, "bytes", r.Bytes, "cache_hits", s.hits, "cache_misses", s.misses,
+			"shared", s.shared, "validated", s.validated, "avg_ms", r.AvgMS, "max_ms", r.MaxMS,
+			"slow_canceled", r.SlowCanceled, "latency_samples", r.LatencySamples, "p95_ms", r.P95MS, "p99_ms", r.P99MS)
 	}
 	for k, s := range stages {
 		out.Info("stage.summary", "event", k.event, "format", k.format, "count", s.count, "failed", s.failed,

@@ -28,7 +28,7 @@ func TestPersistentActivity(t *testing.T) {
 	now := time.Now().Truncate(time.Minute).Add(-5 * time.Minute)
 	route := "GET /api/books/{id}"
 	add := func(at time.Time, duration time.Duration) {
-		a.record(at, route, summary{timing: timing{count: 1, total: duration, longest: duration}, bytes: 123}, keyUse{user: 7, id: 9}, false, 200, "ok")
+		a.record(at, route, requestSample{duration: duration, bytes: 123, result: "ok"}, keyUse{user: 7, id: 9}, false, 200)
 	}
 	for range 51 {
 		add(now, time.Millisecond)
@@ -57,6 +57,7 @@ func TestPersistentActivity(t *testing.T) {
 	if r := got.Routes[0]; r.Count != 53 || r.Bytes != 53*123 || r.MaxMS != 4 || r.AvgMS != 57.0/53 {
 		t.Fatalf("wrong aggregate: %+v", r)
 	}
+	checkLatency(t, got.Routes[0], 53, 0, 0, 1, 4)
 	page, err := ReadKeyCalls(ctx, 7, 9, 0, 0, 0, 50)
 	if err != nil || len(page.Items) != 50 || page.Next == 0 || page.Items[0].At != from+60000 {
 		t.Fatalf("first page: %v %+v", err, page)
@@ -66,8 +67,8 @@ func TestPersistentActivity(t *testing.T) {
 		t.Fatalf("tie or retention: %v %+v", err, more)
 	}
 	// Multiple active keys must not cause a history scan or cross owner boundaries.
-	a.record(now, route, summary{timing: timing{count: 1}}, keyUse{user: 7, id: 10}, false, 201, "ok")
-	a.record(now, route, summary{timing: timing{count: 1}}, keyUse{user: 8, id: 11}, false, 403, "rejected")
+	a.record(now, route, requestSample{result: "ok"}, keyUse{user: 7, id: 10}, false, 201)
+	a.record(now, route, requestSample{result: "rejected"}, keyUse{user: 8, id: 11}, false, 403)
 	recent, err := RecentKeyCalls(ctx, 7, []int64{9, 10, 11})
 	if err != nil || len(recent[9]) != 20 || len(recent[10]) != 1 || len(recent[11]) != 0 {
 		t.Fatalf("mixed key owners: %v %+v", err, recent)
@@ -75,7 +76,7 @@ func TestPersistentActivity(t *testing.T) {
 	if err := a.prune(time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"api_key_calls", "api_traffic"} {
+	for _, table := range []string{"api_key_calls", "api_traffic", "api_traffic_latency"} {
 		var n int
 		if err := a.db.QueryRow("SELECT count(*) FROM "+table+" WHERE at<?", from).Scan(&n); err != nil || n != 0 {
 			t.Fatalf("expired %s %d %v", table, n, err)

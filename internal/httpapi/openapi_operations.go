@@ -201,7 +201,7 @@ func describeAdministration(paths *apiPaths) {
 			"memory":  object{"source": "smaps", "anonymousBytes": int64(8388608), "executableBytes": int64(5242880), "mappedBytes": int64(3145728)},
 			"samples": []object{{"at": int64(1800000020000), "cpuPercent": 12.5, "rssBytes": int64(16777216)}},
 		},
-		"traffic": object{"bucketMinutes": 1, "ended": int64(1800000020000), "minutes": []object{{"started": int64(1800000000000), "count": 2, "failed": 0}}, "routes": []object{{"route": "GET /api/books", "count": 2, "failed": 0, "rejected": 0, "canceled": 0, "slow": 0, "bytes": int64(8152), "avgMs": 3.5, "maxMs": 4.2}}},
+		"traffic": object{"bucketMinutes": 1, "ended": int64(1800000020000), "minutes": []object{{"started": int64(1800000000000), "count": 2, "failed": 0}}, "routes": []object{{"route": "GET /api/books", "count": 2, "failed": 0, "rejected": 0, "canceled": 0, "slow": 0, "bytes": int64(8152), "avgMs": 3.5, "maxMs": 4.2, "latencySamples": 2, "p95Ms": 4.2, "p99Ms": 4.2, "canceledSamples": 0, "slowCanceled": 0}}},
 	})
 	g.add("GET duplicates", adminOnly, "查找重复卷册", "page! group", nil, 200, "重复文件分组 groups、sizes、keys 和 pages")
 	g.add("GET admin/image-cache", adminOnly, "查询图片缓存使用情况", "", nil, 200, "封面、缩略图、阅读图片的缓存统计")

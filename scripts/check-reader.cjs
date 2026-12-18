@@ -2269,7 +2269,9 @@ with sqlite3.connect(sys.argv[1]) as db:
         snapshot.traffic.minutes = [{started:midnight-5000,count:210,failed:2}]
         snapshot.traffic.routes = Array.from({length:20},(_,i)=>({
           route:'GET /api/widgets/'+String(i).padStart(2,'0'),count:i+1,avgMs:20-i,maxMs:i===9?900:500,
-          bytes:1000+i,slow:i===4?1:0,failed:i===6?2:0,rejected:i===7?3:0,canceled:i===8?4:0
+          p95Ms:i===12?150:25,p99Ms:i===14?450:200,latencySamples:i===0?0:i===8?5:i+1,
+          canceledSamples:i===8?4:0,slowCanceled:i===8?1:0,
+          bytes:1000+i,slow:i===4?2:i===8?1:0,failed:i===6?2:0,rejected:i===7?3:0,canceled:i===8?4:0
         }))
         snapshot.tasks = [
           {id:42, state:'running', started:snapshot.updated-1000, finished:0, issues:0,
@@ -2324,7 +2326,9 @@ with sqlite3.connect(sys.argv[1]) as db:
       assert.match(await firstRoute.innerText(),/19$/)
       await board.getByText(/12\/17 23:59:55.*12\/18 00:00:03/).waitFor()
       assert(await table.evaluate(t=>t.parentElement.scrollHeight>t.parentElement.clientHeight),'接口应在卡片内滚动')
-      for (const [label,first] of [['请求','00'],['平均耗时','00'],['最长耗时','09'],['失败','06'],['慢请求','04'],['拒绝','07'],['取消','08'],['响应流量','19'],['接口','00']]) {
+      assert.match(await table.locator('tbody tr').filter({hasText:'widgets/08'}).innerText(),/慢取消 1/)
+      assert.match(await table.locator('tbody tr').filter({hasText:'widgets/00'}).innerText(),/—/)
+      for (const [label,first] of [['请求','00'],['平均耗时','00'],['最长耗时','09'],['P95','12'],['P99','14'],['失败','06'],['慢请求','04'],['拒绝','07'],['取消','08'],['响应流量','19'],['接口','00']]) {
         await board.locator('.traffic').getByRole('button',{name:label,exact:true}).click()
         assert((await firstRoute.innerText()).endsWith(first),label+' 排序')
       }

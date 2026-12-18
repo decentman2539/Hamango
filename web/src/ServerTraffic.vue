@@ -24,7 +24,7 @@ function changeDay(event:Event) {
 const columns = [
   [['route','接口','接口']],
   [['count','请求','请求']],
-  [['avgMs','平均','平均耗时'], ['maxMs','最长','最长耗时']],
+  [['avgMs','平均','平均耗时'], ['maxMs','最长','最长耗时'], ['p95Ms','P95','P95'], ['p99Ms','P99','P99']],
   [['bytes','流量','响应流量']],
 ] as const
 const outcomes = [
@@ -38,6 +38,7 @@ const scroller = ref<HTMLDivElement>()
 const selected = ref<number>()
 const routes = computed(() => [...props.traffic.routes].sort((a,b) => {
   const key = sort.value
+  if ((key === 'p95Ms' || key === 'p99Ms') && !!a.latencySamples !== !!b.latencySamples) return a.latencySamples ? -1 : 1
   const order = key === 'route' ? a.route.localeCompare(b.route) : a[key]-b[key]
   return (ascending.value ? order : -order) || b.count-a.count || a.route.localeCompare(b.route)
 }))
@@ -131,10 +132,13 @@ function ms(n:number) {
             <tr>
               <th v-for="group in columns" :key="group[0][0]" scope="col"
                   :aria-sort="group.some(([key])=>key===sort) ? (ascending ? 'ascending' : 'descending') : undefined">
+                <div :class="{'time-grid':group.length>1}">
                 <button v-for="[key,label,full] in group" :key="key" type="button"
+                        :title="key==='p95Ms'||key==='p99Ms' ? label+' 估计值，排除取消的请求' : full"
                         :aria-label="full" :aria-pressed="sort===key" @click="changeSort(key)">
                   {{ label }}<component :is="sort !== key ? ArrowUpDown : ascending ? ArrowUp : ArrowDown" :size="12" aria-hidden="true"/>
                 </button>
+                </div>
               </th>
             </tr>
           </thead>
@@ -147,11 +151,19 @@ function ms(n:number) {
                   <template v-for="[key,label] in outcomes" :key="key">
                     <span v-if="r[key]" :class="{warning:key==='slow',bad:key==='failed'}">{{ label }} {{ number(r[key]) }}</span>
                   </template>
+                  <span v-if="r.slowCanceled" :title="'已分类的 '+number(r.canceledSamples)+' 次取消中，耗时达到 500 毫秒的次数'">慢取消 {{ number(r.slowCanceled) }}</span>
                 </div>
               </td>
               <td class="duration">
-                <span title="平均耗时">{{ ms(r.avgMs) }}</span>
-                <span title="最长耗时" :class="{warning:r.slow}">{{ ms(r.maxMs) }}</span>
+                <div class="time-grid">
+                  <span title="平均耗时">{{ ms(r.avgMs) }}</span>
+                  <span title="最长耗时" :class="{warning:r.slow}">{{ ms(r.maxMs) }}</span>
+                  <span v-for="p in [95,99] as const" :key="p" class="quantile"
+                        :title="'P'+p+' 估计值 · '+number(r.latencySamples ?? 0)+' 次未取消请求'">
+                    {{ r.latencySamples ? ms(p===95?r.p95Ms:r.p99Ms) : '—' }}
+                  </span>
+                </div>
+                <small v-if="r.latencySamples && r.latencySamples < r.count-r.canceled">分位样本 {{ number(r.latencySamples) }}</small>
               </td>
               <td>{{ formatBytes(r.bytes) }}</td>
             </tr>
@@ -186,13 +198,13 @@ function ms(n:number) {
 .ticks {justify-content:space-between; margin-top:5px;}
 .outcomes {margin:10px 0 2px; gap:0 16px;}
 .warning {color:var(--accent-hover);}
-.routes {max-height:285px; overflow:auto; scroll-padding-top:36px;}
+.routes {max-height:320px; overflow:auto; scroll-padding-top:60px;}
 table {width:100%; table-layout:fixed; border-collapse:separate; border-spacing:0; text-align:right; font-size:13px;}
 th,td {padding:0 6px;}
 th:first-child,td:first-child {padding-left:0; text-align:left;}
 th:last-child,td:last-child {padding-right:0;}
 th:nth-child(2) {width:22%;}
-th:nth-child(3) {width:112px;}
+th:nth-child(3) {width:150px;}
 th:last-child {width:82px;}
 thead {position:sticky; z-index:1; top:0; background:var(--bg-surface); color:var(--muted);}
 .traffic :is(th,.outcomes) button {background:none; padding:8px 0; border:0; gap:3px; font-size:12px;}
@@ -200,23 +212,16 @@ thead {position:sticky; z-index:1; top:0; background:var(--bg-surface); color:va
 .traffic :is(th,.outcomes) button:is([aria-pressed=true],:hover) {color:var(--accent-hover);}
 .traffic button:focus-visible {outline-offset:-2px;}
 button[aria-pressed=false] svg {opacity:.55;}
-th button + button {margin-left:9px;}
+.time-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));align-items:center;justify-items:end;gap:3px 6px;font-variant-numeric:tabular-nums;}
+.traffic th .time-grid button {padding-block:4px;}
 .route td {padding-block:8px; border-top:1px solid var(--line); overflow-wrap:anywhere;}
 code {display:block; font-size:12px; line-height:1.45; overflow-wrap:anywhere;}
 .counts {display:flex; justify-content:flex-end; gap:1px 7px; flex-wrap:wrap; font-size:11px; color:var(--muted);}
 .duration span {white-space:nowrap;}
-.duration span + span {color:var(--muted);}
-.duration span + span::before {content:' / '; color:var(--muted);}
+.duration .quantile,.duration small {color:var(--muted);font-size:12px;}
 .duration span.warning {color:var(--accent-hover);}
 @container (min-width:540px) {
   th:nth-child(3) {width:158px;}
-  th button + button {margin-left:21px;}
-}
-@container (max-width:539px) {
-  .duration span {display:block;}
-  .duration span:first-child::before {content:'均 ';}
-  .duration span + span::before {content:'最长 ';}
-  .duration span::before {font-size:11px; color:var(--muted);}
 }
 @container (max-width:460px) {
   .stats {grid-template-columns:1fr 1fr;}
@@ -226,7 +231,7 @@ code {display:block; font-size:12px; line-height:1.45; overflow-wrap:anywhere;}
   .outcomes {gap:0 10px;}
   table,thead,tbody {display:block;}
   table {font-size:12px;}
-  tr {display:grid; grid-template-columns:1fr 90px 1fr; align-items:start;}
+  tr {display:grid; grid-template-columns:1fr 122px 1fr; align-items:start;}
   th,td,th:nth-child(n) {width:auto; padding:0;}
   th:first-child,td:first-child {grid-column:1/-1; text-align:left;}
   th:nth-child(2),td:nth-child(2) {text-align:left;}
@@ -234,6 +239,6 @@ code {display:block; font-size:12px; line-height:1.45; overflow-wrap:anywhere;}
   .route {border-top:1px solid var(--line); padding:8px 0;}
   .route td {border-top:none; padding:0;}
   .route td:first-child {margin-bottom:5px; color:var(--muted);}
-  .routes {scroll-padding-top:70px; max-height:360px;}
+  .routes {scroll-padding-top:94px; max-height:360px;}
 }
 </style>

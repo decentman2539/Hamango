@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-func startTrafficTest(t *testing.T, out io.Writer) func() {
+func startTrafficTest(t testing.TB, out io.Writer) func() {
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
 		t.Fatal(err)
@@ -143,7 +143,8 @@ func TestTrafficSnapshotTimeAndPrecision(t *testing.T) {
 	defer stop()
 	start := time.Now().Truncate(time.Minute).Add(-time.Hour)
 	a := current.Load().activity
-	a.record(start, "GET /api/books", summary{timing: timing{count: 2, total: 1501, longest: 999}}, keyUse{}, false, 200, "ok")
+	a.record(start, "GET /api/books", requestSample{duration: 999, result: "ok"}, keyUse{}, false, 200)
+	a.record(start, "GET /api/books", requestSample{duration: 502, result: "ok"}, keyUse{}, false, 200)
 	end := start.Add(12345 * time.Millisecond).UnixMilli()
 	got, err := ReadTraffic(context.Background(), start.UnixMilli(), end, 1)
 	if err != nil || got.Ended != end || len(got.Routes) != 1 || got.Routes[0].AvgMS != 0.0007505 || got.Routes[0].MaxMS != 0.000999 {
@@ -157,8 +158,9 @@ func TestRecentTrafficWindow(t *testing.T) {
 	a := current.Load().activity
 	start := time.Now().Truncate(time.Hour).Add(-2 * time.Hour)
 	const route = "GET /api/books/{id}"
-	a.record(start, route, summary{timing: timing{count: 2, failed: 1, slow: 1, total: 750 * time.Millisecond, longest: 600 * time.Millisecond}, bytes: 10}, keyUse{}, false, 200, "ok")
-	a.record(start.Add(2*time.Minute), route, summary{timing: timing{count: 1, total: 150 * time.Millisecond, longest: 150 * time.Millisecond}, bytes: 2}, keyUse{}, false, 200, "ok")
+	a.record(start, route, requestSample{duration: 600 * time.Millisecond, result: "failed", bytes: 8}, keyUse{}, false, 500)
+	a.record(start, route, requestSample{duration: 150 * time.Millisecond, result: "ok", bytes: 2}, keyUse{}, false, 200)
+	a.record(start.Add(2*time.Minute), route, requestSample{duration: 150 * time.Millisecond, result: "ok", bytes: 2}, keyUse{}, false, 200)
 	check := func(offset, step int) Traffic {
 		t.Helper()
 		from := start.Add(time.Duration(offset) * time.Minute)
@@ -189,16 +191,21 @@ func TestRecentTrafficWindow(t *testing.T) {
 func TestTrafficWithDelayedLogFlush(t *testing.T) {
 	start := time.Unix(1700000000, 0)
 	l := &logger{started: start, totals: make(routeTotals)}
-	const route = "GET /api/pages/{page}"
-	l.totals[route] = &summary{timing: timing{count: 2}, hits: 2}
+	route := routeKey{route: "GET /api/pages/{page}"}
+	l.totals.get(route).observe(requestSample{duration: 40 * time.Millisecond, result: "ok", cache: "hit"})
+	l.totals.get(route).observe(requestSample{duration: time.Second, result: "canceled", cache: "hit"})
 	l.advance(start.Add(time.Minute))
-	l.totals[route] = &summary{timing: timing{count: 1, failed: 1}, misses: 1}
+	l.totals.get(route).observe(requestSample{duration: 8 * time.Millisecond, result: "failed", cache: "miss"})
 	l.advance(start.Add(2 * time.Minute))
 	var out bytes.Buffer
 	l.flush(jsonLogger(&out), start.Add(2*time.Minute), false)
 	l.flush(jsonLogger(&out), start.Add(3*time.Minute), false)
 	logs := records(t, &out, "http.summary")
 	if len(logs) != 1 || logs[0]["count"] != float64(3) || logs[0]["failed"] != float64(1) || logs[0]["cache_hits"] != float64(2) || logs[0]["cache_misses"] != float64(1) {
+		t.Fatal(out.String())
+	}
+	if logs[0]["slow_canceled"] != float64(1) || logs[0]["latency_samples"] != float64(2) ||
+		logs[0]["p99_ms"].(float64) < 40 || logs[0]["p99_ms"].(float64) > 45 {
 		t.Fatal(out.String())
 	}
 }
@@ -217,7 +224,7 @@ func TestConcurrentTraffic(t *testing.T) {
 			for range 64 {
 				h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/pages/1", nil))
 				got := snapshot(t)
-				if len(got.Routes) != 1 || got.Routes[0].Count != got.Minutes[0].Count || got.Routes[0].Bytes != int64(got.Minutes[0].Count*3) {
+				if len(got.Routes) != 1 || got.Routes[0].Count != got.Minutes[0].Count || got.Routes[0].Bytes != int64(got.Minutes[0].Count*3) || got.Routes[0].LatencySamples != got.Minutes[0].Count {
 					t.Errorf("inconsistent traffic: %+v", got)
 					return
 				}

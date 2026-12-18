@@ -12,6 +12,51 @@ import (
 	"time"
 )
 
+func systemIO() ioCounters { return readSystemIO(os.DirFS("/proc")) }
+
+func readSystemIO(proc fs.FS) ioCounters {
+	var counters ioCounters
+	if data, err := fs.ReadFile(proc, "self/io"); err == nil {
+		var read, written bool
+		for _, line := range strings.Split(string(data), "\n") {
+			key, value, _ := strings.Cut(line, ":")
+			switch key {
+			case "read_bytes":
+				counters.read, err = strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+				read = err == nil
+			case "write_bytes":
+				counters.written, err = strconv.ParseUint(strings.TrimSpace(value), 10, 64)
+				written = err == nil
+			}
+		}
+		counters.hasBytes = read && written
+	}
+	f, err := proc.Open("stat")
+	if err != nil {
+		return counters
+	}
+	defer f.Close()
+	line, err := bufio.NewReader(f).ReadString('\n')
+	fields := strings.Fields(line)
+	if err != nil || len(fields) < 9 || fields[0] != "cpu" {
+		return counters
+	}
+	// guest and guest_nice are already included in user and nice.
+	var total uint64
+	for i, value := range fields[1:9] {
+		n, err := strconv.ParseUint(value, 10, 64)
+		if err != nil || math.MaxUint64-total < n {
+			return counters
+		}
+		total += n
+		if i == 4 {
+			counters.wait = n
+		}
+	}
+	counters.total = total
+	return counters
+}
+
 func processUsage() (time.Duration, ProcessMemory) {
 	memory := readProcessMemory(os.DirFS("/proc/self"))
 	// Read CPU time next to the sample timestamp, after the procfs walk.

@@ -39,24 +39,32 @@ func registerServerDashboard(mux routes, lib *catalog.Library, tags *catalog.Tag
 			http.Error(w, "无效的统计时间", 400)
 			return
 		}
+		step := time.Now()
 		libraries, err := lib.LibraryStats()
+		obs.Note(r.Context(), obs.Elapsed("libraries_ms", step))
 		if err != nil {
 			obs.Fail(w, err, "无法读取书库统计", http.StatusInternalServerError)
 			return
 		}
+		step = time.Now()
 		tasks, err := jobs.RecentSummaries(r.Context())
+		obs.Note(r.Context(), obs.Elapsed("tasks_ms", step))
 		if err != nil {
 			obs.Fail(w, err, "无法读取任务记录", http.StatusInternalServerError)
 			return
 		}
+		step = time.Now()
 		cache, err := covers.CacheStatus()
+		obs.Note(r.Context(), obs.Elapsed("cache_status_ms", step))
 		if err != nil {
 			obs.Fail(w, err, "无法读取图片缓存占用", http.StatusInternalServerError)
 			return
 		}
 		indexes := lib.IndexMemory(tags)
 		memoryCache := covers.MemoryCache()
+		step = time.Now()
 		traffic, err := obs.ReadTraffic(r.Context(), from, until, bucket)
+		obs.Note(r.Context(), obs.Elapsed("traffic_ms", step))
 		if err != nil {
 			obs.Fail(w, err, "无法读取接口统计", 500)
 			return

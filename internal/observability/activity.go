@@ -17,6 +17,9 @@ CREATE TABLE IF NOT EXISTS api_traffic(
  at INTEGER NOT NULL,route TEXT NOT NULL,requests INTEGER NOT NULL,failed INTEGER NOT NULL,rejected INTEGER NOT NULL,
  canceled INTEGER NOT NULL,slow INTEGER NOT NULL,bytes INTEGER NOT NULL,total_ns INTEGER NOT NULL,max_ns INTEGER NOT NULL,
  PRIMARY KEY(at,route)) WITHOUT ROWID;
+CREATE TABLE IF NOT EXISTS api_traffic_latency(
+ hour INTEGER NOT NULL,route TEXT NOT NULL,bucket INTEGER NOT NULL,at INTEGER NOT NULL,requests INTEGER NOT NULL,
+ PRIMARY KEY(hour,route,bucket,at)) WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS api_key_calls(
  id INTEGER PRIMARY KEY AUTOINCREMENT,owner INTEGER NOT NULL,key_id INTEGER NOT NULL,at INTEGER NOT NULL,
  route TEXT NOT NULL,status INTEGER NOT NULL,result TEXT NOT NULL);
@@ -94,7 +97,7 @@ func readActivity() (*activity, error) {
 	return a, a.flush()
 }
 
-func (a *activity) record(now time.Time, route string, s summary, key keyUse, head bool, status int, result string) {
+func (a *activity) record(now time.Time, route string, sample requestSample, key keyUse, head bool, status int) {
 	traffic := trafficRoute(route)
 	if !traffic && key.id == 0 {
 		return
@@ -116,18 +119,18 @@ func (a *activity) record(now time.Time, route string, s summary, key keyUse, he
 			a.pending.routes = make(map[routeMinute]*summary)
 		}
 		k := routeMinute{now.Truncate(time.Minute).UnixMilli(), route}
-		if dst := a.pending.routes[k]; dst != nil {
-			dst.merge(&s)
-		} else {
-			value := s
-			a.pending.routes[k] = &value
+		s := a.pending.routes[k]
+		if s == nil {
+			s = &summary{}
+			a.pending.routes[k] = s
 		}
+		s.observe(sample)
 	}
 	if key.id != 0 {
 		if head {
 			route = "HEAD " + strings.TrimPrefix(route, "GET ")
 		}
-		a.pending.calls = append(a.pending.calls, callEntry{key.user, KeyCall{KeyID: key.id, At: now.UnixMilli(), Route: route, Status: status, Result: result}})
+		a.pending.calls = append(a.pending.calls, callEntry{key.user, KeyCall{KeyID: key.id, At: now.UnixMilli(), Route: route, Status: status, Result: sample.result}})
 		if len(a.pending.calls) == 256 {
 			select {
 			case a.wake <- struct{}{}:
@@ -180,9 +183,21 @@ func (a *activity) save(b batch) error {
 			return err
 		}
 		defer stmt.Close()
+		bins, err := tx.Prepare(`INSERT INTO api_traffic_latency(hour,route,bucket,at,requests)
+ VALUES(?1/3600000,?2,?3,?1,?4)
+ ON CONFLICT(hour,route,bucket,at) DO UPDATE SET requests=requests+excluded.requests`)
+		if err != nil {
+			return err
+		}
+		defer bins.Close()
 		for k, s := range b.routes {
 			if _, err := stmt.Exec(k.at, k.route, s.count, s.failed, s.rejected, s.canceled, s.slow, s.bytes, s.total, s.longest); err != nil {
 				return err
+			}
+			for bucket, n := range s.latency {
+				if _, err := bins.Exec(k.at, k.route, bucket, n); err != nil {
+					return err
+				}
 			}
 		}
 	}
@@ -205,6 +220,8 @@ func (a *activity) prune(now time.Time) error {
 	cutoff := now.Add(-retention).UnixMilli()
 	for _, query := range []string{
 		"DELETE FROM api_traffic WHERE (at,route) IN (SELECT at,route FROM api_traffic WHERE at<? LIMIT 2000)",
+		`DELETE FROM api_traffic_latency WHERE (hour,route,bucket,at) IN (
+ SELECT hour,route,bucket,at FROM api_traffic_latency WHERE hour<=?1/3600000 AND at<?1 LIMIT 2000)`,
 		"DELETE FROM api_key_calls WHERE id IN (SELECT id FROM api_key_calls WHERE at<? LIMIT 2000)",
 	} {
 		for {

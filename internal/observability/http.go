@@ -62,9 +62,9 @@ func TraceRejectedRoute(r *http.Request, handlers ...http.Handler) {
 
 type traceKey struct{}
 type trace struct {
-	key              keyUse
-	id, route, cache string
-	fields           []slog.Attr
+	key                       keyUse
+	id, route, cache, variant string
+	fields                    []slog.Attr
 }
 
 func traceOf(ctx context.Context) *trace { t, _ := ctx.Value(traceKey{}).(*trace); return t }
@@ -73,22 +73,42 @@ func traceOf(ctx context.Context) *trace { t, _ := ctx.Value(traceKey{}).(*trace
 func Note(ctx context.Context, fields ...slog.Attr) {
 	if t := traceOf(ctx); t != nil {
 		for _, a := range fields {
-			if a.Key == "cache" {
+			switch a.Key {
+			case "cache":
 				t.cache = a.Value.String()
 				continue
-			}
-			replaced := false
-			for i := range t.fields {
-				if t.fields[i].Key == a.Key {
-					t.fields[i] = a
-					replaced = true
-					break
+			case "variant":
+				// Only fixed page modes may become summary dimensions.
+				switch v := a.Value.String(); v {
+				case "original", "thumbnail", "warm", "png", "save":
+					t.variant = v
 				}
+				continue
 			}
-			if !replaced {
-				t.fields = append(t.fields, a)
-			}
+			*t.field(a.Key) = a.Value
 		}
+	}
+}
+
+func (t *trace) field(key string) *slog.Value {
+	for i := range t.fields {
+		if t.fields[i].Key == key {
+			return &t.fields[i].Value
+		}
+	}
+	t.fields = append(t.fields, slog.Attr{Key: key})
+	return &t.fields[len(t.fields)-1].Value
+}
+
+// AddElapsed totals repeated stages in the handler goroutine, in milliseconds.
+func AddElapsed(ctx context.Context, key string, start time.Time) {
+	if t := traceOf(ctx); t != nil {
+		d := ms(time.Since(start))
+		v := t.field(key)
+		if v.Kind() == slog.KindFloat64 {
+			d += v.Float64()
+		}
+		*v = slog.Float64Value(d)
 	}
 }
 
@@ -233,29 +253,16 @@ func (l *logger) finish(w *response, r *http.Request, t *trace, p any) {
 	if r.Method == http.MethodHead {
 		w.bytes = 0
 	}
+	sample := requestSample{duration: d, bytes: w.bytes, result: result, cache: t.cache}
 	l.mu.Lock()
 	l.advance(now)
-	var sample summary
-	sample.add(d, result)
-	sample.bytes = w.bytes
-	if result == "rejected" {
-		sample.rejected = 1
-	}
-	l.totals.merge(t.route, &sample)
-	s := l.totals[t.route]
-	switch t.cache {
-	case "hit", "memory", "disk":
-		s.hits++
-	case "miss":
-		s.misses++
-	case "shared":
-		s.shared++
-	case "validated":
-		s.validated++
+	l.totals.get(routeKey{route: t.route}).observe(sample)
+	if t.variant != "" {
+		l.totals.get(routeKey{route: t.route, variant: t.variant}).observe(sample)
 	}
 	l.mu.Unlock()
 	if l.activity != nil && strings.Contains(t.route, " ") && t.route != "GET /" {
-		l.activity.record(now, t.route, sample, t.key, r.Method == http.MethodHead, w.status, result)
+		l.activity.record(now, t.route, sample, t.key, r.Method == http.MethodHead, w.status)
 	}
 	if level == slog.LevelDebug && !l.debug {
 		return
@@ -265,6 +272,9 @@ func (l *logger) finish(w *response, r *http.Request, t *trace, p any) {
 	}
 	if t.cache != "" {
 		t.fields = append(t.fields, slog.String("cache", t.cache))
+	}
+	if t.variant != "" {
+		t.fields = append(t.fields, slog.String("variant", t.variant))
 	}
 	method := r.Method
 	switch method {
