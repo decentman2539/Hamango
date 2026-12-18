@@ -56,6 +56,11 @@ func run() int {
 		return failed("accounts", err)
 	}
 	defer reads.Close()
+	stopActivity, err := obs.StartActivity(db, reads)
+	if err != nil {
+		return failed("activity", err)
+	}
+	defer stopActivity()
 	tags, err := catalog.OpenTagsWithReader(*state, reads)
 	if err != nil {
 		return failed("tags", err)

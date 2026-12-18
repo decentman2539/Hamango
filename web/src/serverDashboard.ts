@@ -1,4 +1,5 @@
 import {onMounted, onUnmounted, ref, shallowRef} from 'vue'
+import {dayQuery} from './activityTime'
 import {user, accountError, connectionError} from './session'
 import {libraries, load, type CacheStatus, type ScanJob} from './library'
 
@@ -12,6 +13,7 @@ export interface LibraryStats {
   pages: number
 }
 export interface Traffic {
+  bucketMinutes:number
   ended:number
   minutes: {started:number; count:number; failed:number}[]
   routes: {
@@ -48,12 +50,15 @@ export function useServerDashboard() {
   const request = new AbortController()
   let timer: ReturnType<typeof setTimeout> | undefined
 
-  async function refresh() {
+  const period = ref('30m')
+  function refresh() { return loadSnapshot(period.value) }
+  async function loadSnapshot(next:string) {
     clearTimeout(timer)
     if (!owner?.admin || owner !== user.value || busy.value || document.hidden || request.signal.aborted) return
     busy.value = true
     try {
-      const response = await fetch('/api/admin/dashboard', {signal: request.signal})
+      const query = next === '30m' ? '' : next === '24h' ? '?window=24h' : '?'+dayQuery(next)
+      const response = await fetch('/api/admin/dashboard'+query, {signal: request.signal})
       if (!response.ok) {
         if (response.status === 401 || response.status === 403) {
           data.value = undefined
@@ -75,6 +80,7 @@ export function useServerDashboard() {
       }
       if (!request.signal.aborted && owner === user.value) {
         data.value = snapshot
+        period.value = next
         error.value = ''
       }
     } catch (cause) {
@@ -101,7 +107,7 @@ export function useServerDashboard() {
     clearTimeout(timer)
     request.abort()
   })
-  return {data, busy, auto, error, refresh, toggle}
+  return {data, busy, auto, error, refresh, toggle, period, loadSnapshot}
 }
 
 export const number = (n: number) => n.toLocaleString('zh-CN')

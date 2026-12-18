@@ -10,7 +10,7 @@ import ServerTraffic from './ServerTraffic.vue'
 import ServerTasks from './ServerTasks.vue'
 import {clock, elapsed, number, useServerDashboard} from './serverDashboard'
 
-const {data, busy, auto, error, refresh, toggle} = useServerDashboard()
+const {data, busy, auto, error, refresh, toggle, period, loadSnapshot} = useServerDashboard()
 const totals = computed(() => {
   const sum = {bytes:0, books:0, series:0, pages:0}
   for (const library of data.value?.libraries ?? []) {
@@ -60,7 +60,7 @@ const cards = computed(() => [
         <LibraryDistribution :libraries="data.libraries" :total-bytes="totals.bytes"/>
         <ServerResources :process="data.process" :cache="data.cache" :indexes="data.indexes" :memory-cache="data.memoryCache"/>
         <ServerTasks :tasks="data.tasks" :updated="data.updated" :warm="data.cache.warm"/>
-        <ServerTraffic :traffic="data.traffic"/>
+        <ServerTraffic :traffic="data.traffic" :period="period" :busy="busy" @period="loadSnapshot"/>
       </div>
     </template>
   </section>

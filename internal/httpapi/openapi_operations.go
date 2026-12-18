@@ -121,9 +121,10 @@ func describePersonal(paths *apiPaths) {
 	}
 	g.add("POST logout", sessionOnly, "退出登录", "", nil, 204, "结束当前会话")
 	g.add("PUT me/password", member, "修改本人密码", "", object{"current": "OLD_PASSWORD", "replacement": "NEW_PASSWORD"}, 204, "密码已修改，请重新登录")
-	g.add("GET me/api-keys", sessionOnly, "列出个人 API 密钥", "", nil, 200, "仅当前账号。createdAt 为创建时间（Unix 秒）。有调用时 recent 按完成时间倒序列出本次服务启动以来最近 20 次通过密钥认证的请求，包含 at（Unix 毫秒）、route（方法和路由模板）、status（未响应时为 0）及 result（处理结果）。撤销或重启后清空").example([]object{{"id": 1, "label": "平板阅读器", "createdAt": 1767225600, "recent": []object{{"at": int64(1767225700123), "route": "GET /api/books/{id}/cover", "status": 200, "result": "ok"}}}})
+	g.add("GET me/api-keys", sessionOnly, "列出个人 API 密钥", "", nil, 200, "仅当前账号。createdAt 为创建时间（Unix 秒）。有调用时 recent 按完成时间倒序列出近 90 天内最近 20 次通过密钥认证的请求，包含 at（Unix 毫秒）、route（方法和路由模板）、status（未响应时为 0）及 result（处理结果）。完整历史可在调用记录中查询，重启和撤销后仍可回查").example([]object{{"id": 1, "label": "平板阅读器", "createdAt": 1767225600, "recent": []object{{"keyId": 1, "at": int64(1767225700123), "route": "GET /api/books/{id}/cover", "status": 200, "result": "ok"}}}})
+	g.add("GET me/api-keys/calls", sessionOnly, "查询本人密钥调用记录", "keyId before from until", nil, 200, "仅登录会话可查。保留 90 天，含已撤销密钥，按完成时间倒序每页最多 50 条。items 含 keyId、at（Unix 毫秒）、route（方法与模板）、status 和 result。如有下一页，将 next 作为 before 传回并保持筛选条件。").example(object{"items": []object{{"keyId": 1, "at": int64(1767225700123), "route": "GET /api/libraries", "status": 200, "result": "ok"}}})
 	g.add("POST me/api-keys", sessionOnly, "创建 API 密钥", "", object{"label": "平板阅读器"}, 201, "id、label、createdAt 和一次性明文 key。名称为 1–128 字节")
-	g.add("DELETE me/api-keys/{id}", sessionOnly, "撤销 API 密钥", "", nil, 204, "密钥立即失效")
+	g.add("DELETE me/api-keys/{id}", sessionOnly, "撤销 API 密钥", "", nil, 204, "密钥立即失效，既有调用记录保留至到期")
 }
 
 func describeCollections(paths *apiPaths) {
@@ -176,11 +177,11 @@ func describeAdministration(paths *apiPaths) {
 	op = g.add("GET tasks", adminOnly, "查询后台任务", "page", nil, 200, "按 id 降序返回任务数组，每页 50 条，超出范围返回空数组。响应头 X-Total-Count 给出全部任务条数。单库任务含 libraryId，指定子目录时含 directory。state 为 running、done、warning、failed 或 interrupted。warning 表示存在异常，查看 report.errors 并按 source 核对目标卷册")
 	op["responses"].(object)["200"].(object)["headers"] = object{"X-Total-Count": object{"description": "任务总数", "schema": object{"type": "integer", "minimum": 0}}}
 	op.example([]object{{"id": 3, "libraryId": "A0000001", "libraryName": "漫画", "directory": "作者/星海", "state": "done", "started": int64(1800000000000), "finished": int64(1800000000150), "report": object{"directories": 1, "books": 2, "opened": 1, "errors": []string{}}}})
-	dashboard := g.add("GET admin/dashboard", adminOnly, "查看服务器看板", "", nil, 200,
+	dashboard := g.add("GET admin/dashboard", adminOnly, "查看服务器看板", "window from until", nil, 200,
 		"管理员快照，private, no-store。时间戳为 Unix 毫秒，容量为字节。libraries 含服务端目录 path 及已发布的卷册、目录系列、原始页数和文件大小。cache 为磁盘图片库大小与预热状态。tasks 为最近 50 项，指定子目录时含 directory，issues 是报错条数，运行中可带 progress，跨库扫描按当前书库显示进度。"+
 			"process 含运行秒数、Go 堆对象、协程数和近 5 分钟的 10 秒采样。单核 CPU 为 100%，缺失指标省略。memory 对应最新样本，source 为 smaps 时返回匿名、可执行文件和其他映射，合计为该样本的 RSS。smaps_rollup 仅给总量，statm 为近似总量，unavailable 表示无数据。"+
 			"indexes 是书目、标签和推荐索引的估算大小。memoryCache 含封面与阅读图片的缓冲区容量和空闲归档索引的估算大小。两者用于估算 Go 堆占比，不能与 RSS 相加。"+
-			"traffic 从 minutes 首项 started 统计至 ended，保留启动后最近 30 个分钟桶（含当前桶），重启清空。routes 仅含匹配模板的 API 与阅读协议请求，排除看板和独立文档页。含失败、拒绝、取消、慢请求（≥500 ms）、写出正文字节及鉴权到处理器返回的平均和最长耗时（毫秒）。HEAD 归入对应 GET，正文为 0。")
+			"traffic 从 minutes 首项 started 统计至 ended，接口汇总保留 90 天。bucketMinutes 为每段分钟数，30m 按分钟，24h 或指定范围按小时。from 和 until 需对齐整分钟。时间筛选只影响接口概况。routes 仅含匹配模板的 API 与阅读协议请求，排除看板和独立文档页。含失败、拒绝、取消、慢请求（≥500 ms）、写出正文字节及鉴权到处理器返回的平均和最长耗时（毫秒）。HEAD 归入对应 GET，正文为 0。")
 	dashboard["responses"].(object)["406"] = object{"description": "不接受 gzip 或 identity 编码"}
 	dashboard.example(object{
 		"updated":     int64(1800000020000),
@@ -194,7 +195,7 @@ func describeAdministration(paths *apiPaths) {
 			"memory":  object{"source": "smaps", "anonymousBytes": int64(8388608), "executableBytes": int64(5242880), "mappedBytes": int64(3145728)},
 			"samples": []object{{"at": int64(1800000020000), "cpuPercent": 12.5, "rssBytes": int64(16777216)}},
 		},
-		"traffic": object{"ended": int64(1800000020000), "minutes": []object{{"started": int64(1800000000000), "count": 2, "failed": 0}}, "routes": []object{{"route": "GET /api/books", "count": 2, "failed": 0, "rejected": 0, "canceled": 0, "slow": 0, "bytes": int64(8152), "avgMs": 3.5, "maxMs": 4.2}}},
+		"traffic": object{"bucketMinutes": 1, "ended": int64(1800000020000), "minutes": []object{{"started": int64(1800000000000), "count": 2, "failed": 0}}, "routes": []object{{"route": "GET /api/books", "count": 2, "failed": 0, "rejected": 0, "canceled": 0, "slow": 0, "bytes": int64(8152), "avgMs": 3.5, "maxMs": 4.2}}},
 	})
 	g.add("GET duplicates", adminOnly, "查找重复卷册", "page! group", nil, 200, "重复文件分组 groups、sizes、keys 和 pages")
 	g.add("GET admin/image-cache", adminOnly, "查询图片缓存使用情况", "", nil, 200, "封面、缩略图、阅读图片的缓存统计")

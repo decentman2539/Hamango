@@ -34,19 +34,18 @@ const burst = 10
 var current atomic.Pointer[logger]
 
 type logger struct {
-	debug   bool
-	log     *slog.Logger
-	queue   chan []byte
-	lost    atomic.Uint64
-	mu      sync.Mutex
-	limits  map[bucket]int
-	started time.Time
-	minute  int
-	totals  routeTotals
-	pending routeTotals
-	history [trafficMinutes - 1]trafficBucket
-	keys    map[int64]*keyCalls
-	stages  map[stageKey]*stageSummary
+	debug    bool
+	log      *slog.Logger
+	queue    chan []byte
+	lost     atomic.Uint64
+	mu       sync.Mutex
+	limits   map[bucket]int
+	started  time.Time
+	minute   int
+	totals   routeTotals
+	pending  routeTotals
+	activity *activity
+	stages   map[stageKey]*stageSummary
 }
 
 type bucket struct{ event, route, result string }

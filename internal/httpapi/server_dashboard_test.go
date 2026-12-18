@@ -70,6 +70,11 @@ func TestServerDashboard(t *testing.T) {
 	if err := jobs.RecordStartup(time.Now().Add(-time.Second), scan.Report{Errors: []string{"private-path.cbz"}}); err != nil {
 		t.Fatal(err)
 	}
+	stopActivity, err := obs.StartActivity(db, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stopActivity()
 	app := obs.HTTP(Handler(lib, nil, accounts, nil, nil, nil, jobs, covers))
 	request := func(path, key string, want int) *httptest.ResponseRecorder {
 		t.Helper()
@@ -85,6 +90,10 @@ func TestServerDashboard(t *testing.T) {
 	const path = "/api/admin/dashboard"
 	request(path, keys[0], 401)
 	request(path, keys[2], 403)
+	request(path+"?window=24h", keys[2], 403)
+	request(path+"?window=bad", keys[1], 400)
+	request(path+"?from=0&until=bad", keys[1], 400)
+	request(path+"?from=1&until=999999999", keys[1], 400)
 	if err := accounts.SetLibraryPermissions(2, map[string]bool{primaryLibrary(t, lib): true}); err != nil {
 		t.Fatal(err)
 	}

@@ -62,7 +62,7 @@ func TraceRejectedRoute(r *http.Request, handlers ...http.Handler) {
 
 type traceKey struct{}
 type trace struct {
-	key              *keyCalls
+	key              keyUse
 	id, route, cache string
 	fields           []slog.Attr
 }
@@ -235,19 +235,14 @@ func (l *logger) finish(w *response, r *http.Request, t *trace, p any) {
 	}
 	l.mu.Lock()
 	l.advance(now)
-	if t.key != nil && strings.Contains(t.route, " ") && t.route != "GET /" {
-		route := t.route
-		if r.Method == http.MethodHead {
-			route = "HEAD " + strings.TrimPrefix(route, "GET ")
-		}
-		t.key.add(KeyCall{At: now.UnixMilli(), Route: route, Status: w.status, Result: result})
+	var sample summary
+	sample.add(d, result)
+	sample.bytes = w.bytes
+	if result == "rejected" {
+		sample.rejected = 1
 	}
+	l.totals.merge(t.route, &sample)
 	s := l.totals[t.route]
-	if s == nil {
-		s = &summary{}
-		l.totals[t.route] = s
-	}
-	s.add(d, result)
 	switch t.cache {
 	case "hit", "memory", "disk":
 		s.hits++
@@ -258,11 +253,10 @@ func (l *logger) finish(w *response, r *http.Request, t *trace, p any) {
 	case "validated":
 		s.validated++
 	}
-	s.bytes += w.bytes
-	if result == "rejected" {
-		s.rejected++
-	}
 	l.mu.Unlock()
+	if l.activity != nil && strings.Contains(t.route, " ") && t.route != "GET /" {
+		l.activity.record(now, t.route, sample, t.key, r.Method == http.MethodHead, w.status, result)
+	}
 	if level == slog.LevelDebug && !l.debug {
 		return
 	}

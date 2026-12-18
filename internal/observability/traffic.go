@@ -1,18 +1,19 @@
 package observability
 
 import (
+	"context"
+	"errors"
 	"slices"
 	"strings"
 	"time"
 )
 
-const trafficMinutes = 30
-
-// Traffic is the current minute and up to 29 preceding minutes since Start.
+// Minutes contains consecutive buckets of BucketMinutes minutes.
 type Traffic struct {
-	Ended   int64           `json:"ended"`
-	Minutes []TrafficMinute `json:"minutes"`
-	Routes  []TrafficRoute  `json:"routes"`
+	BucketMinutes int             `json:"bucketMinutes"`
+	Ended         int64           `json:"ended"`
+	Minutes       []TrafficMinute `json:"minutes"`
+	Routes        []TrafficRoute  `json:"routes"`
 }
 
 type TrafficMinute struct {
@@ -35,11 +36,6 @@ type TrafficRoute struct {
 
 type routeTotals map[string]*summary
 
-type trafficBucket struct {
-	minute int
-	totals routeTotals
-}
-
 func (totals routeTotals) merge(route string, s *summary) {
 	dst := totals[route]
 	if dst == nil {
@@ -47,6 +43,10 @@ func (totals routeTotals) merge(route string, s *summary) {
 		totals[route] = &value
 		return
 	}
+	dst.merge(s)
+}
+
+func (dst *summary) merge(s *summary) {
 	dst.count += s.count
 	dst.failed += s.failed
 	dst.rejected += s.rejected
@@ -72,7 +72,6 @@ func (l *logger) advance(now time.Time) {
 }
 
 func (l *logger) archive() {
-	l.history[l.minute%len(l.history)] = trafficBucket{l.minute, l.totals}
 	if len(l.totals) == 0 {
 		l.totals = make(routeTotals)
 		return
@@ -94,33 +93,49 @@ func (l *logger) archive() {
 	l.totals = make(routeTotals)
 }
 
-// RecentTraffic reads registered API patterns, never request URLs or fields.
-func RecentTraffic() Traffic {
-	l := current.Load()
-	if l == nil {
-		return Traffic{Minutes: []TrafficMinute{}, Routes: []TrafficRoute{}}
+func trafficRoute(route string) bool {
+	_, path, ok := strings.Cut(route, " ")
+	if !ok || route == "GET /api/admin/dashboard" || route == "GET /api/docs" {
+		return false
 	}
-	return l.recentTraffic(time.Now())
+	return strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/opds/") || strings.HasPrefix(path, "/koreader/")
 }
 
-func (l *logger) recentTraffic(now time.Time) Traffic {
-	l.mu.Lock()
-	l.advance(now)
-	last, history := l.minute, l.history
-	first := max(0, last-trafficMinutes+1)
-	minutes := make([]TrafficMinute, last-first+1)
-	totals := make(routeTotals, len(l.totals))
-	totals.addMinute(&minutes[last-first], l.totals)
-	l.mu.Unlock()
-
-	// All completed minutes are immutable, so the expensive part of the
-	// aggregation does not hold up concurrent requests.
+// ReadTraffic groups persisted minute totals without averaging averages.
+// The upper bound is exclusive. The current bucket may still be incomplete.
+func ReadTraffic(ctx context.Context, from, until int64, bucketMinutes int) (Traffic, error) {
+	step := int64(bucketMinutes) * 60000
+	if from < 0 || until <= from || (bucketMinutes != 1 && bucketMinutes != 60) || until-from > step*60 {
+		return Traffic{}, errors.New("invalid traffic window")
+	}
+	a, err := readActivity()
+	if err != nil {
+		return Traffic{}, err
+	}
+	minutes := make([]TrafficMinute, (until-from+step-1)/step)
 	for i := range minutes {
-		n := first + i
-		minutes[i].Started = l.started.Add(time.Duration(n) * time.Minute).UnixMilli()
-		if b := history[n%len(history)]; n != last && b.minute == n {
-			totals.addMinute(&minutes[i], b.totals)
+		minutes[i].Started = from + int64(i)*step
+	}
+	rows, err := a.reads.QueryContext(ctx, `SELECT (at-?)/? AS slot,route,sum(requests),sum(failed),sum(rejected),sum(canceled),sum(slow),sum(bytes),sum(total_ns),max(max_ns)
+ FROM api_traffic WHERE at>=? AND at<? GROUP BY slot,route`, from, step, max(from, time.Now().Add(-retention).UnixMilli()), until)
+	if err != nil {
+		return Traffic{}, err
+	}
+	defer rows.Close()
+	totals := make(routeTotals)
+	for rows.Next() {
+		var slot int
+		var route string
+		var s summary
+		if err := rows.Scan(&slot, &route, &s.count, &s.failed, &s.rejected, &s.canceled, &s.slow, &s.bytes, &s.total, &s.longest); err != nil {
+			return Traffic{}, err
 		}
+		minutes[slot].Count += s.count
+		minutes[slot].Failed += s.failed
+		totals.merge(route, &s)
+	}
+	if err := rows.Err(); err != nil {
+		return Traffic{}, err
 	}
 	routes := make([]TrafficRoute, 0, len(totals))
 	for route, s := range totals {
@@ -132,19 +147,5 @@ func (l *logger) recentTraffic(now time.Time) Traffic {
 		})
 	}
 	slices.SortFunc(routes, func(a, b TrafficRoute) int { return strings.Compare(a.Route, b.Route) })
-	return Traffic{Ended: now.UnixMilli(), Minutes: minutes, Routes: routes}
-}
-
-func (totals routeTotals) addMinute(minute *TrafficMinute, sources routeTotals) {
-	for route, s := range sources {
-		_, path, ok := strings.Cut(route, " ")
-		if !ok || route == "GET /api/admin/dashboard" || route == "GET /api/docs" {
-			continue
-		}
-		if strings.HasPrefix(path, "/api/") || strings.HasPrefix(path, "/opds/") || strings.HasPrefix(path, "/koreader/") {
-			minute.Count += s.count
-			minute.Failed += s.failed
-			totals.merge(route, s)
-		}
-	}
+	return Traffic{BucketMinutes: bucketMinutes, Ended: until, Minutes: minutes, Routes: routes}, nil
 }

@@ -53,11 +53,29 @@ watch([page, user], ([number, owner], _, cleanup) => {
   if (!owner?.admin) return
   const request = new AbortController()
   let timer: ReturnType<typeof setTimeout>
+  let fetching = false
+  function visibilityChanged() {
+    clearTimeout(timer)
+    if (!document.hidden && (number === 1 || error.value || !loaded.value)) void refresh()
+  }
+  document.addEventListener('visibilitychange', visibilityChanged)
+  const stopScanWatch = watch(scanning, running => {
+    if (number !== 1 || document.hidden) return
+    clearTimeout(timer)
+    // A local scan can finish well before the idle refresh is due.
+    if (running) timer = setTimeout(refresh, 1000)
+    else void refresh()
+  })
   cleanup(() => {
+    stopScanWatch()
+    document.removeEventListener('visibilitychange', visibilityChanged)
     request.abort()
     clearTimeout(timer)
   })
   async function refresh() {
+    if (fetching || document.hidden) return
+    fetching = true
+    clearTimeout(timer)
     try {
       const result = await taskPage(number, request.signal)
       if (request.signal.aborted) return
@@ -71,10 +89,12 @@ watch([page, user], ([number, owner], _, cleanup) => {
     } catch {
       if (!request.signal.aborted) error.value = '无法读取后台任务'
     } finally {
+      fetching = false
       if (!request.signal.aborted) {
         loaded.value = true
         // Keep older pages still while the administrator is reading a report.
-        if (number === 1 || error.value) timer = setTimeout(refresh, 2000)
+        clearTimeout(timer)
+        if (!document.hidden && (number === 1 || error.value)) timer = setTimeout(refresh, scanActive.value || error.value ? 2000 : 10000)
       }
     }
   }

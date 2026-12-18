@@ -1,10 +1,26 @@
 <script setup lang="ts">
 import {computed, ref} from 'vue'
 import {ArrowDown, ArrowUp, ArrowUpDown} from '@lucide/vue'
+import {historyBounds, localDate} from './activityTime'
 import {formatBytes} from './library'
 import {clock, number, type Traffic} from './serverDashboard'
 
-const props = defineProps<{traffic:Traffic}>()
+const props = defineProps<{traffic:Traffic; period:string; busy:boolean}>()
+const emit = defineEmits<{period:[value:string]}>()
+const isDay = computed(() => !['30m','24h'].includes(props.period))
+function changePeriod(event:Event) {
+  const el = event.target as HTMLSelectElement
+  const next = el.value
+  el.value = isDay.value ? 'day' : props.period
+  emit('period',next === 'day' ? localDate() : next)
+}
+function changeDay(event:Event) {
+  const el = event.target as HTMLInputElement
+  const day = el.value
+  const valid = el.validity.valid
+  el.value = props.period
+  if (valid && day) emit('period',day)
+}
 const columns = [
   ['route','接口'], ['count','请求'], ['avgMs','平均耗时'], ['maxMs','最长耗时'],
   ['slow','慢请求'], ['failed','失败'], ['rejected','拒绝'], ['canceled','取消'], ['bytes','响应流量'],
@@ -34,7 +50,9 @@ const range = computed(() => {
   }
   return format(start)+' – '+format(end)
 })
-const peak = computed(() => Math.max(1,...props.traffic.minutes.map(m=>m.count)))
+const peak = computed(() => props.traffic.minutes.reduce((best,m) => m.count > best.count ? m : best))
+const unit = computed(() => props.traffic.bucketMinutes === 60 ? '小时' : '分钟')
+const latest = computed(() => props.traffic.minutes[props.traffic.minutes.length-1])
 const hovered = computed(() => props.traffic.minutes.find(m=>m.started === selected.value))
 const totals = computed(() => {
   const sum = {count:0, time:0, bytes:0, failed:0, slow:0, rejected:0, canceled:0}
@@ -58,7 +76,15 @@ function ms(n:number) {
   <section class="panel traffic">
     <div class="panel-heading">
       <h2>接口概况</h2>
-      <span>{{ range }}</span>
+      <div class="period">
+        <span>{{ range }}</span>
+        <select :value="isDay ? 'day' : period" aria-label="接口统计时段" :disabled="busy" @change="changePeriod">
+          <option value="30m">近 30 分钟</option>
+          <option value="24h">近 24 小时</option>
+          <option value="day">按日期</option>
+        </select>
+        <input v-if="isDay" type="date" :value="period" v-bind="historyBounds()" :disabled="busy" aria-label="接口统计日期" @change="changeDay">
+      </div>
     </div>
     <div class="stats">
       <div>请求数<strong>{{ number(totals.count) }}</strong></div>
@@ -72,7 +98,7 @@ function ms(n:number) {
           <div v-for="m in traffic.minutes" :key="m.started" :class="{selected:m.started===selected}"
                :title="clock(m.started)+' · '+number(m.count)+' 次请求 · '+m.failed+' 失败'"
                @pointerenter="selected=m.started" @click="selected=m.started">
-            <i v-if="m.count" :style="{height:m.count/peak*100+'%'}">
+            <i v-if="m.count" :style="{height:m.count/peak.count*100+'%'}">
               <b v-if="m.failed" :style="{height:m.failed/m.count*100+'%'}"/>
             </i>
           </div>
@@ -80,7 +106,7 @@ function ms(n:number) {
         <div class="ticks">
           <span>{{ clock(traffic.minutes[0].started).slice(0,5) }}</span>
           <span v-if="hovered">{{ clock(hovered.started).slice(0,5) }} · {{ number(hovered.count) }} 次 · {{ hovered.failed }} 失败</span>
-          <span v-else>每分钟请求 · 峰值 {{ number(peak) }}</span>
+          <span v-else><template v-if="!isDay">本{{ unit }} {{ number(latest.count) }} 次 · </template>{{ unit }}峰值 {{ number(peak.count) }} 次（{{ clock(peak.started).slice(0,5) }}）</span>
           <span>{{ clock(traffic.ended).slice(0,5) }}</span>
         </div>
       </div>
@@ -122,6 +148,14 @@ function ms(n:number) {
 </template>
 
 <style scoped>
+.period {display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:6px 10px;min-width:0}
+.period select,.period input {width:auto;min-width:0;min-height:32px;padding:4px 8px;font-size:13px;border-radius:8px}
+.period input {color-scheme:dark}
+@container (max-width:620px) {
+  .traffic .panel-heading {flex-wrap:wrap}
+  .period {justify-content:flex-start}
+  .period span {display:none}
+}
 .stats {display:grid; grid-template-columns:1fr 1.15fr 1.25fr .65fr; gap:10px; color:var(--muted); font-size:13px;}
 .stats strong {display:block; color:var(--text-primary); font-size:clamp(16px,3.5cqi,22px); margin-top:3px; line-height:1.3;}
 .stats .good {color:var(--good);}

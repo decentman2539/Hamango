@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -41,6 +42,11 @@ func TestTaskPagesAndKeyActivity(t *testing.T) {
 	var logs bytes.Buffer
 	stop := obs.Start(&logs, "info")
 	defer stop()
+	stopActivity, err := obs.StartActivity(db, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stopActivity()
 	app := obs.HTTP(Handler(lib, nil, accounts, nil, nil, nil, jobs, nil))
 	var sessions, keys [2]string
 	for i, email := range []string{"admin@example.test", "reader@example.test"} {
@@ -134,8 +140,23 @@ func TestTaskPagesAndKeyActivity(t *testing.T) {
 			t.Fatal("another user cleared key history")
 		}
 		request(t, "DELETE", endpoint+"/2", "session", sessions[1], 204)
-		if len(obs.RecentKeyCalls(2)) != 0 {
-			t.Fatal("revoked key retained calls")
+		calls := endpoint + "/calls?keyId=2"
+		request(t, "GET", calls, "X-API-Key", keys[0], 401)
+		request(t, "GET", calls+"&before=-1", "session", sessions[1], 400)
+		request(t, "GET", calls+"&from=123", "session", sessions[1], 400)
+		readCalls := func(index int, query string) []call {
+			var page struct{ Items []call }
+			w := request(t, "GET", calls+query, "session", sessions[index], 200)
+			if err := json.Unmarshal(w.Body.Bytes(), &page); err != nil || page.Items == nil || strings.Contains(w.Body.String(), "private-") || strings.Contains(w.Body.String(), keys[1]) {
+				t.Fatal("invalid audit result")
+			}
+			return page.Items
+		}
+		if len(readCalls(0, "")) != 0 || len(readCalls(1, "")) != 27 {
+			t.Fatal("revoked key history or ownership lost")
+		}
+		if len(readCalls(1, "&from=1&until="+strconv.FormatInt(86400001, 10))) != 0 {
+			t.Fatal("date filter ignored")
 		}
 		request(t, "GET", "/api/libraries", "X-API-Key", keys[1], 401)
 	})

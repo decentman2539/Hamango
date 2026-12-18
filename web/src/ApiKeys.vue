@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import {KeyRound, Plus, Plug, Check, Copy, RefreshCw} from '@lucide/vue'
+import KeyHistory from './KeyHistory.vue'
 import ApiDocs from './ApiDocs.vue'
 import CopyButton from './CopyButton.vue'
 import {user} from './session'
@@ -36,6 +37,7 @@ interface KeyCall { at:number; route:string; status:number; result:string }
 interface Key { id:number; label:string; createdAt?:number; recent?:KeyCall[] }
 const outcomes:Record<string,string> = {canceled:'已取消', aborted:'已中断', panic:'异常', failed:'失败', rejected:'拒绝', slow:'慢请求', accepted:'已受理'}
 const keys=ref<Key[]>([])
+const historyKey=ref<number>()
 const label=ref(''), error=ref('')
 const secret=ref<{id:number; key:string}>()
 const ready=ref(false), busy=ref(false), confirming=ref<number>()
@@ -112,7 +114,7 @@ async function revoke(id:number){
     busy.value = false
     await nextTick()
     if (document.activeElement === document.body) {
-      const buttons = keyList.value?.querySelectorAll<HTMLButtonElement>('li button')
+      const buttons = keyList.value?.querySelectorAll<HTMLButtonElement>('li .key-actions button')
       const nextButton = buttons?.[Math.min(removedIndex, buttons.length - 1)]
       const target = nextButton ?? nameInput.value
       target?.focus()
@@ -127,6 +129,7 @@ onMounted(load)
   <div class="key-layout">
     <section class="panel">
       <div class="key-heading"><KeyRound :size="20"/><h1>API 密钥</h1><small v-if="ready">{{keys.length}} 个有效</small>
+        <button v-if="ready" class="history-link" @click="historyKey=0">调用记录</button>
         <button v-if="ready" class="refresh" aria-label="刷新密钥调用记录" title="刷新密钥调用记录" :disabled="loading || busy" @click="load"><RefreshCw :size="15"/></button>
       </div>
       <p class="sub">密钥继承当前{{user?.admin?'管理员':'读者'}}账号的权限。为每台设备单独创建，方便随时撤销。</p>
@@ -157,14 +160,14 @@ onMounted(load)
             <small v-if="confirming === key.id && revokeFailed" role="alert">撤销失败，请重试</small>
             <details v-if="key.recent?.length">
               <summary>最近调用 · {{new Date(key.recent[0].at).toLocaleString('zh-CN')}} · {{key.recent[0].route}}</summary>
-              <small>仅保留最近 20 次调用，服务重启后清空。</small>
+              <button class="history-link" @click="historyKey=key.id">查看 90 天调用记录</button>
               <div v-for="(call, index) in key.recent" :key="index" class="call">
                 <time>{{new Date(call.at).toLocaleString('zh-CN')}}</time>
                 <code>{{call.route}}</code>
                 <span :class="{rejected:call.status >= 400}">{{call.status || ''}} {{outcomes[call.result]}}</span>
               </div>
             </details>
-            <small v-else class="unused">本次启动以来暂无调用</small>
+            <small v-else class="unused">近 90 天暂无调用</small>
           </li>
         </ul>
       </template>
@@ -185,6 +188,7 @@ onMounted(load)
       </dl>
     </section>
   </div>
+  <KeyHistory v-if="ready && historyKey != null" :selected="historyKey" :keys="keys" :outcomes="outcomes" @dismiss="historyKey=undefined"/>
   <ApiDocs/>
 </section>
 </template>
@@ -196,6 +200,8 @@ onMounted(load)
 .key-heading {color:var(--accent)}
 .key-heading h1,.key-heading h2 {color:var(--text-primary);font-size:18px;margin:0}
 .key-heading small {margin-left:auto}
+.key-page .history-link {color:var(--accent);font-size:13px;padding:5px 7px}
+.key-heading {flex-wrap:wrap}
 .refresh {width:32px;height:32px;padding:0;justify-content:center}
 .key-list li .unused,.key-list details {grid-column:1/-1;margin-top:6px;font-size:12px}
 summary {cursor:pointer;color:var(--accent);padding-block:4px}

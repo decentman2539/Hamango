@@ -2,10 +2,12 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"hamango/internal/access"
 	"hamango/internal/catalog"
@@ -36,6 +38,11 @@ func TestTrafficBeforeDispatch(t *testing.T) {
 
 	var logs bytes.Buffer
 	stop := obs.Start(&logs, "info")
+	stopActivity, err := obs.StartActivity(db, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stopActivity()
 	app := obs.HTTP(Handler(lib, nil, accounts, nil, nil, nil, nil, nil))
 	want := map[string]int64{}
 	for _, tc := range []struct {
@@ -72,7 +79,11 @@ func TestTrafficBeforeDispatch(t *testing.T) {
 			want[tc.route] = int64(w.Body.Len())
 		}
 	}
-	got := obs.RecentTraffic()
+	now := time.Now()
+	got, err := obs.ReadTraffic(context.Background(), now.Truncate(time.Minute).Add(-time.Minute).UnixMilli(), now.UnixMilli()+1, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
 	stop()
 	if strings.Contains(logs.String(), "private-") || strings.Contains(logs.String(), key.Secret) {
 		t.Error("request data in logs")

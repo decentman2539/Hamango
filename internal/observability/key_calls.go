@@ -1,66 +1,103 @@
 package observability
 
-import "context"
+import (
+	"context"
+	"encoding/json"
+	"time"
+)
 
-// KeyCall contains the matched pattern only. Never retain request URLs or credentials.
 type KeyCall struct {
+	KeyID  int64  `json:"keyId"`
 	At     int64  `json:"at"`
 	Route  string `json:"route"`
 	Status int    `json:"status"`
 	Result string `json:"result"`
 }
 
-type keyCalls struct {
-	calls      [20]KeyCall
-	next, size int
+type KeyPage struct {
+	Items []KeyCall `json:"items"`
+	Next  int64     `json:"next,omitempty"`
+}
+type keyUse struct{ user, id int64 }
+
+func TrackKey(ctx context.Context, user, id int64) {
+	if t := traceOf(ctx); t != nil && user > 0 && id > 0 {
+		t.key = keyUse{user, id}
+	}
 }
 
-func (k *keyCalls) add(call KeyCall) {
-	k.calls[k.next] = call
-	k.next = (k.next + 1) % len(k.calls)
-	k.size = min(k.size+1, len(k.calls))
+// RecentKeyCalls reads only the newest entries for the listed keys. An
+// indexed lookup per key avoids ranking an account's entire 90-day history.
+func RecentKeyCalls(ctx context.Context, user int64, ids []int64) (map[int64][]KeyCall, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	a, err := readActivity()
+	if err != nil {
+		return nil, err
+	}
+	keys, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := a.reads.QueryContext(ctx, `SELECT c.key_id,c.at,c.route,c.status,c.result
+ FROM json_each(?) AS k CROSS JOIN api_key_calls AS c
+ WHERE c.id IN (SELECT id FROM api_key_calls WHERE owner=? AND key_id=k.value AND at>=?
+ ORDER BY at DESC,id DESC LIMIT 20) ORDER BY c.at DESC,c.id DESC`, string(keys), user, time.Now().Add(-retention).UnixMilli())
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	recent := make(map[int64][]KeyCall, len(ids))
+	for rows.Next() {
+		var c KeyCall
+		if err := rows.Scan(&c.KeyID, &c.At, &c.Route, &c.Status, &c.Result); err != nil {
+			return nil, err
+		}
+		recent[c.KeyID] = append(recent[c.KeyID], c)
+	}
+	return recent, rows.Err()
 }
 
-// TrackKey associates a successfully authenticated request with its bounded
-// history. An in-flight response after revocation only updates the detached ring.
-func TrackKey(ctx context.Context, id int64) {
-	l, t := current.Load(), traceOf(ctx)
-	if l == nil || t == nil || id == 0 {
-		return
+// Scope the cursor and rows to the authenticated owner, even after revocation.
+// IDs break ties between calls completed in the same millisecond.
+func ReadKeyCalls(ctx context.Context, user, key, before, from, until int64, limit int) (KeyPage, error) {
+	a, err := readActivity()
+	if err != nil {
+		return KeyPage{}, err
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if l.keys == nil {
-		l.keys = make(map[int64]*keyCalls)
+	now := time.Now()
+	from = max(from, now.Add(-retention).UnixMilli())
+	if until == 0 {
+		until = now.UnixMilli() + 1
 	}
-	if l.keys[id] == nil {
-		l.keys[id] = &keyCalls{}
+	q := "SELECT id,key_id,at,route,status,result FROM api_key_calls WHERE owner=? AND at>=? AND at<?"
+	args := []any{user, from, until}
+	if key != 0 {
+		q += " AND key_id=?"
+		args = append(args, key)
 	}
-	t.key = l.keys[id]
-}
-
-func RecentKeyCalls(id int64) []KeyCall {
-	l := current.Load()
-	if l == nil {
-		return nil
+	if before != 0 {
+		q += " AND (at,id)<(SELECT at,id FROM api_key_calls WHERE owner=? AND id=?)"
+		args = append(args, user, before)
 	}
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	k := l.keys[id]
-	if k == nil {
-		return nil
+	rows, err := a.reads.QueryContext(ctx, q+" ORDER BY at DESC,id DESC LIMIT ?", append(args, limit+1)...)
+	if err != nil {
+		return KeyPage{}, err
 	}
-	calls := make([]KeyCall, k.size)
-	for i := range calls {
-		calls[i] = k.calls[(k.next+len(k.calls)-1-i)%len(k.calls)]
+	defer rows.Close()
+	page := KeyPage{Items: []KeyCall{}}
+	var last int64
+	for rows.Next() {
+		if len(page.Items) == limit {
+			page.Next = last
+			break
+		}
+		var c KeyCall
+		if err := rows.Scan(&last, &c.KeyID, &c.At, &c.Route, &c.Status, &c.Result); err != nil {
+			return KeyPage{}, err
+		}
+		page.Items = append(page.Items, c)
 	}
-	return calls
-}
-
-func ForgetKey(id int64) {
-	if l := current.Load(); l != nil {
-		l.mu.Lock()
-		delete(l.keys, id)
-		l.mu.Unlock()
-	}
+	return page, rows.Err()
 }

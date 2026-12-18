@@ -3,6 +3,8 @@ package httpapi
 import (
 	"log/slog"
 	"net/http"
+	"net/url"
+	"strconv"
 	"time"
 
 	"hamango/internal/catalog"
@@ -18,6 +20,25 @@ func registerServerDashboard(mux routes, lib *catalog.Library, tags *catalog.Tag
 			return
 		}
 		start := time.Now()
+		q := r.URL.Query()
+		from, until, ok := activityRange(q)
+		bucket := 60
+		switch {
+		case !ok || len(q["window"]) > 1 || from != 0 && (q.Has("window") || from%60000 != 0 || until%60000 != 0):
+			http.Error(w, "无效的统计时间", 400)
+			return
+		case from != 0:
+		case q.Get("window") == "24h":
+			from = start.Truncate(time.Hour).Add(-23 * time.Hour).UnixMilli()
+			until = start.UnixMilli() + 1
+		case !q.Has("window") || q.Get("window") == "30m":
+			bucket = 1
+			from = start.Truncate(time.Minute).Add(-29 * time.Minute).UnixMilli()
+			until = start.UnixMilli() + 1
+		default:
+			http.Error(w, "无效的统计时间", 400)
+			return
+		}
 		libraries, err := lib.LibraryStats()
 		if err != nil {
 			obs.Fail(w, err, "无法读取书库统计", http.StatusInternalServerError)
@@ -35,7 +56,11 @@ func registerServerDashboard(mux routes, lib *catalog.Library, tags *catalog.Tag
 		}
 		indexes := lib.IndexMemory(tags)
 		memoryCache := covers.MemoryCache()
-		traffic := obs.RecentTraffic()
+		traffic, err := obs.ReadTraffic(r.Context(), from, until, bucket)
+		if err != nil {
+			obs.Fail(w, err, "无法读取接口统计", 500)
+			return
+		}
 		process := obs.CurrentProcess()
 		var last obs.ProcessSample
 		if n := len(process.Samples); n > 0 {
@@ -50,4 +75,19 @@ func registerServerDashboard(mux routes, lib *catalog.Library, tags *catalog.Tag
 			"indexes": indexes, "memoryCache": memoryCache,
 		}, true)
 	})
+}
+
+func optionalPositive(q url.Values, name string) (int64, bool) {
+	if !q.Has(name) {
+		return 0, true
+	}
+	n, err := strconv.ParseInt(q.Get(name), 10, 64)
+	return n, err == nil && n > 0 && len(q[name]) == 1
+}
+
+// Local calendar days can span 23 or 25 hours at daylight-saving boundaries.
+func activityRange(q url.Values) (int64, int64, bool) {
+	from, a := optionalPositive(q, "from")
+	until, b := optionalPositive(q, "until")
+	return from, until, a && b && (from == 0 && until == 0 || from > 0 && until > from && until-from <= (25*time.Hour).Milliseconds())
 }

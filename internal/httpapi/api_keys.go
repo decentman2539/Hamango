@@ -34,7 +34,7 @@ func keyUser(accounts *access.Accounts, r *http.Request, key, email string) (acc
 	if email != "" && !strings.EqualFold(user.Email, email) {
 		return access.User{}, sql.ErrNoRows
 	}
-	obs.TrackKey(r.Context(), user.KeyID)
+	obs.TrackKey(r.Context(), user.ID, user.KeyID)
 	return user, nil
 }
 
@@ -61,16 +61,37 @@ func registerAPIKeys(mux routes, accounts *access.Accounts) {
 		var data any
 		status := http.StatusOK
 		switch r.Method {
-		case http.MethodGet:
+		case http.MethodGet, http.MethodHead:
+			if r.URL.Path == "/api/me/api-keys/calls" {
+				q := r.URL.Query()
+				key, kOK := optionalPositive(q, "keyId")
+				before, bOK := optionalPositive(q, "before")
+				from, until, ok := activityRange(q)
+				if !ok || !kOK || !bOK {
+					http.Error(w, "无效的调用记录查询", 400)
+					return
+				}
+				data, err = obs.ReadKeyCalls(r.Context(), user.ID, key, before, from, until, 50)
+				break
+			}
 			var keys []access.APIKey
 			keys, err = accounts.Keys(user.ID)
 			type keyInfo struct {
 				access.APIKey
 				Recent []obs.KeyCall `json:"recent,omitempty"`
 			}
+			if err != nil {
+				break
+			}
+			ids := make([]int64, len(keys))
+			for i, key := range keys {
+				ids[i] = key.ID
+			}
+			var recent map[int64][]obs.KeyCall
+			recent, err = obs.RecentKeyCalls(r.Context(), user.ID, ids)
 			list := make([]keyInfo, len(keys))
 			for i, key := range keys {
-				list[i] = keyInfo{key, obs.RecentKeyCalls(key.ID)}
+				list[i] = keyInfo{key, recent[key.ID]}
 			}
 			data = list
 		case http.MethodPost:
@@ -88,9 +109,6 @@ func registerAPIKeys(mux routes, accounts *access.Accounts) {
 				return
 			}
 			err = accounts.DeleteKey(user.ID, id)
-			if err == nil {
-				obs.ForgetKey(id)
-			}
 			status = http.StatusNoContent
 		}
 		switch {
@@ -115,6 +133,7 @@ func registerAPIKeys(mux routes, accounts *access.Accounts) {
 		}
 	}
 	mux.HandleFunc("GET /api/me/api-keys", handler)
+	mux.HandleFunc("GET /api/me/api-keys/calls", handler)
 	mux.HandleFunc("POST /api/me/api-keys", handler)
 	mux.HandleFunc("DELETE /api/me/api-keys/{id}", handler)
 }
