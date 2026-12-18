@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+
+	"hamango/internal/reader"
 )
 
 // BenchmarkShelf50k measures one warm paginated query including its count.
@@ -15,6 +17,9 @@ func BenchmarkShelf50k(b *testing.B) {
 	}
 	defer store.Close()
 	if _, err := store.db.Exec(shelfSchema); err != nil {
+		b.Fatal(err)
+	}
+	if _, err := reader.New(store.db); err != nil {
 		b.Fatal(err)
 	}
 	tx, err := store.db.Begin()
@@ -102,6 +107,8 @@ VALUES('A0000001',?,'','','','',json_array(?,?),17)`, fmt.Sprintf("Series %04d",
 		total  int
 	}{
 		{"series-unfiltered", ShelfFilter{Libraries: []string{testLibrary}, Limit: 24}, 3000},
+		{"series-mixed", ShelfFilter{Libraries: []string{testLibrary}, Limit: 24, Mixed: true, IncludeProgress: true, UserID: 1}, 3000},
+		{"series-mixed-initial", ShelfFilter{Libraries: []string{testLibrary}, Limit: 24, Offset: 2976, Sort: "name-desc", Initial: "S", Mixed: true, IncludeProgress: true, UserID: 1}, 3000},
 		{"series-complete", ShelfFilter{Libraries: []string{testLibrary}, Limit: 24, Complete: "true"}, 2000},
 		{"series-incomplete", ShelfFilter{Libraries: []string{testLibrary}, Limit: 24, Complete: "false"}, 1000},
 		{"series-filtered", ShelfFilter{Libraries: []string{testLibrary}, Limit: 24, Offset: 240, Sort: "name-desc", Tags: []string{"A", "B"}}, 500},
@@ -112,6 +119,9 @@ VALUES('A0000001',?,'','','','',json_array(?,?),17)`, fmt.Sprintf("Series %04d",
 				page, err := store.FilteredSeriesPage(context.Background(), filter)
 				if err != nil || page.Total != sample.total || len(page.Items) != 24 {
 					b.Fatalf("total %d, rows %d, error %v", page.Total, len(page.Items), err)
+				}
+				if filter.Mixed && (page.MixedTotals == nil || page.SeriesTotal != sample.total || page.BookTotal != 0) {
+					b.Fatalf("mixed totals %+v", page.MixedTotals)
 				}
 			}
 		})

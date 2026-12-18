@@ -114,14 +114,21 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 		return page, err
 	}
 	defer tx.Rollback()
-	// Root files are already individual cards. Use the title index and count
-	// instead of materializing, regrouping and sorting the entire library.
-	if filter.Mixed && len(filter.Libraries) == 1 && (filter.Sort == "" || filter.Sort == "name-asc" || filter.Sort == "name-desc") {
-		var hasSeries bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM shelf WHERE library_id=? AND loose=0)", filter.Libraries[0]).Scan(&hasSeries); err != nil {
+	if filter.Mixed {
+		page.MixedTotals = &MixedTotals{}
+	}
+	if filter.Mixed && len(filter.Libraries) == 1 {
+		// Probe shelf_by_kind in the page's snapshot. Without root files the
+		// series index covers grouping and initials, but callers still need both totals.
+		var hasSeries, hasLoose bool
+		if err := tx.QueryRowContext(ctx, `SELECT
+ EXISTS(SELECT 1 FROM shelf WHERE library_id=?1 AND loose=0),
+ EXISTS(SELECT 1 FROM shelf WHERE library_id=?1 AND loose=1)`, filter.Libraries[0]).Scan(&hasSeries, &hasLoose); err != nil {
 			return page, err
 		}
-		if !hasSeries {
+		filter.Mixed = hasLoose
+		// Root files are already individual cards. Reuse the title index and count.
+		if !hasSeries && (filter.Sort == "" || filter.Sort == "name-asc" || filter.Sort == "name-desc") {
 			order := "title,id"
 			if filter.Sort == "name-desc" {
 				order = "title DESC,id"
@@ -131,7 +138,7 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 				return page, err
 			}
 			page.Total = books.Total
-			page.MixedTotals = &MixedTotals{BookTotal: books.Total}
+			page.BookTotal = books.Total
 			for _, b := range books.Items {
 				page.Items = append(page.Items, SeriesCard{SeriesRef: SeriesRef{LibraryID: b.LibraryID, Series: b.Series}, BookID: b.ID, CoverID: b.ID, Volumes: 1, Title: b.Title, Pages: b.Pages, Modified: b.Modified, Completed: b.Completed})
 			}
@@ -145,7 +152,6 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 	args := append(sortArgs, selection.args...)
 	groupBy := "library_id,series"
 	if filter.Mixed {
-		page.MixedTotals = &MixedTotals{}
 		groupColumns += ",CASE WHEN shelf.loose=1 THEN shelf.id END AS loose_id," + mixedName + " AS display_name"
 		groupBy += ",loose_id"
 		order = strings.ReplaceAll(order, "visible.series", "visible.display_name") + ",visible.loose_id"
@@ -184,7 +190,7 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 		if err := rows.Scan(&page.Total, &books, &hasCard, &series.LibraryID, &series.BookID, &series.Title, &series.Pages, &series.Series, &series.Volumes, &series.CoverID, &series.Modified, &series.Completed); err != nil {
 			return page, err
 		}
-		if filter.Mixed {
+		if page.MixedTotals != nil {
 			page.SeriesTotal, page.BookTotal = page.Total-books, books
 		}
 		if hasCard {

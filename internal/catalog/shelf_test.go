@@ -4,10 +4,73 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"hamango/internal/reader"
 )
+
+func TestMixedSeriesPageTracksLibraryKinds(t *testing.T) {
+	store, err := OpenTags(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err := store.db.Exec(shelfSchema + `
+INSERT INTO shelf(id,library_id,series,title,search,pages,modified,loose) VALUES
+ ('other','B0000002','Alpha','Alpha','alpha',3,'other',1);`); err != nil {
+		t.Fatal(err)
+	}
+	check := func(q ShelfFilter, series, books int, want ...SeriesCard) {
+		t.Helper()
+		q.Libraries, q.Mixed, q.IncludeProgress, q.UserID = []string{testLibrary}, true, true, 7
+		page, err := store.FilteredSeriesPage(context.Background(), q)
+		if err != nil || page.MixedTotals == nil || page.SeriesTotal != series || page.BookTotal != books ||
+			page.Total != series+books || !slices.Equal(page.Items, want) {
+			t.Fatalf("filter %+v: page %+v, totals %+v, err %v; want %d series, %d books, items %+v", q, page, page.MixedTotals, err, series, books, want)
+		}
+	}
+	all := ShelfFilter{Limit: 24}
+	check(all, 0, 0)
+	if _, err := store.db.Exec(`INSERT INTO shelf(id,library_id,series,title,search,pages,modified) VALUES
+ ('a1','A0000001','Alpha','1','match',3,'first'),
+ ('a2','A0000001','Alpha','2','cover',3,'second'),
+ ('b','A0000001','Beta','1','match',3,'third')`); err != nil {
+		t.Fatal(err)
+	}
+	alpha := SeriesCard{SeriesRef: SeriesRef{testLibrary, "Alpha"}, Volumes: 2, CoverID: "a2", Modified: "second"}
+	beta := SeriesCard{SeriesRef: SeriesRef{testLibrary, "Beta"}, Volumes: 1, CoverID: "b", Modified: "third"}
+	if err := store.SetSeriesCover(alpha.SeriesRef, "a2"); err != nil {
+		t.Fatal(err)
+	}
+	// Only loose cards need the reader's completion state.
+	check(all, 2, 0, alpha, beta)
+	check(ShelfFilter{Sort: "volumes-asc", Limit: 1}, 2, 0, beta)
+	check(ShelfFilter{Sort: "name-desc", Limit: 1, Offset: 1}, 2, 0, alpha)
+	check(ShelfFilter{Limit: 1, Offset: 2}, 2, 0)
+	filtered := alpha
+	filtered.Volumes = 1
+	check(ShelfFilter{Initial: "A", Search: "match", Limit: 1}, 1, 0, filtered)
+
+	progress, err := reader.New(store.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.db.Exec(`INSERT INTO shelf(id,library_id,series,title,search,pages,modified,loose)
+ VALUES ('root','A0000001','Alpha','Zulu','zulu',3,'fourth',1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := progress.Save(7, "root", 3); err != nil {
+		t.Fatal(err)
+	}
+	loose := SeriesCard{SeriesRef: alpha.SeriesRef, Volumes: 1, CoverID: "root", BookID: "root", Title: "Zulu", Modified: "fourth", Pages: 3, Completed: true}
+	check(all, 2, 1, alpha, beta, loose)
+	check(ShelfFilter{Initial: "Z", Limit: 1}, 0, 1, loose)
+	if _, err := store.db.Exec("DELETE FROM shelf WHERE id='root'"); err != nil {
+		t.Fatal(err)
+	}
+	check(all, 2, 0, alpha, beta)
+}
 
 func TestSeriesWithLooseNamesake(t *testing.T) {
 	root := t.TempDir()
