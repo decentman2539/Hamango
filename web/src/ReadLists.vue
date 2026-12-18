@@ -244,7 +244,7 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
   </template>
   <template v-else-if="selected">
     <RouterLink to="/shared-lists">← 共享书单</RouterLink>
-    <div class="row"><h1>{{selected.name}}</h1>
+    <div class="row list-title"><h1>{{selected.name}}</h1>
       <RouterLink :to="{path:'/library', query:{readList:String(selected.id)}}">在书架浏览</RouterLink>
       <a v-if="selected.count" :href="`/api/readlists/${selected.id}/cbl`" download>导出 CBL</a><div v-if="user?.admin && !editMode" class="actions">
       <button :disabled="busy" @click="editName=selected.name;editMode='rename'">重命名</button>
@@ -294,7 +294,8 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
 <style scoped>
 .wrap { overflow-wrap: anywhere; }
 .row { flex-wrap: wrap; gap: 8px 18px; }
-.row h1 { min-width: 0; }
+.row h1 { min-width: 0; margin:0; }
+.list-title { margin: 4px 0 12px; align-items:flex-end; }
 ol img { object-fit: contain; }
 a.primary { margin: 8px 0 16px; }
 .volume-field { min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 8px; }

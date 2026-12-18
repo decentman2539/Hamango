@@ -174,12 +174,17 @@ func Open(filename string) (*Volume, error) {
 	case ".epub":
 		return openEPUB(filename, 0)
 	default:
-		z, err := zip.OpenReader(filename)
+		z, file, err := openZIP(filename)
 		if err != nil {
 			return nil, err
 		}
-		v.closer = z
-		v.addZIP(&z.Reader)
+		v.closer = file
+		v.addZIP(z)
+		if len(v.Pages) == 0 {
+			err := noZIPPages(z, file)
+			v.Close()
+			return nil, err
+		}
 	}
 	return v.ordered()
 }

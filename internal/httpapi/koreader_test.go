@@ -74,7 +74,7 @@ func TestKOReaderSyncWithCopiesAcrossLibraries(t *testing.T) {
 		}
 	}
 	sync(1, 200)
-	if err := accounts.SetPermission(1, other.ID, true); err != nil {
+	if err := accounts.SetLibraryPermissions(1, map[string]bool{other.ID: true}); err != nil {
 		t.Fatal(err)
 	}
 	sync(2, 409)
@@ -88,11 +88,11 @@ func TestKOReaderSyncWithCopiesAcrossLibraries(t *testing.T) {
 			t.Fatalf("library %s: got page %d, want %d: %v", book.LibraryID, page, want, err)
 		}
 	}
-	if err := accounts.SetPermission(1, primary, false); err != nil {
+	if err := accounts.SetLibraryPermissions(1, map[string]bool{primary: false}); err != nil {
 		t.Fatal(err)
 	}
 	sync(2, 200)
-	if err := accounts.SetPermission(1, other.ID, false); err != nil {
+	if err := accounts.SetLibraryPermissions(1, map[string]bool{other.ID: false}); err != nil {
 		t.Fatal(err)
 	}
 	sync(1, 404)

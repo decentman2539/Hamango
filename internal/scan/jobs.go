@@ -271,10 +271,22 @@ func (j *Jobs) RecordStartup(started time.Time, report Report) error {
 
 func (j *Jobs) Wait() { j.workers.Wait() }
 
-func (j *Jobs) Recent(ctx context.Context) ([]Job, error) {
+const HistoryPageSize = 50
+
+// History counts and reads one page in the same snapshot, even during a new scan.
+func (j *Jobs) History(ctx context.Context, page int) ([]Job, int, error) {
+	tx, err := j.reads.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+	var total int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM scan_jobs").Scan(&total); err != nil {
+		return nil, 0, err
+	}
 	jobs := []Job{}
 	var report []byte
-	err := j.readRecent(ctx, "report", &report, func(status jobStatus) error {
+	err = j.readPage(ctx, tx, page, "report", &report, func(status jobStatus) error {
 		job := Job{jobStatus: status}
 		if err := json.Unmarshal(report, &job.Report); err != nil {
 			return err
@@ -282,22 +294,26 @@ func (j *Jobs) Recent(ctx context.Context) ([]Job, error) {
 		jobs = append(jobs, job)
 		return nil
 	})
-	return jobs, err
+	return jobs, total, err
 }
 
 // RecentSummaries keeps potentially large lists of file errors out of dashboard polls.
 func (j *Jobs) RecentSummaries(ctx context.Context) ([]JobSummary, error) {
 	jobs := []JobSummary{}
 	var issues int
-	err := j.readRecent(ctx, "COALESCE(json_array_length(report,'$.errors'),0)", &issues, func(status jobStatus) error {
+	err := j.readPage(ctx, j.reads, 1, "COALESCE(json_array_length(report,'$.errors'),0)", &issues, func(status jobStatus) error {
 		jobs = append(jobs, JobSummary{jobStatus: status, Issues: issues})
 		return nil
 	})
 	return jobs, err
 }
 
-func (j *Jobs) readRecent(ctx context.Context, column string, dest any, add func(jobStatus) error) error {
-	rows, err := j.reads.QueryContext(ctx, "SELECT id,state,started,finished,library_id,library_name,kind,directory,"+column+" FROM scan_jobs ORDER BY id DESC LIMIT 50")
+type jobReader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func (j *Jobs) readPage(ctx context.Context, db jobReader, page int, column string, dest any, add func(jobStatus) error) error {
+	rows, err := db.QueryContext(ctx, "SELECT id,state,started,finished,library_id,library_name,kind,directory,"+column+" FROM scan_jobs ORDER BY id DESC LIMIT ? OFFSET ?", HistoryPageSize, int64(page-1)*HistoryPageSize)
 	if err != nil {
 		return err
 	}

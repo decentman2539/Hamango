@@ -106,30 +106,31 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			w.WriteHeader(204)
 		}
 	})
-	mux.HandleFunc("PUT /api/readers/{user}/libraries/{library}", func(w http.ResponseWriter, r *http.Request) {
-		uid, e1 := strconv.ParseInt(r.PathValue("user"), 10, 64)
-		id := r.PathValue("library")
-		var allowed *bool
-		if e1 != nil || !catalog.ValidLibraryID(id) || json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&allowed) != nil || allowed == nil {
+	mux.HandleFunc("PATCH /api/readers/{user}/libraries", func(w http.ResponseWriter, r *http.Request) {
+		uid, err := strconv.ParseInt(r.PathValue("user"), 10, 64)
+		var values map[string]*bool
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10))
+		if err != nil || uid < 1 || decoder.Decode(&values) != nil || values == nil || decoder.Decode(new(any)) != io.EOF {
 			http.Error(w, "无效权限", 400)
 			return
 		}
-		sources, err := lib.Sources()
-		if err != nil {
-			obs.Fail(w, err, "无法读取书库", 500)
-			return
-		}
-		for _, source := range sources {
-			if source.ID == id {
-				if err := accounts.SetPermission(uid, id, *allowed); err != nil {
-					http.Error(w, "无法保存权限", 400)
-					return
-				}
-				w.WriteHeader(204)
+		changes := make(map[string]bool, len(values))
+		for id, allowed := range values {
+			if !catalog.ValidLibraryID(id) || allowed == nil {
+				http.Error(w, "无效权限", 400)
 				return
 			}
+			changes[id] = *allowed
 		}
-		http.NotFound(w, r)
+		err = accounts.SetLibraryPermissions(uid, changes)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			http.NotFound(w, r)
+		case err != nil:
+			obs.Fail(w, err, "无法保存权限", 500)
+		default:
+			w.WriteHeader(204)
+		}
 	})
 	mux.HandleFunc("GET /api/library/version", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -587,7 +588,12 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			http.Error(w, "需要管理员权限", 403)
 			return
 		}
-		history, err := jobs.Recent(r.Context())
+		page, valid := catalogPage(r.URL.Query())
+		if !valid {
+			http.Error(w, "页码无效", http.StatusBadRequest)
+			return
+		}
+		history, total, err := jobs.History(r.Context(), page)
 		if err != nil {
 			obs.Fail(w, err, "无法读取任务记录", 500)
 			return
@@ -610,6 +616,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			tasks = append(tasks, taskStatus{Job: task, LibraryRemoved: task.LibraryID != "" && !active[task.LibraryID]})
 		}
 		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("X-Total-Count", strconv.Itoa(total))
 		encodeJSON(w, tasks)
 	})
 	mux.HandleFunc("GET /api/books/{id}/contents", func(w http.ResponseWriter, r *http.Request) {

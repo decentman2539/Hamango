@@ -1,7 +1,6 @@
 package archive
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"errors"
@@ -47,17 +46,17 @@ func Analyze(path string) (Analysis, error) {
 	}
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".zip", ".cbz":
-		z, err := zip.OpenReader(path)
+		z, file, err := openZIP(path)
 		if err != nil {
 			return Analysis{}, err
 		}
-		defer z.Close()
+		defer file.Close()
 		// Catalog analysis needs the count and ComicInfo, not a sorted page index.
 		var volume Volume
 		var count int
-		volume.visitZIP(&z.Reader, func(member) { count++ })
+		volume.visitZIP(z, func(member) { count++ })
 		if count == 0 {
-			return Analysis{}, errNoPages
+			return Analysis{}, noZIPPages(z, file)
 		}
 		return volume.analysis(count), nil
 	}

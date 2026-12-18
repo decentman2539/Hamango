@@ -223,12 +223,12 @@ func TestPersonalMarks(t *testing.T) {
 	checkSeries(second, series, 0)
 	checkSeries(first, series+"&q=udi", 1)
 	checkSeries(first, series+"&tag=missing", 0)
-	if err := accounts.SetPermission(1, other.ID, true); err != nil {
+	if err := accounts.SetLibraryPermissions(1, map[string]bool{other.ID: true}); err != nil {
 		t.Fatal(err)
 	}
 	request(first, "PUT", hiddenRef, "", 204)
 	checkSeries(first, series, 2)
-	if err := accounts.SetPermission(1, other.ID, false); err != nil {
+	if err := accounts.SetLibraryPermissions(1, map[string]bool{other.ID: false}); err != nil {
 		t.Fatal(err)
 	}
 	checkSeries(first, series, 1)
@@ -250,7 +250,7 @@ func TestPersonalMarks(t *testing.T) {
 	overview(first, false, false)
 	request(first, "PUT", later+"/"+book.ID, "", 204)
 	overview(first, false, true)
-	if err := accounts.SetPermission(1, other.ID, true); err != nil {
+	if err := accounts.SetLibraryPermissions(1, map[string]bool{other.ID: true}); err != nil {
 		t.Fatal(err)
 	}
 	request(first, "PUT", favorite, mixed, 204)
@@ -270,7 +270,7 @@ func TestPersonalMarks(t *testing.T) {
 	if card := list(first, "later", 1)[0]; card.ID != book.ID || !card.Completed {
 		t.Fatal(card)
 	}
-	if err := accounts.SetPermission(1, other.ID, false); err != nil {
+	if err := accounts.SetLibraryPermissions(1, map[string]bool{other.ID: false}); err != nil {
 		t.Fatal(err)
 	}
 	if card := list(first, "favorite", 1)[0]; card.ID != book.ID {
@@ -281,7 +281,7 @@ func TestPersonalMarks(t *testing.T) {
 	request(first, "DELETE", favorite+"/"+book.ID, "", 204)
 	request(first, "DELETE", favorite+"/"+book.ID, "", 204)
 	overview(first, false, true)
-	if err := accounts.SetPermission(1, other.ID, true); err != nil {
+	if err := accounts.SetLibraryPermissions(1, map[string]bool{other.ID: true}); err != nil {
 		t.Fatal(err)
 	}
 	if card := list(first, "favorite", 1)[0]; card.ID != hidden {

@@ -121,7 +121,7 @@ func describePersonal(paths *apiPaths) {
 	}
 	g.add("POST logout", sessionOnly, "退出登录", "", nil, 204, "结束当前会话")
 	g.add("PUT me/password", member, "修改本人密码", "", object{"current": "OLD_PASSWORD", "replacement": "NEW_PASSWORD"}, 204, "密码已修改，请重新登录")
-	g.add("GET me/api-keys", sessionOnly, "列出个人 API 密钥", "", nil, 200, "仅返回 id、label 和可用时的创建时间 createdAt（Unix 秒）").example([]object{{"id": 1, "label": "平板阅读器", "createdAt": 1767225600}})
+	g.add("GET me/api-keys", sessionOnly, "列出个人 API 密钥", "", nil, 200, "仅当前账号。createdAt 为创建时间（Unix 秒）。有调用时 recent 按完成时间倒序列出本次服务启动以来最近 20 次通过密钥认证的请求，包含 at（Unix 毫秒）、route（方法和路由模板）、status（未响应时为 0）及 result（处理结果）。撤销或重启后清空").example([]object{{"id": 1, "label": "平板阅读器", "createdAt": 1767225600, "recent": []object{{"at": int64(1767225700123), "route": "GET /api/books/{id}/cover", "status": 200, "result": "ok"}}}})
 	g.add("POST me/api-keys", sessionOnly, "创建 API 密钥", "", object{"label": "平板阅读器"}, 201, "id、label、createdAt 和一次性明文 key。名称为 1–128 字节")
 	g.add("DELETE me/api-keys/{id}", sessionOnly, "撤销 API 密钥", "", nil, 204, "密钥立即失效")
 }
@@ -173,7 +173,9 @@ func describeAdministration(paths *apiPaths) {
 	op = g.add("POST library/scan", adminOnly, "发起扫描、元数据刷新或分析", "library directory kind retryFailed", nil, 202, "返回后台任务 id，请在 GET /api/tasks 按 id 查询结果。指定 directory 时，目录不存在、无法读取或经过符号链接会使任务失败，不会扩大扫描范围")
 	op["responses"].(object)["404"] = object{"description": "书库不存在"}
 	op["responses"].(object)["409"] = object{"description": "已有扫描任务，请稍后重试"}
-	g.add("GET tasks", adminOnly, "查询后台任务", "", nil, 200, "最近 50 个任务，按 id 降序。单库任务含 libraryId，指定子目录时含 directory。state 为 running、done、warning、failed 或 interrupted。warning 表示存在异常，查看 report.errors 并按 source 核对目标卷册").example([]object{{"id": 3, "libraryId": "A0000001", "libraryName": "漫画", "directory": "作者/星海", "state": "done", "started": int64(1800000000000), "finished": int64(1800000000150), "report": object{"directories": 1, "books": 2, "opened": 1, "errors": []string{}}}})
+	op = g.add("GET tasks", adminOnly, "查询后台任务", "page", nil, 200, "按 id 降序返回任务数组，每页 50 条，超出范围返回空数组。响应头 X-Total-Count 给出全部任务条数。单库任务含 libraryId，指定子目录时含 directory。state 为 running、done、warning、failed 或 interrupted。warning 表示存在异常，查看 report.errors 并按 source 核对目标卷册")
+	op["responses"].(object)["200"].(object)["headers"] = object{"X-Total-Count": object{"description": "任务总数", "schema": object{"type": "integer", "minimum": 0}}}
+	op.example([]object{{"id": 3, "libraryId": "A0000001", "libraryName": "漫画", "directory": "作者/星海", "state": "done", "started": int64(1800000000000), "finished": int64(1800000000150), "report": object{"directories": 1, "books": 2, "opened": 1, "errors": []string{}}}})
 	dashboard := g.add("GET admin/dashboard", adminOnly, "查看服务器看板", "", nil, 200,
 		"管理员快照，private, no-store。时间戳为 Unix 毫秒，容量为字节。libraries 含服务端目录 path 及已发布的卷册、目录系列、原始页数和文件大小。cache 为磁盘图片库大小与预热状态。tasks 为最近 50 项，指定子目录时含 directory，issues 是报错条数，运行中可带 progress，跨库扫描按当前书库显示进度。"+
 			"process 含运行秒数、Go 堆对象、协程数和近 5 分钟的 10 秒采样。单核 CPU 为 100%，缺失指标省略。memory 对应最新样本，source 为 smaps 时返回匿名、可执行文件和其他映射，合计为该样本的 RSS。smaps_rollup 仅给总量，statm 为近似总量，unavailable 表示无数据。"+
@@ -201,6 +203,7 @@ func describeAdministration(paths *apiPaths) {
 	g = apiGroup{paths, "读者管理"}
 	g.add("GET readers", adminOnly, "列出读者及权限", "", nil, 200, "读者信息数组")
 	g.add("PUT readers/{user}/download", adminOnly, "设置读者下载权限", "", true, 204, "true 允许下载，false 禁止下载")
-	g.add("PUT readers/{user}/libraries/{library}", adminOnly, "设置读者书库权限", "", true, 204, "true 允许访问，false 禁止访问")
+	permissions := g.add("PATCH readers/{user}/libraries", adminOnly, "原子更新读者书库权限", "", object{"A0000001": true, "B0000002": false}, 204, "请求体为书库 ID 到布尔值的增量映射，true 允许访问，false 禁止访问；未指定的书库不变，空对象不修改。仅可修改读者，任一库号无效或保存失败时全部回滚；全选需明确列出当前库号，不自动授权未来书库")
+	permissions["requestBody"].(object)["content"].(object)["application/json"].(object)["schema"] = object{"type": "object", "additionalProperties": object{"type": "boolean"}}
 	g.add("PUT readers/{user}/password", adminOnly, "重置读者密码", "", object{"replacement": "NEW_PASSWORD"}, 204, "已重置密码").conflict()
 }

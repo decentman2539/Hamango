@@ -32,6 +32,17 @@ func records(t *testing.T, buf *bytes.Buffer, event string) []map[string]any {
 	return result
 }
 
+func TestArchiveDiagnosisDoesNotLeakFileName(t *testing.T) {
+	for _, message := range []string{"压缩包仅含视频，没有漫画页", "ZIP 目录与文件头不一致，请检查归档"} {
+		if got := failure(errors.New(message), "")[0].Value.String(); got != message {
+			t.Errorf("missing archive cause: %s", got)
+		}
+		if got := failure(errors.New("private.cbz: "+message), "")[0].Value.String(); got != "internal" {
+			t.Error("unexpected disclosure", got)
+		}
+	}
+}
+
 func TestCorruptDeflateCause(t *testing.T) {
 	var out bytes.Buffer
 	stop := Start(&out, "debug")

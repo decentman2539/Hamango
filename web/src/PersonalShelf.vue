@@ -103,14 +103,15 @@ async function remove(id:string) {
 <template>
   <div class="wrap" :class="{'shelf-ready':!!result}">
     <div class="row personal-heading">
-      <div class="heading"><h1>{{mark.title}}</h1><span v-if="result" class="shelf-count">{{result.total}} {{favorite?'项':'本'}}</span></div>
-      <template v-if="favorite">
-        <div class="types" role="group" aria-label="收藏类型">
+      <div class="catalog-heading">
+        <h1>{{mark.title}}</h1>
+        <span v-if="result" class="shelf-count">{{result.total}} {{favorite?'项':'本'}}</span>
+        <div v-if="favorite" class="types" role="group" aria-label="收藏类型">
           <label><input type="checkbox" :checked="only!=='series'" :disabled="only==='book'" @change="toggleType('book')">卷册</label>
           <label><input type="checkbox" :checked="only!=='book'" :disabled="only==='series'" @change="toggleType('series')">系列</label>
         </div>
-        <MixedSearch collections label="搜索我的收藏" placeholder="书名、系列或标签"/>
-      </template>
+      </div>
+      <MixedSearch v-if="favorite" collections label="搜索我的收藏" placeholder="书名、系列或标签"/>
       <label v-else><Search :size="16" aria-hidden="true"/><input v-model="search" type="search" placeholder="搜索书名" :aria-label="'搜索'+mark.title"></label>
     </div>
     <p v-if="saveError" role="alert">{{saveError}}</p>
@@ -151,9 +152,6 @@ async function remove(id:string) {
 </template>
 <style scoped>
 .personal-heading {flex-wrap:wrap;gap:10px}
-h1 {margin:0}
-.heading {display:flex;align-items:baseline;gap:10px}
-.shelf-count {font-size:14px;color:var(--text-muted)}
 label {display:flex;align-items:center;position:relative;margin:0;max-width:100%;color:var(--text-muted)}
 label svg {position:absolute;left:10px;pointer-events:none}
 .types {display:flex;gap:14px;align-items:center}
@@ -165,4 +163,5 @@ input[type=search] {padding-left:32px;width:clamp(140px,22vw,260px);min-width:0}
 .marked-book button {position:absolute;top:12px;left:12px;width:34px;height:34px;padding:0;display:grid;place-items:center;color:var(--accent);background:#10131ddd;border:1px solid #ffffff26;border-radius:50%}
 .marked-book button.favorite {color:#ff8999}
 .marked-book button:hover {background:#292d37}
+@media(max-width:420px){.catalog-heading {gap:6px}.catalog-heading h1 {font-size:22px}.types {gap:8px}}
 </style>

@@ -105,7 +105,7 @@ func TestLibraryPaths(t *testing.T) {
 		}
 		keys = append(keys, key.Secret)
 	}
-	if err := accounts.SetPermission(2, library, true); err != nil {
+	if err := accounts.SetLibraryPermissions(2, map[string]bool{library: true}); err != nil {
 		t.Fatal(err)
 	}
 	lists, err := catalog.NewReadLists(db)

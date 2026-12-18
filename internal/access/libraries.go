@@ -58,17 +58,31 @@ func (a *Accounts) Readers() ([]User, error) {
 	return users, nil
 }
 
-func (a *Accounts) SetPermission(user int64, library string, allowed bool) error {
-	result, err := a.db.Exec(`INSERT INTO library_permissions(user_id,library_id,allowed) SELECT id,?,? FROM users WHERE id=? AND admin=0
- ON CONFLICT(user_id,library_id) DO UPDATE SET allowed=excluded.allowed`, library, allowed, user)
+func (a *Accounts) SetLibraryPermissions(user int64, changes map[string]bool) error {
+	tx, err := a.db.Begin()
 	if err != nil {
 		return err
 	}
-	n, err := result.RowsAffected()
-	if err == nil && n == 0 {
-		return sql.ErrNoRows
+	defer tx.Rollback()
+	var id int64
+	if err := tx.QueryRow("SELECT id FROM users WHERE id=? AND admin=0", user).Scan(&id); err != nil {
+		return err
 	}
-	return err
+	for library, allowed := range changes {
+		result, err := tx.Exec(`INSERT INTO library_permissions(user_id,library_id,allowed) SELECT ?,id,? FROM library_roots WHERE id=?
+ ON CONFLICT(user_id,library_id) DO UPDATE SET allowed=excluded.allowed`, user, allowed, library)
+		if err != nil {
+			return err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return sql.ErrNoRows
+		}
+	}
+	return tx.Commit()
 }
 
 func (a *Accounts) SetDownload(user int64, allowed bool) error {

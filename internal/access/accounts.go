@@ -14,6 +14,7 @@ import (
 )
 
 type User struct {
+	KeyID       int64           `json:"-"`
 	ID          int64           `json:"id"`
 	Email       string          `json:"email"`
 	Permissions map[string]bool `json:"permissions,omitempty"`
@@ -110,12 +111,12 @@ func (a *Accounts) Login(email, password string) (string, error) {
 }
 func (a *Accounts) Resolve(token string) (User, error) {
 	digest := sha256.Sum256([]byte(token))
-	return a.readUser(a.credentials.QueryRow("SELECT u.id,u.email,u.admin,u.download FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.hash=? AND s.expires>?", digest[:], time.Now().Unix()))
+	return a.readUser(a.credentials.QueryRow("SELECT u.id,u.email,u.admin,u.download,0 FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.hash=? AND s.expires>?", digest[:], time.Now().Unix()))
 }
 
 func (a *Accounts) readUser(row *sql.Row) (User, error) {
 	var u User
-	err := row.Scan(&u.ID, &u.Email, &u.Admin, &u.Download)
+	err := row.Scan(&u.ID, &u.Email, &u.Admin, &u.Download, &u.KeyID)
 	if err == nil && !u.Admin {
 		u.Permissions, err = readPermissions(a.credentials, u.ID)
 	}

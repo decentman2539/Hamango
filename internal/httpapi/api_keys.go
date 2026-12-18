@@ -15,19 +15,27 @@ import (
 
 func requestUser(accounts *access.Accounts, r *http.Request) (access.User, error) {
 	if key := r.Header.Get("X-API-Key"); key != "" {
-		return accounts.ResolveKey(key)
+		return keyUser(accounts, r, key, "")
 	}
 	if email, key, ok := r.BasicAuth(); ok && opdsCredentialRequest(r) {
-		user, err := accounts.ResolveKey(key)
-		if err != nil {
-			return access.User{}, err
-		}
-		if !strings.EqualFold(user.Email, email) {
+		if email == "" {
 			return access.User{}, sql.ErrNoRows
 		}
-		return user, nil
+		return keyUser(accounts, r, key, email)
 	}
 	return accounts.Resolve(sessionToken(r))
+}
+
+func keyUser(accounts *access.Accounts, r *http.Request, key, email string) (access.User, error) {
+	user, err := accounts.ResolveKey(key)
+	if err != nil {
+		return access.User{}, err
+	}
+	if email != "" && !strings.EqualFold(user.Email, email) {
+		return access.User{}, sql.ErrNoRows
+	}
+	obs.TrackKey(r.Context(), user.KeyID)
+	return user, nil
 }
 
 func opdsCredentialRequest(r *http.Request) bool {
@@ -54,7 +62,17 @@ func registerAPIKeys(mux routes, accounts *access.Accounts) {
 		status := http.StatusOK
 		switch r.Method {
 		case http.MethodGet:
-			data, err = accounts.Keys(user.ID)
+			var keys []access.APIKey
+			keys, err = accounts.Keys(user.ID)
+			type keyInfo struct {
+				access.APIKey
+				Recent []obs.KeyCall `json:"recent,omitempty"`
+			}
+			list := make([]keyInfo, len(keys))
+			for i, key := range keys {
+				list[i] = keyInfo{key, obs.RecentKeyCalls(key.ID)}
+			}
+			data = list
 		case http.MethodPost:
 			var input struct{ Label string }
 			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048)).Decode(&input) != nil {
@@ -70,6 +88,9 @@ func registerAPIKeys(mux routes, accounts *access.Accounts) {
 				return
 			}
 			err = accounts.DeleteKey(user.ID, id)
+			if err == nil {
+				obs.ForgetKey(id)
+			}
 			status = http.StatusNoContent
 		}
 		switch {

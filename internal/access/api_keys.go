@@ -68,5 +68,5 @@ func (a *Accounts) DeleteKey(user, id int64) error {
 }
 func (a *Accounts) ResolveKey(secret string) (User, error) {
 	hash := sha256.Sum256([]byte(secret))
-	return a.readUser(a.credentials.QueryRow("SELECT u.id,u.email,u.admin,u.download FROM users u JOIN api_keys k ON k.user_id=u.id WHERE k.hash=?", hash[:]))
+	return a.readUser(a.credentials.QueryRow("SELECT u.id,u.email,u.admin,u.download,k.id FROM users u JOIN api_keys k ON k.user_id=u.id WHERE k.hash=?", hash[:]))
 }

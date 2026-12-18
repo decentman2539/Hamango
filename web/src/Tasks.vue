@@ -1,8 +1,11 @@
 <script setup lang="ts">
 import LoadingIndicator from './LoadingIndicator.vue'
 import {RefreshCw} from '@lucide/vue'
-import {computed, onMounted, onUnmounted, ref} from 'vue'
-import {recentTasks, scan, scanning, scanStateLabels, taskProgress, taskTitle, type ScanJob} from './library'
+import {computed, ref, watch} from 'vue'
+import {useRoute, useRouter} from 'vue-router'
+import CatalogPagination from './CatalogPagination.vue'
+import {routePage} from './pagination'
+import {taskPage, taskPageSize, scan, scanning, scanStateLabels, taskProgress, taskTitle, type ScanJob} from './library'
 import {user} from './session'
 
 const reasonLabels: Record<string, string> = {
@@ -37,30 +40,51 @@ const tasks = ref<ScanJob[]>([])
 const scanActive = computed(() => scanning.value || tasks.value.some(task => task.state === 'running'))
 const error = ref('')
 const loaded = ref(false)
-let timer: ReturnType<typeof setTimeout>
-const request = new AbortController()
+const route = useRoute(), router = useRouter()
+const page = computed(() => routePage(route.query.page))
+const total = ref(0)
+const pages = computed(() => Math.ceil(total.value / taskPageSize))
+const first = computed(() => (page.value - 1) * taskPageSize + 1)
 
-async function refresh() {
-  try {
-    tasks.value = await recentTasks(false, request.signal)
-    error.value = ''
-  } catch {
-    if (!request.signal.aborted) error.value = '无法读取后台任务'
-  } finally {
-    if (!request.signal.aborted) {
-      loaded.value = true
-      timer = setTimeout(refresh, 2000)
+watch([page, user], ([number, owner], _, cleanup) => {
+  tasks.value = []
+  loaded.value = false
+  error.value = ''
+  if (!owner?.admin) return
+  const request = new AbortController()
+  let timer: ReturnType<typeof setTimeout>
+  cleanup(() => {
+    request.abort()
+    clearTimeout(timer)
+  })
+  async function refresh() {
+    try {
+      const result = await taskPage(number, request.signal)
+      if (request.signal.aborted) return
+      total.value = result.total
+      if (number > Math.max(1, pages.value)) {
+        await router.replace({query:{...route.query, page:pages.value > 1 ? String(pages.value) : undefined}})
+        return
+      }
+      tasks.value = result.items
+      error.value = ''
+    } catch {
+      if (!request.signal.aborted) error.value = '无法读取后台任务'
+    } finally {
+      if (!request.signal.aborted) {
+        loaded.value = true
+        // Keep older pages still while the administrator is reading a report.
+        if (number === 1 || error.value) timer = setTimeout(refresh, 2000)
+      }
     }
   }
-}
+  void refresh()
+}, {immediate:true})
 
-onMounted(() => {
-  if (user.value?.admin) refresh()
-})
-onUnmounted(() => {
-  request.abort()
-  clearTimeout(timer)
-})
+function startScan(task?:ScanJob) {
+  if (page.value !== 1) void router.push({query:{...route.query,page:undefined}})
+  void scan(!!task, task?.libraryId, task?.kind, task?.directory)
+}
 </script>
 
 <template>
@@ -68,8 +92,10 @@ onUnmounted(() => {
     <div v-if="!user?.admin" class="empty-state">需要管理员权限</div>
     <template v-else>
       <div class="tasks-toolbar">
-        <span class="tasks-count">{{ tasks.length }} 条任务记录</span>
-        <button type="button" class="primary" :disabled="scanActive" @click="scan()">
+        <span class="tasks-count">
+          <template v-if="loaded && !error">共 {{ total }} 条任务记录<template v-if="pages > 1"> · 第 {{ first }}–{{ first + tasks.length - 1 }} 条</template></template>
+        </span>
+        <button type="button" class="primary" :disabled="scanActive" @click="startScan()">
           <RefreshCw :size="15" aria-hidden="true"/>
           {{ scanActive ? '扫描中…' : '扫描全部书库' }}
         </button>
@@ -79,49 +105,53 @@ onUnmounted(() => {
       <p v-else-if="loaded && !tasks.length" class="empty-state">暂无扫描记录</p>
       <LoadingIndicator v-else-if="!loaded && !tasks.length" label="正在加载任务"/>
 
-      <div v-else-if="tasks.length" class="tasks-list">
-        <div v-for="task in tasks" :key="task.id" class="task-row" :class="'state-' + task.state">
-          <div class="task-main">
-            <span class="status-pill" :class="'pill-' + task.state">{{ scanStateLabels[task.state] }}</span>
-            <strong class="task-name">{{ taskTitle(task) }}</strong>
-            <span class="task-id">#{{ task.id }}</span>
+      <template v-else-if="tasks.length">
+        <CatalogPagination top :page="page" :pages="pages" label="任务分页"/>
+        <div class="tasks-list">
+          <div v-for="task in tasks" :key="task.id" class="task-row" :class="'state-' + task.state">
+            <div class="task-main">
+              <span class="status-pill" :class="'pill-' + task.state">{{ scanStateLabels[task.state] }}</span>
+              <strong class="task-name">{{ taskTitle(task) }}</strong>
+              <span class="task-id">#{{ task.id }}</span>
+            </div>
+
+            <div class="task-metrics">
+              <template v-if="task.progress">
+                <span class="metric-chip metric-active">{{ taskProgress(task.progress) }}</span>
+                <progress v-if="task.progress.phase === 'archives'" class="inline-progress" :value="task.progress.processed" :max="task.progress.total"/>
+              </template>
+
+              <template v-else-if="task.state === 'done' || task.state === 'warning'">
+                <span class="metric-chip">共 <b>{{ task.report.books }}</b> 本</span>
+                <span v-if="task.report.directories" class="metric-chip"><b>{{ task.report.directories }}</b> 目录</span>
+                <span class="metric-chip" :class="{'metric-highlight': task.report.opened > 0}">
+                  解析 <b>{{ task.report.opened }}</b> 归档
+                </span>
+                <span v-for="reason in reasonChips(task.report)" :key="reason" class="metric-chip metric-reason">{{ reason }}</span>
+              </template>
+
+              <span v-if="task.libraryRemoved" class="metric-chip metric-muted">书库已移除</span>
+              <button
+                v-else-if="['warning', 'failed', 'interrupted'].includes(task.state)"
+                type="button"
+                class="btn-xs"
+                :disabled="scanActive"
+                @click="startScan(task)"
+              >重试</button>
+            </div>
+
+            <div class="task-time">
+              <span v-if="formatDuration(task)" class="duration-badge">{{ formatDuration(task) }}</span>
+              <time :title="new Date(task.started).toLocaleString()">{{ formatTime(task.started) }}</time>
+            </div>
+
+            <ul v-if="task.report.errors?.length" class="task-errors">
+              <li v-for="(detail, i) in task.report.errors" :key="i">{{ detail }}</li>
+            </ul>
           </div>
-
-          <div class="task-metrics">
-            <template v-if="task.progress">
-              <span class="metric-chip metric-active">{{ taskProgress(task.progress) }}</span>
-              <progress v-if="task.progress.phase === 'archives'" class="inline-progress" :value="task.progress.processed" :max="task.progress.total"/>
-            </template>
-
-            <template v-else-if="task.state === 'done' || task.state === 'warning'">
-              <span class="metric-chip">共 <b>{{ task.report.books }}</b> 本</span>
-              <span v-if="task.report.directories" class="metric-chip"><b>{{ task.report.directories }}</b> 目录</span>
-              <span class="metric-chip" :class="{'metric-highlight': task.report.opened > 0}">
-                解析 <b>{{ task.report.opened }}</b> 归档
-              </span>
-              <span v-for="reason in reasonChips(task.report)" :key="reason" class="metric-chip metric-reason">{{ reason }}</span>
-            </template>
-
-            <span v-if="task.libraryRemoved" class="metric-chip metric-muted">书库已移除</span>
-            <button
-              v-else-if="['warning', 'failed', 'interrupted'].includes(task.state)"
-              type="button"
-              class="btn-xs"
-              :disabled="scanActive"
-              @click="scan(true, task.libraryId, task.kind, task.directory)"
-            >重试</button>
-          </div>
-
-          <div class="task-time">
-            <span v-if="formatDuration(task)" class="duration-badge">{{ formatDuration(task) }}</span>
-            <time :title="new Date(task.started).toLocaleString()">{{ formatTime(task.started) }}</time>
-          </div>
-
-          <ul v-if="task.report.errors?.length" class="task-errors">
-            <li v-for="(detail, i) in task.report.errors" :key="i">{{ detail }}</li>
-          </ul>
         </div>
-      </div>
+        <CatalogPagination :page="page" :pages="pages" label="任务分页"/>
+      </template>
     </template>
   </section>
 </template>

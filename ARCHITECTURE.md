@@ -30,15 +30,15 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 
 | 位置 | 负责的规则与数据 | 谁来调用 |
 | --- | --- | --- |
-| `internal/observability/` | 结构化日志、请求号、静态路由、响应计量、错误分类与栈、限流、分钟汇总和进程采样 | cmd 启停日志和进程采样并包住 HTTP 服务。httpapi、scan、catalog、archive、reader 在已有处理入口报告结果和计时。该包不调用业务模块，不写业务数据库 |
+| `internal/observability/` | 结构化日志、请求号、静态路由、响应计量、错误分类与栈、限流、分钟汇总、按密钥保留的近期请求和进程采样 | cmd 启停日志和进程采样并包住 HTTP 服务。httpapi、scan、catalog、archive、reader 在已有处理入口报告结果和计时。该包不调用业务模块，不写业务数据库 |
 | `web/src/ServerDashboard.vue`、`serverDashboard.ts`、`internal/httpapi/server_dashboard.go` | 管理员服务器看板。LibraryDistribution、ServerResources、ServerTraffic 和 ServerTasks 展示同一份快照 | Vue 在可见时轮询。httpapi 鉴权后读取 catalog.LibraryStats、scan.Jobs.RecentSummaries、reader.Covers.CacheStatus 和 observability 的进程与路由统计。仅管理员快照附书库路径。提前拒绝请求通过 observability.TraceRejectedRoute 查注册模板。 |
 | `internal/catalog/index_memory.go`、`internal/reader/reading_image.go`、`internal/observability/process_linux.go` | 索引与缓存的估算用量，进程常驻内存的实测构成 | catalog 在书目、标签与推荐索引发布时维护用量，Library.IndexMemory 读取已发布数值。reader.Covers.MemoryCache 复用图片缓冲区容量与 archive.IdleIndexBytes。observability 每 10 秒采集进程映射，独立于看板请求。 |
 | `web/src/diagnostics.ts`、`internal/httpapi/diagnostics.go` | 同源资源加载和分页阅读中每张图片解码的异常、慢样本 | main 和 ComicPage 采样，已登录接口校验类别、时间和请求号，再写入诊断日志。 |
 | `scripts/export_komga.py`、`cmd/import-komga/` | 从 Komga 只读导出 JSON Lines，提供离线预览、导入和词典安装参数 | 管理员在数据库所在主机导出，在本地调用 catalog 导入 |
 | `scripts/samples.py` | 用固定标题和页数绘制 PNG，打包为本地 CBZ | 开发者在启动前运行 |
 | `internal/catalog/` | 书库、系列、稳定的书籍 ID、按书库和完整 SHA-256 唯一匹配移动文件，持久化卷册最后路径与摘要、按完整摘要分组重复卷册、手工标签、有序阅读列表、按书库区分系列的合集。缓存文档标识并按书库权限匹配设备文件。维护书目写入、标签补全、筛选、排序、分页、计数及相应的存储查询 | 基准命令和 HTTP 查询书目，扫描模块调用其写入入口 |
-| `internal/scan/` | 目录变化、后台扫描调度、任务合并、重试和 SQLite 任务记录 | 扫描入口或后台任务调用，文件变化通过 catalog 登记 |
-| `internal/archive/` | 文件版本、阅读目录与尺寸缓存，分析 ZIP、CBZ、RAR、CBR、PDF 和含图像或正文章节的 EPUB，确定页序和页面方向、计算 KOReader 文档标识、读取原图或渲染 PDF 页面 | scan、catalog、HTTP 和阅读流程共用文件版本规则，扫描分析与阅读共用归档读取行为 |
+| `internal/scan/` | 目录变化、后台扫描调度、任务合并、重试和 SQLite 任务记录。Jobs.History 在同一读事务中取总数和当前页，与看板的 RecentSummaries 共用分页读取 | 扫描入口或后台任务调用，文件变化通过 catalog 登记 |
+| `internal/archive/` | 文件版本、阅读目录与尺寸缓存，分析 ZIP、CBZ、RAR、CBR、PDF 和含图像或正文章节的 EPUB，确定页序和页面方向、计算 KOReader 文档标识、读取原图或渲染 PDF 页面 | scan、catalog、HTTP 和阅读流程共用文件版本规则，扫描分析与阅读共用归档读取行为。zip_diagnostics.go 仅对无页 ZIP 有界核对本地文件头和视频条目 |
 | `internal/reader/` | 页面与封面交付、缩略图缓存失效、按用户和书籍保存进度、按用户保存阅读设置 | 阅读接口调用，书籍身份取自 catalog，页面取自 archive |
 | `internal/reader/image_cache.go`、`cache_migrate.go` | 图片库生命周期、旧图迁移、统计、清理和回收 | cmd 创建 Covers。管理操作按主库 volume_identity 限定卷册。书库和离线卷册删除沿用原清理入口 |
 | `internal/reader/cover_store.go`、`cover_warm.go` | 核对 cover_state，按需读取 cover_images 中的封面、书卡或完整首页 | cmd 注入当前书目查询。前台请求与预热共用渲染预算和发布逻辑，发布前核对版本、选页及清理代次 |
@@ -69,12 +69,13 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/catalog/ad_pages.go`、`internal/httpapi/ad_pages.go`、`web/src/bookDetail.ts` | 保存每本书确认的原始页号和文件版本，按已有采样给出其他书的广告建议 | HTTP 调用 Library 和 Tags。索引按正文窗口取原页，封面预热与交付共用 Library.CoverSource。详情、预览、封面选页和阅读器共用 pageOrder，保存书签前转换回原页。 |
 | `web/src/PageExplorer.vue`、`PageThumbnail.vue`、`previewWindow.ts` | 选页弹窗滚动定位当前页、长按多选和广告标记。详情和弹窗按可见行及上下各一行加载 | BookPreviews 和 PageExplorer 共用 previewWindow 与 PageThumbnail。每张图独立管理重试和取消 |
 | `web/src/Reader.vue`、`PageSlider.vue` | Reader 管理手势与页序，PageSlider 管理拖动期间的目标页、缩略图和取消 | 使用 Reader 的逻辑页到原页映射。释放后才调用 goToPage，浏览缩略图不写进度。 |
-| `web/src/ShelfSort.vue`、`CatalogPagination.vue` | 系列与卷册排序、上下分页、跳页和键盘导航 | 排序值由页面写入路由，分页保留已有查询参数，历史记录用 hasNext |
+| `web/src/ShelfSort.vue`、`CatalogPagination.vue` | 系列与卷册排序、上下分页、跳页和键盘导航 | 排序值由页面写入路由，书架、收藏、合集、重复卷册、书单及任务共用页码和跳页控件，保留查询参数与焦点。阅读历史用 hasNext |
 | `web/src/ReadBadge.vue`、`readStatus.ts` | 封面已读角标、读取进度、等待进度写入 | 书架和首页由 catalog 在列表中返回当前账号的完成状态，详情以 overview=1 一并获取当前用户进度和下载权限 |
 | `web/src/MetadataValues.vue`、`BookTagEditor.vue` | 系列多值字段与卷册标签输入、逐项增删 | SeriesMetadata 保存题材和别名。BookTags 展示全部筛选链接，BookTagEditor 通过 bookEdits 仅提交标签差量 |
 | `internal/httpapi/openapi*.go`、`web/docs.html`、`web/src/docs.ts`、`web/src/ApiDocs.vue` | 原生接口的权限、参数、示例和响应说明 | 账号层公开 `GET /api/docs` 和 `GET /api/openapi.json`。独立入口不启动主应用和会话加载，和密钥页共用 ApiDocs。Go 生成与账号和主机无关的 OpenAPI，路由测试核对两层注册的方法和路径。Vue 在本地检索并按当前站点生成示例。 |
-| `web/src/ApiKeys.vue`、`CopyButton.vue`、`internal/httpapi/api_keys.go` | 设备密钥和客户端连接地址 | 登录会话管理当前账号密钥，access 验证散列。通用复制按钮处理公开地址和示例。一次性密钥只保留在当前页面的创建结果中 |
+| `web/src/ApiKeys.vue`、`CopyButton.vue`、`internal/httpapi/api_keys.go` | 设备密钥和客户端连接地址 | 登录会话管理当前账号密钥，access 验证散列。httpapi 仅在密钥认证成功后传递内部密钥编号，observability 在 HTTP 请求结束时写入最多 20 项的内存环形缓冲区。列表按本账号密钥读取，撤销时移除。通用复制按钮处理公开地址和示例。一次性密钥只保留在当前页面的创建结果中 |
 | `internal/httpapi/book_navigation.go`、`shelf.go` | 正文页、同卷版本、书架与阅读历史的分页输出 | 调用 catalog 的 BodyPages、Editions、Shelf 和 ReadingCards。版本和推荐复用可读范围内的聚簇，元数据展开仅批量查当页标签。按路径查询由 shelfSelection 从 volume_identity 的库号和路径索引查在线书架，标签仅筛选命中卷册。HTTP 逐卷核对查询时的路径与 Library.Lookup。 |
+| `web/src/Users.vue`、`ReaderLibrarySelect.vue`、`internal/access/libraries.go` | 读者书库权限与可搜索的多选下拉框 | Users 计算授权差量，经 httpapi 的 PATCH 一次提交。access 在单次事务中验证读者和每个库号并写入。管理员固定拥有全部权限。 |
 | `internal/access/` | 用户身份和可访问的书库范围 | 需要鉴权的入口从这里取得范围，再传给业务查询 |
 | `internal/httpapi/`、`cmd/<命令>/` | HTTP 参数、响应与错误映射，程序装配和命令行参数 | 把请求交给业务包。基准命令直接调用被测查询，另测 HTTP 开销 |
 | `web/` | 书架、筛选 URL、浏览器列表缓存与滚动恢复 | 页面共享筛选状态和 API 调用入口，按用户和书库隔离缓存 |

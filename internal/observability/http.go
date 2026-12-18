@@ -62,6 +62,7 @@ func TraceRejectedRoute(r *http.Request, handlers ...http.Handler) {
 
 type traceKey struct{}
 type trace struct {
+	key              *keyCalls
 	id, route, cache string
 	fields           []slog.Attr
 }
@@ -234,6 +235,13 @@ func (l *logger) finish(w *response, r *http.Request, t *trace, p any) {
 	}
 	l.mu.Lock()
 	l.advance(now)
+	if t.key != nil && strings.Contains(t.route, " ") && t.route != "GET /" {
+		route := t.route
+		if r.Method == http.MethodHead {
+			route = "HEAD " + strings.TrimPrefix(route, "GET ")
+		}
+		t.key.add(KeyCall{At: now.UnixMilli(), Route: route, Status: w.status, Result: result})
+	}
 	s := l.totals[t.route]
 	if s == nil {
 		s = &summary{}

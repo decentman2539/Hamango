@@ -21,7 +21,7 @@ function started(at:number) {
 </script>
 
 <template>
-  <section class="panel">
+  <section class="panel tasks">
     <div class="panel-heading">
       <h2><RouterLink to="/tasks" title="查看全部任务">后台任务<ChevronRight :size="16" aria-hidden="true"/></RouterLink></h2>
       <span v-if="tasks.length" title="最近已结束任务的累计耗时，不含中断任务">累计耗时 {{ duration(finishedTime) }}</span>
@@ -42,7 +42,7 @@ function started(at:number) {
         <li v-for="task in tasks" :key="task.id">
           <component :is="icons[task.state]" :size="18" :class="task.state" aria-hidden="true"/>
           <div class="info">
-            <strong>{{ taskTitle(task) }}</strong>
+            <strong :title="taskTitle(task)">{{ taskTitle(task) }}</strong>
             <div class="meta">
               <time :title="new Date(task.started).toLocaleString()">{{ started(task.started) }}</time>
               <span v-if="task.issues">{{ task.issues }} 条异常</span>
@@ -63,19 +63,24 @@ function started(at:number) {
 progress {flex:1; accent-color:var(--accent); max-width:100%; height:6px;}
 .summary span:first-child {margin-right:auto;}
 ul {list-style:none; padding:0; margin:6px 0 0; overflow:auto; max-height:420px;}
-li {display:grid; grid-template-columns:18px 1fr auto; align-items:center; gap:10px; padding:12px 0; font-size:13px;}
+li {display:grid; grid-template-columns:18px minmax(0,1fr) auto; align-items:center; gap:10px; padding:10px 0; font-size:13px;}
 li:last-child {padding-bottom:0;}
 li + li {border-top:1px solid var(--line);}
-.info {min-width:0;}
-strong {font-size:14px; font-weight:550; overflow-wrap:anywhere;}
-.meta {margin-top:3px; font-size:12px; color:var(--muted); display:flex; gap:2px 10px; flex-wrap:wrap; overflow-wrap:anywhere;}
+.info {min-width:0; display:flex; align-items:baseline; gap:10px;}
+strong {min-width:0; font-size:14px; font-weight:550; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.meta {min-width:0; flex:none; font-size:12px; color:var(--muted); display:flex; align-items:baseline; gap:10px; white-space:nowrap;}
+.meta time {flex:none;}
+li>span {white-space:nowrap;}
 .done {color:var(--good);}
 .warning,.interrupted {color:var(--accent-hover);}
 .failed {color:var(--bad);}
 .running {color:#72baff;}
 @container (max-width:360px) {
   li {gap:7px; font-size:12px;}
-  li>span {max-width:70px; text-align:right;}
+  .info,.meta {gap:6px;}
+  strong {font-size:13px;}
+  .meta {max-width:calc(100% - 36px);}
+  .meta span {overflow:hidden; text-overflow:ellipsis;}
   .summary {gap:5px 10px; font-size:12px;}
 }
 </style>

@@ -51,7 +51,7 @@ func TestScheduledScanPublishesNewVolume(t *testing.T) {
 	if len(lib.List()) != 1 {
 		t.Fatalf("scheduled scan published %d books", len(lib.List()))
 	}
-	history, err := jobs.Recent(context.Background())
+	history, _, err := jobs.History(context.Background(), 1)
 	if err != nil || len(history) != 1 || history[0].State != "done" || history[0].LibraryID != sources[0].ID {
 		t.Fatalf("history: %+v, %v", history, err)
 	}

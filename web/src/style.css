@@ -317,7 +317,15 @@ a:focus-visible {
   min-width: 0;
 }
 
-.shelf-count {font-size:14px; color:var(--text-secondary); font-variant-numeric:tabular-nums}
+.catalog-heading {
+  display:flex;
+  flex-wrap:wrap;
+  align-items:flex-end;
+  gap:8px 10px;
+  min-width:0;
+}
+.catalog-heading h1 {margin:0; min-width:0; overflow-wrap:anywhere}
+.shelf-count {white-space:nowrap; font-size:14px; color:var(--text-secondary); font-variant-numeric:tabular-nums}
 .shelf-header select {height:40px;padding-block:0}
 .empty-state {padding:48px 16px;text-align:center;color:var(--text-secondary)}
 :focus-visible {outline:2px solid var(--accent); outline-offset:3px}

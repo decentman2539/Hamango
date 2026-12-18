@@ -48,10 +48,12 @@ const active = computed(() => rows.value.find(row => row.library.id === focus.va
                     :style="{'--color':color}" :class="{highlight:focus===l.id}"
                     @mouseenter="focus=l.id" @mouseleave="focus=''" @focus="focus=l.id" @blur="focus=''">
           <i/>
-          <strong>{{ l.name }}</strong>
+          <div class="library-title">
+            <strong :title="l.name">{{ l.name }}</strong>
+            <small class="path" :title="l.path"><span>{{ l.path }}</span></small>
+          </div>
           <b>{{ formatBytes(l.bytes) }}</b>
           <span>{{ share(percent) }}</span>
-          <small class="path" :title="l.path"><span>{{ l.path }}</span></small>
           <small>{{ number(l.books) }} 本 · {{ number(l.series) }} 个系列 · {{ number(l.pages) }} 页</small>
         </RouterLink>
         <span v-if="!rows.length" class="muted">暂无书库</span>
@@ -74,12 +76,13 @@ const active = computed(() => rows.value.find(row => row.library.id === focus.va
 .libraries a + a {border-top:1px solid var(--line);}
 .libraries a.highlight {background:var(--bg-elevated);}
 .libraries i {width:9px; height:9px; background:var(--color); border-radius:3px;}
-.libraries strong {font-weight:600; overflow-wrap:anywhere;}
+.library-title {min-width:0; display:flex; align-items:baseline; gap:8px;}
+.libraries strong {min-width:0; max-width:60%; flex:none; font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
 .libraries b {font-size:14px; font-weight:600;}
 .libraries a > span {color:var(--color); font-size:13px; text-align:right;}
 .libraries small {grid-column:2/-1; color:var(--muted); font-size:12px;}
 .libraries .path {
-  container-type:inline-size; overflow-x:auto; white-space:nowrap;
+  min-width:0; flex:1; container-type:inline-size; overflow-x:auto; white-space:nowrap;
   color:var(--text-secondary); font-family:monospace;
 }
 .path span {display:block; width:max-content;}
@@ -97,5 +100,10 @@ const active = computed(() => rows.value.find(row => row.library.id === focus.va
   .ring {width:154px;}
   .libraries {width:100%; flex:auto;}
   .libraries a {padding-inline:0;}
+}
+@container (max-width:360px) {
+  .library-title {grid-column:2/-1;}
+  .libraries b {grid-column:2; grid-row:2;}
+  .libraries a>span {grid-column:3/-1; grid-row:2;}
 }
 </style>

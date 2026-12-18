@@ -119,7 +119,7 @@ func TestRequestReadsDuringDatabaseWrite(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Errorf("health check during write: %d", w.Code)
 	}
-	history, err := jobs.Recent(ctx)
+	history, _, err := jobs.History(ctx, 1)
 	if err != nil || len(history) != 1 || history[0].State != "done" {
 		t.Fatalf("task history during write: %+v, %v", history, err)
 	}

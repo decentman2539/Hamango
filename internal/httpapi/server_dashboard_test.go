@@ -85,7 +85,7 @@ func TestServerDashboard(t *testing.T) {
 	const path = "/api/admin/dashboard"
 	request(path, keys[0], 401)
 	request(path, keys[2], 403)
-	if err := accounts.SetPermission(2, primaryLibrary(t, lib), true); err != nil {
+	if err := accounts.SetLibraryPermissions(2, map[string]bool{primaryLibrary(t, lib): true}); err != nil {
 		t.Fatal(err)
 	}
 	list := request("/api/libraries", keys[2], 200).Body.String()

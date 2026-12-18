@@ -161,18 +161,22 @@ export function taskProgress(progress: NonNullable<ScanJob['progress']>) {
  return progress.libraryName ? progress.libraryName + ' · ' + phase : phase
 }
 
-export async function recentTasks(retryTransient = false, signal?: AbortSignal): Promise<ScanJob[]> {
+export const taskPageSize = 50
+export async function taskPage(page:number, signal?:AbortSignal, retryTransient = false): Promise<{items:ScanJob[];total:number}> {
  const owner = user.value
  try {
-  const response = await fetch('/api/tasks', {signal})
-  if (response.ok) return response.json()
+  const response = await fetch(page === 1 ? '/api/tasks' : '/api/tasks?page='+page, {signal})
+  if (response.ok) {
+   const items:ScanJob[] = await response.json()
+   return {items,total:Number(response.headers.get('X-Total-Count') ?? items.length)}
+  }
   if (!retryTransient || response.status < 500) throw Error('无法读取任务')
  } catch (error) {
   if (!retryTransient || !(error instanceof TypeError)) throw error
  }
  await new Promise(resolve => setTimeout(resolve, 1000))
  if (owner !== user.value) throw Error('登录会话已切换')
- return recentTasks(false, signal)
+ return taskPage(page, signal)
 }
 
 interface CatalogVersion {version:string; workVersion:number}
@@ -253,7 +257,7 @@ export async function scan(retryFailed = false, libraryId?: string, kind?: Maint
   jobID=job.id
   message.value='正在扫描书库，可在后台任务中查看结果'
   while (owner === user.value) {
-   const task=(await recentTasks(true)).find(item=>item.id===jobID)
+   const task=(await taskPage(1, undefined, true)).items.find(item=>item.id===jobID)
    if (owner !== user.value) return
    if(!task)throw Error()
    if(task.state!=='running'){

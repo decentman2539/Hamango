@@ -186,7 +186,7 @@ function retryLoad() {
   <div class="wrap" :class="{'shelf-ready':!!view}">
     <div ref="header" class="collection-header" tabindex="-1">
       <template v-if="!id">
-        <div class="heading">
+        <div class="catalog-heading">
           <h1>系列合集</h1>
           <span v-if="view" class="shelf-count">{{ view.total }} 个合集</span>
         </div>
@@ -202,8 +202,10 @@ function retryLoad() {
       <template v-else>
         <RouterLink class="back" :to="back" :aria-label="fromFavorites?'返回我的收藏':'返回系列合集'" :title="fromFavorites?'返回我的收藏':'返回系列合集'" @click.capture="returnToList"><ArrowLeft :size="20" aria-hidden="true"/></RouterLink>
         <template v-if="view">
-          <h1>{{ view.name }}</h1>
-          <span class="shelf-count">{{ tab === 'folders' ? view.total + ' 个系列' : collectionCount(view.total, view.editions) }}</span>
+          <div class="catalog-heading">
+            <h1>{{ view.name }}</h1>
+            <span class="shelf-count">{{ tab === 'folders' ? view.total + ' 个系列' : collectionCount(view.total, view.editions) }}</span>
+          </div>
           <div class="actions">
             <SeriesFavorite v-if="view.total" :target="{id}"/>
             <RouterLink v-if="view.editions && (view.editions > view.total || allEditions)"
@@ -243,11 +245,9 @@ function retryLoad() {
 
 <style scoped>
 .card-entry {display:contents}
-.collection-header, .heading, .switcher, .switcher a, .back {display:flex; align-items:center; gap:10px}
+.collection-header, .switcher, .switcher a, .back {display:flex; align-items:center; gap:10px}
 .collection-header {flex-wrap:wrap; outline:none}
-.heading {flex-wrap:wrap}
-h1 {margin:0; overflow-wrap:anywhere; min-width:0}
-.shelf-count {white-space:nowrap}
+.back + .catalog-heading {flex:1 1 min(280px, calc(100% - 46px));flex-wrap:nowrap}
 .actions {margin-left:auto; gap:8px}
 .switcher {padding:3px; gap:0; background:var(--bg-input); border:1px solid var(--border-subtle); border-radius:var(--radius-md)}
 .switcher a {height:32px; padding:0 10px; gap:6px; border-radius:5px; color:var(--text-secondary); font-size:14px}
@@ -257,7 +257,7 @@ h1 {margin:0; overflow-wrap:anywhere; min-width:0}
 .no-cover {display:grid; place-items:center; aspect-ratio:2/3; background:var(--bg-input); color:var(--text-muted); border-radius:var(--radius-sm)}
 small svg {vertical-align:text-bottom; margin-right:1px}
 @media (max-width:740px) {
-  .heading {flex:1 1 auto}
+  .catalog-heading {flex:1 1 auto}
   .create {order:1; margin-left:auto; padding-inline:10px}
   .switcher {order:2}
   .switcher a {padding-inline:9px}
@@ -268,7 +268,7 @@ small svg {vertical-align:text-bottom; margin-right:1px}
   h1 {font-size:22px}
 }
 @media (max-width:420px) {
-  .heading {gap:5px}
+  .catalog-heading {gap:5px}
   .shelf-count {font-size:12px}
   .switcher a {padding-inline:7px}
 }

@@ -4,6 +4,7 @@ import AdminDialog from './AdminDialog.vue'
 import {onMounted, ref} from 'vue'
 import {Plus} from '@lucide/vue'
 import ChangePassword from './ChangePassword.vue'
+import ReaderLibrarySelect from './ReaderLibrarySelect.vue'
 import {libraries, message} from './library'
 import {accountError, connectionError, user} from './session'
 
@@ -28,8 +29,31 @@ const newPassword = ref('')
 const addError = ref('')
 const adding = ref(false)
 
-function hasLibraryAccess(reader: Reader, libId: string): boolean {
-  return reader.permissions?.[libId] ?? false
+function selectedLibraries(reader: Reader): string[] {
+  return libraries.value.filter(library => reader.permissions?.[library.id]).map(library => library.id)
+}
+
+async function saveLibraries(reader: Reader, selected: string[]) {
+  if (busyKey.value) return
+  const changes = Object.fromEntries(libraries.value
+    .filter(library => !!reader.permissions?.[library.id] !== selected.includes(library.id))
+    .map(library => [library.id, selected.includes(library.id)]))
+  if (!Object.keys(changes).length) return
+  if (message.value === '书库权限保存失败，请重试') message.value = ''
+  busyKey.value = `${reader.id}:libraries`
+  try {
+    const res = await fetch(`/api/readers/${reader.id}/libraries`, {
+      method:'PATCH',
+      headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(changes),
+    })
+    if (!res.ok) throw Error()
+    reader.permissions = {...reader.permissions, ...changes}
+  } catch {
+    message.value = '书库权限保存失败，请重试'
+  } finally {
+    busyKey.value = ''
+  }
 }
 
 async function loadReaders() {
@@ -73,30 +97,23 @@ async function createReader() {
   }
 }
 
-async function togglePermission(reader: Reader, target: string, event: Event) {
+async function toggleDownload(reader: Reader, event: Event) {
   const input = event.target as HTMLInputElement
   const allowed = input.checked
-  const key = `${reader.id}:${target}`
+  const key = `${reader.id}:download`
   if (busyKey.value) {
     input.checked = !allowed
     return
   }
   busyKey.value = key
   try {
-    const url = target === 'download'
-      ? `/api/readers/${reader.id}/download`
-      : `/api/readers/${reader.id}/libraries/${target}`
-    const res = await fetch(url, {
+    const res = await fetch(`/api/readers/${reader.id}/download`, {
       method: 'PUT',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(allowed),
     })
     if (!res.ok) throw Error()
-    if (target === 'download') {
-      reader.download = allowed
-    } else {
-      reader.permissions = {...reader.permissions, [target]: allowed}
-    }
+    reader.download = allowed
   } catch {
     input.checked = !allowed
     message.value = '权限更新失败，请重试'
@@ -139,7 +156,9 @@ onMounted(loadReaders)
             <tr>
               <td class="user-email">{{ user.email }}</td>
               <td><span class="role-badge role-admin">管理员</span></td>
-              <td class="muted access">全部书库</td>
+              <td class="access">
+                <ReaderLibrarySelect :model-value="libraries.map(library => library.id)" :label="user.email" disabled/>
+              </td>
               <td class="muted download">允许</td>
               <td class="muted placeholder">—</td>
             </tr>
@@ -148,17 +167,9 @@ onMounted(loadReaders)
               <td class="user-email">{{ r.email }}</td>
               <td><span class="role-badge role-reader">读者</span></td>
               <td class="access">
-                <div class="lib-checks">
-                  <label v-for="lib in libraries" :key="lib.id" class="check-pill">
-                    <input
-                      type="checkbox"
-                      :checked="hasLibraryAccess(r, lib.id)"
-                      :disabled="busyKey === `${r.id}:${lib.id}`"
-                      @change="togglePermission(r, lib.id, $event)"
-                    >
-                    <span>{{ lib.name }}</span>
-                  </label>
-                </div>
+                <ReaderLibrarySelect :model-value="selectedLibraries(r)" :label="r.email"
+                  :busy="busyKey === `${r.id}:libraries`" :disabled="!!busyKey && busyKey !== `${r.id}:libraries`"
+                  @update:model-value="saveLibraries(r, $event)"/>
               </td>
               <td class="download">
                 <label class="check-pill">
@@ -166,8 +177,8 @@ onMounted(loadReaders)
                     type="checkbox"
                     :aria-label="r.email + ' 下载权限'"
                     :checked="!!r.download"
-                    :disabled="busyKey === `${r.id}:download`"
-                    @change="togglePermission(r, 'download', $event)"
+                    :disabled="!!busyKey"
+                    @change="toggleDownload(r, $event)"
                   >
                   <span>{{ r.download ? '允许' : '禁止' }}</span>
                 </label>
@@ -297,12 +308,6 @@ onMounted(loadReaders)
   color: var(--text-secondary);
 }
 
-.lib-checks {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-}
-
 .check-pill {
   min-width: 0;
   min-height: 32px;
@@ -356,7 +361,6 @@ onMounted(loadReaders)
   .access::before { content: '可访问书库'; }
   .download::before { content: '下载权限'; }
   .placeholder { display: none; }
-  .lib-checks { gap: 2px 16px; }
   .btn-xs { min-height: 40px; }
 }
 

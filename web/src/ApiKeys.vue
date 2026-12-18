@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {KeyRound, Plus, Plug, Check, Copy} from '@lucide/vue'
+import {KeyRound, Plus, Plug, Check, Copy, RefreshCw} from '@lucide/vue'
 import ApiDocs from './ApiDocs.vue'
 import CopyButton from './CopyButton.vue'
 import {user} from './session'
@@ -32,7 +32,9 @@ const connections = [
   {name:'KOReader', url:syncURL, help:'同步服务器的用户名填 API 密钥'},
   {name:'Mihon', url:serverURL, help:'在 Komga 扩展中填写服务地址和 API 密钥'}
 ]
-interface Key { id:number; label:string; createdAt?:number }
+interface KeyCall { at:number; route:string; status:number; result:string }
+interface Key { id:number; label:string; createdAt?:number; recent?:KeyCall[] }
+const outcomes:Record<string,string> = {canceled:'已取消', aborted:'已中断', panic:'异常', failed:'失败', rejected:'拒绝', slow:'慢请求', accepted:'已受理'}
 const keys=ref<Key[]>([])
 const label=ref(''), error=ref('')
 const secret=ref<{id:number; key:string}>()
@@ -45,10 +47,15 @@ function toggleRevoke(id: number) {
 const endpoint='/api/me/api-keys'
 
 async function load(){
-  if (loading.value) return
+  if (loading.value || busy.value) return
   loading.value = true
   try{
     const response=await fetch(endpoint)
+    if (response.status === 401 || response.status === 403) {
+      keys.value = []
+      secret.value = undefined
+      ready.value = false
+    }
     if(!response.ok)throw Error()
     keys.value=await response.json()
     const retryFocused = retryButton.value === document.activeElement
@@ -60,7 +67,7 @@ async function load(){
   finally{loading.value=false}
 }
 async function create(){
-  if (busy.value || secret.value) return
+  if (busy.value || loading.value || secret.value) return
   const submittedLabel = label.value
   const submittedFromName = document.activeElement === nameInput.value
   busy.value=true
@@ -91,7 +98,7 @@ function dismissSecret() {
   nameInput.value?.focus()
 }
 async function revoke(id:number){
-  if (busy.value) return
+  if (busy.value || loading.value) return
   busy.value=true
   error.value=''
   try{
@@ -119,14 +126,16 @@ onMounted(load)
 <section class="wrap key-page">
   <div class="key-layout">
     <section class="panel">
-      <div class="key-heading"><KeyRound :size="20"/><h1>API 密钥</h1><small v-if="ready">{{keys.length}} 个有效</small></div>
+      <div class="key-heading"><KeyRound :size="20"/><h1>API 密钥</h1><small v-if="ready">{{keys.length}} 个有效</small>
+        <button v-if="ready" class="refresh" aria-label="刷新密钥调用记录" title="刷新密钥调用记录" :disabled="loading || busy" @click="load"><RefreshCw :size="15"/></button>
+      </div>
       <p class="sub">密钥继承当前{{user?.admin?'管理员':'读者'}}账号的权限。为每台设备单独创建，方便随时撤销。</p>
       <p v-if="error" role="alert">{{error}} <button v-if="!ready" ref="retryButton" :aria-disabled="loading" @click="load">重试</button></p>
       <LoadingIndicator v-if="loading && !ready" label="正在加载密钥"/>
       <template v-if="ready">
         <form class="key-form" @submit.prevent="create">
           <input ref="nameInput" v-model.trim="label" aria-label="密钥名称" required autocomplete="off" placeholder="密钥名称，如平板阅读器">
-          <button class="primary" :disabled="busy || !!secret || !label"><Plus :size="16"/>创建密钥</button>
+          <button class="primary" :disabled="busy || loading || !!secret || !label"><Plus :size="16"/>创建密钥</button>
         </form>
         <section v-if="secret" class="new-key">
           <label>新密钥（仅显示一次）<input ref="secretInput" readonly :value="secret.key" @focus="($event.target as HTMLInputElement).select()"></label>
@@ -142,10 +151,20 @@ onMounted(load)
             <span>{{key.label}}</span>
             <small>#{{key.id}}<template v-if="key.createdAt"> · 创建于 {{new Date(key.createdAt*1000).toLocaleString('zh-CN')}}</template></small>
             <div class="key-actions">
-              <button :disabled="busy" @click="toggleRevoke(key.id)">{{confirming===key.id?'取消':'撤销'}}</button>
-              <button v-if="confirming===key.id" class="danger" :aria-disabled="busy" @click="revoke(key.id)">确认撤销</button>
+              <button :disabled="busy || loading" @click="toggleRevoke(key.id)">{{confirming===key.id?'取消':'撤销'}}</button>
+              <button v-if="confirming===key.id" class="danger" :aria-disabled="busy || loading" @click="revoke(key.id)">确认撤销</button>
             </div>
             <small v-if="confirming === key.id && revokeFailed" role="alert">撤销失败，请重试</small>
+            <details v-if="key.recent?.length">
+              <summary>最近调用 · {{new Date(key.recent[0].at).toLocaleString('zh-CN')}} · {{key.recent[0].route}}</summary>
+              <small>仅保留最近 20 次调用，服务重启后清空。</small>
+              <div v-for="(call, index) in key.recent" :key="index" class="call">
+                <time>{{new Date(call.at).toLocaleString('zh-CN')}}</time>
+                <code>{{call.route}}</code>
+                <span :class="{rejected:call.status >= 400}">{{call.status || ''}} {{outcomes[call.result]}}</span>
+              </div>
+            </details>
+            <small v-else class="unused">本次启动以来暂无调用</small>
           </li>
         </ul>
       </template>
@@ -177,6 +196,13 @@ onMounted(load)
 .key-heading {color:var(--accent)}
 .key-heading h1,.key-heading h2 {color:var(--text-primary);font-size:18px;margin:0}
 .key-heading small {margin-left:auto}
+.refresh {width:32px;height:32px;padding:0;justify-content:center}
+.key-list li .unused,.key-list details {grid-column:1/-1;margin-top:6px;font-size:12px}
+summary {cursor:pointer;color:var(--accent);padding-block:4px}
+.call {display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 12px;padding-block:6px;border-bottom:1px solid var(--border-subtle)}
+.call time {font-variant-numeric:tabular-nums;color:var(--text-secondary)}
+.call code {white-space:normal}
+.call .rejected {color:#ff9393}
 .sub,.key-page small,.no-keys {color:var(--text-secondary);font-size:13px}
 .sub {margin:10px 0 14px}
 .key-page input {min-width:0;width:100%;font-size:14px}
@@ -201,6 +227,8 @@ onMounted(load)
 @media(max-width:600px){
  .panel {padding:12px}
  .key-form button {padding-inline:10px}
+ .call {grid-template-columns:minmax(0,1fr) auto}
+ .call code {grid-row:2;grid-column:1/-1}
  .key-form button svg {display:none}
  .connection dl {grid-template-columns:minmax(0,1fr);gap:0}
  .connection dd+dt {margin-top:8px}

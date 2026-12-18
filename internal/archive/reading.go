@@ -151,6 +151,9 @@ func (e *readingIndex) build(size int64) error {
 		return err
 	}
 	e.volume.addZIP(z)
+	if len(e.volume.Pages) == 0 {
+		return noZIPPages(z, e)
+	}
 	if _, err = e.volume.ordered(); err != nil {
 		return err
 	}

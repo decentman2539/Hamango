@@ -41,6 +41,8 @@ journalctl --user -u hamango.service --since '1 hour ago' -o cat |
 
 看板保留本次启动后最近 30 个分钟桶，含当前未结束的桶，起止时间见接口卡片右上角。按原生 API、Mihon、OPDS 和 KOReader 的注册模板归组。鉴权、跨站检查提前拒绝时也按注册模板计数。排除看板自身、独立文档页、静态资源、健康检查及找不到方法与模板的请求。HEAD 按对应 GET 模板归组，响应正文计零。4xx 拒绝和取消另计，失败包括 5xx、处理失败、异常和中止，耗时达到 500 ms 也计入慢请求。
 
+排查设备调用时，用当前账号登录密钥页，刷新查看各密钥最近 20 次认证成功后的请求，包括被权限检查拒绝的请求。仅保存内存中的完成时间、路由模板、响应状态和处理结果，重启或撤销后清空。此处按请求区分 HEAD 和 GET。请求日志不增加密钥、账号、查询或逐图事件。查授权保存失败可筛选 `PATCH /api/readers/{user}/libraries` 的状态码、耗时和请求号。
+
 看板刷新慢时查 `GET /api/admin/dashboard` 的 `http.request`，对照 `query_ms`、`json_ms` 和 `duration_ms`。快速成功请求需开启 debug 才有逐次记录。资源曲线缺失时检查 `process_samples`、`cpu_available` 和 `rss_available`。CPU 至少需要两次连续采样。Linux 上 `memory_source=smaps` 表示从进程映射读取 RSS 分布。读不到分布时，`smaps_rollup` 只提供总量，`statm` 只提供近似总量，`unavailable` 表示未采样或不可用。核对索引时用 `index.tags`、`index.recommendations` 的发布时间区分旧快照和重建结果。书库目录只在管理员看板返回，不写入日志。
 
 ```sh
@@ -60,6 +62,7 @@ docker logs --since 1h Hamango 2>&1 |
 | 现象 | 先查什么 |
 | --- | --- |
 | 启动或扫描变慢 | `catalog.restore` 看恢复规模和时间。`scan.start`、`scan.progress`、`scan.retry` 和 `scan.finish` 按任务号查。查看 `opened`、`open_reasons`、`warnings` 及 `state`。按运行号查看 `scan.walk`、`scan.archive`、`scan.file_error`、`index.shelf`。文件相对路径的 SHA-256 前 16 个十六进制字符用于比对 `file_ref`，管理员可在任务历史看具体失败文件。 |
+| 无漫画页的压缩包 | 用任务页的文件名对照 `scan.archive`、`scan.file_error` 的 `file_ref`。`压缩包仅含视频，没有漫画页` 表示条目名只识别出视频和附带资料。`ZIP 目录与文件头不一致，请检查归档` 表示需要核对归档目录。无法判断的仍报 `archive contains no readable pages`。三者均不能作为删除依据。 |
 | 目录扫描失败或范围不符 | 从 `POST /api/library/scan` 的 `job_id` 查 `scan.start`。目录任务有 `directory_batch=true`。管理员指定目录有 `explicit_directory=true`，按 `scan.finish` 的 `run_id` 查 `scan.walk` 的结果、耗时和遍历数量。指定目录失败保留原书目，仅监听批次失败会记录 `scan.reconcile` 并整库核对。实际相对目录在管理员任务页查看。 |
 | 标签筛选慢或未更新 | 先看 `index.tags` 的 `revision`、`initial`、`changed`、`books`、`tags` 和 `duration_ms`。卷册与系列的 `http.request` 中，`tag_match_ms` 包含版本检查、必要的刷新和求交，`tag_candidates` 为其他 SQL 条件生效前的候选数。两者都不记录标签内容。 |
 | 密钥创建、撤销或文档获取失败 | `api_key.create`、`api_key.revoke` 记录成功操作、耗时及请求号。查 `/api/me/api-keys`、`/api/me/api-keys/{id}`、`/api/docs` 与 `/api/openapi.json` 的 HTTP 汇总或失败请求。文档可匿名读取，密钥管理需会话，单独传密钥会收到 401。禁止记录密钥、名称、散列、Cookie、请求体和实际请求地址。文档搜索在浏览器内完成 |

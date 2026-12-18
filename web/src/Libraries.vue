@@ -291,16 +291,18 @@ async function addLibrary() {
   <section class="wrap libs-page">
     <p v-if="!user?.admin">需要管理员权限</p>
     <template v-else>
-      <!-- Contextual Batch Action Bar (when 1+ libraries selected) -->
-      <div v-if="selectedIds.length" class="batch-toolbar">
-        <div class="batch-left">
-          <label class="select-all-toggle">
-            <input type="checkbox" :checked="allSelected" @change="toggleSelectAll">
-            <span>已选 <b>{{ selectedIds.length }}</b> 个书库</span>
+      <div class="libs-toolbar" :class="{'batch-toolbar':selectedIds.length}">
+        <div class="libs-left">
+          <label v-if="libraries.length" class="select-all-toggle">
+            <input type="checkbox" aria-label="全选书库" :checked="allSelected"
+              :indeterminate="!!selectedIds.length && !allSelected" @change="toggleSelectAll">
+            <span v-if="selectedIds.length">已选 <b>{{ selectedIds.length }}</b> 个书库</span>
+            <span v-else>{{ libraries.length }} 个书库</span>
           </label>
-          <button type="button" class="btn-xs" @click="clearSelection">取消</button>
+          <span v-else class="libs-count">0 个书库</span>
+          <button v-if="selectedIds.length" type="button" class="btn-xs" @click="clearSelection">取消</button>
         </div>
-        <div class="batch-actions">
+        <div v-if="selectedIds.length" class="batch-actions">
           <button type="button" class="btn-xs primary" :disabled="scanning" @click="runBatchScan()">扫描</button>
           <button type="button" class="btn-xs" :disabled="scanning" @click="runBatchScan('deep')">深度扫描</button>
           <button type="button" class="btn-xs" :disabled="scanning" @click="runBatchScan('metadata')">刷新元数据</button>
@@ -313,18 +315,7 @@ async function addLibrary() {
           </label>
           <button v-if="singleSelected && !singleSelected.primary" type="button" class="btn-xs btn-danger" @click="removing = singleSelected; removeError = ''">移除</button>
         </div>
-      </div>
-
-      <!-- Default Top Toolbar -->
-      <div v-else class="libs-toolbar">
-        <div class="libs-left">
-          <label v-if="libraries.length" class="select-all-toggle">
-            <input type="checkbox" :checked="allSelected" @change="toggleSelectAll">
-            <span>{{ libraries.length }} 个书库</span>
-          </label>
-          <span v-else class="libs-count">0 个书库</span>
-        </div>
-        <div class="libs-toolbar-actions">
+        <div v-else class="libs-toolbar-actions">
           <button type="button" @click="cacheScope = ''"><Images :size="15" aria-hidden="true"/>图片缓存</button>
           <RouterLink to="/manage/duplicates" class="btn-secondary">重复卷册</RouterLink>
           <button type="button" :disabled="scanning" @click="scan()">
@@ -482,26 +473,19 @@ async function addLibrary() {
 </template>
 
 <style scoped>
-.libs-toolbar,
-.batch-toolbar {
+.libs-toolbar {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px 12px;
   margin-bottom: 16px;
   min-height: 44px;
 }
 
-.batch-toolbar {
-  padding: 8px 14px;
-  border-radius: var(--radius-md);
-  background: rgba(245, 166, 35, 0.1);
-  border: 1px solid rgba(245, 166, 35, 0.3);
-  animation: slideDownFade 0.18s var(--ease-out);
-}
+.libs-left, .batch-actions, .libs-toolbar-actions { min-height:44px; }
+.batch-toolbar .select-all-toggle { color:var(--accent); }
 
-.batch-left,
 .batch-actions,
 .libs-left,
 .libs-toolbar-actions {

@@ -1430,7 +1430,7 @@ updated.replace(volume)
   const secondLibrary = sources.find(source => source.name === '第二书库')
   const primaryKey = primary.libraryId
   await verifyOPDSCollectionPages(page, reader, base, temp, primary, primaryKey, secondLibrary)
-  const grant = await page.request.put(base + '/api/readers/' + user.id + '/libraries/' + secondLibrary.id, {data:true})
+  const grant = await page.request.patch(base + '/api/readers/' + user.id + '/libraries', {data:{[secondLibrary.id]:true}})
   assert(grant.ok())
   await reader.goto(base + '/' + collectionPath)
   await readerLinks.nth(1).waitFor()
@@ -2076,8 +2076,74 @@ with ZipFile(sys.argv[1], 'a') as book:
     await admin.getByLabel('邮箱').fill('admin@example.test')
     await admin.getByLabel('密码', {exact: true}).fill('test-reader')
     await admin.getByText('创建并登录').click()
+    if (process.argv.includes('--admin-navigation')) {
+      admin.setDefaultTimeout(5000)
+      await admin.locator('main .card').first().waitFor()
+      await admin.goto(base + '/#/manage/libraries')
+      const selectAll = admin.locator('.select-all-toggle input')
+      for (const width of [1487, 390, 320]) {
+        await admin.setViewportSize({width,height:810})
+        await selectAll.waitFor()
+        const before = await selectAll.boundingBox()
+        await selectAll.focus()
+        await selectAll.press('Space')
+        await admin.getByText(/已选 1 个书库/).waitFor()
+        const after = await selectAll.boundingBox()
+        assert.deepEqual(after, before, '全选书库时复选框移动')
+        assert(await selectAll.evaluate(input=>document.activeElement===input))
+        await selectAll.press('Space')
+        await admin.getByText('1 个书库',{exact:true}).waitFor()
+      }
+      await admin.goto(base + '/#/favorites')
+      await admin.locator('.personal-heading .shelf-count').waitFor()
+      for (const width of [1487,768,390,320]) {
+        await admin.setViewportSize({width,height:810})
+        const edges=await admin.locator('.personal-heading').evaluate(row=>
+          ['h1','.shelf-count','.types'].map(s=>row.querySelector(s).getBoundingClientRect().bottom))
+        assert(Math.max(...edges)-Math.min(...edges)<2, '收藏类型和计数应与标题底部对齐 '+width+' '+edges)
+        assert(await admin.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+      }
+      await admin.route('**/api/work-series/aLong?*', r => r.fulfill({json:{
+        id:'aLong', name:'很长的合集标题'.repeat(6), items:[], total:4, editions:6
+      }}))
+      await admin.goto(base+'/#/collections/aLong')
+      const collection = admin.locator('.collection-header .catalog-heading')
+      await collection.getByText('4 种 · 6 本').waitFor()
+      for (const width of [1487,910,768,390,320]) {
+        await admin.setViewportSize({width,height:810})
+        const edges = await collection.evaluate(row =>
+          ['h1','.shelf-count'].map(s => row.querySelector(s).getBoundingClientRect().bottom))
+        assert(Math.abs(edges[0]-edges[1])<2, '长合集名与数量应底部对齐 '+width+' '+edges)
+        assert(await admin.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+      }
+      execFileSync('python3',['-c',`
+import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.executemany("INSERT INTO scan_jobs(state,started,finished) VALUES ('done',1,2)", [()] * 501)
+`,path.join(temp,'reader.sqlite')])
+      await admin.setViewportSize({width:1487,height:810})
+      await admin.goto(base+'/#/tasks')
+      const total=await admin.locator('.tasks-count').filter({hasText:'条任务记录'}).innerText()
+      assert.match(total,/共 502 条/)
+      const pager=admin.locator('.catalog-pagination.top')
+      await pager.getByRole('link',{name:'第 11 页',exact:true}).click()
+      await admin.locator('.task-id').filter({hasText:/^#2$/}).waitFor()
+      assert.equal(await admin.locator('.task-row').count(),2)
+      const jump=pager.getByRole('spinbutton')
+      await jump.fill('6')
+      await pager.getByRole('button',{name:'跳转',exact:true}).click()
+      await admin.locator('.task-id').filter({hasText:/^#252$/}).waitFor()
+      await pager.getByRole('link',{name:'向前 5 页'}).click()
+      await admin.locator('.task-id').filter({hasText:/^#502$/}).waitFor()
+      await admin.setViewportSize({width:320,height:720})
+      await pager.getByRole('link',{name:'下一页'}).click()
+      await admin.locator('.task-id').filter({hasText:/^#452$/}).waitFor()
+      assert(await admin.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+      return
+    }
     if (process.argv.includes('--server-dashboard')) {
       admin.setDefaultTimeout(5000)
+      await admin.setViewportSize({width:1327,height:810})
       await admin.locator('main .card').first().waitFor()
       await admin.getByRole('link', {name:'服务器看板'}).click()
       const board = admin.locator('main')
@@ -2108,11 +2174,15 @@ with ZipFile(sys.argv[1], 'a') as book:
         snapshot.traffic.ended = midnight + 3000
         snapshot.traffic.minutes = [{started:midnight-5000,count:210,failed:2}]
         snapshot.traffic.routes = Array.from({length:20},(_,i)=>({
-          route:'GET /api/widgets/'+String(i).padStart(2,'0'),count:i+1,avgMs:20-i,maxMs:500,
-          bytes:1000+i,slow:i===4?1:0,failed:i===6?2:0,rejected:0,canceled:0
+          route:'GET /api/widgets/'+String(i).padStart(2,'0'),count:i+1,avgMs:20-i,maxMs:i===9?900:500,
+          bytes:1000+i,slow:i===4?1:0,failed:i===6?2:0,rejected:i===7?3:0,canceled:i===8?4:0
         }))
-        snapshot.tasks = [{id:42, state:'running', started:snapshot.updated-1000, finished:0, issues:0,
-          progress:{libraryName:'分库乙',phase:'archives',processed:2,total:11}}]
+        snapshot.tasks = [
+          {id:42, state:'running', started:snapshot.updated-1000, finished:0, issues:0,
+            progress:{libraryName:'分库乙',phase:'archives',processed:2,total:11}},
+          {id:43, libraryName:'汇编本', state:'done', started:snapshot.updated-2000,
+            finished:snapshot.updated-1796, issues:0}
+        ]
         await route.fulfill({response,json:snapshot})
       }, {times:1})
       await board.getByRole('button',{name:'开启自动刷新'}).click()
@@ -2124,6 +2194,16 @@ with ZipFile(sys.argv[1], 'a') as book:
       assert.match(await heap.innerText(),/Go 堆\s*8.0 KiB\s*索引.*\s*2.0 KiB\s*25%\s*缓存.*\s*1.0 KiB\s*12.5%/)
       const longPath = library.locator('.path')
       const shortPath = board.getByRole('link',{name:/短路径/}).locator('.path')
+      const sameLine = async (first, second) => {
+        const [a,b] = await Promise.all([first.boundingBox(), second.boundingBox()])
+        return a && b && Math.abs(a.y+a.height/2-b.y-b.height/2) < 4
+      }
+      const finishedTask = board.locator('li').filter({hasText:'汇编本 · 增量扫描'})
+      assert(await sameLine(finishedTask.locator('strong'),finishedTask.locator('time')),'任务标题与时间应同排')
+      assert(await sameLine(finishedTask.locator('strong'),finishedTask.getByText('204 ms',{exact:true})),'任务标题与耗时应同排')
+      assert(await sameLine(finishedTask.locator('strong'),finishedTask.getByText('已完成',{exact:true})),'任务标题与状态应同排')
+      assert(await sameLine(library.locator('strong'),longPath),'书库路径应紧跟库名同排')
+      assert.match(await longPath.getAttribute('title'),/^\/books\/目录/,'完整长路径应可查')
       const offset = el => el.firstElementChild.getBoundingClientRect().left - el.getBoundingClientRect().left
       assert(await longPath.evaluate(el=>el.scrollWidth>el.clientWidth && el.clientHeight<25),'长路径应限制在一行内')
       await admin.waitForFunction(el=>el.firstElementChild.getBoundingClientRect().left < el.getBoundingClientRect().left-3,
@@ -2133,22 +2213,42 @@ with ZipFile(sys.argv[1], 'a') as book:
       assert.equal(await longPath.evaluate(offset),0,'减少动态效果时保留路径开头')
       await admin.emulateMedia({reducedMotion:'no-preference'})
       const table = board.getByRole('table',{name:'接口明细'})
-      const firstRoute = table.locator('tbody button').first()
-      assert.equal(await table.locator('tbody button').count(),20)
+      const firstRoute = table.locator('tbody tr').first().locator('code')
+      assert.equal(await table.locator('tbody tr').count(),20)
+      assert.equal(await table.locator('tbody button').count(),0,'接口详情直接显示，不应有展开按钮')
+      assert.equal(await table.locator('thead th').count(),9,'接口全部指标应有独立列')
+      assert.equal(await table.locator('tbody tr').first().locator('td').count(),9,'接口全部指标应直接在行内展示')
+      assert.match(await table.locator('tbody tr').first().innerText(),/500 ms/)
+      assert(await table.evaluate(t=>t.scrollWidth<=t.parentElement.clientWidth+1),'桌面接口全部列应直接可见')
       assert.match(await firstRoute.innerText(),/19$/)
       await board.getByText(/12\/17 23:59:55.*12\/18 00:00:03/).waitFor()
       assert(await table.evaluate(t=>t.parentElement.scrollHeight>t.parentElement.clientHeight),'接口应在卡片内滚动')
-      for (const [label,first] of [['请求','00'],['平均耗时','00'],['失败','06'],['慢请求','04'],['响应流量','19'],['接口','00']]) {
+      for (const [label,first] of [['请求','00'],['平均耗时','00'],['最长耗时','09'],['失败','06'],['慢请求','04'],['拒绝','07'],['取消','08'],['响应流量','19'],['接口','00']]) {
         await table.getByRole('button',{name:label,exact:true}).click()
         assert((await firstRoute.innerText()).endsWith(first),label+' 排序')
       }
       await table.getByRole('button',{name:'平均耗时',exact:true}).press('Enter')
       await table.getByRole('button',{name:'平均耗时',exact:true}).press('Enter')
       assert.match(await firstRoute.innerText(),/19$/)
-      await firstRoute.click()
-      await table.getByText(/最长 500 ms/).waitFor()
+      const screenshots = process.env.HAMANGO_CHECK_SCREENSHOTS
+      if (screenshots) {
+        fs.mkdirSync(screenshots,{recursive:true})
+        await admin.evaluate(()=>scrollTo(0,0))
+        await admin.screenshot({path:path.join(screenshots,'dashboard-desktop.png'),fullPage:true})
+      }
       await admin.setViewportSize({width:320,height:810})
       assert(await admin.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'窄屏长路径与接口表横向溢出')
+      assert(await sameLine(finishedTask.locator('strong'),finishedTask.locator('time')),'窄屏任务标题与时间应同排')
+      assert(await finishedTask.getByText('204 ms',{exact:true}).evaluate(el=>el.scrollWidth<=el.clientWidth),'窄屏任务耗时应完整可见')
+      assert(await sameLine(library.locator('strong'),longPath),'窄屏书库路径应紧跟库名同排')
+      assert(await library.locator('strong').evaluate(el=>el.scrollWidth<=el.clientWidth),'窄屏普通库名应完整可见')
+      if (screenshots) {
+        await admin.evaluate(()=>scrollTo(0,0))
+        await admin.screenshot({path:path.join(screenshots,'dashboard-mobile.png'),fullPage:true})
+      }
+      assert(await table.evaluate(t=>t.parentElement.scrollWidth>t.parentElement.clientWidth),'窄屏接口列应能局部横向滚动')
+      await table.evaluate(t=>{t.parentElement.scrollLeft=t.parentElement.scrollWidth})
+      assert(await table.evaluate(t=>t.parentElement.scrollLeft>0),'窄屏接口末列应可滚动查看')
       await admin.setViewportSize({width:1327,height:810})
       await admin.route('**/api/admin/dashboard',r=>r.fulfill({status:503}),{times:1})
       await refresh.click()
@@ -2279,6 +2379,10 @@ with ZipFile(sys.argv[1], 'a') as book:
       await admin.reload()
       await admin.getByText('Desktop client',{exact:true}).waitFor()
       assert.equal(await field.count(),0)
+      const activity = admin.locator('.key-list details')
+      await activity.locator('summary').click()
+      assert.match(await activity.innerText(), /GET \/api\/books\/\{id\}\/pages\/\{page\}/)
+      assert(!(await activity.innerText()).includes(items[0].id))
       await search.fill('PUT 广告页')
       await docs.getByRole('button',{name:/更新广告页标记/}).click()
       assert.match(await sample.innerText(),/fileVersion/)
@@ -3761,6 +3865,146 @@ with ZipFile(sys.argv[1], 'a') as book:
       const restarted = await (await admin.request.get(endpoint)).json()
       assert(restarted.some(item => item.id === replacement.id))
       assert(!restarted.some(item => item.id === source.id))
+      return
+    }
+    if (process.argv.includes('--reader-permissions')) {
+      admin.setDefaultTimeout(5000)
+      for (let index=1; index<=24; index++) {
+        const directory = path.join(temp, 'reader-library-' + index)
+        fs.mkdirSync(directory)
+        const response = await admin.request.post(base + '/api/libraries', {
+          data:{name:index === 24 ? '超长书库名称'.repeat(14) : `授权书库 ${String(index).padStart(2,'0')}`, path:directory},
+        })
+        assert(response.ok(), '创建授权样本书库 HTTP ' + response.status())
+      }
+      const sources = await (await admin.request.get(base + '/api/libraries')).json()
+      const {createServer} = await import(require.resolve('vite', {paths:[path.join(root,'web')]}))
+      const previousBackend = process.env.HAMANGO_BACKEND
+      process.env.HAMANGO_BACKEND = base
+      let frontend
+      try {
+        frontend = await createServer({root:path.join(root,'web'), server:{port:0}, logLevel:'error'})
+        await frontend.listen()
+        const origin = frontend.resolvedUrls.local[0].replace(/\/$/,'')
+        await admin.goto(origin + '/#/manage/readers/new')
+        const table = admin.getByRole('table',{name:'用户管理'})
+        const administrator = table.getByRole('row').filter({hasText:'admin@example.test'})
+        const adminAccess = administrator.getByRole('button',{name:/可访问书库/})
+        await adminAccess.waitFor()
+        assert(await adminAccess.isDisabled(), '管理员的书库多选应禁用')
+        assert.match(await adminAccess.innerText(), /全部书库/)
+        assert.equal(await table.getByRole('checkbox').count(),0, '未展开时不应平铺全部书库')
+        await admin.getByRole('button',{name:'添加读者',exact:true}).click()
+        const dialog = admin.getByRole('dialog',{name:'添加读者'})
+        await dialog.getByLabel('邮箱').fill('permissions@example.test')
+        await dialog.getByLabel('初始密码（至少 8 位）').fill('test-reader')
+        await dialog.getByRole('button',{name:'创建读者',exact:true}).click()
+        const row = table.getByRole('row').filter({hasText:'permissions@example.test'})
+        const access = row.getByRole('button',{name:/可访问书库/})
+        await access.waitFor()
+        const readReader = async () => (await (await admin.request.get(base+'/api/readers')).json())
+          .find(reader => reader.email === 'permissions@example.test')
+        const reader = await readReader()
+        assert.equal(sources.filter(source => reader.permissions?.[source.id]).length,1)
+        const permissionPath = `/api/readers/${reader.id}/libraries`
+        const permissionRequests = []
+        admin.on('request', request => {
+          if (new URL(request.url()).pathname === permissionPath && request.method() === 'PATCH') {
+            permissionRequests.push(request.postDataJSON())
+          }
+        })
+        await access.press('Enter')
+        const choices = admin.getByRole('group',{name:'选择可访问书库'})
+        const all = choices.getByRole('checkbox',{name:'全部书库',exact:true})
+        const [saved] = await Promise.all([
+          admin.waitForResponse(response => new URL(response.url()).pathname === permissionPath &&
+            response.request().method() === 'PATCH'),
+          all.click(),
+        ])
+        assert(saved.ok())
+        await admin.waitForFunction(() => document.querySelector('button[aria-busy=true]') === null)
+        const granted = await readReader()
+        assert.equal(sources.filter(source => granted.permissions?.[source.id]).length,25)
+        assert.equal(permissionRequests.length,1, '全选只能提交一次请求')
+        assert.equal(Object.keys(permissionRequests[0]).length,24, '只提交发生改变的库')
+        assert(!Object.hasOwn(permissionRequests[0],sources.find(source => source.primary).id),
+          '全选不应改写新建读者已有的默认主库权限')
+        await admin.keyboard.press('Escape')
+        assert(await access.evaluate(element => element === document.activeElement), '关闭多选后焦点应返回触发按钮')
+        await admin.reload()
+        await access.waitFor()
+        assert.match(await access.innerText(), /全部书库/)
+        const newDirectory = path.join(temp,'reader-future-library')
+        fs.mkdirSync(newDirectory)
+        assert((await admin.request.post(base+'/api/libraries',{data:{name:'后建书库',path:newDirectory}})).ok())
+        await admin.reload()
+        await access.waitFor()
+        assert.doesNotMatch(await access.innerText(),/全部书库/, '读者全选不得自动授权未来书库')
+        await access.press('Space')
+        await choices.getByRole('searchbox',{name:'搜索书库'}).fill('授权书库 13')
+        await choices.getByRole('checkbox',{name:'授权书库 12',exact:true}).waitFor({state:'detached'})
+        assert.equal(await choices.getByRole('checkbox').count(),2, '搜索应保留全选并仅展示匹配书库')
+        const target = choices.getByRole('checkbox',{name:'授权书库 13',exact:true})
+        await target.focus()
+        await target.press('Space')
+        await admin.waitForFunction(() => document.querySelector('button[aria-busy=true]') === null)
+        assert(!(await target.isChecked()))
+        assert.deepEqual(permissionRequests[1],{[sources.find(source => source.name === '授权书库 13').id]:false},
+          '逐项取消只更新该库')
+        await choices.getByRole('searchbox',{name:'搜索书库'}).fill('')
+        await Promise.all([
+          admin.waitForResponse(response => new URL(response.url()).pathname === permissionPath &&
+            response.request().method() === 'PATCH'),
+          all.click(),
+        ])
+        await admin.waitForFunction(() => document.querySelector('button[aria-busy=true]') === null)
+        await all.click()
+        await admin.waitForFunction(() => document.querySelector('button[aria-busy=true]') === null)
+        assert.equal(Object.values((await readReader()).permissions ?? {}).filter(Boolean).length,0)
+        assert.equal(permissionRequests.length,4, '全选和清空均只提交一次请求')
+        assert.equal(Object.keys(permissionRequests[3]).length,26)
+        assert(Object.values(permissionRequests[3]).every(value => value === false))
+        await admin.keyboard.press('Escape')
+        assert.match(await access.innerText(), /未选择书库/)
+        await access.click()
+        const permissionPattern = `**${permissionPath}`
+        await admin.route(permissionPattern, route => route.fulfill({status:503,body:'temporary permission failure'}), {times:1})
+        await all.click()
+        await admin.getByRole('status').filter({hasText:'书库权限保存失败，请重试'}).waitFor()
+        await admin.waitForFunction(() => document.querySelector('button[aria-busy=true]') === null)
+        assert.equal(Object.values((await readReader()).permissions ?? {}).filter(Boolean).length,0,
+          '批量保存失败时不得留下部分授权')
+        assert.equal(permissionRequests.length,5, '失败的批量保存仍只能发出一次请求')
+        await admin.unroute(permissionPattern)
+        await all.click()
+        await admin.waitForFunction(() => document.querySelector('button[aria-busy=true]') === null)
+        assert.equal(Object.values((await readReader()).permissions ?? {}).filter(Boolean).length,26,
+          '批量保存失败后可以重新原子保存全部库')
+        assert.equal(permissionRequests.length,6)
+        assert.equal(await admin.getByRole('status').filter({hasText:'书库权限保存失败，请重试'}).count(),0,
+          '权限重试成功后不应保留旧失败提示')
+        await admin.screenshot({path:path.join(os.tmpdir(),'hamango-reader-permissions-desktop.png')})
+        await admin.keyboard.press('Escape')
+        await admin.setViewportSize({width:320,height:568})
+        await access.click()
+        await choices.getByRole('searchbox',{name:'搜索书库'}).fill('不存在的样本书库')
+        await choices.getByRole('status').filter({hasText:'没有匹配的书库'}).waitFor()
+        await choices.getByRole('searchbox',{name:'搜索书库'}).fill('超长书库')
+        const longChoice = choices.getByRole('checkbox',{name:'超长书库名称'.repeat(14),exact:true})
+        await longChoice.waitFor()
+        assert(await choices.evaluate(element => {
+          const bounds = element.getBoundingClientRect()
+          return bounds.left >= 0 && bounds.right <= innerWidth && bounds.bottom <= innerHeight &&
+            element.scrollWidth <= element.clientWidth
+        }), '长书库名和多选弹层应留在窄屏视口内')
+        assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+        await admin.screenshot({path:path.join(os.tmpdir(),'hamango-reader-permissions-mobile.png')})
+        console.log('读者书库多选通过：25 库、管理员禁用、创建默认授权、单次原子全选/清空、增量编辑、未来库隔离、失败重试、键盘及 320px 长名。')
+      } finally {
+        await frontend?.close()
+        if (previousBackend === undefined) delete process.env.HAMANGO_BACKEND
+        else process.env.HAMANGO_BACKEND = previousBackend
+      }
       return
     }
     if (process.argv.includes('--reader-password-reset')) {
@@ -5456,7 +5700,7 @@ for i in range(24):
       assert(created.ok())
       const {id:libraryID} = await created.json()
       const {user: readerUser} = await (await reader.request.get(base + '/api/session')).json()
-      assert((await admin.request.put(base + `/api/readers/${readerUser.id}/libraries/${libraryID}`, {data:false})).ok())
+      assert((await admin.request.patch(base + `/api/readers/${readerUser.id}/libraries`, {data:{[libraryID]:false}})).ok())
       const view = checkExternalSeries ? 'browse-series' : checkExternalDashboard ? '' : checkExternalSearch ? 'search' : 'library'
       await reader.goto(base + '/#/' + view + '?q=外部扫描样书')
       await reader.locator('.shelf-ready').waitFor({state:'attached'})
@@ -6316,6 +6560,7 @@ for i in range(24):
       const sample = path.join(primary, 'Fern Valley.cbz')
       fs.copyFileSync(sample, path.join(secondary, '已有卷.cbz'))
       await admin.goto(base + '/#/manage/libraries')
+      await admin.locator('main').getByRole('button', {name:'添加书库'}).click()
       await admin.getByLabel('书库名称', {exact:true}).fill('扫描范围验收')
       await admin.getByLabel('服务器上的绝对目录').fill(secondary)
       await admin.getByRole('button', {name:'添加并扫描'}).click()
@@ -6606,8 +6851,8 @@ with sqlite3.connect(sys.argv[1]) as db:
         assert(created.ok())
         const target = await created.json()
         const {user} = await (await reader.request.get(base + '/api/session')).json()
-        const permission = base + '/api/readers/' + user.id + '/libraries/' + target.id
-        assert((await admin.request.put(permission, {data:false})).ok())
+        const permission = base + '/api/readers/' + user.id + '/libraries'
+        assert((await admin.request.patch(permission, {data:{[target.id]:false}})).ok())
         const source = path.join(library, book.source)
         const response = await admin.request.post(base + `/api/libraries/${target.id}/import?series=Target%20Series`, {data:{source, mode:'move'}})
         assert.equal(response.status(), 201, await response.text())
@@ -6621,7 +6866,7 @@ with sqlite3.connect(sys.argv[1]) as db:
         const movedURL = base + '/api/books/' + moved.id
         assert.equal((await reader.request.get(detail)).status(), 404)
         assert.equal((await reader.request.get(movedURL)).status(), 404)
-        assert((await admin.request.put(permission, {data:true})).ok())
+        assert((await admin.request.patch(permission, {data:{[target.id]:true}})).ok())
         const recorded = movedURL + '/progress?recorded=true'
         for (const account of [reader,admin]) {
           assert.equal(await (await account.request.get(recorded)).json(), 0)

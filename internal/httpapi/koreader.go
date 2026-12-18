@@ -28,7 +28,7 @@ type syncDocument struct {
 func registerKOReader(mux routes, accounts *access.Accounts, lib *catalog.Library, progress *reader.Progress) {
 	mux.HandleFunc("POST /koreader/users/create", func(w http.ResponseWriter, r *http.Request) { http.Error(w, "请使用个人 API 密钥", 403) })
 	handler := func(w http.ResponseWriter, r *http.Request) {
-		user, err := accounts.ResolveKey(r.Header.Get("X-Auth-User"))
+		user, err := keyUser(accounts, r, r.Header.Get("X-Auth-User"), "")
 		if err != nil {
 			http.Error(w, "无效的设备密钥", 401)
 			return
