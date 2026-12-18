@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/url"
@@ -18,6 +19,20 @@ import (
 )
 
 const maxTagFilters = 64
+const maxSourceFilters = 24
+
+// Match the published slash-separated path exactly. Cleaning a client path
+// could silently select a different book or broaden a scan to the whole root.
+func validLibraryPath(value string) bool {
+	if value == "." || !fs.ValidPath(value) || strings.ContainsAny(value, "\\\x00") {
+		return false
+	}
+	if len(value) >= 2 && value[1] == ':' {
+		c := value[0]
+		return !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z')
+	}
+	return true
+}
 
 func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags) {
 	registerWorkSeries(mux, lib, store)
@@ -51,13 +66,31 @@ func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags) {
 	epoch := time.Now().UnixNano()
 	handler := func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
-		query := r.URL.Query()
+		query, parseErr := url.ParseQuery(r.URL.RawQuery)
+		if parseErr != nil {
+			http.Error(w, "无效查询参数", 400)
+			return
+		}
+		if query.Has("source") {
+			if r.URL.Path != "/api/books" || len(query["library"]) != 1 || !catalog.ValidLibraryID(query.Get("library")) || len(query["source"]) > maxSourceFilters {
+				http.Error(w, "按路径查询须指定一个书库，每次最多 24 条路径", 400)
+				return
+			}
+			for _, source := range query["source"] {
+				if !validLibraryPath(source) {
+					http.Error(w, "无效的卷册相对路径", 400)
+					return
+				}
+			}
+			obs.Note(r.Context(), slog.Int("source_count", len(query["source"])))
+			w.Header().Set("Cache-Control", "private, no-store")
+		}
 		allowed, err := visibleLibraries(lib, r, query.Get("library"))
 		if err != nil {
 			obs.Fail(w, err, "无法读取书库", 500)
 			return
 		}
-		if r.URL.Path == "/api/series" || (r.URL.Path == "/api/books" && !query.Has("excludeList") && !query.Has("expand")) {
+		if r.URL.Path == "/api/series" || (r.URL.Path == "/api/books" && !query.Has("excludeList") && !query.Has("expand") && !query.Has("source")) {
 			user := currentUser(r).ID
 			revision, e := store.ShelfRevision(user)
 			if e != nil {
@@ -218,23 +251,19 @@ func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags) {
 				var shelf catalog.ShelfPage
 				filter.ExcludeList = exclude
 				filter.Series = query.Get("series")
+				filter.Sources = query["source"]
 				shelf, err = store.Shelf(r.Context(), filter)
 				if err == nil {
 					obs.Note(r.Context(), slog.Int("items", len(shelf.Items)), slog.Bool("metadata", expand == "metadata"))
-					if expand == "metadata" {
-						response, err = expandedBooks(r, lib, store, shelf)
-					} else {
-						for i, item := range shelf.Items {
-							if book, found := lib.Lookup(item.ID); found && book.LibraryID == item.LibraryID {
-								shelf.Items[i].Source = book.Source
-							}
-						}
-						response = shelf
-					}
+					response, err = shelfBooks(r, lib, store, shelf, expand == "metadata")
 				}
 			}
 		}
 		obs.Note(r.Context(), obs.Elapsed("query_ms", started))
+		if errors.Is(err, errSourceChanged) {
+			http.Error(w, err.Error(), http.StatusConflict)
+			return
+		}
 		if errors.Is(err, catalog.ErrReadState) || errors.Is(err, catalog.ErrShelfSort) || errors.Is(err, catalog.ErrShelfFormat) || errors.Is(err, catalog.ErrSeriesStatus) || errors.Is(err, catalog.ErrSeriesAgeRating) || errors.Is(err, catalog.ErrReleaseYear) {
 			http.Error(w, err.Error(), 400)
 			return
@@ -307,14 +336,33 @@ func parsePage(raw string, maximum int) (int, bool) {
 	return page, err == nil && page >= 1 && page <= maximum
 }
 
-func expandedBooks(r *http.Request, lib *catalog.Library, store *catalog.Tags, shelf catalog.ShelfPage) (any, error) {
-	books := make([]catalog.Book, 0, len(shelf.Items))
-	ids := make([]string, 0, len(shelf.Items))
-	for _, item := range shelf.Items {
-		if book, ok := lib.Lookup(item.ID); ok && book.LibraryID == item.LibraryID {
+var errSourceChanged = errors.New("卷册路径已变化，请重新查询")
+
+func shelfBooks(r *http.Request, lib *catalog.Library, store *catalog.Tags, shelf catalog.ShelfPage, expand bool) (any, error) {
+	var books []catalog.Book
+	var ids []string
+	if expand {
+		books = make([]catalog.Book, 0, len(shelf.Items))
+		ids = make([]string, 0, len(shelf.Items))
+	}
+	for i, item := range shelf.Items {
+		book, ok := lib.Lookup(item.ID)
+		visible := ok && book.LibraryID == item.LibraryID
+		if item.Source != "" && (!visible || item.Source != book.Source) {
+			return nil, errSourceChanged
+		}
+		if !visible {
+			continue
+		}
+		if expand {
 			ids = append(ids, book.ID)
 			books = append(books, book)
+		} else {
+			shelf.Items[i].Source = book.Source
 		}
+	}
+	if !expand {
+		return shelf, nil
 	}
 	tags, err := store.VolumeTags(r.Context(), ids)
 	if err != nil {

@@ -119,7 +119,9 @@ func pathParam(path, name string) parameter {
 }
 
 var queryDescriptions = map[string]string{
-	"library": "8 位书库标识，省略时使用可见书库", "series": "目录系列名称", "page": "分页页码，从 1 开始，每页 24 条", "q": "标题或名称片段", "tag": "包含标签，多个标签取交集", "excludeTag": "排除标签，与包含标签合计最多 64 个",
+	"source":    "须同时指定一个 library。按库内相对文件路径精确匹配，区分大小写，含扩展名，如 星海/01.cbz。用 / 分隔，不含空段、点路径段、反斜杠或盘符。可重复传入最多 24 条，取并集，再与其他筛选取交集",
+	"directory": "须同时指定一个 library，仅普通扫描可用。递归扫描一个相对子目录，如 作者/星海。用 / 分隔，不含空段、点路径段、反斜杠或盘符。省略时扫描整个所选范围",
+	"library":   "8 位书库标识，省略时使用可见书库", "series": "目录系列名称", "page": "分页页码，从 1 开始，每页 24 条", "q": "标题或名称片段", "tag": "包含标签，多个标签取交集", "excludeTag": "排除标签，与包含标签合计最多 64 个",
 	"genre": "题材", "releaseYear": "发行年份", "ageRating": "年龄分级", "language": "语言", "publisher": "出版社", "seriesStatus": "系列出版状态", "format": "文件格式，如 zip、pdf、epub", "writer": "作者", "creator": "创作者，格式为 角色:姓名", "state": "阅读状态 unread、reading、read", "complete": "是否收齐，true 或 false", "sort": "排序，如 title、newest、file-size-desc", "collection": "目录合集编号", "readList": "共享书单编号", "excludeList": "排除书单编号，仅管理员", "expand": "metadata 附带当页完整元数据与标签", "mixed": "true 混排散本", "initial": "首字母 A–Z 或 #",
 	"order": "popular 按热度排序", "after": "上一页返回的游标", "id": "资源编号", "limit": "返回 1–24 本，默认 8 本", "overview": "1 附加进度、收藏、稍后阅读和下载权限", "size": "card 返回小封面", "thumbnail": "1 返回缩略图，EPUB 除外", "convert": "png 转换为 PNG", "quality": "ZIP/CBZ 可选 save 省流或 large 大图优化，省略为原图", "warm": "1 预热附近缩略图，返回 204",
 	"location": "true 使用 {page, block} 位置对象", "recorded": "true 未读返回 0", "type": "book 卷册或 series 系列，仅收藏可用", "libraryId": "与 series 一起指定目录系列", "editions": "all 包含同一作品的所有版本", "revision": "当前版本号，冲突时重新获取", "available": "true 仅返回可用书单", "prefix": "服务器目录前缀", "group": "重复组标识", "retryFailed": "true 重试失败项", "kind": "默认普通扫描，deep 深度扫描、metadata 元数据、analysis 分析需要指定书库", "name": "上传文件名，含扩展名", "catalog": "1 同时返回书库和版本",
@@ -140,6 +142,9 @@ func queryParam(token string) parameter {
 	}
 	if repeated {
 		schema = object{"type": "array", "items": schema}
+		if name == "source" {
+			schema["maxItems"] = maxSourceFilters
+		}
 	}
 	p := parameter{Name: name, In: "query", Required: required, Description: queryDescriptions[name], Schema: schema}
 	if example != "" {
@@ -221,9 +226,12 @@ func (g apiGroup) add(route, access, title, query string, body any, status int, 
 }
 
 type upload string
+type nullableString string
 
 func exampleSchema(value any) object {
 	switch v := value.(type) {
+	case nullableString:
+		return object{"type": "string", "nullable": true}
 	case object:
 		props := object{}
 		for name, field := range v {

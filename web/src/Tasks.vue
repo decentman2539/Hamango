@@ -108,7 +108,7 @@ onUnmounted(() => {
               type="button"
               class="btn-xs"
               :disabled="scanActive"
-              @click="scan(true, task.libraryId, task.kind)"
+              @click="scan(true, task.libraryId, task.kind, task.directory)"
             >重试</button>
           </div>
 

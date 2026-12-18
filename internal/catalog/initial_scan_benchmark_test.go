@@ -231,7 +231,7 @@ func benchmarkAddOne(b *testing.B, root string, data []byte, volumes int, nested
 		expectedDirectories += (volumes + 99) / 100
 	}
 	if scoped {
-		refresh = func() (scan.Report, error) { return lib.ScanDirectories(lib.primaryID, []string{directory}) }
+		refresh = func() (scan.Report, error) { return lib.ScanLibraryWithProgress(lib.primaryID, false, nil, directory) }
 		expectedBooks = 101
 		expectedDirectories = 1
 	}

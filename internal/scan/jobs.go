@@ -34,6 +34,7 @@ const (
 type Scope struct {
 	Kind        Kind   `json:"kind,omitempty"`
 	LibraryID   string `json:"libraryId,omitempty"`
+	Directory   string `json:"directory,omitempty"`
 	LibraryName string `json:"libraryName,omitempty"`
 }
 
@@ -70,10 +71,12 @@ type JobSummary struct {
 	Issues int `json:"issues"`
 }
 
+type refreshFunc func(libraryID string, retryFailed bool, update func(Progress), directories ...string) (Report, error)
+
 type Jobs struct {
 	live            atomic.Pointer[liveProgress]
 	db, reads       *sql.DB
-	refresh         func(libraryID string, retryFailed bool, update func(Progress)) (Report, error)
+	refresh         refreshFunc
 	maintenance     map[Kind]func(string) (Report, error)
 	mu              sync.Mutex
 	active          int64
@@ -83,13 +86,13 @@ type Jobs struct {
 	workers         sync.WaitGroup
 }
 
-func NewJobs(db, reads *sql.DB, refresh func(libraryID string, retryFailed bool, update func(Progress)) (Report, error), maintenance ...map[Kind]func(string) (Report, error)) (*Jobs, error) {
+func NewJobs(db, reads *sql.DB, refresh refreshFunc, maintenance ...map[Kind]func(string) (Report, error)) (*Jobs, error) {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS scan_jobs(id INTEGER PRIMARY KEY,state TEXT NOT NULL,started INTEGER NOT NULL,finished INTEGER NOT NULL DEFAULT 0,report TEXT NOT NULL DEFAULT '{}')`)
 	if err != nil {
 		return nil, err
 	}
 	for _, column := range []struct{ name, definition string }{
-		{"kind", "TEXT NOT NULL DEFAULT ''"}, {"library_id", "TEXT NOT NULL DEFAULT ''"}, {"library_name", "TEXT NOT NULL DEFAULT ''"},
+		{"kind", "TEXT NOT NULL DEFAULT ''"}, {"library_id", "TEXT NOT NULL DEFAULT ''"}, {"library_name", "TEXT NOT NULL DEFAULT ''"}, {"directory", "TEXT NOT NULL DEFAULT ''"},
 	} {
 		var exists bool
 		if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('scan_jobs') WHERE name=?)", column.name).Scan(&exists); err != nil {
@@ -126,26 +129,32 @@ func NewJobs(db, reads *sql.DB, refresh func(libraryID string, retryFailed bool,
 }
 
 func (j *Jobs) Start(scope Scope, retryFailed bool) (int64, error) {
+	if scope.Directory != "" {
+		if scope.Kind != Scan || scope.LibraryID == "" || j.refresh == nil {
+			return 0, errors.New("无效的目录扫描任务")
+		}
+		return j.start(scope, retryFailed, true, []string{scope.Directory})
+	}
 	return j.start(scope, retryFailed, false, nil)
 }
 
 // StartDirectories runs a directory batch and reconciles the full library if the batch fails.
-func (j *Jobs) StartDirectories(scope Scope, scanBatch func() (Report, error)) (int64, error) {
-	if scope.Kind != Scan || scope.LibraryID == "" || scanBatch == nil || j.refresh == nil {
+func (j *Jobs) StartDirectories(scope Scope, directories []string) (int64, error) {
+	if scope.Kind != Scan || scope.LibraryID == "" || len(directories) == 0 || scope.Directory != "" || j.refresh == nil {
 		return 0, errors.New("无效的目录扫描任务")
 	}
-	return j.start(scope, false, true, scanBatch)
+	return j.start(scope, false, true, directories)
 }
 
 // StartReconcile requires a fresh scan because the active scan may have missed the change.
 func (j *Jobs) StartReconcile(scope Scope) (int64, error) {
-	if scope.Kind != Scan || scope.LibraryID == "" || j.refresh == nil {
+	if scope.Kind != Scan || scope.LibraryID == "" || scope.Directory != "" || j.refresh == nil {
 		return 0, errors.New("无效的书库核对任务")
 	}
 	return j.start(scope, false, true, nil)
 }
 
-func (j *Jobs) start(scope Scope, retryFailed, exclusive bool, scanBatch func() (Report, error)) (int64, error) {
+func (j *Jobs) start(scope Scope, retryFailed, exclusive bool, directories []string) (int64, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if scope.Kind != Scan && j.maintenance[scope.Kind] == nil {
@@ -161,7 +170,7 @@ func (j *Jobs) start(scope Scope, retryFailed, exclusive bool, scanBatch func() 
 		obs.Event(context.Background(), "scan.coalesced", time.Now(), nil, slog.Int64("job_id", j.active), slog.Bool("retry_failed", retryFailed))
 		return j.active, nil
 	}
-	result, err := j.db.Exec("INSERT INTO scan_jobs(state,started,library_id,library_name,kind) VALUES('running',?,?,?,?)", time.Now().UnixMilli(), scope.LibraryID, scope.LibraryName, scope.Kind)
+	result, err := j.db.Exec("INSERT INTO scan_jobs(state,started,library_id,library_name,kind,directory) VALUES('running',?,?,?,?,?)", time.Now().UnixMilli(), scope.LibraryID, scope.LibraryName, scope.Kind, scope.Directory)
 	if err != nil {
 		return 0, err
 	}
@@ -174,14 +183,14 @@ func (j *Jobs) start(scope Scope, retryFailed, exclusive bool, scanBatch func() 
 	j.activeExclusive = exclusive
 	j.retryRequested = retryFailed
 	j.workers.Add(1)
-	go j.run(id, scope, retryFailed, scanBatch)
+	go j.run(id, scope, retryFailed, directories)
 	return id, nil
 }
 
-func (j *Jobs) run(id int64, scope Scope, retryFailed bool, scanBatch func() (Report, error)) {
+func (j *Jobs) run(id int64, scope Scope, retryFailed bool, directories []string) {
 	defer j.workers.Done()
 	started := time.Now()
-	obs.Event(context.Background(), "scan.start", started, nil, slog.Int64("job_id", id), slog.String("library_id", scope.LibraryID), slog.String("kind", scope.kindName()), slog.Bool("retry_failed", retryFailed), slog.Bool("directory_batch", scanBatch != nil))
+	obs.Event(context.Background(), "scan.start", started, nil, slog.Int64("job_id", id), slog.String("library_id", scope.LibraryID), slog.String("kind", scope.kindName()), slog.Bool("retry_failed", retryFailed), slog.Bool("directory_batch", len(directories) != 0), slog.Bool("explicit_directory", scope.Directory != ""))
 	last := started
 	update := func(progress Progress) {
 		j.live.Store(&liveProgress{id, progress})
@@ -192,14 +201,13 @@ func (j *Jobs) run(id int64, scope Scope, retryFailed bool, scanBatch func() (Re
 	}
 	var report Report
 	var err error
-	if scanBatch != nil {
-		report, err = scanBatch()
-		if err != nil {
+	if scope.Kind == Scan {
+		report, err = j.refresh(scope.LibraryID, retryFailed, update, directories...)
+		// Only a watcher batch may broaden its scope to recover lost events.
+		if err != nil && len(directories) > 0 && scope.Directory == "" {
 			obs.Event(context.Background(), "scan.reconcile", started, err, slog.Int64("job_id", id))
 			report, err = j.refresh(scope.LibraryID, false, update)
 		}
-	} else if scope.Kind == Scan {
-		report, err = j.refresh(scope.LibraryID, retryFailed, update)
 	} else {
 		report, err = j.maintenance[scope.Kind](scope.LibraryID)
 	}
@@ -289,14 +297,14 @@ func (j *Jobs) RecentSummaries(ctx context.Context) ([]JobSummary, error) {
 }
 
 func (j *Jobs) readRecent(ctx context.Context, column string, dest any, add func(jobStatus) error) error {
-	rows, err := j.reads.QueryContext(ctx, "SELECT id,state,started,finished,library_id,library_name,kind,"+column+" FROM scan_jobs ORDER BY id DESC LIMIT 50")
+	rows, err := j.reads.QueryContext(ctx, "SELECT id,state,started,finished,library_id,library_name,kind,directory,"+column+" FROM scan_jobs ORDER BY id DESC LIMIT 50")
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var job jobStatus
-		if err := rows.Scan(&job.ID, &job.State, &job.Started, &job.Finished, &job.LibraryID, &job.LibraryName, &job.Kind, dest); err != nil {
+		if err := rows.Scan(&job.ID, &job.State, &job.Started, &job.Finished, &job.LibraryID, &job.LibraryName, &job.Kind, &job.Directory, dest); err != nil {
 			return err
 		}
 		if live := j.live.Load(); job.State == "running" && live != nil && live.id == job.ID {

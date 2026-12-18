@@ -17,7 +17,9 @@ func describeCatalog(paths *apiPaths) {
 	g.add("GET libraries", member, "列出可读书库", "", nil, 200, "书库数组，含 id、name、primary、scanHours、autoCollections").example([]object{{"id": "A0000001", "name": "漫画", "primary": true, "scanHours": 24, "autoCollections": true}})
 	book := sampleCard()
 	book["source"] = "星海/01.cbz"
-	g.add("GET books", member, "搜索卷册与标签", shelfQuery+" series excludeList expand", nil, 200, "items 为卷册书卡，total 为可见总数。默认支持 ETag 校验。expand=metadata 返回完整卷册和 tags").example(object{"items": []object{book}, "total": 1})
+	books := g.add("GET books", member, "搜索卷册与标签", shelfQuery+" series excludeList source[] expand", nil, 200, "items 为在线卷册书卡，total 为可见总数。按 source 查询时按书架排序，用 libraryId 和 source 关联结果，未找到或无权访问返回空页。expand=metadata 返回完整卷册，含 id、source、pages、tags 和 releaseDate（无日期为空字符串）。默认书卡支持 ETag，指定 source、expand 或 excludeList 时除外")
+	books.example(object{"items": []object{book}, "total": 1})
+	books["responses"].(object)["409"] = object{"description": "查询期间卷册路径发生变化，请重新查询"}
 	g.add("GET library/version", member, "检查书目与合集索引版本", "", nil, 200, "version 书目版本，workVersion 合集版本").example(object{"version": "CATALOG_VERSION", "workVersion": 42})
 	g.add("GET dashboard", member, "首页与继续阅读", "library", nil, 200, "books、series、recent、continue 四组书卡")
 	g.add("GET series", member, "搜索目录系列及散本", shelfQuery+" mixed initial", nil, 200, "items 含系列、卷数和封面，total 为总数。混排还返回 seriesTotal、bookTotal").example(object{"items": []object{{"series": "星海", "libraryId": "A0000001", "volumes": 2, "coverId": "BOOK_ID", "modified": book["modified"]}}, "total": 1})
@@ -48,14 +50,15 @@ func describeCatalog(paths *apiPaths) {
 	recommended["reason"] = "series"
 	recommended["collectionId"] = "COLLECTION_ID"
 	g.add("GET "+bookPath+"recommendations", member, "推荐相关漫画", "limit", nil, 200, "书卡数组，附推荐原因 reason 和可选的 collectionId").example([]object{recommended})
-	g.add("GET "+bookPath+"progress", member, "读取个人阅读进度", "location recorded", nil, 200, "默认返回原文件页码，未读为 1。location=true 返回 page 和 block").example(12)
+	g.add("GET "+bookPath+"progress", member, "读取个人阅读进度", "location recorded", nil, 200, "仅当前账号。默认返回原文件页码，未读为 1。recorded=true 时未读为 0。location=true 优先，返回 page 和 block").example(12)
 	g.add("PUT "+bookPath+"progress", member, "保存阅读进度", "location", 1, 204, "已保存原文件页码。location=true 时改传含 page、block 的对象")
 	g.add("DELETE "+bookPath+"progress", member, "重置阅读进度", "", nil, 204, "已清除当前账号进度")
 	g.add("GET "+bookPath+"ad-suggestions", adminOnly, "查找相似广告页", "", nil, 200, "fileVersion 和候选原页码 pages").example(object{"fileVersion": "FILE_VERSION", "pages": []int{47, 48}})
 	g.add("PUT "+bookPath+"ad-pages", adminOnly, "更新广告页标记", "", object{"fileVersion": "FILE_VERSION", "previous": []int{}, "pages": []int{2}}, 204, "按原页码升序保存，previous 是旧标记。至少保留一页正文").conflict()
-	g.add("PUT "+bookPath+"metadata", adminOnly, "替换卷册元数据", "", object{"title": "新标题", "writer": "作者"}, 200, "返回修改后的卷册。未提供的覆盖字段会被重置")
-	g.add("PATCH "+bookPath+"metadata", adminOnly, "修改指定元数据", "", object{"title": "新标题"}, 200, "返回修改后的卷册，字段为 null 可清除覆盖")
-	g.add("PATCH "+bookPath+"tags", adminOnly, "增删卷册标签", "", object{"add": []string{"示例"}, "remove": []string{}}, 204, "已应用标签变更")
+	const dateHelp = "releaseDate 接受有效的 YYYY-MM-DD 日期，空字符串隐藏日期，null 清除覆盖并恢复来源值。"
+	g.add("PUT "+bookPath+"metadata", adminOnly, "替换卷册元数据", "", object{"title": nullableString("新标题"), "writer": nullableString("作者"), "releaseDate": nullableString("2026-01-01")}, 200, "返回修改后的卷册。未提供的覆盖字段会被重置。"+dateHelp)
+	g.add("PATCH "+bookPath+"metadata", adminOnly, "修改指定元数据", "", object{"title": nullableString("新标题"), "releaseDate": nullableString("2026-01-01")}, 200, "仅修改传入字段，返回修改后的卷册，字段为 null 可清除覆盖。"+dateHelp)
+	g.add("PATCH "+bookPath+"tags", adminOnly, "增删卷册标签", "", object{"add": []string{"示例"}, "remove": []string{}}, 204, "已应用标签变更。两组均按已安装词典转换别名，先删除再添加，未涉及的标签保留")
 	g.add("PUT "+bookPath+"tags", adminOnly, "替换卷册全部标签", "", []string{"示例"}, 204, "已替换，空数组清除标签")
 	g = apiGroup{paths, "封面"}
 	for _, prefix := range []string{bookPath, "series/"} {
@@ -167,10 +170,12 @@ func describeAdministration(paths *apiPaths) {
 	op := g.add("POST libraries/{id}/import", adminOnly, "导入卷册文件", "series name", object{"mode": "copy", "source": "/data/source.cbz", "destinationName": "sample.cbz"}, 201, "服务器文件支持 copy、move、hardlink。直接上传时用 name 指定文件名，最大 2 GiB。返回新卷册")
 	op["requestBody"].(object)["content"].(object)["application/octet-stream"] = object{"schema": object{"type": "string", "format": "binary"}}
 	op.conflict()
-	g.add("POST library/scan", adminOnly, "发起扫描、元数据刷新或分析", "library kind retryFailed", nil, 202, "返回后台任务 id").conflict()
-	g.add("GET tasks", adminOnly, "查询后台任务", "", nil, 200, "任务状态、进度和结果数组")
+	op = g.add("POST library/scan", adminOnly, "发起扫描、元数据刷新或分析", "library directory kind retryFailed", nil, 202, "返回后台任务 id，请在 GET /api/tasks 按 id 查询结果。指定 directory 时，目录不存在、无法读取或经过符号链接会使任务失败，不会扩大扫描范围")
+	op["responses"].(object)["404"] = object{"description": "书库不存在"}
+	op["responses"].(object)["409"] = object{"description": "已有扫描任务，请稍后重试"}
+	g.add("GET tasks", adminOnly, "查询后台任务", "", nil, 200, "最近 50 个任务，按 id 降序。单库任务含 libraryId，指定子目录时含 directory。state 为 running、done、warning、failed 或 interrupted。warning 表示存在异常，查看 report.errors 并按 source 核对目标卷册").example([]object{{"id": 3, "libraryId": "A0000001", "libraryName": "漫画", "directory": "作者/星海", "state": "done", "started": int64(1800000000000), "finished": int64(1800000000150), "report": object{"directories": 1, "books": 2, "opened": 1, "errors": []string{}}}})
 	dashboard := g.add("GET admin/dashboard", adminOnly, "查看服务器看板", "", nil, 200,
-		"管理员快照，private, no-store。时间戳为 Unix 毫秒，容量为字节。libraries 含服务端目录 path 及已发布的卷册、目录系列、原始页数和文件大小。cache 为磁盘图片库大小与预热状态。tasks 为最近 50 项，issues 是报错条数，运行中可带 progress，跨库扫描按当前书库显示进度。"+
+		"管理员快照，private, no-store。时间戳为 Unix 毫秒，容量为字节。libraries 含服务端目录 path 及已发布的卷册、目录系列、原始页数和文件大小。cache 为磁盘图片库大小与预热状态。tasks 为最近 50 项，指定子目录时含 directory，issues 是报错条数，运行中可带 progress，跨库扫描按当前书库显示进度。"+
 			"process 含运行秒数、Go 堆对象、协程数和近 5 分钟的 10 秒采样。单核 CPU 为 100%，缺失指标省略。memory 对应最新样本，source 为 smaps 时返回匿名、可执行文件和其他映射，合计为该样本的 RSS。smaps_rollup 仅给总量，statm 为近似总量，unavailable 表示无数据。"+
 			"indexes 是书目、标签和推荐索引的估算大小。memoryCache 含封面与阅读图片的缓冲区容量和空闲归档索引的估算大小。两者用于估算 Go 堆占比，不能与 RSS 相加。"+
 			"traffic 从 minutes 首项 started 统计至 ended，保留启动后最近 30 个分钟桶（含当前桶），重启清空。routes 仅含匹配模板的 API 与阅读协议请求，排除看板和独立文档页。含失败、拒绝、取消、慢请求（≥500 ms）、写出正文字节及鉴权到处理器返回的平均和最长耗时（毫秒）。HEAD 归入对应 GET，正文为 0。")

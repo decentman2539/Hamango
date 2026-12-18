@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -522,7 +523,11 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 	})
 	mux.HandleFunc("POST /api/library/scan", func(w http.ResponseWriter, r *http.Request) {
 		var scope scan.Scope
-		query := r.URL.Query()
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil || len(query["library"]) > 1 || len(query["kind"]) > 1 {
+			http.Error(w, "无效的扫描参数", 400)
+			return
+		}
 		if query.Has("library") {
 			id := query.Get("library")
 			if !catalog.ValidLibraryID(id) {
@@ -546,6 +551,13 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			}
 		}
 		scope.Kind = scan.Kind(query.Get("kind"))
+		if query.Has("directory") {
+			scope.Directory = query.Get("directory")
+			if scope.LibraryID == "" || scope.Kind != scan.Scan || len(query["directory"]) != 1 || !validLibraryPath(scope.Directory) {
+				http.Error(w, "目录扫描须指定一个书库和一个有效的相对子目录，仅支持普通扫描", 400)
+				return
+			}
+		}
 		switch scope.Kind {
 		case scan.Scan, scan.DeepScan, scan.Metadata, scan.Analysis:
 		default:

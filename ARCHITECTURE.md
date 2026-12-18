@@ -74,7 +74,7 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `web/src/MetadataValues.vue`、`BookTagEditor.vue` | 系列多值字段与卷册标签输入、逐项增删 | SeriesMetadata 保存题材和别名。BookTags 展示全部筛选链接，BookTagEditor 通过 bookEdits 仅提交标签差量 |
 | `internal/httpapi/openapi*.go`、`web/docs.html`、`web/src/docs.ts`、`web/src/ApiDocs.vue` | 原生接口的权限、参数、示例和响应说明 | 账号层公开 `GET /api/docs` 和 `GET /api/openapi.json`。独立入口不启动主应用和会话加载，和密钥页共用 ApiDocs。Go 生成与账号和主机无关的 OpenAPI，路由测试核对两层注册的方法和路径。Vue 在本地检索并按当前站点生成示例。 |
 | `web/src/ApiKeys.vue`、`CopyButton.vue`、`internal/httpapi/api_keys.go` | 设备密钥和客户端连接地址 | 登录会话管理当前账号密钥，access 验证散列。通用复制按钮处理公开地址和示例。一次性密钥只保留在当前页面的创建结果中 |
-| `internal/httpapi/book_navigation.go`、`shelf.go` | 正文页、同卷版本、书架与阅读历史的分页输出 | 调用 catalog 的 BodyPages、Editions、Shelf 和 ReadingCards。版本和推荐复用可读范围内的聚簇，元数据展开仅批量查当页标签 |
+| `internal/httpapi/book_navigation.go`、`shelf.go` | 正文页、同卷版本、书架与阅读历史的分页输出 | 调用 catalog 的 BodyPages、Editions、Shelf 和 ReadingCards。版本和推荐复用可读范围内的聚簇，元数据展开仅批量查当页标签。按路径查询由 shelfSelection 从 volume_identity 的库号和路径索引查在线书架，标签仅筛选命中卷册。HTTP 逐卷核对查询时的路径与 Library.Lookup。 |
 | `internal/access/` | 用户身份和可访问的书库范围 | 需要鉴权的入口从这里取得范围，再传给业务查询 |
 | `internal/httpapi/`、`cmd/<命令>/` | HTTP 参数、响应与错误映射，程序装配和命令行参数 | 把请求交给业务包。基准命令直接调用被测查询，另测 HTTP 开销 |
 | `web/` | 书架、筛选 URL、浏览器列表缓存与滚动恢复 | 页面共享筛选状态和 API 调用入口，按用户和书库隔离缓存 |
@@ -93,4 +93,4 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 
 新增包或更换技术方案前，在任务中记录遇到的问题、已有方案的局限、备选方案、验证依据和影响的调用方。在同一次改动中更新本页，清理已淘汰的实现和引用。实测数据放在任务记录或基准报告中，并从决策处链接过去。
 
-扫描任务由 scan 保存范围和历史，catalog 按库号选择目录并发布合并后的书目。HTTP 校验扫描范围，Vue 单库书架和任务重试沿用该范围。
+扫描任务由 scan 保存范围和历史，catalog.ScanLibraryWithProgress 统一处理整库和目录批次，合并并发布书目。HTTP 校验库号和相对子目录，Jobs.Start 按指定范围运行，Vue 任务重试沿用该范围。仅文件监听器的 Jobs.StartDirectories 在遍历失败时回退到整库核对。

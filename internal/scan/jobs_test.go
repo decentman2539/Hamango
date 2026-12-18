@@ -26,7 +26,7 @@ func TestConcurrentRequestsShareScan(t *testing.T) {
 	defer db.Close()
 	db.SetMaxOpenConns(1)
 	release := make(chan struct{})
-	jobs, err := NewJobs(db, db, func(_ string, retryFailed bool, _ func(Progress)) (Report, error) {
+	jobs, err := NewJobs(db, db, func(_ string, retryFailed bool, _ func(Progress), _ ...string) (Report, error) {
 		<-release
 		return Report{Books: 2, Opened: 1, Errors: []string{"damaged.cbz"}}, nil
 	})
@@ -91,7 +91,7 @@ func TestRetryDuringScanRechecksFailedArchives(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	var passes []bool
 	scope := Scope{LibraryID: "B0000002", LibraryName: "第二书库"}
-	jobs, err := NewJobs(db, db, func(libraryID string, retry bool, _ func(Progress)) (Report, error) {
+	jobs, err := NewJobs(db, db, func(libraryID string, retry bool, _ func(Progress), _ ...string) (Report, error) {
 		if libraryID != scope.LibraryID {
 			return Report{}, errors.New("unexpected library")
 		}
@@ -192,7 +192,7 @@ func TestRecentShowsLiveScanProgress(t *testing.T) {
 	}
 	defer db.Close()
 	published, release := make(chan struct{}), make(chan struct{})
-	jobs, err := NewJobs(db, db, func(_ string, _ bool, update func(Progress)) (Report, error) {
+	jobs, err := NewJobs(db, db, func(_ string, _ bool, update func(Progress), _ ...string) (Report, error) {
 		update(Progress{Phase: "archives", LibraryName: "Sample", Processed: 1, Total: 3})
 		close(published)
 		<-release
@@ -223,7 +223,12 @@ func TestDirectoryJobFallsBackAndDoesNotAbsorbManualScan(t *testing.T) {
 	}
 	defer db.Close()
 	fallback := 0
-	jobs, err := NewJobs(db, db, func(id string, _ bool, _ func(Progress)) (Report, error) {
+	release := make(chan struct{})
+	jobs, err := NewJobs(db, db, func(id string, _ bool, _ func(Progress), dirs ...string) (Report, error) {
+		if len(dirs) != 0 {
+			<-release
+			return Report{}, errors.New("directory disappeared")
+		}
 		fallback++
 		if id != "A0000001" {
 			t.Errorf("unexpected library %s", id)
@@ -233,11 +238,7 @@ func TestDirectoryJobFallsBackAndDoesNotAbsorbManualScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	release := make(chan struct{})
-	id, err := jobs.StartDirectories(Scope{LibraryID: "A0000001"}, func() (Report, error) {
-		<-release
-		return Report{}, errors.New("directory disappeared")
-	})
+	id, err := jobs.StartDirectories(Scope{LibraryID: "A0000001"}, []string{"changed"})
 	if err != nil {
 		close(release)
 		t.Fatal(err)
@@ -261,7 +262,7 @@ func TestWatcherReconcileWaitsForActiveScan(t *testing.T) {
 	}
 	defer db.Close()
 	release := make(chan struct{})
-	jobs, err := NewJobs(db, db, func(_ string, _ bool, _ func(Progress)) (Report, error) { <-release; return Report{}, nil })
+	jobs, err := NewJobs(db, db, func(_ string, _ bool, _ func(Progress), _ ...string) (Report, error) { <-release; return Report{}, nil })
 	if err != nil {
 		t.Fatal(err)
 	}

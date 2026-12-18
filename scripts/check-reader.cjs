@@ -2218,6 +2218,18 @@ with ZipFile(sys.argv[1], 'a') as book:
       assert.equal(download.suggestedFilename(),'hamango-openapi.json')
       const downloaded = JSON.parse(fs.readFileSync(await download.path(),'utf8'))
       assert(downloaded.paths['/api/books/{id}/pages'].get)
+      const sources = downloaded.paths['/api/books'].get.parameters.find(p=>p.name==='source')
+      assert.equal(sources.schema.maxItems,24)
+      assert(downloaded.paths['/api/library/scan'].post.parameters.some(p=>p.name==='directory'))
+      for (const method of ['put','patch']) {
+        const schema = downloaded.paths['/api/books/{id}/metadata'][method].requestBody.content['application/json'].schema
+        assert.equal(schema.properties.releaseDate.nullable,true)
+      }
+      await search.fill('releaseDate')
+      await docs.getByRole('button',{name:/修改指定元数据/}).click()
+      assert.match(await sample.innerText(),/"releaseDate":"\d{4}-\d{2}-\d{2}"/)
+      await search.fill('')
+      await docs.getByRole('button',{name:/列出可读书库/}).click()
       await admin.evaluate(()=>Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async text=>window.copiedExample=text}}))
       assert.equal(await docs.getByRole('link',{name:'独立文档'}).getAttribute('href'),'/api/docs')
       await docs.getByRole('button',{name:'复制 OpenAPI 地址'}).click()
@@ -6271,6 +6283,29 @@ for i in range(24):
         assert.equal(reloads, 1, '同一窗口发起扫描后应只刷新一次书架')
       }
       await reader.close()
+      return
+    }
+    if (process.argv.includes('--directory-scan')) {
+      admin.setDefaultTimeout(6500)
+      await admin.locator('main .card').first().waitFor()
+      const library = await primaryLibraryID(admin, base)
+      const directory = '作者 A + B'
+      const res = await admin.request.post(base+'/api/library/scan',{params:{library,directory}})
+      assert.equal(res.status(),202)
+      await admin.goto(base+'/#/tasks')
+      const row = admin.locator('.task-row').filter({hasText:'扫描目录 '+directory})
+      const retry = row.getByRole('button',{name:'重试'})
+      await retry.waitFor()
+      fs.mkdirSync(path.join(libraryPath,directory))
+      for(const file of [directory+'/new.cbz','outside.cbz']) {
+        fs.copyFileSync(path.join(libraryPath,'Fern Valley.cbz'),path.join(libraryPath,file))
+      }
+      await retry.click()
+      await row.filter({hasText:'已完成'}).waitFor()
+      await admin.getByRole('status').filter({hasText:'扫描完成，目录 '+directory+' 中有 1 本书'}).waitFor()
+      const items = await fixtureBooks(admin,base)
+      assert(items.some(book=>book.source===directory+'/new.cbz'))
+      assert(!items.some(book=>book.source==='outside.cbz'))
       return
     }
     const checkOfflineScanScope = process.argv.includes('--library-scan-scope-offline')

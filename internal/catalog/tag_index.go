@@ -93,7 +93,7 @@ func (s *Tags) filterIndex(ctx context.Context, tx *sql.Tx) (*tagIndex, error) {
 	}
 	started := time.Now()
 	next := &tagIndex{revision: rev, postings: make(map[string][]int)}
-	changed, err := next.load(ctx, tx, old)
+	changed, err := next.load(ctx, tx, old, shelfQuery{})
 	obs.Event(ctx, "index.tags", started, err, slog.Int64("revision", rev), slog.Bool("initial", old == nil), slog.Int("changed", changed), slog.Int("books", len(next.books)), slog.Int("tags", len(next.postings)))
 	if err != nil {
 		return nil, err
@@ -104,13 +104,16 @@ func (s *Tags) filterIndex(ctx context.Context, tx *sql.Tx) (*tagIndex, error) {
 
 // Read only changed rows on refresh. The immutable snapshot is published
 // after all rows have been read, never after a cancellation or partial query.
-func (idx *tagIndex) load(ctx context.Context, tx *sql.Tx, old *tagIndex) (int, error) {
+func (idx *tagIndex) load(ctx context.Context, tx *sql.Tx, old *tagIndex, subset shelfQuery) (int, error) {
 	const columns = `library_id,series,title,` + volumeSortKey + `,coalesce(loose,0),
  (SELECT json_group_array(tag) FROM book_tags WHERE book_id=shelf.id)`
 	query := "SELECT id," + columns + " FROM shelf"
 	var args []any
 	var changes map[string]*tagBook
-	if old != nil {
+	if subset.clause != "" {
+		query = "SELECT id," + columns + subset.clause
+		args = subset.args
+	} else if old != nil {
 		query = "SELECT c.book_id," + columns + " FROM tag_filter_changes c LEFT JOIN shelf ON shelf.id=c.book_id WHERE c.revision>?"
 		args = []any{old.revision}
 		changes = make(map[string]*tagBook)

@@ -264,6 +264,7 @@ type ShelfFilter struct {
 	CollectionID     int64
 	ReadListID       int64
 	Libraries        []string
+	Sources          []string
 	AnyTags          []string
 	Tags             []string
 	ExcludedTags     []string
@@ -389,14 +390,20 @@ func queryShelfPage(ctx context.Context, tx *sql.Tx, q ShelfFilter, selection sh
 		completed = completedVolume
 		args = append([]any{q.UserID}, args...)
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT "+cardColumns+","+completed+selection.clause+" ORDER BY "+order+" LIMIT ? OFFSET ?", append(args, q.Limit, q.Offset)...)
+	columns := cardColumns + "," + completed
+	var b ShelfItem
+	dest := []any{&b.ID, &b.LibraryID, &b.Title, &b.Series, &b.Pages, &b.Modified, &b.Completed}
+	if len(q.Sources) > 0 {
+		columns += ",matched.path_source"
+		dest = append(dest, &b.Source)
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT "+columns+selection.clause+" ORDER BY "+order+" LIMIT ? OFFSET ?", append(args, q.Limit, q.Offset)...)
 	if err != nil {
 		return result, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var b ShelfItem
-		if err := rows.Scan(&b.ID, &b.LibraryID, &b.Title, &b.Series, &b.Pages, &b.Modified, &b.Completed); err != nil {
+		if err := rows.Scan(dest...); err != nil {
 			return result, err
 		}
 		result.Items = append(result.Items, b)
@@ -423,6 +430,22 @@ func (s *Tags) shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter, or
 	if len(q.States) > 0 || IsReadTimeSort(q.Sort) {
 		from += " LEFT JOIN progress p ON p.book_id=shelf.id AND p.user_id=?"
 		args = append([]any{q.UserID}, args...)
+	}
+	if len(q.Sources) > 0 {
+		// Drive both count and page from the path index. Historical identities
+		// may share a path, but only published IDs have a shelf row.
+		if len(q.Libraries) != 1 {
+			where += " AND 0"
+		} else {
+			keys := []any{q.Libraries[0]}
+			for _, source := range q.Sources {
+				keys = append(keys, source)
+			}
+			marks := strings.TrimSuffix(strings.Repeat("?,", len(q.Sources)), ",")
+			from = " FROM (SELECT id AS path_id,source AS path_source FROM volume_identity WHERE library_id=? AND source IN (" + marks + ")) matched CROSS JOIN" + strings.TrimPrefix(from, " FROM")
+			where += " AND shelf.id=matched.path_id"
+			args = append(keys, args...)
+		}
 	}
 	if len(q.States) > 0 {
 		conditions := make([]string, 0, len(q.States))
@@ -597,11 +620,21 @@ func (s *Tags) shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter, or
 		}
 		where += " AND EXISTS (SELECT 1 FROM volume_identity WHERE id=shelf.id AND (" + strings.Join(matches, " OR ") + "))"
 	}
+	base := shelfQuery{clause: from + " WHERE " + scope + where, args: args, librariesOnly: where == ""}
 	if len(q.Tags)+len(q.ExcludedTags)+len(q.AnyTags) == 0 {
-		return shelfQuery{clause: from + " WHERE " + scope + where, args: args, librariesOnly: where == ""}, nil
+		return base, nil
 	}
 	started := time.Now()
-	idx, err := s.filterIndex(ctx, tx)
+	var idx *tagIndex
+	var err error
+	if len(q.Sources) > 0 {
+		// A broad exclusion can match the entire library. Only load tags for
+		// the requested paths and keep this small index local to the transaction.
+		idx = &tagIndex{postings: make(map[string][]int)}
+		_, err = idx.load(ctx, tx, nil, base)
+	} else {
+		idx, err = s.filterIndex(ctx, tx)
+	}
 	if err != nil {
 		return shelfQuery{}, err
 	}
@@ -612,7 +645,7 @@ func (s *Tags) shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter, or
 	count := len(slots)
 	obs.Note(ctx, obs.Elapsed("tag_match_ms", started), slog.Int("tag_candidates", count))
 	var total *int
-	if where == "" {
+	if where == "" || len(q.Sources) > 0 {
 		total = &count
 		if order == defaultVolumeOrder {
 			start := min(q.Offset, count)
@@ -621,6 +654,12 @@ func (s *Tags) shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter, or
 	}
 	if len(slots) == 0 {
 		return shelfQuery{clause: from + " WHERE " + scope + where + " AND 0", args: args, tagTotal: total}, nil
+	}
+	if len(q.Sources) > 0 {
+		base.clause += " AND shelf.id IN (SELECT value FROM json_each(?))"
+		base.args = append(base.args, idx.ids(slots))
+		base.tagTotal = total
+		return base, nil
 	}
 	from = " FROM (SELECT value AS candidate_id FROM json_each(?) LIMIT -1) candidates CROSS JOIN" + strings.TrimPrefix(from, " FROM")
 	args = append([]any{idx.ids(slots)}, args...)

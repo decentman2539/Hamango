@@ -59,6 +59,35 @@ VALUES('A0000001',?,'','','','',json_array(?,?),17)`, fmt.Sprintf("Series %04d",
 	if err := tx.Commit(); err != nil {
 		b.Fatal(err)
 	}
+	b.Run("volume-source", func(b *testing.B) {
+		if _, err := store.db.Exec(`INSERT INTO volume_identity(id,library_id,source,digest)
+ SELECT id,library_id,series || '/' || id || '.cbz','' FROM shelf`); err != nil {
+			b.Fatal(err)
+		}
+		for _, sample := range []struct {
+			name    string
+			n       int
+			exclude []string
+		}{{"1", 1, nil}, {"24", 24, nil}, {"24-exclude", 24, []string{"missing"}}} {
+			b.Run(sample.name, func(b *testing.B) {
+				n := sample.n
+				q := ShelfFilter{Libraries: []string{testLibrary}, Limit: 24, ExcludedTags: sample.exclude}
+				for i := 50000 - n; i < 50000; i++ {
+					q.Sources = append(q.Sources, fmt.Sprintf("Series %04d/%05d.cbz", i%3000, i))
+				}
+				if _, err := store.Shelf(context.Background(), q); err != nil {
+					b.Fatal(err)
+				}
+				b.ResetTimer()
+				for range b.N {
+					page, err := store.Shelf(context.Background(), q)
+					if err != nil || page.Total != n || len(page.Items) != n {
+						b.Fatalf("total %d, rows %d, error %v", page.Total, len(page.Items), err)
+					}
+				}
+			})
+		}
+	})
 	b.Run("age-rating-options", func(b *testing.B) {
 		for i := 0; i < b.N; i++ {
 			options, err := store.ShelfAgeRatings(context.Background(), []string{testLibrary}, "")

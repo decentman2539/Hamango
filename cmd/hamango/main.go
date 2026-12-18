@@ -196,7 +196,7 @@ func run() int {
 					_, err := jobs.StartReconcile(scope)
 					return err
 				}
-				_, err := jobs.StartDirectories(scope, func() (scan.Report, error) { return lib.ScanDirectories(source.ID, dirs) })
+				_, err := jobs.StartDirectories(scope, dirs)
 				return err
 			})
 			if err != nil {

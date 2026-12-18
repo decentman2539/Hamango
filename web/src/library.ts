@@ -133,6 +133,7 @@ export async function load(signal?: AbortSignal){
 export type MaintenanceKind = 'deep' | 'metadata' | 'analysis'
 export interface ScanJob {
  kind?:MaintenanceKind
+ directory?:string
  libraryId?:string
  libraryName?:string
  libraryRemoved?:boolean
@@ -148,8 +149,9 @@ export const scanStateLabels:Record<ScanJob['state'],string>={
  running:'运行中',done:'已完成',warning:'部分文件失败',failed:'失败',interrupted:'服务重启时中断'
 }
 
-export function taskTitle(task: Pick<ScanJob, 'kind' | 'libraryName'>) {
+export function taskTitle(task: Pick<ScanJob, 'kind' | 'libraryName' | 'directory'>) {
  const labels = {analysis:'分析书库', metadata:'刷新元数据', deep:'深度扫描'}
+ if (task.directory) return task.libraryName + ' · 扫描目录 ' + task.directory
  return (task.libraryName || '全部书库') + ' · ' + (task.kind && labels[task.kind] || '增量扫描')
 }
 
@@ -224,7 +226,7 @@ watch(user, () => {
  catalog = undefined
 }, {flush:'sync'})
 
-export async function scan(retryFailed = false, libraryId?: string, kind?: MaintenanceKind){
+export async function scan(retryFailed = false, libraryId?: string, kind?: MaintenanceKind, directory?: string){
  const owner = user.value
  if(scanning.value)return
  scanning.value=true
@@ -234,6 +236,7 @@ export async function scan(retryFailed = false, libraryId?: string, kind?: Maint
   if (kind) query.set('kind', kind)
   if (retryFailed) query.set('retryFailed', 'true')
   if (libraryId !== undefined) query.set('library', libraryId)
+  if (directory !== undefined) query.set('directory', directory)
   const res = await fetch('/api/library/scan' + (query.size ? '?' + query : ''), {method:'POST'})
   if (res.status === 409) {
    if (owner === user.value) message.value = '已有扫描任务，请稍后重试'
@@ -262,7 +265,8 @@ export async function scan(retryFailed = false, libraryId?: string, kind?: Maint
     if (owner !== user.value) return
     completedScan.value++
     if(task.state==='done'){
-     message.value='扫描完成，'+(task.libraryName || '书库')+'中有 '+task.report.books+' 本书'
+     const scope = task.directory ? '目录 ' + task.directory + ' ' : task.libraryName || '书库'
+     message.value='扫描完成，'+scope+'中有 '+task.report.books+' 本书'
     }else{
      message.value='书库扫描：'+scanStateLabels[task.state]+'，请在后台任务中查看详情'
     }

@@ -22,7 +22,8 @@ import (
 const identitySchema = `CREATE TABLE IF NOT EXISTS volume_identity (
  id TEXT PRIMARY KEY, library_id TEXT NOT NULL, source TEXT NOT NULL, digest TEXT NOT NULL
 ) WITHOUT ROWID;
- CREATE INDEX IF NOT EXISTS volume_identity_digest ON volume_identity(digest);`
+ CREATE INDEX IF NOT EXISTS volume_identity_digest ON volume_identity(digest);
+ CREATE INDEX IF NOT EXISTS volume_identity_source ON volume_identity(library_id,source);`
 
 const identityInsert = "INSERT OR REPLACE INTO volume_identity VALUES"
 const identityRow = "(?,?,?,?)"

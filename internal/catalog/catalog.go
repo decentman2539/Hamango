@@ -218,36 +218,17 @@ func (lib *Library) ScanLibrary(libraryID string, retryFailed bool) (scan.Report
 	return lib.ScanLibraryWithProgress(libraryID, retryFailed, nil)
 }
 
-func (lib *Library) ScanLibraryWithProgress(libraryID string, retryFailed bool, update func(scan.Progress)) (scan.Report, error) {
-	return lib.scanLibrary(libraryID, retryFailed, false, update)
+func (lib *Library) ScanLibraryWithProgress(libraryID string, retryFailed bool, update func(scan.Progress), directories ...string) (scan.Report, error) {
+	return lib.scanLibrary(libraryID, retryFailed, false, update, directories...)
 }
 
 func (lib *Library) DeepScanLibrary(libraryID string) (scan.Report, error) {
 	return lib.scanLibrary(libraryID, true, true, nil)
 }
 
-func (lib *Library) scanLibrary(libraryID string, retryFailed, force bool, update func(scan.Progress)) (scan.Report, error) {
-	lib.scanMu.Lock()
-	defer lib.scanMu.Unlock()
-	sources, err := lib.Sources()
-	if err != nil {
-		return scan.Report{}, err
-	}
-	if libraryID != "" {
-		for _, source := range sources {
-			if source.ID == libraryID {
-				return lib.refresh([]Source{source}, retryFailed, force, nil, true, nil, update)
-			}
-		}
-		return scan.Report{}, sql.ErrNoRows
-	}
-	return lib.refresh(sources, retryFailed, force, nil, false, nil, update)
-}
-
-// ScanDirectories reconciles a batch of relative directory trees in one library.
-func (lib *Library) ScanDirectories(libraryID string, directories []string) (scan.Report, error) {
-	if len(directories) == 0 {
-		return scan.Report{}, errors.New("缺少扫描目录")
+func (lib *Library) scanLibrary(libraryID string, retryFailed, force bool, update func(scan.Progress), directories ...string) (scan.Report, error) {
+	if len(directories) > 0 && libraryID == "" {
+		return scan.Report{}, errors.New("目录扫描须指定书库")
 	}
 	for _, dir := range directories {
 		if !fs.ValidPath(dir) {
@@ -260,12 +241,15 @@ func (lib *Library) ScanDirectories(libraryID string, directories []string) (sca
 	if err != nil {
 		return scan.Report{}, err
 	}
-	for _, source := range sources {
-		if source.ID == libraryID {
-			return lib.refresh([]Source{source}, false, false, nil, true, nil, nil, directories...)
+	if libraryID != "" {
+		for _, source := range sources {
+			if source.ID == libraryID {
+				return lib.refresh([]Source{source}, retryFailed, force, nil, true, nil, update, directories...)
+			}
 		}
+		return scan.Report{}, sql.ErrNoRows
 	}
-	return scan.Report{}, sql.ErrNoRows
+	return lib.refresh(sources, retryFailed, force, nil, false, nil, update)
 }
 
 func inScanDirectories(path string, directories []string) bool {
@@ -360,17 +344,18 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 					continue
 				}
 				found, n, walkErr := scan.FilesInDirectory(source.Path, dir, 0)
+				count += n
 				if walkErr != nil {
-					return report, walkErr
+					err = walkErr
+					break
 				}
 				files = append(files, found...)
-				count += n
 			}
 		}
 		obs.Event(context.Background(), "scan.walk", walkStart, err, slog.String("run_id", report.RunID), slog.String("library_id", source.ID), slog.Int("directories", count), slog.Int("files", len(files)))
 		report.Directories += count
 		if err != nil {
-			if newSource != nil {
+			if newSource != nil || len(directories) > 0 {
 				return report, err
 			}
 			// A failed walk cannot establish which files have changed or disappeared.
