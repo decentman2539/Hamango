@@ -25,6 +25,12 @@ const history=ref<HistoryEntry[]>([]), ongoing=ref<HistoryEntry[]>([])
 const newest=ref<Card[]>([]),series=ref<Card[]>([])
 const error=ref(''), loading=ref(true), retry=ref(0), hasNext=ref(false)
 const page=computed(()=>routePage(route.query.page, 10_000_000))
+const historyPage = ref(0)
+// Only a completed history request tells us whether a later page exists.
+const moreHistory = computed(() => {
+  if (page.value === historyPage.value) return hasNext.value
+  return page.value < historyPage.value ? true : null
+})
 const dashboard = ref<HTMLElement>()
 const heading = ref<HTMLHeadingElement>()
 let entry = ''
@@ -42,7 +48,8 @@ function refresh(event: MouseEvent) {
   if (event.detail === 0) heading.value?.focus({preventScroll: true})
   retry.value++
 }
-watch([()=>props.historyOnly,page,()=>user.value?.id,retry,completedScan],async ([historyOnly,currentPage,owner],_,cleanup)=>{
+watch([()=>props.historyOnly,page,()=>user.value?.id,retry,completedScan],async ([historyOnly,currentPage,owner],previous,cleanup)=>{
+ if (!historyOnly || previous[2] !== owner) historyPage.value = 0
  const nextEntry = positions.key(owner+':'+route.fullPath)
  const refreshing = entry === nextEntry && !loading.value && !error.value
  entry = nextEntry
@@ -51,7 +58,6 @@ watch([()=>props.historyOnly,page,()=>user.value?.id,retry,completedScan],async 
  error.value=''
  if (!refreshing) {
   loading.value=true
-  hasNext.value=false
   history.value=[];ongoing.value=[];newest.value=[];series.value=[]
  }
  try{
@@ -68,6 +74,7 @@ watch([()=>props.historyOnly,page,()=>user.value?.id,retry,completedScan],async 
       return
     }
     history.value = data.items
+    historyPage.value = currentPage
     hasNext.value = data.hasNext
   }
   else {history.value=data.recent;ongoing.value=data.continue;newest.value=data.books;series.value=data.series}
@@ -104,13 +111,13 @@ const sections=computed(()=>[
   <span ref="heading" tabindex="-1" class="sr-only">{{props.historyOnly?'历史记录':'主页'}}</span>
   <p v-if="error" role="alert">{{error}} <button @click="refresh">重试</button></p>
   <template v-if="historyOnly">
+    <div v-if="!error && historyPage && (page > 1 || moreHistory)" class="catalog-title">
+      <h1>历史记录</h1>
+      <CatalogPagination :page="page" :has-next="moreHistory" label="历史分页"/>
+    </div>
     <LoadingIndicator v-if="loading" label="正在加载阅读记录"/>
     <p v-else-if="!error && !history.length" class="empty-state">暂无阅读记录</p>
     <template v-else-if="!error">
-    <div v-if="page > 1 || hasNext" class="catalog-title">
-      <h1>历史记录</h1>
-      <CatalogPagination :page="page" :has-next="hasNext" label="历史分页"/>
-    </div>
     <div class="grid history-grid">
       <RouterLink
         v-for="entry in history"

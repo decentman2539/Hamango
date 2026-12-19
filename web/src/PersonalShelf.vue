@@ -14,7 +14,7 @@ import {isSaving, marks, setMark, waitForMarks, type MarkKind} from './bookMarks
 import {cardSeries, cardSubtitles, completedScan, coverURL, seriesPath, workRevision} from './library'
 import {waitForLibraryWrites} from './bookEdits'
 import {vNearbyCover} from './nearbyCover'
-import {routePage} from './pagination'
+import {routePage, samePageSet} from './pagination'
 import type {ShelfCard} from './shelfPages'
 import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
 import {user} from './session'
@@ -28,6 +28,7 @@ const search = ref(query.value)
 const grid = ref<HTMLElement>()
 type SeriesCard = SeriesTarget & {name:string; count:number; editions?:number; cover?:ShelfCard; coverFolder?:FolderRef}
 const result = ref<{items:(ShelfCard|SeriesCard)[], total:number}>()
+const loadedParams = ref('')
 const favorite = computed(() => props.kind==='favorite')
 const only = computed(() => favorite.value && (route.query.type==='book' || route.query.type==='series') ? route.query.type : '')
 const tags = computed(() => ({tag:filterValues(route.query,'tag'),excludeTag:filterValues(route.query,'excludeTag')}))
@@ -62,7 +63,7 @@ watch([() => props.kind, () => user.value?.id, query, page, params, completedSca
     const controller = new AbortController(), signal = controller.signal
     cleanup(() => controller.abort())
     if (kind !== old[0] || q !== old[2]) search.value = q
-    if (kind !== old[0] || account !== old[1] || q !== old[2] || filters !== old[4]) result.value = undefined
+    if (kind !== old[0] || account !== old[1] || !samePageSet(old[4], filters)) result.value = undefined
     failed.value = false
     saveError.value = ''
     try {
@@ -77,6 +78,7 @@ watch([() => props.kind, () => user.value?.id, query, page, params, completedSca
         await router.replace({query:{...route.query,page:last>1 ? String(last) : undefined}})
         return
       }
+      loadedParams.value = filters
       result.value = data
     } catch {
       if (signal.aborted) return
@@ -101,7 +103,7 @@ async function remove(id:string) {
 }
 </script>
 <template>
-  <div class="wrap" :class="{'shelf-ready':!!result}">
+  <div class="wrap" :class="{'shelf-ready':!!result && params === loadedParams && !failed}">
     <div class="row personal-heading catalog-toolbar">
       <div class="catalog-title">
         <div class="catalog-heading">
@@ -119,7 +121,7 @@ async function remove(id:string) {
     </div>
     <p v-if="saveError" role="alert">{{saveError}}</p>
     <p v-if="failed" role="alert">无法加载{{mark.title}} <button @click="revision++">重试</button></p>
-    <LoadingIndicator v-else-if="!result" :label="'正在加载'+mark.title"/>
+    <LoadingIndicator v-else-if="!result || params !== loadedParams" :label="'正在加载'+mark.title"/>
     <p v-else-if="!result.total" class="empty-state">{{filtered?(favorite?'没有匹配的收藏':'没有匹配的漫画'):favorite?'暂无收藏':'暂无稍后阅读的漫画'}}</p>
     <template v-else>
       <div ref="grid" class="grid">

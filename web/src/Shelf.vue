@@ -2,7 +2,7 @@
 import LoadingIndicator from './LoadingIndicator.vue'
 import {vImagePlaceholder, vNearbyCover} from "./nearbyCover"
 import CatalogPagination from './CatalogPagination.vue'
-import {routePage} from './pagination'
+import {routePage, samePageSet} from './pagination'
 import {user} from "./session"
 import ReadBadge from './ReadBadge.vue'
 import ShelfSort from './ShelfSort.vue'
@@ -110,6 +110,8 @@ const filtersReady = ref(true)
 const layoutReady=computed(()=>!loading.value && !error.value && filtersReady.value)
 const keepVisibleDuringRefresh = computed(() => results.value.length > 0 &&
   displayedPage.value?.query === query.value && displayedPage.value.userId === user.value?.id)
+const showHeading = computed(() => !error.value && (!loading.value ||
+  (displayedPage.value?.userId === user.value?.id && samePageSet(displayedPage.value?.query, query.value))))
 const sortSelect = ref<InstanceType<typeof ShelfSort>>()
 function retryShelf(event: MouseEvent) {
  if (event.detail === 0) sortSelect.value?.focus()
@@ -130,10 +132,10 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
   </template>
   <template #heading>
     <h1 :title="series || current?.name">{{series || current?.name || (library ? '书库不可用' : route.query.q ? '搜索结果' : '全部书库')}}</h1>
-    <span v-if="!error && (!loading || keepVisibleDuringRefresh)" class="shelf-count">{{total}} 本书</span>
+    <span v-if="showHeading" class="shelf-count">{{total}} 本书</span>
   </template>
   <template #pagination>
-    <CatalogPagination v-if="!error && (!loading || keepVisibleDuringRefresh)" :page="page" :pages="pages" label="书架分页"/>
+    <CatalogPagination v-if="showHeading" :page="page" :pages="pages" label="书架分页"/>
   </template>
   <template #before>
     <SeriesFavorite v-if="series && library" :target="{folder:{libraryId:library,series}}"/>

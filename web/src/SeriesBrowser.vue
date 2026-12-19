@@ -9,7 +9,7 @@ import EmptyShelfStatus from './EmptyShelfStatus.vue'
 import ShelfFilters from './ShelfFilters.vue'
 import {appendShelfFilters, shelfFilters} from './shelfFilters'
 import CatalogPagination from './CatalogPagination.vue'
-import {routePage} from './pagination'
+import {routePage, samePageSet} from './pagination'
 import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {completedScan,coverURL,seriesCoverURL,libraries,seriesPath} from './library'
@@ -63,6 +63,8 @@ const userId = computed(() => user.value?.id)
 const displayedPage = ref<{query: string; userId: number}>()
 const keepVisibleDuringRefresh = computed(() => items.value.length > 0 &&
   displayedPage.value?.query === requestQuery.value && displayedPage.value.userId === userId.value)
+const showHeading = computed(() => !error.value && (!loading.value ||
+  (displayedPage.value?.userId === userId.value && samePageSet(displayedPage.value?.query, requestQuery.value))))
 
 watch([requestQuery,userId,retry,completedScan],async ([params,owner],_,cleanup)=>{
   const controller=new AbortController()
@@ -110,10 +112,10 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
   <ShelfFilters v-model:ready="filtersReady" :revision="completedScan">
     <template #heading>
       <h1 :title="title">{{title}}</h1>
-      <span v-if="!error && (!loading || keepVisibleDuringRefresh)" class="shelf-count">{{counts}}</span>
+      <span v-if="showHeading" class="shelf-count">{{counts}}</span>
     </template>
     <template #pagination>
-      <CatalogPagination v-if="!error && (!loading || keepVisibleDuringRefresh)" :page="page" :pages="pages" label="系列分页"/>
+      <CatalogPagination v-if="showHeading" :page="page" :pages="pages" label="系列分页"/>
     </template>
     <template #before>
       <ShelfMode :to="{path:shelf, query:{...filters,q:query || undefined,filters:route.query.filters,tagSearch:route.query.tagSearch,sort:route.query.volumeSort,seriesSort:sort || undefined,seriesInitial:initial || undefined,page:route.query.volumePage,seriesPage:route.query.page}}"/>

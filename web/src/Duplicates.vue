@@ -18,8 +18,9 @@ const pages = ref(1)
 const keys = ref<string[]>([])
 const sizes = ref<number[]>([])
 const groupID = computed(() => typeof route.query.group === 'string' ? route.query.group : '')
-watch([completedScan, retry, () => user.value?.admin, page, groupID], async ([,, admin, requested, group], _, cleanup) => {
-  if (!admin) return
+watch([completedScan, retry, () => user.value?.admin && user.value.id, page, groupID], async ([,, owner, requested, group], previous, cleanup) => {
+  if (owner !== previous[2] || group !== previous[4]) groups.value = []
+  if (!owner) return
   const controller = new AbortController()
   cleanup(() => controller.abort())
   state.value = 'loading'
@@ -52,7 +53,7 @@ watch([completedScan, retry, () => user.value?.admin, page, groupID], async ([,,
     <RouterLink v-else to="/manage/libraries">← 管理书库</RouterLink>
     <div class="catalog-title">
       <h1>重复卷册</h1>
-      <CatalogPagination v-if="state === 'ready' && groups.length" :page="page" :pages="pages" label="重复卷册分页"/>
+      <CatalogPagination v-if="state !== 'error' && groups.length" :page="page" :pages="pages" label="重复卷册分页"/>
     </div>
     <p v-if="!user?.admin">需要管理员权限</p>
     <LoadingIndicator v-else-if="state === 'loading'" label="正在查找重复卷册"/>

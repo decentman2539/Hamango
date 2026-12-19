@@ -330,6 +330,11 @@ a:focus-visible {
 
 .catalog-title {display:flex; align-items:center; gap:10px; min-width:0}
 .catalog-title > h1 {margin:0; min-width:0; overflow-wrap:anywhere}
+/* The first toolbar should start at its sticky position, even after paging back to the top. */
+.wrap:has(> .catalog-toolbar:first-child .catalog-pagination, > .shelf-header:first-child .catalog-pagination) {
+  padding-top:8px;
+}
+.wrap:has(> .sr-only:first-child + .catalog-title .catalog-pagination) {padding-top:0}
 /* On small screens the tools scroll away, leaving just the title and pager. */
 .catalog-toolbar:has(.catalog-pagination), .catalog-title:has(.catalog-pagination) {
   position:sticky;

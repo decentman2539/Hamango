@@ -1519,6 +1519,53 @@ updated.replace(volume)
 
 }
 
+async function verifyCollectionPager(page, base) {
+  const path = '**/api/work-series?*'
+  const next = page.getByRole('navigation', {name:'合集分页'}).getByRole('link', {name:'下一页'})
+  for (const width of [1487, 390, 320]) {
+    let release
+    const pending = new Promise(resolve => { release = resolve })
+    const serve = async route => {
+      const number = new URL(route.request().url()).searchParams.get('page')
+      if (number === '10') await pending
+      const items = Array.from({length:24}, (_, i) =>
+        ({id:'a'+number+'-'+i, name:'样本合集 '+number+(i?'-'+i:''), count:3}))
+      await route.fulfill({json:{total:2308, items}})
+    }
+    await page.route(path, serve)
+    try {
+      await page.setViewportSize({width, height:810})
+      await page.goto(base+'/#/collections?page=9')
+      await page.getByText('样本合集 9', {exact:true}).waitFor()
+      // Crossing the desktop breakpoint animates the width of the sidebar.
+      await page.locator('.sidebar').evaluate(async el => {
+        await Promise.allSettled(el.getAnimations().map(animation => animation.finished))
+      })
+      const original = await next.elementHandle()
+      const box = await original.boundingBox()
+      await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
+      assert(await page.evaluate(() => scrollY > 0))
+      assert.deepEqual(await original.boundingBox(), box, width+'px 吸顶后下一页按钮移动')
+      await Promise.all([page.waitForRequest('**/api/work-series?page=10'), next.click()])
+      await page.getByRole('status', {name:'正在加载合集'}).waitFor({state:'attached'})
+      assert.deepEqual(await original.boundingBox(), box, width+'px 翻页等待时下一页按钮被移除或位移')
+      assert.equal(await page.getByText('2308 个合集', {exact:true}).count(), 1)
+      assert.equal(await page.locator('main .card').count(), 0, '不能用新页地址打开旧页书卡')
+      if (width === 390) await next.click()
+      release()
+      const target = width === 390 ? 11 : 10
+      await page.getByText('样本合集 '+target, {exact:true}).waitFor()
+      assert.equal(await page.evaluate(() => scrollY), 0)
+      assert.deepEqual(await original.boundingBox(), box, width+'px 新页加载后下一页按钮移动')
+      assert(await original.evaluate(link => link === document.activeElement))
+      assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
+    } finally {
+      release()
+      await page.unroute(path, serve)
+    }
+  }
+}
+
 async function verifyStickyPager(page, base) {
   const library = await primaryLibraryID(page, base)
   for (const [path, width, label] of [['', 1487, '系列'], ['/volumes', 390, '书架'], ['/volumes', 320, '书架']]) {
@@ -1644,6 +1691,7 @@ async function verifyPagedShelfReturn(page, base, temp) {
   await page.goto(base + '/#/library/' + key + '/volumes?q=分页样书&sort=title-desc&page=99')
   await page.locator('.catalog-pagination').getByTitle('第 4 / 4 页', {exact:true}).waitFor()
   const lastPageTitles = page.locator('.volume-card strong')
+  await lastPageTitles.first().waitFor()
   assert.deepEqual(await lastPageTitles.allTextContents(),
     Array.from({length:8}, (_, i) => '分页样书0' + (8-i)))
   assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('page'), '4')
@@ -1770,6 +1818,29 @@ async function verifyPagedShelfReturn(page, base, temp) {
   assert((await page.request.put(base + '/api/books/' + books.filter(book => book.title.startsWith('分页样书'))[25].id + '/progress', {data:2})).ok())
   await page.reload()
   const historyPagination = page.getByRole('navigation', {name:'历史分页', exact:true})
+  const forward = await historyPagination.getByRole('link', {name:'下一页'}).elementHandle()
+  const second = '**/api/me/history?page=2'
+  const samplePage = await (await page.request.get(base + '/api/me/history?page=2')).json()
+  let resume
+  const paused = new Promise(resolve => { resume = resolve })
+  await page.route(second, async route => {
+    await paused
+    await route.fulfill({json:{...samplePage, hasNext:true}})
+  }, {times:1})
+  try {
+    await Promise.all([page.waitForRequest(second), forward.press('Enter')])
+    assert(await forward.evaluate(link => link === document.activeElement))
+    assert.equal(await forward.getAttribute('aria-disabled'), 'true')
+    await page.keyboard.press('Enter')
+    assert.equal(new URL(page.url()).hash, '#/history?page=2')
+  } finally {
+    resume()
+  }
+  await page.locator('.history-grid').waitFor()
+  assert(await forward.evaluate(link => link === document.activeElement))
+  await historyPagination.getByRole('link', {name:'上一页'}).click()
+  await historyPagination.getByText('1', {exact:true}).waitFor()
+  await page.locator('.history-grid').waitFor()
   await page.route('**/api/me/history?page=2', route => route.fulfill({status:503}), {times:1})
   await historyPagination.getByRole('link', {name:'下一页', exact:true}).click()
   await page.waitForURL(url => url.hash === '#/history?page=2')
@@ -2237,6 +2308,7 @@ with ZipFile(sys.argv[1], 'a') as book:
         assert(Math.max(...edges)-Math.min(...edges)<2, '收藏类型和计数应与标题底部对齐 '+width+' '+edges)
         assert(await admin.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
       }
+      await verifyCollectionPager(admin, base)
       await admin.route('**/api/work-series/aLong?*', r => r.fulfill({json:{
         id:'aLong', name:'很长的合集标题'.repeat(6), items:[], total:4, editions:6
       }}))
@@ -5788,12 +5860,13 @@ for i in range(24):
       const secondJob = await secondScan.json()
       await waitForDuplicateScan(secondJob.id)
       const next = admin.locator('.catalog-pagination').getByRole('link', {name:'下一页', exact:true})
+      const loadedPager = admin.locator('.shelf-ready .catalog-pagination')
       await next.click({timeout:6000})
-      await admin.locator('.catalog-pagination').getByTitle('第 2 / 2 页', {exact:true}).waitFor()
+      await loadedPager.getByTitle('第 2 / 2 页', {exact:true}).waitFor()
       assert.equal(await members.count(), 2)
       await members.first().click()
       await admin.goBack()
-      await admin.locator('.catalog-pagination').getByTitle('第 2 / 2 页', {exact:true}).waitFor()
+      await loadedPager.getByTitle('第 2 / 2 页', {exact:true}).waitFor()
       assert.equal(await members.count(), 2)
       for (let i = 0; i < 24; i++) {
         fs.copyFileSync(path.join(folder, 'Fern Valley.cbz'), path.join(folder, `大量副本 ${i}.cbz`))
@@ -5809,16 +5882,16 @@ for i in range(24):
       assert.equal(preview.length, 4)
       await admin.goto(base + '/#/manage/duplicates?page=' + (results.indexOf(overview) + 1))
       await admin.getByRole('link', {name:'查看全部 26 份'}).click()
-      await admin.locator('.catalog-pagination').getByTitle('第 1 / 2 页', {exact:true}).waitFor()
+      await loadedPager.getByTitle('第 1 / 2 页', {exact:true}).waitFor()
       assert.equal(await members.count(), 24)
       await next.click()
-      await admin.locator('.catalog-pagination').getByTitle('第 2 / 2 页', {exact:true}).waitFor()
+      await loadedPager.getByTitle('第 2 / 2 页', {exact:true}).waitFor()
       assert.equal(await members.count(), 2)
       const duplicatePage = new URL(admin.url()).hash
       await members.first().click()
       await admin.getByRole('link', {name:'返回', exact:true}).click({timeout:4000})
       assert.equal(new URL(admin.url()).hash, duplicatePage)
-      await admin.locator('.catalog-pagination').getByTitle('第 2 / 2 页', {exact:true}).waitFor()
+      await loadedPager.getByTitle('第 2 / 2 页', {exact:true}).waitFor()
       fs.renameSync(path.join(folder, preview[0].source), path.join(temp, 'removed-duplicate.cbz'))
       const removal = await (await admin.request.post(base + '/api/library/scan')).json()
       await waitForDuplicateScan(removal.id)

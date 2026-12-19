@@ -14,7 +14,7 @@ import ReadBadge from './ReadBadge.vue'
 import {waitForLibraryWrites} from './bookEdits'
 import {cardSeries, cardSubtitles, completedScan, workRevision, coverURL, message, seriesPath} from './library'
 import {vNearbyCover} from './nearbyCover'
-import {routePage} from './pagination'
+import {routePage, samePageSet} from './pagination'
 import {user} from './session'
 import type {ShelfCard} from './shelfPages'
 import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
@@ -45,6 +45,7 @@ const filtered = computed(() => query.value || tags.value.tag.length || tags.val
 const draft = shallowRef<CollectionDraft>()
 const grid = ref<HTMLElement>(), header = ref<HTMLElement>()
 const result = shallowRef<Result>(), error = ref(''), retry = ref(0)
+const loadedEndpoint = ref('')
 function indexLink(kind:Tab, q = '', at = 1) {
   return {path:'/collections', query:{...tags.value, tab:kind === 'auto' ? undefined : kind, q:q || undefined, page:at > 1 ? String(at) : undefined}}
 }
@@ -83,7 +84,7 @@ watch([endpoint, user, retry, completedScan, () => tab.value === 'auto' && workR
   const controller = new AbortController()
   const {signal} = controller
   cleanup(() => controller.abort())
-  if (previous[0] !== url || previous[1] !== owner || previous[2] !== retry.value) result.value = undefined
+  if (previous[1] !== owner || previous[2] !== retry.value || !samePageSet(previous[0], url)) result.value = undefined
   error.value = ''
   if (!owner) return
   try {
@@ -100,6 +101,7 @@ watch([endpoint, user, retry, completedScan, () => tab.value === 'auto' && workR
     }
     const data = await response.json()
     if (signal.aborted) return
+    loadedEndpoint.value = url
     if (tab.value === 'folders') {
       if (id.value && !data.length) error.value = '找不到合集'
       result.value = {kind:'folders', rows:data}
@@ -152,8 +154,9 @@ const view = computed<View | undefined>(() => {
   }
 })
 const pages = computed(() => Math.max(1, Math.ceil((view.value?.total ?? 0) / pageSize)))
+const ready = computed(() => !!view.value && loadedEndpoint.value === endpoint.value)
 watch([view, error, () => route.fullPath], () => {
-  if (!view.value && !error.value) return
+  if (!ready.value && !error.value) return
   if (view.value && page.value > pages.value) {
     router.replace({query:{...route.query, page:pages.value > 1 ? String(pages.value) : undefined}})
     return
@@ -183,7 +186,7 @@ function retryLoad() {
 </script>
 
 <template>
-  <div class="wrap" :class="{'shelf-ready':!!view}">
+  <div class="wrap" :class="{'shelf-ready':ready}">
     <div ref="header" class="collection-header catalog-toolbar" tabindex="-1">
       <div class="catalog-title">
         <RouterLink v-if="id" class="back" :to="back" :aria-label="fromFavorites?'返回我的收藏':'返回系列合集'" :title="fromFavorites?'返回我的收藏':'返回系列合集'" @click.capture="returnToList"><ArrowLeft :size="20" aria-hidden="true"/></RouterLink>
@@ -220,7 +223,7 @@ function retryLoad() {
       </div>
     </div>
     <p v-if="error" role="alert">{{ error }} <button v-if="error !== '找不到合集'" @click="retryLoad">重试</button></p>
-    <LoadingIndicator v-else-if="!view" label="正在加载合集"/>
+    <LoadingIndicator v-else-if="!view || !ready" label="正在加载合集"/>
     <template v-else>
       <BookTags v-if="view.tags?.length" :tags="view.tags" path="/collections" :query="{tab:tab==='auto'?undefined:tab}"/>
       <p v-if="!view.total" class="empty-state">{{ id ? (tab === 'folders' ? '暂无系列' : '暂无卷册') : filtered ? '没有匹配的合集' : '暂无合集' }}</p>

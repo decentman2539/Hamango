@@ -3,7 +3,8 @@ import {Check, ChevronLeft, ChevronRight} from '@lucide/vue'
 import {computed, nextTick, onMounted, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 
-const props = defineProps<{page:number; pages?:number; hasNext?:boolean; label:string}>()
+// null keeps the focused link in place while the server checks for another page.
+const props = defineProps<{page:number; pages?:number; hasNext?:boolean|null; label:string}>()
 const route = useRoute()
 const router = useRouter()
 const target = ref(String(props.page))
@@ -38,7 +39,7 @@ function jump() {
   router.push({...link(page), state:{jumpFocus:props.label}})
   reset()
 }
-// The loading indicator can unmount the pager between two pages.
+// A jump can finish in this pager or after it has been remounted.
 function restoreJumpFocus() {
   if (history.state?.jumpFocus !== props.label) return
   history.replaceState({...history.state, jumpFocus:null}, '')
@@ -62,7 +63,8 @@ watch(() => props.page, restoreJumpFocus, {flush:'post'})
         min="1" :max="pages" required @focus="($event.target as HTMLInputElement).select()">
       <button type="submit" aria-label="跳转" title="跳转" @mousedown.prevent><Check :size="17" aria-hidden="true"/></button>
     </form>
-    <RouterLink v-if="more" :to="link(page+1)" aria-current-value="false" aria-label="下一页" class="step" title="下一页"><ChevronRight :size="18"/></RouterLink>
+    <RouterLink v-if="more || more === null" :to="link(more ? page+1 : page)" :aria-disabled="more === null || undefined"
+      @click.capture="more === null && $event.preventDefault()" aria-current-value="false" aria-label="下一页" class="step" title="下一页"><ChevronRight :size="18"/></RouterLink>
     <button v-else disabled aria-label="下一页" class="step" title="下一页"><ChevronRight :size="18"/></button>
   </nav>
 </template>
@@ -77,7 +79,8 @@ watch(() => props.page, restoreJumpFocus, {flush:'post'})
   display:inline-flex; align-items:center; justify-content:center; min-width:34px; height:var(--control-h);
   border:0; border-radius:8px; padding:0 4px; background:transparent; color:inherit; white-space:nowrap;
 }
-a:hover, button:hover:not(:disabled) {color:var(--accent); background:var(--accent-soft)}
+a[aria-disabled=true] {opacity:.45; cursor:not-allowed}
+a:hover:not([aria-disabled=true]), button:hover:not(:disabled) {color:var(--accent); background:var(--accent-soft)}
 .position, form {
   border:1px solid var(--border-subtle); background:var(--bg-surface); border-radius:var(--radius-md);
   width:max(74px, calc(2ch * var(--digits) + 36px)); gap:5px; font-weight:400; font-size:14px;
