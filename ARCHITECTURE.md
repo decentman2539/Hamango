@@ -46,7 +46,7 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `web/src/ImageCacheDialog.vue`、`internal/httpapi/image_cache.go` | 书库管理中的图片统计、按库清理与预热 | Libraries 打开管理弹窗。管理员接口调用 Covers.CacheStats、ClearCache 和 catalog.QueueCoverWarm，预热与扫描共用队列 |
 | `web/src/ComicPage.vue` | 漫画与 PDF 分页解码、整组换帧、滑动动画和漫画单页预取 | Reader 提供版本化 URL、页组与方向，整组显示后记录进度。连续阅读和 EPUB 使用各自的视图 |
 | `web/src/renderedImage.ts`、`RenderedImage.vue` | 可取消的渲染图请求及临时图片地址 | ComicPage 与 RenderedImage 共用请求，各自负责释放地址。Webtoon 的 PDF 和 CoverPicker 使用 RenderedImage |
-| `web/src/main.ts`、`shelfScroll.ts` | 管理返回书架和详情的位置、键盘焦点及加载时的临时高度 | 路由提供历史位置，页面成功或失败后释放占位。Dashboard、Search 与 BookPreviews 按历史记录保存局部滚动位置。 |
+| `web/src/main.ts`、`shelfScroll.ts` | 管理返回书架和详情的位置、键盘焦点及加载时的临时高度 | 路由在新开页面时对齐布局视口和缩放后的可视区域，返回时按历史条目恢复位置，页面成功或失败后释放占位。Dashboard、Search 与 BookPreviews 按历史记录保存局部滚动位置。 |
 | `web/src/readingQuality.ts` | 设备画质偏好、同源传输测速和预取策略 | Reader 按页选择原图或省流图，单页、双页和连续滚动共用同一 URL 规则 |
 | `internal/archive/jpeg_encode.go` | 缩放后的封面、预览和阅读图 JPEG 编码，原生构建复用 libjpeg-turbo | reader 选择输出尺寸、方向和画质，archive 校验像素布局并编码 |
 | `internal/archive/thumbnail_native.c`、`internal/archive/png/`、`deflate_native.go` | PNG 逐行还原与缩放，ZIP 条目流式解压 | Linux 原生构建由 scripts/native-go.sh 私有链接 libpng 与 zlib-ng，PNG 和 ZIP 共用解压库。libpng 在还原 8 位灰度行时选择专用 Sub、Average 和 Paeth，其他格式沿用上游分派。reader 仍掌管预算、取消和缓存。 |
@@ -62,7 +62,7 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/catalog/series_favorites.go`、`internal/httpapi/series_favorites.go` | SeriesTarget 引用目录或任一合集。按账号保存引用，从目录索引、手动成员或可见自动合集恢复封面、名称与计数。按过滤和权限去重后交给 PersonalShelf 合并分页 | SeriesFavorite 走单项接口，PersonalShelf 通过 marks 获取列表。withAccounts 处理个人操作。 |
 | `internal/catalog/marks.go`、`internal/httpapi/marks.go` | 按账号保存收藏和稍后阅读。PersonalShelf.Page 按时间合并可见系列与在线卷册，复用 queryShelfPage 加载当前页的卷册和进度。批量添加在一个事务里完成 | PersonalShelf、Detail 和 VolumeActions 共用 bookMarks。普通账号由 withAccounts 处理自己的标记，详情 overview 直接带回两个状态。 |
 | `internal/catalog/work_editions.go`、`work_candidates.go` | 在自动合集内部复用 work_prints，按页数限定候选。密集大组按有序匹配的位置范围和指纹分段筛选。从原始末十页识别公共附页，筛选和正文复核共用调整后的结尾。成员指针和结尾调整量一致的组复用直接证据和采样窗口 | work_match 在别名发布后调用。work_series 和 recommendations 先检查可读性，再共用 editionLinks.cluster 选择可读的最大文件。 |
-| `internal/catalog/work_variants.go`、`work_chapters.go` | 按署名和有旁证的分支、角色、遮字、连续卷号、章节格式和合订出处生成关联。recommendation_index 解析章节与排序，推荐快照保存匹配依赖，变动后由后台重新计算 | 只由 localTitleEvidence 合并证据，使用 work_match 的按库关联与可见性检查。work_series 为列表、详情和收藏选出可见主名。 |
+| `internal/catalog/work_variants.go`、`work_chapters.go` | 按署名和有旁证的分支、角色、遮字、连续卷号、章节格式和合订出处生成关联。短主名的书名号分篇与带卷号副题由 chapterBranch 提取，沿用可见的独立主名作证。recommendation_index 解析章节与排序，推荐快照保存匹配依赖，变动后由后台重新计算 | 只由 localTitleEvidence 合并证据，使用 work_match 的按库关联与可见性检查。work_series 为列表、详情和收藏选出可见主名。 |
 | `internal/catalog/work_title.go` | 在推荐快照中保存主标题边界，按署名、独立书名与明确的分卷或合订标记生成关联。 | recommendation_index 在书目变化时更新特征。recommendation_title 复用长标题匹配计算相关度。work_match 按书库保存直接证据，work_series 按权限选主标题，版本由 work_editions 核对 |
 | `internal/catalog/work_match.go`、`collection_filter.go` | 推荐索引发布后由单个后台任务查各个标题和署名，复用首页起和合订本末卷附近的五页亮度指纹。按书库保存可验证的同作品关联。workCache 由 RunWorkMatching 独占，保留上次完整匹配的指纹、无署名候选和版本关系。可读版本的标签取并集，先筛选后分页 | cmd/hamango 将 reader.Covers.IndexPreviews 接到 Tags.RunWorkMatching。catalog 在窗口前后核对文件版本，reader 按窗口复用打开的归档，逐页释放计算资源。相同文件先用扫描摘要建立直接证据，再按权限选代表。后台和 HTTP 共用 reader.PageValidator。开头、内页和版本由 readWindows 统一调度，采样后批量写入 work_prints。work_series 和 recommendations 按当前权限调用 family，手动合集与目录合集共用标签规则。 |
 | `internal/catalog/libraries.go`、`web/src/Libraries.vue` | 书库增改和自动合集开关。library_roots 持久化设置，Library 在书目锁内发布排除范围，资格变更唤醒 RunIndexes | 管理员通过 POST /api/libraries 和 PATCH /api/libraries/{id} 设置 autoCollections。推荐快照仅为参与者生成作品键，workCandidates 从有键的书构建署名、摘要和页面证据。 |
@@ -84,7 +84,7 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `web/` | 书架、筛选 URL、浏览器列表缓存与滚动恢复 | 页面共享筛选状态和 API 调用入口，按用户和书库隔离缓存 |
 | `web/src/MixedSearch.vue`、`shelfFilters.ts` | 顶栏和合集搜索共用输入草稿、键盘操作与标签联想。路由保存已提交的文本、包含和排除项 | ShelfFilters 与顶栏共用标签范围、选中规则和候选请求。Shelf、SeriesBrowser 和 Search 共用筛选参数，catalog 在分页前取交集。 |
 | `web/src/bookEdits.ts` | 发送卷册标签、元数据和广告页修改，等待书目写入完成 | 详情按卷等待。首页和书单成员通过同一入口等待书目与阅读进度，进度写入由 readStatus.ts 管理 |
-| `web/src/nearbyCover.ts`、`internal/reader/covers.go` | 邻近书卡的封面加载、按显示尺寸选图 | 书架、推荐、搜索、历史及书单共用。reader 在生成封面时裁切双开首页，内页缩略图保留完整画面。HTTP 鉴权后通过 writeCover 交付系列和卷册封面，Covers.BookCard 读取持久化小图，独立上传的系列图按内容在内存缓存。第一页和选页共用 pageThumbnail，按实时文件版本查 FirstPreview，再回退到滚动缓存。 |
+| `web/src/nearbyCover.ts`、`internal/reader/covers.go`、`cover_layout.go` | 邻近书卡的封面加载、按显示尺寸选图 | 书架、推荐、搜索、历史及书单共用。reader 在方向校正后的缩小图上裁切双开首页或识别展开书衣的折口和书脊，内页缩略图保留完整画面。HTTP 鉴权后通过 writeCover 交付系列和卷册封面，Covers.BookCard 读取持久化小图，独立上传的系列图按内容在内存缓存。第一页和选页共用 pageThumbnail，按实时文件版本查 FirstPreview，再回退到滚动缓存。 |
 | `web/src/LoadingIndicator.vue` | 页面和局部等待的 Logo 动画、减少动态效果和无障碍状态 | 书架、详情、阅读器、管理及选择器按各自加载状态调用。单张图片由 nearbyCover 的 vImagePlaceholder 提供占位，完成或失败后移除 |
 
 依赖从入口指向业务包。catalog 接收书库范围作为查询条件，不依赖 HTTP、扫描器或阅读器。一个包需要另一个包提供能力时，先尝试直接调用已有入口；出现具体替换需求时，再在调用方定义小接口。业务规则留在归属包，提取共享代码前列出实际调用者和需要共同保证的行为。
