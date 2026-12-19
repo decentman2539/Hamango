@@ -67,7 +67,7 @@ onBeforeUnmount(() => {
         height:gridHeight(rows)+'px', paddingTop:windowRows.renderRow * pitch+'px',
         gridTemplateColumns:`repeat(${columns}, minmax(0, 1fr))`, gridAutoRows:rowHeight+'px', gap:gap+'px'
       }">
-        <PageThumbnail v-for="page in windowRows.pages" :key="url(page)" :src="url(page)" :page="page" @select="emit('select',page)"/>
+        <PageThumbnail nearby v-for="page in windowRows.pages" :key="url(page)" :src="url(page)" :page="page" @select="emit('select',page)"/>
       </div>
     </div>
   </section>

@@ -123,7 +123,9 @@ func OpenWithReader(root string, db, reads *sql.DB) (*Library, error) {
 	if err := initializeShelf(db); err != nil {
 		return nil, err
 	}
-	_, err = db.Exec(analysisSchema + "CREATE TABLE IF NOT EXISTS discovery(book_id TEXT PRIMARY KEY, added INTEGER NOT NULL) WITHOUT ROWID; CREATE TABLE IF NOT EXISTS metadata_edits(book_id TEXT PRIMARY KEY,fields TEXT NOT NULL) WITHOUT ROWID")
+	_, err = db.Exec(analysisSchema + "CREATE TABLE IF NOT EXISTS discovery(book_id TEXT PRIMARY KEY, added INTEGER NOT NULL) WITHOUT ROWID; " +
+		"CREATE INDEX IF NOT EXISTS discovery_recent ON discovery(added DESC); " +
+		"CREATE TABLE IF NOT EXISTS metadata_edits(book_id TEXT PRIMARY KEY,fields TEXT NOT NULL) WITHOUT ROWID")
 	if err != nil {
 		return nil, err
 	}

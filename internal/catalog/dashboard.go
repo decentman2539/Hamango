@@ -42,8 +42,24 @@ func (s *Tags) ReadingCards(user int64, libraries []string, incomplete bool, lim
 }
 
 func (s *Tags) RecentCards(user int64, libraries []string, bySeries bool) ([]ShelfItem, error) {
+	// Only consider whole timestamp batches, so title/series tie-breaks
+	// remain exact. Sparse permissions, large imports and repeated series
+	// may leave fewer than 12 cards; then run the unrestricted query.
+	cards, err := s.recentCards(user, libraries, bySeries, true)
+	if err != nil || len(cards) == 12 {
+		return cards, err
+	}
+	return s.recentCards(user, libraries, bySeries, false)
+}
+
+func (s *Tags) recentCards(user int64, libraries []string, bySeries, recentOnly bool) ([]ShelfItem, error) {
 	scope, args := libraryFilter(libraries)
 	source := " FROM shelf JOIN discovery ON book_id=id WHERE " + scope
+	if recentOnly {
+		// Keep discovery as the outer loop for a bounded index range scan.
+		source = ` FROM discovery CROSS JOIN shelf ON book_id=id
+ WHERE added > (SELECT added FROM discovery ORDER BY added DESC LIMIT 1 OFFSET 128) AND ` + scope
+	}
 	var query string
 	if bySeries {
 		query = `WITH visible AS (SELECT library_id,series,max(added) AS added` + source + `
