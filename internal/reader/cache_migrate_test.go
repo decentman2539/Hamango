@@ -1,12 +1,15 @@
 package reader
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"path/filepath"
 	"testing"
 
 	"github.com/mattn/go-sqlite3"
+	obs "hamango/internal/observability"
 )
 
 func migrationCatalog(t *testing.T, schema string) *sql.DB {
@@ -68,6 +71,44 @@ func TestImageMigrationPreservesChoicesAndImages(t *testing.T) {
 	}
 	if first, err := store.FirstPreview(ctx, "spread", "missing.cbz", "v"); err != nil || string(first) != "\x44" {
 		t.Fatalf("uncropped first page: %x %v", first, err)
+	}
+}
+
+func TestJacketUpgradeRechecksUncroppedCoversOnly(t *testing.T) {
+	store := testCovers(t)
+	// Old wide covers reused the same JPEG for the card and first preview.
+	if _, err := store.cache.Exec(`INSERT INTO cover_state VALUES
+ ('wide','cover-5:v',1,1,0,0), ('pending','cover-5:v',1,1,NULL,0),
+ ('portrait','cover-5:v',1,1,1,0), ('spread','cover-5:v',1,1,0,1);
+ INSERT INTO cover_images SELECT book_id,0,x'11' FROM cover_state;
+ INSERT INTO cover_images VALUES('portrait',1,x'22'),('spread',2,x'33')`); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	stop := obs.Start(&out, "info")
+	again, err := NewCovers(store.db)
+	stop()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	var event struct {
+		Msg, Stage string
+		Covers     int
+	}
+	if err := json.Unmarshal(out.Bytes(), &event); err != nil || event.Msg != "cache.migrate" || event.Stage != "cover-6" || event.Covers != 2 {
+		t.Fatalf("expected one summary for the two reused covers: %s", out.String())
+	}
+	ctx := context.Background()
+	for _, id := range []string{"wide", "pending"} {
+		if _, err := again.Image(ctx, id, "missing.cbz", "v", 1); err == nil {
+			t.Errorf("%s: stale jacket accepted without checking the source", id)
+		}
+	}
+	for _, id := range []string{"portrait", "spread"} {
+		if hit, err := again.WarmCover(ctx, id, "missing.cbz", "v", 1); err != nil || !hit {
+			t.Errorf("%s: discarded a known portrait or spread: %v", id, err)
+		}
 	}
 }
 

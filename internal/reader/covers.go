@@ -40,11 +40,13 @@ func (c *Covers) Select(id string, page, total int) error {
 	return err
 }
 
+const jacketCoverPrefix = "cover-6:"
+
 func coverVersion(path, version string) string {
 	if strings.EqualFold(filepath.Ext(path), ".epub") {
 		return "epub-cover-2:" + version
 	}
-	return "cover-5:" + version
+	return jacketCoverPrefix + version
 }
 
 // Series artwork is independent of any one volume. Cache it by content.
@@ -460,7 +462,7 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 	}
 	var source image.Image
 	var encoded []byte
-	w, h, cropLeft := thumbnailSize(config.Width, config.Height, orientation, firstPreview != nil)
+	w, h, layout := thumbnailSize(config.Width, config.Height, orientation, firstPreview != nil)
 	quality := 85
 	if reading {
 		w, h = readingSize(config.Width, config.Height)
@@ -499,7 +501,7 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 		source, _, err = image.Decode(pixels)
 		if err == nil {
 			// A GIF's first frame can occupy only part of its logical screen.
-			w, h, cropLeft = thumbnailSize(source.Bounds().Dx(), source.Bounds().Dy(), orientation, firstPreview != nil)
+			w, h, layout = thumbnailSize(source.Bounds().Dx(), source.Bounds().Dy(), orientation, firstPreview != nil)
 		}
 	}
 	decode = time.Since(decodeStart)
@@ -523,19 +525,25 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 	if firstPreview != nil {
 		*firstPreview = []byte{}
 	}
-	if cropLeft {
-		bounds := target.Bounds()
-		stage = "encode_preview"
+	if layout != singlePage {
+		front := layout.frontPanel(target)
 		full := target
-		if bounds.Dx() > 320 {
+		if target.Bounds().Dx() > 320 {
 			full = imaging.Resize(target, 320, 0, imaging.Box)
 		}
-		*firstPreview, err = archive.EncodeJPEG(full, quality)
-		if err != nil {
-			return nil, err
+		if front.Empty() {
+			target = full
+		} else {
+			stage = "encode_preview"
+			*firstPreview, err = archive.EncodeJPEG(full, quality)
+			if err != nil {
+				return nil, err
+			}
+			target = imaging.Crop(target, front)
+			if front.Dx() > 320 {
+				target = imaging.Resize(target, 320, 0, imaging.Box)
+			}
 		}
-		bounds.Max.X = bounds.Min.X + bounds.Dx()/2
-		target = imaging.Crop(target, bounds)
 	}
 	if reading && format == "png" {
 		opacity, ok := target.(interface{ Opaque() bool })
@@ -587,22 +595,25 @@ func codecResult(ctx context.Context, started time.Time, err error, format, stag
 		slog.Uint64("input_bytes", size), slog.Int("output_bytes", output), decoded, encoded)
 }
 
-func thumbnailSize(w, h, orientation int, firstCover bool) (int, int, bool) {
+func thumbnailSize(w, h, orientation int, firstCover bool) (int, int, coverLayout) {
 	rotated := orientation >= 5 && orientation <= 8
 	if rotated {
 		w, h = h, w
 	}
-	// A typical pair of portrait pages forms a 4:3 or A-series landscape.
-	// Leave near-square artwork and wide panoramas intact.
-	cropLeft := firstCover && w*5 >= h*6 && w*5 <= h*9
+	layout := singlePage
 	maxWidth := 320.0
-	if cropLeft {
-		maxWidth *= 2
+	if firstCover && w*5 >= h*6 && w <= 3*h {
+		if w*5 <= h*9 {
+			layout, maxWidth = spreadCover, 640
+		} else {
+			// Keep enough detail to find fold lines and fill a portrait card.
+			layout, maxWidth = jacketCover, 3*480
+		}
 	}
 	scale := min(1.0, maxWidth/float64(w), 480.0/float64(h))
 	w, h = max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))
 	if rotated {
-		return h, w, cropLeft
+		return h, w, layout
 	}
-	return w, h, cropLeft
+	return w, h, layout
 }

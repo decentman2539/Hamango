@@ -206,7 +206,7 @@ func (g apiGroup) add(route, access, title, query string, body any, status int, 
 	for _, param := range strings.Fields(query) {
 		p := queryParam(param)
 		if p.Name == "page" && strings.HasSuffix(path, "/cover") {
-			p.Description = "预览指定原文件页作为封面，仅管理员可用"
+			p.Description = "预览指定原文件页的完整缩略图，仅管理员可用"
 		}
 		if p.Name == "page" && path == "/api/tasks" {
 			p.Description = "任务页码，默认 1，每页 50 条，与 before 互斥"

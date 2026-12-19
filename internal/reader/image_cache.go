@@ -102,6 +102,10 @@ func NewCoversWithReader(db, catalogReads *sql.DB) (*Covers, error) {
 		c.Close()
 		return nil, err
 	}
+	if err := reuseV5Covers(c.cache); err != nil {
+		c.Close()
+		return nil, err
+	}
 	return c, nil
 }
 

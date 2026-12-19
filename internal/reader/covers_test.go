@@ -8,6 +8,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/gif"
 	"image/jpeg"
 	"image/png"
@@ -231,19 +232,8 @@ func TestAVIFConcurrentPreviews(t *testing.T) {
 	wg.Wait()
 }
 
-func TestSpreadFirstPageOnlyCropsGeneratedCover(t *testing.T) {
-	ctx := context.Background()
-	store := testCovers(t)
-	img := image.NewRGBA(image.Rect(0, 0, 1280, 960))
-	for y := range 960 {
-		for x := range 1280 {
-			c := color.RGBA{R: 255, A: 255}
-			if x >= 640 {
-				c = color.RGBA{B: 255, A: 255}
-			}
-			img.SetRGBA(x, y, c)
-		}
-	}
+func coverBook(t *testing.T, img image.Image) (string, []byte) {
+	t.Helper()
 	var raw, book bytes.Buffer
 	if err := png.Encode(&raw, img); err != nil {
 		t.Fatal(err)
@@ -265,6 +255,23 @@ func TestSpreadFirstPageOnlyCropsGeneratedCover(t *testing.T) {
 	if err := os.WriteFile(path, book.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
+	return path, raw.Bytes()
+}
+
+func TestSpreadFirstPageOnlyCropsGeneratedCover(t *testing.T) {
+	ctx := context.Background()
+	store := testCovers(t)
+	img := image.NewRGBA(image.Rect(0, 0, 1280, 960))
+	for y := range 960 {
+		for x := range 1280 {
+			c := color.RGBA{R: 255, A: 255}
+			if x >= 640 {
+				c = color.RGBA{B: 255, A: 255}
+			}
+			img.SetRGBA(x, y, c)
+		}
+	}
+	path, raw := coverBook(t, img)
 	check := func(cropped bool, data []byte, err error) {
 		t.Helper()
 		if err != nil {
@@ -317,8 +324,100 @@ func TestSpreadFirstPageOnlyCropsGeneratedCover(t *testing.T) {
 	if first, err := store.FirstPreview(ctx, "book", path, "v1"); err != nil || first != nil {
 		t.Fatal("selected cover is not a first page preview", err)
 	}
-	uploaded, err := store.UploadThumbnail(ctx, raw.Bytes())
+	uploaded, err := store.UploadThumbnail(ctx, raw)
 	check(false, uploaded, err)
+}
+
+func TestJacketFrontExcludesFlapsAndSpine(t *testing.T) {
+	ctx := context.Background()
+	store := testCovers(t)
+	for _, tc := range []struct {
+		name        string
+		flap, spine int
+	}{
+		{"wide flaps", 400, 64},
+		{"narrow flaps", 240, 96},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const panel = 688
+			width := 2*(tc.flap+panel) + tc.spine
+			img := image.NewRGBA(image.Rect(0, 0, width, 960))
+			paint := func(x0, x1 int, ink color.Color) {
+				draw.Draw(img, image.Rect(x0, 0, x1, 960), image.NewUniform(ink), image.Point{}, draw.Src)
+			}
+			paint(0, width, color.White)
+			paint(tc.flap, tc.flap+panel, color.RGBA{R: 220, A: 255})
+			paint(tc.flap+panel, tc.flap+panel+tc.spine, color.Black)
+			paint(width-tc.flap-panel, width-tc.flap, color.RGBA{B: 220, A: 255})
+			// A second, near-symmetric pair of strong edges inside the flap ads.
+			for _, x := range []int{38, width - tc.flap + 38} {
+				draw.Draw(img, image.Rect(x, 40, x+tc.flap-76, 920), image.Black, image.Point{}, draw.Src)
+			}
+			path, raw := coverBook(t, img)
+			check := func(front bool, data []byte, err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := jpeg.Decode(bytes.NewReader(data))
+				if err != nil {
+					t.Fatal(err)
+				}
+				w, h := got.Bounds().Dx(), got.Bounds().Dy()
+				if !front {
+					_, _, b, _ := got.At(210, h/2).RGBA()
+					if w != 320 || h < 320*960/width-1 || h > 320*960/width+1 || b < 45000 {
+						t.Fatalf("lost back or flap: %v", got.Bounds())
+					}
+					return
+				}
+				if w != 320 || h < 440 || h > 455 {
+					t.Fatalf("expected only the front panel at cover resolution, got %v", got.Bounds())
+				}
+				for _, x := range []int{0, w / 2, w - 1} {
+					r, g, b, _ := got.At(x, h/2).RGBA()
+					if r < 45000 || g > 8000 || b > 8000 {
+						t.Fatalf("flap or spine at %d: %v", x, got.At(x, h/2))
+					}
+				}
+			}
+			id := tc.name
+			data, err := store.BookCard(ctx, id, path, "v", 2)
+			check(true, data, err)
+			data, err = store.Image(ctx, id, "missing.cbz", "v", 2)
+			check(true, data, err)
+			data, err = store.FirstPreview(ctx, id, "missing.cbz", "v")
+			check(false, data, err)
+			if err := store.Select(id, 2, 2); err != nil {
+				t.Fatal(err)
+			}
+			data, err = store.Image(ctx, id, path, "v", 2)
+			check(false, data, err)
+			data, err = store.UploadThumbnail(ctx, raw)
+			check(false, data, err)
+		})
+	}
+}
+
+func TestWideArtworkWithoutJacketKeepsWholePage(t *testing.T) {
+	ctx := context.Background()
+	store := testCovers(t)
+	img := image.NewGray(image.Rect(0, 0, 960, 400))
+	// A panorama with framing on both sides but no spine.
+	draw.Draw(img, image.Rect(180, 0, 780, 400), image.White, image.Point{}, draw.Src)
+	path, _ := coverBook(t, img)
+	data, err := store.Image(ctx, "panorama", path, "v", 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil || cfg.Width != 320 || cfg.Height != 133 {
+		t.Fatal(cfg, err)
+	}
+	first, err := store.FirstPreview(ctx, "panorama", path, "v")
+	if err != nil || !bytes.Equal(first, data) {
+		t.Fatal("uncropped artwork should also serve as preview", err)
+	}
 }
 
 func TestCardBackfillFromStoredCover(t *testing.T) {

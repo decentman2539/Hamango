@@ -68,10 +68,10 @@ func describeCatalog(paths *apiPaths) {
 		}
 		base := prefix + "cover"
 		coverQuery := q
-		description := "image/jpeg | 封面图片"
+		description := "image/jpeg | 从原文件第 1 页自动生成时，双开页取左半，识别出展开书衣时取左侧折口与书脊之间的正封。size=card 沿用相同构图"
 		if prefix == bookPath {
 			coverQuery = "page"
-			description += "。管理员用 page 预览指定页时，尚在校验的缩略图返回 private, no-store"
+			description += "。管理员用 page 预览指定页时保留完整画面，尚在校验的缩略图返回 private, no-store"
 		}
 		g.add("GET "+base, member, "读取"+name+"封面", coverQuery+" size", nil, 200, description)
 		g.add("POST "+base, adminOnly, "上传"+name+"封面", q, upload("application/octet-stream"), 204, "上传图片原始字节，最大 10 MiB")
