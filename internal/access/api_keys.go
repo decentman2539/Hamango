@@ -33,7 +33,7 @@ func (a *Accounts) CreateKey(user int64, label string) (APIKey, error) {
 	}
 	key.Secret = "hamango_" + base64.RawURLEncoding.EncodeToString(raw[:])
 	digest := sha256.Sum256([]byte(key.Secret))
-	err := a.db.QueryRow("INSERT INTO api_keys(user_id,label,hash,created_at) SELECT id,?,?,unixepoch() FROM users WHERE id=? RETURNING id,created_at", key.Label, digest[:], user).Scan(&key.ID, &key.CreatedAt)
+	err := a.db.QueryRow("INSERT INTO api_keys(user_id,label,hash,created_at) SELECT id,?,?,unixepoch() FROM users WHERE id=? AND disabled=0 RETURNING id,created_at", key.Label, digest[:], user).Scan(&key.ID, &key.CreatedAt)
 	if err != nil {
 		return APIKey{}, err
 	}
@@ -68,5 +68,5 @@ func (a *Accounts) DeleteKey(user, id int64) error {
 }
 func (a *Accounts) ResolveKey(secret string) (User, error) {
 	hash := sha256.Sum256([]byte(secret))
-	return a.readUser(a.credentials.QueryRow("SELECT u.id,u.email,u.admin,u.download,k.id FROM users u JOIN api_keys k ON k.user_id=u.id WHERE k.hash=?", hash[:]))
+	return a.readUser(a.credentials.QueryRow("SELECT u.id,u.email,u.admin,u.download,k.id FROM users u JOIN api_keys k ON k.user_id=u.id WHERE u.disabled=0 AND k.hash=?", hash[:]))
 }

@@ -11,6 +11,7 @@ import (
 
 	"hamango/internal/access"
 	"hamango/internal/catalog"
+	"hamango/internal/reader"
 )
 
 func TestReaderLibraryPermissions(t *testing.T) {
@@ -47,7 +48,11 @@ func TestReaderLibraryPermissions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	app := Handler(lib, nil, accounts, nil, nil, nil, nil, nil)
+	progress, err := reader.New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := Handler(lib, nil, accounts, progress, nil, nil, nil, nil)
 	request := func(method, path, body, session string, want int) {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -120,4 +125,39 @@ func TestReaderLibraryPermissions(t *testing.T) {
 	}
 	request("PATCH", endpoint, body(map[string]bool{primary: true, other.ID: false}), sessions[0], 204)
 	check(map[string]bool{primary: true, other.ID: false})
+	const target = "/api/readers/2"
+	request("DELETE", target, "", sessions[1], 403)
+	request("DELETE", "/api/readers/1", "", sessions[0], 404)
+	request("PUT", target+"/disabled", "true", sessions[1], 403)
+	request("PUT", target+"/disabled", "null", sessions[0], 400)
+	request("PUT", target+"/disabled", "true", sessions[0], 204)
+	request("GET", "/api/readers", "", sessions[1], 401)
+	request("PUT", target+"/disabled", "false", sessions[0], 204)
+	check(map[string]bool{primary: true, other.ID: false})
+	if err := progress.Save(2, "a", 1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec("INSERT INTO book_marks VALUES ('a',2,'favorite',100); CREATE TRIGGER fail_cleanup BEFORE DELETE ON book_marks BEGIN SELECT RAISE(ABORT,'fixture'); END;"); err != nil {
+		t.Fatal(err)
+	}
+	request("DELETE", target, "", sessions[0], 500)
+	check(map[string]bool{primary: true, other.ID: false})
+	if _, err := db.Exec("DROP TRIGGER fail_cleanup"); err != nil {
+		t.Fatal(err)
+	}
+	request("DELETE", target, "", sessions[0], 204)
+	request("DELETE", target, "", sessions[0], 404)
+	if err := accounts.Create("reader@example.test", "test-password", false); err != nil {
+		t.Fatal(err)
+	}
+	readers, err := accounts.Readers()
+	if err != nil || len(readers) != 1 || readers[0].ID <= 2 {
+		t.Fatal(readers, err)
+	}
+	for _, table := range []string{"sessions", "api_keys", "progress", "library_permissions", "book_marks", "series_favorites", "reader_preferences"} {
+		var n int
+		if err := db.QueryRow("SELECT count(*) FROM " + table + " WHERE user_id=2").Scan(&n); err != nil || n != 0 {
+			t.Fatalf("%s: %d, %v", table, n, err)
+		}
+	}
 }

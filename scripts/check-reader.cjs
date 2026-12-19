@@ -4054,7 +4054,9 @@ with sqlite3.connect(sys.argv[1]) as db:
         await adminAccess.waitFor()
         assert(await adminAccess.isDisabled(), '管理员的书库多选应禁用')
         assert.match(await adminAccess.innerText(), /全部书库/)
-        assert.equal(await table.getByRole('checkbox').count(),0, '未展开时不应平铺全部书库')
+        const adminDownload = administrator.getByRole('checkbox',{name:/下载权限/})
+        assert(await adminDownload.isChecked() && await adminDownload.isDisabled())
+        assert.equal(await table.getByRole('checkbox').count(),1, '未展开时只显示下载权限')
         await admin.getByRole('button',{name:'添加读者',exact:true}).click()
         const dialog = admin.getByRole('dialog',{name:'添加读者'})
         await dialog.getByLabel('邮箱').fill('permissions@example.test')
@@ -4160,6 +4162,20 @@ with sqlite3.connect(sys.argv[1]) as db:
         }), '长书库名和多选弹层应留在窄屏视口内')
         assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
         await admin.screenshot({path:path.join(os.tmpdir(),'hamango-reader-permissions-mobile.png')})
+        await admin.keyboard.press('Escape')
+        for (const action of ['停用','启用','删除']) {
+          await row.getByRole('button',{name:action,exact:true}).click()
+          const confirm = admin.getByRole('dialog',{name:action+'读者'})
+          if (action === '删除') {
+            await confirm.getByRole('button',{name:'取消'}).click()
+            assert(await readReader())
+            await row.getByRole('button',{name:action,exact:true}).click()
+          }
+          await confirm.getByRole('button',{name:'确认'+action}).click()
+          await confirm.waitFor({state:'hidden'})
+          if (action === '删除') assert.equal(await readReader(),undefined)
+          else assert.equal(!!(await readReader()).disabled,action==='停用')
+        }
         console.log('读者书库多选通过：25 库、管理员禁用、创建默认授权、单次原子全选/清空、增量编辑、未来库隔离、失败重试、键盘及 320px 长名。')
       } finally {
         await frontend?.close()

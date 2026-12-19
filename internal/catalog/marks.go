@@ -182,3 +182,11 @@ func (lib *Library) RemoveMark(ctx context.Context, user int64, kind, id string)
 	_, err := lib.db.ExecContext(ctx, "DELETE FROM book_marks WHERE book_id=? AND user_id=? AND kind=?", id, user, kind)
 	return err
 }
+
+func RemoveReaderMarks(tx *sql.Tx, id int64) error {
+	if _, err := tx.Exec("DELETE FROM book_marks WHERE user_id=?", id); err != nil {
+		return err
+	}
+	_, err := tx.Exec("DELETE FROM series_favorites WHERE user_id=?", id)
+	return err
+}

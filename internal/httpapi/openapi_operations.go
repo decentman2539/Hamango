@@ -207,7 +207,9 @@ func describeAdministration(paths *apiPaths) {
 	g.add("POST admin/image-cache/clear", adminOnly, "清理图片缓存", "", object{"kind": "previews", "library": "LIBRARY_ID"}, 204, "kind 可取 covers、previews、reading 或 all。省略 library 操作全部书库")
 	g.add("POST admin/image-cache/warm", adminOnly, "预热封面缓存", "", object{"library": "LIBRARY_ID"}, 204, "已加入预热队列，空对象表示全部书库")
 	g = apiGroup{paths, "读者管理"}
-	g.add("GET readers", adminOnly, "列出读者及权限", "", nil, 200, "读者信息数组")
+	g.add("GET readers", adminOnly, "列出读者及权限", "", nil, 200, "读者信息数组。disabled 为 true 表示已停用，省略时为启用")
+	g.add("PUT readers/{user}/disabled", adminOnly, "停用或启用读者", "", true, 204, "true 停用，立即注销会话，禁止登录及 API 密钥认证；false 恢复登录与密钥，保留权限和阅读记录。管理员或不存在的读者返回 404")
+	g.add("DELETE readers/{user}", adminOnly, "删除读者", "", nil, 204, "永久删除账号、会话、密钥、权限、进度、阅读偏好、收藏和稍后阅读。设备调用审计仍按原期限保留。管理员或不存在的读者返回 404")
 	g.add("PUT readers/{user}/download", adminOnly, "设置读者下载权限", "", true, 204, "true 允许下载，false 禁止下载")
 	permissions := g.add("PATCH readers/{user}/libraries", adminOnly, "原子更新读者书库权限", "", object{"A0000001": true, "B0000002": false}, 204, "请求体为书库 ID 到布尔值的增量映射，true 允许访问，false 禁止访问；未指定的书库不变，空对象不修改。仅可修改读者，任一库号无效或保存失败时全部回滚；全选需明确列出当前库号，不自动授权未来书库")
 	permissions["requestBody"].(object)["content"].(object)["application/json"].(object)["schema"] = object{"type": "object", "additionalProperties": object{"type": "boolean"}}

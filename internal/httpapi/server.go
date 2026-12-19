@@ -68,23 +68,27 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 		w.Header().Set("Content-Type", "application/json")
 		encodeJSON(w, users)
 	})
-	mux.HandleFunc("PUT /api/readers/{user}/download", func(w http.ResponseWriter, r *http.Request) {
+	readerSetting := func(save func(int64, bool) error) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			id, err := strconv.ParseInt(r.PathValue("user"), 10, 64)
+			var value *bool
+			decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64))
+			if err != nil || id < 1 || decoder.Decode(&value) != nil || value == nil || decoder.Decode(new(any)) != io.EOF {
+				http.Error(w, "无效设置", 400)
+				return
+			}
+			writeReaderChange(w, save(id, *value))
+		}
+	}
+	mux.HandleFunc("PUT /api/readers/{user}/download", readerSetting(accounts.SetDownload))
+	mux.HandleFunc("PUT /api/readers/{user}/disabled", readerSetting(accounts.SetDisabled))
+	mux.HandleFunc("DELETE /api/readers/{user}", func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("user"), 10, 64)
-		var allowed *bool
-		if err != nil || id < 1 || json.NewDecoder(http.MaxBytesReader(w, r.Body, 64)).Decode(&allowed) != nil || allowed == nil {
-			http.Error(w, "无效权限", 400)
+		if err != nil || id < 1 {
+			http.Error(w, "无效读者编号", 400)
 			return
 		}
-		err = accounts.SetDownload(id, *allowed)
-		if errors.Is(err, sql.ErrNoRows) {
-			http.NotFound(w, r)
-			return
-		}
-		if err != nil {
-			obs.Fail(w, err, "无法保存下载权限", 500)
-			return
-		}
-		w.WriteHeader(http.StatusNoContent)
+		writeReaderChange(w, accounts.DeleteReader(id, reader.RemoveReaderProgress, catalog.RemoveReaderMarks))
 	})
 	mux.HandleFunc("PUT /api/readers/{user}/password", func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("user"), 10, 64)
@@ -123,15 +127,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			}
 			changes[id] = *allowed
 		}
-		err = accounts.SetLibraryPermissions(uid, changes)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			http.NotFound(w, r)
-		case err != nil:
-			obs.Fail(w, err, "无法保存权限", 500)
-		default:
-			w.WriteHeader(204)
-		}
+		writeReaderChange(w, accounts.SetLibraryPermissions(uid, changes))
 	})
 	mux.HandleFunc("GET /api/library/version", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -908,3 +904,14 @@ func serveImage(w http.ResponseWriter, r *http.Request, data []byte, validator s
 }
 
 const readingVariant = "-reading-v2"
+
+func writeReaderChange(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		http.Error(w, "读者不存在", 404)
+	case err != nil:
+		obs.Fail(w, err, "无法更新读者", 500)
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
