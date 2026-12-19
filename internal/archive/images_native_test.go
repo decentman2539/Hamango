@@ -19,6 +19,7 @@ import (
 	"io"
 	"math/rand"
 	"os"
+	"slices"
 	"testing"
 	"testing/iotest"
 
@@ -986,6 +987,34 @@ func TestProgressiveRefinement(t *testing.T) {
 		if reserved == 0 || reserved >= reference {
 			t.Fatalf("expected row decode at 1/%d, grants %d vs %d", scale, reserved, reference)
 		}
+		encoded, err := EncodeJPEG(want, 85)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := TranscodeJPEG(bytes.NewReader(data), cfg, w, h, 85, opts)
+		if err != nil || !bytes.Equal(out, encoded) {
+			t.Fatalf("refinement changed JPEG at 1/%d: %v", scale, err)
+		}
+	}
+	// Unlike rows-444, this texture has nonzero coefficients and correction
+	// bits. Shorten the last refinement without dropping the EOI marker.
+	w, h := cfg.Width/8, cfg.Height/8
+	bad := append(bytes.Clone(data[:len(data)-10]), 0xff, 0xd9)
+	opts := DecodeOptions{Size: uint64(len(bad))}
+	if got, err := DecodeThumbnail(bytes.NewReader(bad), "jpeg", cfg, w, h, opts); got != nil || err == nil {
+		t.Fatal("accepted a short final refinement")
+	}
+	opts.Size = uint64(len(data))
+	r := io.MultiReader(bytes.NewReader(data), iotest.ErrReader(zip.ErrChecksum))
+	if got, err := DecodeThumbnail(r, "jpeg", cfg, w, h, opts); got != nil || !errors.Is(err, zip.ErrChecksum) {
+		t.Fatalf("lost checksum error after refinement: %v", err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	opts.Context = ctx
+	opts.RowThreads = func(bool) int { cancel(); return 1 }
+	if got, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, w, h, opts); got != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("lost cancellation after buffering scans: %v", err)
 	}
 }
 
@@ -998,13 +1027,17 @@ func TestProgressiveRefinementDamage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Each refinement scan in this fixture has the same two EOB runs.
-	for _, scan := range [][]byte{{1, 0, 1, 63, 0x21}, {3, 1, 1, 63, 0x10}, {2, 1, 1, 63, 0x10}, {1, 0, 1, 63, 0x10}} {
+	// Initial AC scans and their refinements all contain the same two
+	// EOB runs. Preserve later scans, including the DC refinement.
+	for _, scan := range [][]byte{
+		{1, 0, 1, 5, 2}, {3, 1, 1, 63, 1}, {2, 1, 1, 63, 1}, {1, 0, 6, 63, 2},
+		{1, 0, 1, 63, 0x21}, {3, 1, 1, 63, 0x10}, {2, 1, 1, 63, 0x10}, {1, 0, 1, 63, 0x10},
+	} {
 		start := bytes.Index(data, append([]byte{0xff, 0xda, 0, 8, 1}, scan...))
 		if start < 0 || data[start+13] != 0x61 {
 			t.Fatal("missing fixture scan")
 		}
-		for _, damage := range []string{"excess run", "missing bits", "invalid code"} {
+		for _, damage := range []string{"excess run", "missing bits", "invalid code", "extra byte"} {
 			bad := bytes.Clone(data)
 			switch damage {
 			case "excess run":
@@ -1013,10 +1046,17 @@ func TestProgressiveRefinementDamage(t *testing.T) {
 				bad = append(bad[:start+14], bad[start+15:]...)
 			case "invalid code":
 				bad[start+10] = 0xc0 // 11 has no corresponding symbol.
+			case "extra byte":
+				bad = slices.Insert(bad, start+15, 0)
 			}
 			opts := DecodeOptions{Size: uint64(len(bad))}
-			if got, err := TranscodeJPEG(bytes.NewReader(bad), cfg, 801, 601, 80, opts); got != nil || err == nil {
-				t.Errorf("accepted %s in scan %x", damage, scan)
+			for _, scale := range []int{8, 2} {
+				if scale != 8 && scan[4] < 16 {
+					continue // Larger IDCTs use libjpeg for the initial AC scans.
+				}
+				if got, err := TranscodeJPEG(bytes.NewReader(bad), cfg, cfg.Width/scale, cfg.Height/scale, 80, opts); got != nil || err == nil {
+					t.Errorf("accepted %s in scan %x at 1/%d", damage, scan, scale)
+				}
 			}
 		}
 	}

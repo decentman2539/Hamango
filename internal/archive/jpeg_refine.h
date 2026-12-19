@@ -1,5 +1,5 @@
 // ITU T.81 Annex G. Share bounded Huffman lookups and bit reads between
-// full-band AC refinement and validation of full-precision AC scans.
+// initial AC scans and full-band AC refinement.
 // index_scans excludes restart markers and checks the progression first.
 static const uint8_t zigzag[64] = {
      0, 1, 8,16, 9, 2, 3,10,17,24,32,25,18,11, 4, 5,
@@ -8,7 +8,11 @@ static const uint8_t zigzag[64] = {
     58,59,52,45,38,31,39,46,53,60,61,54,47,55,62,63
 };
 
-enum { lookup_bits = 10 };
+enum { lookup_bits = 10, band_bits = 12, band_entries = 1 << band_bits, band_table_min_bits = 4096*8 };
+typedef struct {
+    uint16_t batch[band_entries], occupied[band_entries];
+} mask_prefixes;
+
 typedef struct {
     uint16_t codes[1 << lookup_bits];
     unsigned first[17], base[17];
@@ -16,6 +20,7 @@ typedef struct {
     JOCTET *data;
     unsigned start, end, blocks;
     unsigned bit, limit, run;
+    mask_prefixes *prefixes;
 } ac_scan;
 
 static ac_scan *prepare_ac(j_decompress_ptr d, JOCTET *p, JOCTET *end) {
@@ -93,31 +98,34 @@ static inline uint64_t peek_bits(const ac_scan *r, unsigned bit) {
     return word << (bit % 8);
 }
 
-// For a 1x1 IDCT, AC amplitudes never affect the pixels. With no later
-// refinements we only need their lengths. Pack consecutive ordinary
-// symbols as (coefficient positions, bits). The last amplitude may extend
-// beyond the prefix, but every Huffman code must fit inside it.
-enum { band_bits = 12 };
-static void band_prefixes(const ac_scan *r, uint16_t *table, unsigned width) {
-    for (unsigned i = 0; i < (1u << band_bits); ++i) {
+// Pack consecutive ordinary symbols as (coefficient positions, bits).
+// The last amplitude can extend beyond the prefix, but all codes must fit.
+// If another scan needs the positions, also record a 16-slot pattern.
+static void band_prefixes(const ac_scan *r, uint16_t *table, uint16_t *occupied) {
+    unsigned width = r->end - r->start + 1;
+    if (occupied && width > 16) width = 16;
+    for (unsigned i = 0; i < band_entries; ++i) {
         uint64_t bits = (uint64_t)i << (64-band_bits);
-        unsigned positions = 0, used = 0;
+        unsigned positions = 0, used = 0, mask = 0;
         while (used < band_bits) {
             unsigned entry = ac_code(r, bits << used);
             unsigned len = entry >> 8, size = entry & 15, count = 1 + ((entry >> 4) & 15);
             if (!len || used + len > band_bits || !size || size > 10 || positions + count > width) break;
             positions += count;
+            if (occupied) mask |= 1u << (positions-1);
             used += len + size;
         }
+        if (occupied) occupied[i] = mask;
         table[i] = (positions << 8) | used;
     }
 }
 
-// A full-precision band is transmitted exactly once. Decode into the
-// current row, or validate without writing coefficients for a 1x1 IDCT.
+// Decode an initial band into the current row. For a 1x1 IDCT, keep
+// only the positions needed by later refinements, or just validate.
 // EOB runs include the current block and may extend into the next row.
 static inline int band_blocks(ac_scan *r, JBLOCKROW blocks,
-                              unsigned count, const uint16_t *table) {
+                              unsigned count, const uint16_t *table, uint64_t *masks) {
+    if (masks && r->prefixes) table = r->prefixes->batch;
     unsigned first = r->start, last = r->end;
     unsigned bit = r->bit, run = r->run;
     for (unsigned x = 0; x < count; ++x) {
@@ -130,8 +138,10 @@ static inline int band_blocks(ac_scan *r, JBLOCKROW blocks,
             if (bit >= r->limit) return 0;
             uint64_t bits = peek_bits(r, bit);
             if (table) {
-                unsigned batch = table[bits >> (64-band_bits)];
+                unsigned index = bits >> (64-band_bits);
+                unsigned batch = table[index];
                 if (batch && k + (batch >> 8) <= last + 1) {
+                    if (masks) masks[x] |= (uint64_t)r->prefixes->occupied[index] << k;
                     k += batch >> 8;
                     bit += batch & 255;
                     continue;
@@ -151,6 +161,7 @@ static inline int band_blocks(ac_scan *r, JBLOCKROW blocks,
             if (k > last) return 0;
             // ZRL skips 16 zeros. For a nonzero coefficient, extend
             // the JPEG amplitude to a signed value (T.81, F.2.2.1).
+            if (masks && size) masks[x] |= UINT64_C(1) << k;
             if (blocks && size) {
                 int value = bits >> (64-size);
                 if (value < (1 << (size-1))) value += 1 - (1 << size);
@@ -172,14 +183,102 @@ static int ac_complete(const ac_scan *r) {
 static int validate_band(ac_scan *r, uintptr_t input) {
     unstuff_ac(r);
     unsigned blocks = r->blocks;
-    uint16_t table[1 << band_bits] = {0};
-    if (r->limit > 32768) band_prefixes(r, table, r->end - r->start + 1);
+    uint16_t table[band_entries] = {0};
+    if (r->limit > band_table_min_bits) band_prefixes(r, table, NULL);
     while (blocks) {
         unsigned count = blocks < 4096 ? blocks : 4096;
-        if (!mgImageActive(input) || !band_blocks(r, NULL, count, table)) return 0;
+        if (!mgImageActive(input) || !band_blocks(r, NULL, count, table, NULL)) return 0;
         blocks -= count;
     }
     return ac_complete(r);
+}
+
+// Return the zero count before the next slot, or 64 for an EOB run.
+// ZRL uses the sixteenth slot too, but leaves it zero (sign == 0).
+static inline int refinement_symbol(const ac_scan *r, unsigned *bit, unsigned *run, int *sign) {
+    if (*bit >= r->limit) return -1;
+    uint64_t bits = peek_bits(r, *bit);
+    unsigned entry = ac_code(r, bits);
+    unsigned len = entry >> 8, size = entry & 15, n = (entry >> 4) & 15;
+    if (!len || size > 1) return -1;
+    bits <<= len;
+    *bit += len;
+    if (size) {
+        *sign = (bits >> 63) ? 1 : -1;
+        ++*bit;
+    } else if (n < 15) {
+        *run = (1u << n) + (n ? bits >> (64-n) : 0);
+        *bit += n;
+        return 64;
+    }
+    return n;
+}
+
+static inline uint64_t skip_slots(uint64_t vacant, unsigned n) {
+    while (n--) vacant &= vacant-1;
+    return vacant;
+}
+
+// For a 1x1 IDCT, correction bits cannot affect the pixels. In scan
+// order a run counts only vacant positions; each occupied position
+// crossed consumes one correction bit, regardless of its value.
+static inline __attribute__((always_inline))
+int refine_mask_row(ac_scan *r, uint64_t *masks, unsigned width,
+                    uint64_t (*skip)(uint64_t, unsigned)) {
+    unsigned bit = r->bit, run = r->run;
+    for (unsigned x = 0; x < width; ++x) {
+        uint64_t mask = masks[x];
+        if (run) {
+            bit += __builtin_popcountll(mask);
+            --run;
+            continue;
+        }
+        uint64_t vacant = ~(mask | UINT64_C(1));
+        unsigned k = 1;
+        while (k < 64) {
+            int sign = 0;
+            int n = refinement_symbol(r, &bit, &run, &sign);
+            if (n < 0) return 0;
+            if (run) {
+                bit += 64 - k - __builtin_popcountll(vacant);
+                --run;
+                break;
+            }
+            vacant = skip(vacant, n);
+            if (!vacant) return 0;
+            unsigned target = __builtin_ctzll(vacant);
+            bit += target - k - n;
+            if (sign) mask |= UINT64_C(1) << target;
+            vacant &= vacant-1;
+            k = target+1;
+        }
+        masks[x] = mask;
+    }
+    r->bit = bit;
+    r->run = run;
+    return bit <= r->limit;
+}
+
+#ifdef __x86_64__
+#include <immintrin.h>
+// Deposit n low zeros followed by ones into the vacant slots.
+__attribute__((target("bmi2")))
+static inline uint64_t skip_slots_bmi2(uint64_t vacant, unsigned n) {
+    return _pdep_u64(UINT64_MAX << n, vacant);
+}
+
+__attribute__((target("bmi2,popcnt")))
+static int refine_masks_bmi2(ac_scan *r, uint64_t *masks, unsigned width) {
+    return refine_mask_row(r, masks, width, skip_slots_bmi2);
+}
+#endif
+
+static int refine_masks(ac_scan *r, uint64_t *masks, unsigned width) {
+#ifdef __x86_64__
+    if (__builtin_cpu_supports("bmi2") && __builtin_cpu_supports("popcnt"))
+        return refine_masks_bmi2(r, masks, width);
+#endif
+    return refine_mask_row(r, masks, width, skip_slots);
 }
 
 // Map each byte of the natural-order nonzero mask into zigzag positions.
@@ -217,27 +316,10 @@ static int refine_row(const scan_order *order, ac_scan *r, JBLOCKROW blocks, uns
         uint64_t old = ordered(order, mask);
         unsigned k = 1;
         while (k < 64) {
-            int zeros = 64, value = 0;
+            int zeros = 64, sign = 0;
             if (!run) {
-                if (bit >= r->limit) return 0;
-                uint64_t bits = peek_bits(r, bit);
-                unsigned entry = ac_code(r, bits);
-                unsigned len = entry >> 8, size = entry & 15, n = (entry >> 4) & 15;
-                if (!len || size > 1) return 0;
-                bits <<= len;
-                bit += len;
-                if (size) {
-                    zeros = n;
-                    value = (bits >> 63) ? step : -step;
-                    ++bit;
-                } else if (n == 15) {
-                    zeros = 15; // ZRL leaves the sixteenth position zero too.
-                } else {
-                    // An EOB run includes this block and has n extra bits.
-                    run = (1u << n) + (n ? bits >> (64-n) : 0);
-                    bit += n;
-                }
-                if (bit > r->limit) return 0;
+                zeros = refinement_symbol(r, &bit, &run, &sign);
+                if (zeros < 0 || bit > r->limit) return 0;
             }
             // Correction bits apply only to coefficients that were
             // already present. Each occupied position before the target
@@ -256,7 +338,7 @@ static int refine_row(const scan_order *order, ac_scan *r, JBLOCKROW blocks, uns
             }
             if (run) break;
             if (target >= 64) return 0;
-            block[zigzag[target]] = value;
+            block[zigzag[target]] = sign * step;
             k = target+1;
         }
         if (run) --run;

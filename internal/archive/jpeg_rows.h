@@ -14,6 +14,7 @@ typedef struct {
 
 typedef struct {
     JBLOCKARRAY blocks;
+    uint64_t *masks;
     JDIMENSION width, height;
 } row_plane;
 
@@ -60,6 +61,7 @@ static JBLOCKARRAY access_row(j_common_ptr common, jvirt_barray_ptr plane,
     row_plane *p = (row_plane *)plane;
     if (count != p->height || row != s->row*count) ERREXIT(common, JERR_BAD_VIRTUAL_ACCESS);
     if (write && d->Ss == 0 && d->Ah == 0) {
+        if (p->masks) memset(p->masks, 0, sizeof(*p->masks) * p->width);
         for (JDIMENSION y = 0; y < count; ++y)
             memset(p->blocks[y], 0, sizeof(JBLOCK) * p->width);
     } else if (!write && p == s->planes) {
@@ -74,8 +76,15 @@ static JBLOCKARRAY access_row(j_common_ptr common, jvirt_barray_ptr plane,
                 // Non-interleaved scans omit dummy blocks at both edges.
                 for (JDIMENSION y = 0; y < ac->height && s->row*ac->height+y < c->height_in_blocks; ++y) {
                     JBLOCKROW blocks = ac->blocks[y];
-                    int ok = scan->Ah ? refine_row(s->order, r, blocks, c->width_in_blocks, 1 << scan->Al)
-                                      : band_blocks(r, blocks, c->width_in_blocks, NULL);
+                    unsigned width = c->width_in_blocks;
+                    int ok;
+                    if (ac->masks) {
+                        ok = scan->Ah ? refine_masks(r, ac->masks, width)
+                                      : band_blocks(r, NULL, width, NULL, ac->masks);
+                    } else {
+                        ok = scan->Ah ? refine_row(s->order, r, blocks, width, 1 << scan->Al)
+                                      : band_blocks(r, blocks, width, NULL, NULL);
+                    }
                     if (!ok) jpeg_fail(common);
                 }
             } else if (jpeg_consume_input(scan) != expected) jpeg_fail(common);
@@ -159,6 +168,10 @@ static int full_ac_band(j_decompress_ptr d) {
     return d->Ss && !d->Ah && !d->Al;
 }
 
+static int full_ac_refinement(j_decompress_ptr d) {
+    return d->Ss == 1 && d->Se == 63 && d->Ah;
+}
+
 // The first header and tables are common to all scans. Append only the
 // intervening Huffman definitions and each scan's own SOS. libjpeg consumes
 // this scratch header synchronously, then reads the original entropy bytes.
@@ -190,8 +203,9 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
     s->input = stream->input;
     if (!mgReserveJPEG(s->input, work)) jpeg_fail((j_common_ptr)d);
     size_t length = size - offset, have = d->src->bytes_in_buffer;
-    int dc_only = d->scale_denom == 8 && compact_blocks(d) &&
-                  d->comps_in_scan == d->num_components && !d->Al;
+    int can_mask = d->scale_denom == 8 && compact_blocks(d);
+    int dc_only = can_mask && d->comps_in_scan == d->num_components && !d->Al;
+    int has_refinement = 0;
     if (dc_only && s->may_defer) {
         s->pending = malloc(sizeof(pending_bands) + length + 8);
         if (s->pending) s->pending->count = 0;
@@ -235,6 +249,11 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
         size_t sos = 8 + 2*child->comps_in_scan;
         if (sos > n) jpeg_fail((j_common_ptr)d);
         if (!full_ac_band(child)) dc_only = 0;
+        // Partial refinements still need libjpeg's signed coefficients.
+        if (child->Ss && child->Ah) {
+            if (!full_ac_refinement(child)) can_mask = 0;
+            has_refinement = 1;
+        }
         used += n - sos;
         child->scale_num = 1;
         child->scale_denom = d->scale_denom;
@@ -248,18 +267,32 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
     for (int i = 0; i < count-1; ++i) ends[i][1] = JPEG_EOI;
     d->src->bytes_in_buffer = ends[0] - starts[0] + 2;
     start_row_scan(d, s);
+    // compact_blocks guarantees one block row per component at this scale.
+    int masks_only = can_mask && has_refinement;
+    if (masks_only) {
+        for (int i = 0; i < d->num_components; ++i) {
+            row_plane *p = &s->planes[i];
+            p->masks = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, p->width * sizeof(*p->masks));
+        }
+    }
     for (int i = 0; i < s->created; ++i) {
         j_decompress_ptr child = &s->later[i];
         start_row_scan(child, s);
-        int refine = child->Ss == 1 && child->Se == 63 && child->Ah;
-        if (!full_ac_band(child) && !refine) continue;
-        if (refine && !s->order) s->order = prepare_order(d);
+        int refine = full_ac_refinement(child);
+        if (!child->Ss || (!masks_only && !full_ac_band(child) && !refine)) continue;
+        if (refine && !masks_only && !s->order) s->order = prepare_order(d);
         ac_scan *r = prepare_ac(child, starts[i+1], ends[i+1]);
         if (dc_only) {
             if (s->pending) s->pending->scans[s->pending->count++] = *r;
             else if (!validate_band(r, s->input)) jpeg_fail((j_common_ptr)d);
         } else {
             unstuff_ac(r);
+            // At most one 16 KiB table per initial AC scan, within the
+            // fixed 1 MiB workspace above. Deferred scans never own one.
+            if (masks_only && !child->Ah && r->limit > band_table_min_bits) {
+                r->prefixes = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, sizeof(*r->prefixes));
+                band_prefixes(r, r->prefixes->batch, r->prefixes->occupied);
+            }
             s->ac[i] = r;
         }
     }
