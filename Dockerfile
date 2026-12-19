@@ -22,7 +22,23 @@ ARG REVISION
 RUN test -n "$VERSION" && test -n "$REVISION" && CGO_ENABLED=1 sh scripts/native-go.sh build -trimpath -ldflags "-X main.version=$VERSION -X main.revision=$REVISION" -o /out/hamango ./cmd/hamango
 
 FROM ${RUNTIME_IMAGE} AS runtime
-RUN apt-get update && apt-get install -y --no-install-recommends curl poppler-utils libavif16 libwebp7 libjpeg62-turbo && rm -rf /var/lib/apt/lists/* && install -d -o 65532 -g 65532 /data /books
+ARG RUNTIME_APT_MIRROR
+RUN set -eu; \
+    set -- curl poppler-utils libavif16 libwebp7 libjpeg62-turbo; \
+    sources=/etc/apt/sources.list.d/debian.sources; \
+    if [ -n "${RUNTIME_APT_MIRROR:-}" ]; then \
+        sed -i.orig "s|^URIs: http://deb.debian.org/|URIs: $RUNTIME_APT_MIRROR/|" "$sources"; \
+        if ! (apt-get -o Acquire::http::Timeout=10 --error-on=any update && \
+              apt-get -o Acquire::http::Timeout=10 install --download-only -y --no-install-recommends "$@"); then \
+            echo "Runtime APT mirror failed, retrying with Debian sources" >&2; \
+            mv "$sources.orig" "$sources"; \
+        fi; \
+    fi; \
+    if [ ! -f "$sources.orig" ]; then apt-get --error-on=any update; fi; \
+    apt-get install -y --no-install-recommends "$@"; \
+    if [ -f "$sources.orig" ]; then mv "$sources.orig" "$sources"; fi; \
+    rm -rf /var/lib/apt/lists/*; \
+    install -d -o 65532 -g 65532 /data /books
 WORKDIR /app
 
 FROM runtime AS configured

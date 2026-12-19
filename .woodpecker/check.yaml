@@ -111,5 +111,10 @@ steps:
       - /var/run/docker.sock:/var/run/docker.sock
       - hamango-promotion:/promotion
     commands:
-      - docker build --label "io.hamango.pipeline=$CI_PIPELINE_NUMBER" --target checked-application --build-arg RUNTIME_IMAGE=docker.m.daocloud.io/library/debian:trixie-slim --build-arg "VERSION=$(cat VERSION)-dev.$CI_PIPELINE_NUMBER" --build-arg "REVISION=$CI_COMMIT_SHA" -t "hamango:sha-$CI_COMMIT_SHA" .
+      - >-
+        docker build --label "io.hamango.pipeline=$CI_PIPELINE_NUMBER" --target checked-application
+        --build-arg RUNTIME_IMAGE=docker.m.daocloud.io/library/debian:trixie-slim
+        --build-arg RUNTIME_APT_MIRROR=http://mirrors.ustc.edu.cn
+        --build-arg "VERSION=$(cat VERSION)-dev.$CI_PIPELINE_NUMBER" --build-arg "REVISION=$CI_COMMIT_SHA"
+        -t "hamango:sha-$CI_COMMIT_SHA" .
       - sh scripts/promote-local.sh
