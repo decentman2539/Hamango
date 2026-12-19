@@ -427,7 +427,7 @@ func visibleWork(f family, canRead func(string) bool, offset, limit int, all boo
 	if v.heading == nil || len(visible) < 2 {
 		return workView{}
 	}
-	v.name = v.heading.workName
+	v.name = v.heading.serialHeading(visible)
 	if name := v.heading.chapter; name != "" && slices.ContainsFunc(visible, func(b *indexedBook) bool {
 		return b.chapter == name && b.workID != v.heading.workID && b.workCreator == v.heading.workCreator
 	}) {

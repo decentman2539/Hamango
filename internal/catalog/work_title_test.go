@@ -251,6 +251,8 @@ func TestWorkLocalTitleDoesNotProbeUnrelatedCompilations(t *testing.T) {
 		indexRecommendation(recommendationInput{id: "year", title: "3年星組の天体観測日記", writer: "Sky", pages: 40}, nil),
 		indexRecommendation(recommendationInput{id: "chapter", title: "星降る夜の観測日記3 冬の章", writer: "Sky", pages: 60}, nil),
 		indexRecommendation(recommendationInput{id: "volume", title: "北の海 3", writer: "Sky", pages: 48}, nil),
+		indexRecommendation(recommendationInput{id: "roman", title: "COSMOS -冬の夜空- I-III", writer: "Sky", pages: 144}, nil),
+		indexRecommendation(recommendationInput{id: "episode", title: "北の夜空の観測日記 第三話 冬(33)", writer: "Sky", pages: 48}, nil),
 	}
 	compilation, volume := books[0], books[3]
 	_, windows := titleEvidence(context.Background(), map[string][]*indexedBook{"artist:sky": books})

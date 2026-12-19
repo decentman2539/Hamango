@@ -111,6 +111,9 @@ func (b *indexedBook) payloadBytes() int64 {
 	// and workName and workCreator normally point into the title or credits.
 	n := int64(unsafe.Sizeof(*b)) + sliceBytes(b.pairs) + stringListBytes(b.creators) + b.labelBytes()
 	n += int64(len(b.workID) + len(b.workOrder) + len(b.characterKey) + len(b.branch) + len(b.chapter) + len(b.storyTail))
+	if s := b.serial; s != nil {
+		n += int64(unsafe.Sizeof(*s)) + int64(len(s.key)+len(s.subtitle))
+	}
 	if b.key != b.title {
 		n += int64(len(b.key))
 	}

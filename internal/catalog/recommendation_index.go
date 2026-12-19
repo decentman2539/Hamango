@@ -29,6 +29,7 @@ type indexedBook struct {
 	workID, workName, workOrder              string
 	workCreator                              string
 	local                                    titleFeatures
+	serial                                   *serialTitle
 	volume                                   int
 	pairs, creators, tags, labels            []string
 }
@@ -43,6 +44,7 @@ func (b *indexedBook) indexTitle() {
 	b.local = b.localTitle(title)
 	b.taggedSeries = slices.Contains(b.labels, "其他:系列作品")
 	b.chapter = b.chapterName(title)
+	b.serial = b.serialTitle(title)
 	b.characterKey = b.characterTitle()
 	b.branch, b.storyTail = b.pairedStories()
 	if b.branch == "" {

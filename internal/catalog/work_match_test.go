@@ -8,13 +8,14 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
-	"hamango/internal/archive"
 	"math/rand/v2"
 	"os"
 	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"hamango/internal/archive"
 )
 
 type samplePages func(context.Context, int) ([]byte, error)
@@ -508,6 +509,74 @@ func TestWorkRepeatedNotices(t *testing.T) {
 	graph, stats = matchGroups(context.Background(), map[string][]*indexedBook{"artist:artist": books}, prints, nil, nil)
 	if stats.links != 1 || len(graph[books[0].workID]) != 1 || graph[books[0].workID][0].to != books[4] {
 		t.Fatalf("shared third page connected unrelated works: %d links", stats.links)
+	}
+}
+
+func TestWorkVariantOpening(t *testing.T) {
+	var a, b workPrint
+	rng := rand.New(rand.NewPCG(17, 13))
+	for i := range a {
+		for j := range a[i] {
+			a[i][j] = byte(rng.Uint32())
+		}
+		b[i] = a[i]
+		for j := range 5 {
+			b[i][j] ^= 0xff
+		}
+	}
+	a[0] = pagePrint{}
+	orig := indexRecommendation(recommendationInput{id: "a", writer: "Sky", title: "星空♡散歩", pages: 188}, nil)
+	for _, tt := range []struct {
+		title, writer  string
+		pages, matches int
+		want           bool
+	}{
+		{"星空 ｖ 散歩", "Sky", 182, 4, true},
+		{"星空 ｖ 散歩", "Sky", 182, 3, false},
+		{"海辺 ｖ 散歩", "Sky", 182, 4, false},
+		{"星空 ｖ 散歩", "Cloud", 182, 4, false},
+		{"星空 ｖ 散歩", "Sky", 60, 4, false},
+	} {
+		other := indexRecommendation(recommendationInput{id: "b", writer: tt.writer, title: tt.title, pages: tt.pages}, nil)
+		weak := b
+		clear(weak[1+tt.matches:])
+		_, stats := matchGroups(context.Background(), map[string][]*indexedBook{"group:g": {orig, other}}, map[string]*workPrint{"a": &a, "b": &weak}, nil, nil)
+		if (stats.links == 1) != tt.want || stats.variantOpenings != stats.links || stats.compilationOpenings != 0 {
+			t.Errorf("%+v: got %+v", tt, stats)
+		}
+	}
+}
+
+func TestWorkAbbreviatedCompilation(t *testing.T) {
+	var p, q pagePrint
+	for i := range p {
+		p[i], q[i] = 0x55, 0x55
+	}
+	for i := range 3 {
+		q[i] ^= 0xff
+	}
+	volume := indexRecommendation(recommendationInput{id: "v", writer: "Sky", title: "星空観測クロニクル -星空の旅-", pages: 210}, nil)
+	for _, tt := range []struct {
+		title, writer string
+		pages         int
+		next          pagePrint
+		want          bool
+	}{
+		{"星空観測 合集 [12345]", "Sky", 850, q, true},
+		{"星空観測 合集", "Sky", 850, p, false},
+		{"星空観測 合集", "Sky", 850, pagePrint{}, false},
+		{"星空観測 合集", "Cloud", 850, q, false},
+		{"星空観測", "Sky", 850, q, false},
+		{"星空観測 合集", "Sky", 230, q, false},
+		{"銀河観測 合集", "Sky", 850, q, false},
+		{"星空観 合集", "Sky", 850, q, false},
+	} {
+		other := indexRecommendation(recommendationInput{id: "o", title: tt.title, writer: tt.writer, pages: tt.pages}, nil)
+		entries := map[string]*workPrint{"v": {p, q}, "o": {p, {}, tt.next}}
+		_, stats := matchGroups(context.Background(), map[string][]*indexedBook{"artist:sky": {volume, other}}, entries, nil, nil)
+		if (stats.links == 1) != tt.want || stats.compilationOpenings != stats.links || stats.variantOpenings != 0 {
+			t.Errorf("%s (%s, %d pages): got %+v, want match=%t", tt.title, tt.writer, tt.pages, stats, tt.want)
+		}
 	}
 }
 

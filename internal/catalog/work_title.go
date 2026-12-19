@@ -25,9 +25,10 @@ func (b *indexedBook) localName(i int) string {
 	return b.stem[b.local.start:b.local.ends[i]]
 }
 
-// Recommendation only. Compare the ends of a locally aligned name after
+// Compare the ends of a locally aligned name after
 // the first differing rune. At most one insertion, deletion or substitution
-// may separate the two names. No edit matrix or substring allocations.
+// may separate the two names. In a series match this is only supporting
+// evidence for four ordered page matches, never an independent link.
 func nearName(a, b string) bool {
 	if a == b {
 		return true

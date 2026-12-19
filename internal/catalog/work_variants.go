@@ -121,6 +121,7 @@ func variantEvidence(ctx context.Context, candidates map[string]*indexedBook, li
 	}
 	branches := map[key][]*indexedBook{}
 	chapters := map[key][]*indexedBook{}
+	serials := map[key][]*indexedBook{}
 	stories := map[key][]*indexedBook{}
 	roles := map[key][]*indexedBook{}
 	runs := map[key][]releaseVolume{}
@@ -132,6 +133,16 @@ func variantEvidence(ctx context.Context, candidates map[string]*indexedBook, li
 		}
 		if b.workCreator == "" || b.periodical || b.stem == "" {
 			continue
+		}
+		if s := b.serial; s != nil {
+			k := key{b.workCreator, s.key}
+			if s.kind != episode {
+				serials[k] = append(serials[k], b)
+			} else if b.branch != s.key && b.stem != s.key {
+				// Require a published main title without giving an extracted
+				// episode precedence over its source anthology's heading.
+				branches[k] = append(branches[k], b)
+			}
 		}
 		if name := b.branch; name != "" {
 			k := key{b.workCreator, name}
@@ -178,6 +189,11 @@ func variantEvidence(ctx context.Context, candidates map[string]*indexedBook, li
 	}
 	for _, set := range chapters {
 		links = linkWitnesses(links, set, nil)
+	}
+	for _, set := range serials {
+		if len(set) >= 2 {
+			links = serialEvidence(links, set)
+		}
 	}
 	for _, set := range roles {
 		if len(set) > 1 {

@@ -115,6 +115,10 @@ func pageDistance(a, b *pagePrint) int {
 // Require two independent, ordered correspondences. Inserting a cover or a
 // notice shifts the indices but repeating the same cover cannot cast two votes.
 func samePages(a, b workPrint, budget int) bool {
+	return orderedOpenings(a, b, budget, 48)
+}
+
+func orderedOpenings(a, b workPrint, budget, separation int) bool {
 	for i, x := range a {
 		if x == (pagePrint{}) {
 			continue
@@ -128,11 +132,11 @@ func samePages(a, b workPrint, budget int) bool {
 				continue
 			}
 			for _, u := range a[i+1:] {
-				if u == (pagePrint{}) || distance(u, x) < 48 {
+				if u == (pagePrint{}) || distance(u, x) < separation {
 					continue
 				}
 				for _, v := range b[j+1:] {
-					if v == (pagePrint{}) || distance(v, y) < 48 {
+					if v == (pagePrint{}) || distance(v, y) < separation {
 						continue
 					}
 					if e := distance(u, v); e <= 34 && d+e <= budget {
@@ -143,6 +147,19 @@ func samePages(a, b workPrint, budget int) bool {
 		}
 	}
 	return false
+}
+
+// Retypeset editions can miss the strict two-page budget. Require four
+// distinct, ordered matches at the edition threshold, similar lengths,
+// and an unnumbered title differing by at most one character.
+func variantOpening(a, b *indexedBook, x, y *workPrint) bool {
+	if a.pages > b.pages {
+		a, b = b, a
+	}
+	return b.pages-a.pages <= b.pages/10 && a.pages >= 5 &&
+		a.workCreator != "" && a.workCreator == b.workCreator && !a.periodical && !b.periodical &&
+		a.stem == a.key && b.stem == b.key && min(len(a.pairs), len(b.pairs)) >= 3 &&
+		nearName(a.stem, b.stem) && orderedMatches(x[:], y[:]) >= 4
 }
 
 // WorkPreviews owns one sequential sample window. Implementations must
@@ -714,6 +731,7 @@ func (s *Tags) matchAliases(ctx context.Context, revision uint64, groups map[str
 		obs.Event(ctx, "index.work_aliases", start, resultErr, slog.Uint64("revision", revision), slog.Int("candidates", len(candidates)),
 			slog.Int("title_anchors", local.anchors), slog.Int("title_groups", local.groups), slog.Int("title_short_groups", local.short), slog.Int("title_omnibus_groups", local.omnibus),
 			slog.Int("title_links", local.links), slog.Int("title_variant_links", local.variants), slog.Int("title_common", local.common), slog.Int64("title_ms", titleTime.Milliseconds()),
+			slog.Int("compilation_openings", stats.compilationOpenings), slog.Int("variant_openings", stats.variantOpenings),
 			slog.Bool("memory_hit", memoryHit), slog.Bool("bands_hit", bandsHit), slog.Int("cached", cached), slog.Int("generated", generated), slog.Int64("failed_pages", failed.Load()), slog.Int("excerpt_cached", excerptCached), slog.Int("excerpt_generated", excerptGenerated), slog.Int("excerpt_matches", excerptMatches), slog.Int("pairs", stats.pairs), slog.Int("notice_rejections", stats.rejected), slog.Int("periodical_rejections", stats.periodicals), slog.Int("links", stats.links), slog.Bool("published", published))
 	}()
 	if !memoryHit {
@@ -1070,7 +1088,8 @@ search:
 }
 
 type aliasStats struct {
-	pairs, rejected, periodicals, links int
+	pairs, rejected, periodicals, links  int
+	compilationOpenings, variantOpenings int
 }
 
 func matchGroups(ctx context.Context, groups map[string][]*indexedBook, prints map[string]*workPrint, evidence []workLink, cache *workCache) (map[string][]workLink, aliasStats) {
@@ -1125,7 +1144,10 @@ func matchGroups(ctx context.Context, groups map[string][]*indexedBook, prints m
 				return
 			}
 			stats.pairs++
-			if samePages(*x, *y, budget) {
+			ordinary := samePages(*x, *y, budget)
+			compilation := !ordinary && compilationOpening(a, b, x, y)
+			variant := !ordinary && !compilation && variantOpening(a, b, x, y)
+			if ordinary || compilation || variant {
 				// A separately archived story may be the first pages of
 				// an entire issue. Do not let it connect other stories.
 				short, long := a, b
@@ -1155,6 +1177,11 @@ func matchGroups(ctx context.Context, groups map[string][]*indexedBook, prints m
 							return
 						}
 					}
+				}
+				if compilation {
+					stats.compilationOpenings++
+				} else if variant {
+					stats.variantOpenings++
 				}
 				connect(a, b)
 			}

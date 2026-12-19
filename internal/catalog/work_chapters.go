@@ -8,9 +8,13 @@ import (
 	"unicode/utf8"
 )
 
+const episodeNumber = `([一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九]|[0-9]{1,3})`
+
 var (
 	hashChapter     = regexp.MustCompile(`^(.+?)(?:[ ]?([1-9][0-9]?))? *# *([0-9]{1,3}(?:\.[0-9]+)?)(?:$|[^0-9.])`)
-	aliasChapter    = regexp.MustCompile(`^([\p{Han}ぁ-んァ-ヶー]{2,}) +-[A-Za-z][A-Za-z ]*- +[〈「]?(?:第([一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九]|[0-9]{1,3})|最終)[話话巻卷]`)
+	aliasChapter    = regexp.MustCompile(`^([\p{Han}ぁ-んァ-ヶー]{2,}) +-[A-Za-z][A-Za-z ]*- +[〈「]?(?:第` + episodeNumber + `|最終)[話话巻卷]`)
+	episodeChapter  = regexp.MustCompile(`^(.+?)[ !〜~-]+第` + episodeNumber + `[話话](?:$|[ 「〜~-])`)
+	partChapter     = regexp.MustCompile(`(?i)^(.+?) +part *[1-9][0-9]{0,2}$`)
 	subtitleChapter = regexp.MustCompile(`^([\p{Han}ぁ-んァ-ヶー]{3,4})([1-9][0-9]{0,2})?(?: *《([^《》]+)》| +([\p{Han}ぁ-んァ-ヶー]{3,}))$`)
 	termChapter     = regexp.MustCompile(`([1-9][0-9]?)学期(?:$|[ 〜~:「])`)
 	pairedSource    = regexp.MustCompile(`^\s*[（(]([\p{Han}ぁ-んァ-ヶー]{4,})[）)]`)
@@ -32,7 +36,7 @@ func (b *indexedBook) chapterOrder(season, part string) {
 	b.local.inferredOrder = true
 }
 
-// aliasChapter accepts Arabic numerals and ordinary kanji numbers 1–99.
+// Explicit episodes accept Arabic numerals and ordinary kanji numbers 1–99.
 func chapterNumber(s string) string {
 	if s == "" || s[0] < utf8.RuneSelf {
 		return s
@@ -92,6 +96,11 @@ func (b *indexedBook) chapterName(title string) string {
 func (b *indexedBook) chapterBranch(title string) string {
 	if b.chapter != "" {
 		return recommendationKey(b.chapter)
+	}
+	if b.stem != b.key && strings.HasSuffix(b.stem, "part") {
+		if m := partChapter.FindStringSubmatch(title); m != nil && cjkName(m[1], 5) {
+			return recommendationKey(m[1])
+		}
 	}
 	if strings.HasSuffix(title, "》") || strings.Contains(title, " ") && strings.ContainsAny(title, "123456789") {
 		if m := subtitleChapter.FindStringSubmatch(title); m != nil && cjkName(m[1], 3) {
