@@ -878,6 +878,9 @@ func pageThumbnail(ctx context.Context, covers *reader.Covers, book catalog.Book
 			return data, false, err
 		}
 	}
+	if stamp != "" {
+		ctx = archive.WithReadingVersion(ctx, book.Path, stamp)
+	}
 	if warm {
 		return nil, false, covers.WarmPreview(ctx, book.Path, page, key)
 	}

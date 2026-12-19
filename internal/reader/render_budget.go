@@ -276,6 +276,7 @@ func (b *renderBudget) runImage(ctx context.Context, key string, priority render
 			b.mu.Unlock()
 			select {
 			case <-ctx.Done():
+				obs.Note(ctx, obs.Elapsed("queue_ms", started))
 				return nil, false, ctx.Err()
 			case <-j.done:
 				// An abandoned request must not cancel another reader's image.

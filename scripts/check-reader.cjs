@@ -2273,6 +2273,9 @@ with sqlite3.connect(sys.argv[1]) as db:
           canceledSamples:i===8?4:0,slowCanceled:i===8?1:0,
           bytes:1000+i,slow:i===4?2:i===8?1:0,failed:i===6?2:0,rejected:i===7?3:0,canceled:i===8?4:0
         }))
+        Object.assign(snapshot.traffic.routes[4], {latencySamples:4,canceled:1,canceledSamples:1,slowCanceled:1})
+        Object.assign(snapshot.traffic.routes[2], {latencySamples:1,slow:2,canceled:2,canceledSamples:1,slowCanceled:1})
+        Object.assign(snapshot.traffic.routes[3], {latencySamples:0,slow:1,canceled:1})
         snapshot.tasks = [
           {id:42, state:'running', started:snapshot.updated-1000, finished:0, issues:0,
             progress:{libraryName:'分库乙',phase:'archives',processed:2,total:11}},
@@ -2326,7 +2329,12 @@ with sqlite3.connect(sys.argv[1]) as db:
       assert.match(await firstRoute.innerText(),/19$/)
       await board.getByText(/12\/17 23:59:55.*12\/18 00:00:03/).waitFor()
       assert(await table.evaluate(t=>t.parentElement.scrollHeight>t.parentElement.clientHeight),'接口应在卡片内滚动')
-      assert.match(await table.locator('tbody tr').filter({hasText:'widgets/08'}).innerText(),/慢取消 1/)
+      const canceledSlow = await table.locator('tbody tr').filter({hasText:'widgets/08'}).innerText()
+      assert.match(canceledSlow,/慢请求 1（已取消）/)
+      assert.match(canceledSlow,/取消 4/)
+      assert.match(await table.locator('tbody tr').filter({hasText:'widgets/04'}).innerText(),/慢请求 2（其中 1 次已取消）/)
+      assert.match(await table.locator('tbody tr').filter({hasText:'widgets/02'}).innerText(),/慢请求 2（其中至少 1 次已取消）/)
+      assert.doesNotMatch(await table.locator('tbody tr').filter({hasText:'widgets/03'}).innerText(),/已取消/)
       assert.match(await table.locator('tbody tr').filter({hasText:'widgets/00'}).innerText(),/—/)
       for (const [label,first] of [['请求','00'],['平均耗时','00'],['最长耗时','09'],['P95','12'],['P99','14'],['失败','06'],['慢请求','04'],['拒绝','07'],['取消','08'],['响应流量','19'],['接口','00']]) {
         await board.locator('.traffic').getByRole('button',{name:label,exact:true}).click()

@@ -95,6 +95,22 @@ func TestTrafficLatencyAcrossUpgradeAndMinutes(t *testing.T) {
 	checkLatency(t, read(2, 3, 1), 0, 3, 2, 0, 0)
 }
 
+func TestQuickPageCancellationStaysQuiet(t *testing.T) {
+	var out bytes.Buffer
+	stop := startTrafficTest(t, &out)
+	mux := NewMux()
+	mux.HandleFunc("GET /api/books/{id}/pages/{page}", func(w http.ResponseWriter, r *http.Request) {
+		Note(r.Context(), slog.String("variant", "thumbnail"))
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	HTTP(mux).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/books/secret/pages/1", nil).WithContext(ctx))
+	stop()
+	if len(records(t, &out, "http.request")) != 0 {
+		t.Fatal(out.String())
+	}
+}
+
 func TestPageSummarySeparatesVariantsAndCanceled(t *testing.T) {
 	var out bytes.Buffer
 	stop := startTrafficTest(t, &out)
@@ -105,6 +121,7 @@ func TestPageSummarySeparatesVariantsAndCanceled(t *testing.T) {
 		Note(r.Context(), slog.String("variant", "original"))
 		Note(r.Context(), slog.String("variant", variant), slog.String("cache", "hit"))
 		if r.Context().Err() != nil {
+			Note(r.Context(), slog.Float64("queue_ms", 800))
 			w.(*response).start = time.Now().Add(-time.Second)
 		}
 	})
@@ -123,7 +140,17 @@ func TestPageSummarySeparatesVariantsAndCanceled(t *testing.T) {
 	if len(got.Routes) != 1 || got.Routes[0].Count != 105 || got.Routes[0].Canceled != 100 || got.Routes[0].Slow != 100 {
 		t.Fatalf("variant counts leaked into traffic: %+v", got)
 	}
-	if strings.Contains(out.String(), "secret") || len(records(t, &out, "http.request")) != 0 {
+	samples := records(t, &out, "http.request")
+	if strings.Contains(out.String(), "secret") || len(samples) != burst {
+		t.Fatalf("slow canceled page details: %d, want %d safe samples", len(samples), burst)
+	}
+	for _, m := range samples {
+		if m["result"] != "canceled" || m["route"] != route || m["duration_ms"].(float64) < 500 ||
+			m["variant"] == nil || m["cache"] != "hit" || m["stack"] != nil || m["queue_ms"] != float64(800) {
+			t.Errorf("incorrect slow cancellation: %v", m)
+		}
+	}
+	if skipped := records(t, &out, "log.suppressed"); len(skipped) != 1 || skipped[0]["count"] != float64(100-burst) {
 		t.Fatal(out.String())
 	}
 	logs := records(t, &out, "http.summary")

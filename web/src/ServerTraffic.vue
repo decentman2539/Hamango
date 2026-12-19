@@ -28,7 +28,7 @@ const columns = [
   [['bytes','流量','响应流量']],
 ] as const
 const outcomes = [
-  ['slow','慢请求','耗时达到 500 毫秒的请求'], ['failed','失败','服务端处理失败'],
+  ['slow','慢请求','耗时达到 500 毫秒的请求，包含已取消的请求'], ['failed','失败','服务端处理失败'],
   ['rejected','拒绝','未通过请求检查'], ['canceled','取消','请求在完成前被取消'],
 ] as const
 type Column = typeof columns[number][number][0] | typeof outcomes[number][0]
@@ -76,6 +76,12 @@ const totals = computed(() => {
 })
 function ms(n:number) {
   return n >= 1000 ? (n/1000).toFixed(2)+' s' : (n > 0 && n < .1 ? '<0.1' : Number(n.toFixed(1)))+' ms'
+}
+function slowDetail(r:Traffic['routes'][number]) {
+  if (!r.slowCanceled) return ''
+  if (r.slowCanceled === r.slow) return r.slow === 1 ? '（已取消）' : '（均已取消）'
+  const prefix = r.canceledSamples < r.canceled ? '其中至少' : '其中'
+  return '（'+prefix+' '+number(r.slowCanceled)+' 次已取消）'
 }
 </script>
 
@@ -149,15 +155,16 @@ function ms(n:number) {
                 {{ number(r.count) }}
                 <div class="counts">
                   <template v-for="[key,label] in outcomes" :key="key">
-                    <span v-if="r[key]" :class="{warning:key==='slow',bad:key==='failed'}">{{ label }} {{ number(r[key]) }}</span>
+                    <span v-if="r[key]" :class="{warning:key==='slow',bad:key==='failed'}">
+                      {{ label }} {{ number(r[key]) }}{{ key==='slow' ? slowDetail(r) : '' }}
+                    </span>
                   </template>
-                  <span v-if="r.slowCanceled" :title="'已分类的 '+number(r.canceledSamples)+' 次取消中，耗时达到 500 毫秒的次数'">慢取消 {{ number(r.slowCanceled) }}</span>
                 </div>
               </td>
               <td class="duration">
                 <div class="time-grid">
-                  <span title="平均耗时">{{ ms(r.avgMs) }}</span>
-                  <span title="最长耗时" :class="{warning:r.slow}">{{ ms(r.maxMs) }}</span>
+                  <span title="平均耗时，包含取消请求">{{ ms(r.avgMs) }}</span>
+                  <span title="最长耗时，包含取消请求" :class="{warning:r.slow}">{{ ms(r.maxMs) }}</span>
                   <span v-for="p in [95,99] as const" :key="p" class="quantile"
                         :title="'P'+p+' 估计值 · '+number(r.latencySamples ?? 0)+' 次未取消请求'">
                     {{ r.latencySamples ? ms(p===95?r.p95Ms:r.p99Ms) : '—' }}

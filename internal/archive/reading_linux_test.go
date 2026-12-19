@@ -46,19 +46,37 @@ func TestReadingIndexReplacement(t *testing.T) {
 	a, b := filepath.Join(dir, "book.cbz"), filepath.Join(dir, "new.zip")
 	tinyVolume(t, a, "png")
 	tinyVolume(t, b, "gif")
-	old, kind, err := OpenPage(ctx, a, 1)
+	checked := func() context.Context {
+		info, err := os.Stat(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return WithReadingVersion(ctx, a, FileVersion(info))
+	}
+	original := checked()
+	held, err := OpenForReading(original, a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old, kind, err := OpenPage(original, a, 1)
+	held.Close()
 	if err != nil || kind != "image/png" {
 		t.Fatal(kind, err)
 	}
 	defer old.Close()
+	other, kind, err := OpenPage(original, b, 1)
+	if err != nil || kind != "image/gif" {
+		t.Fatal("reused stamp across paths", kind, err)
+	}
+	other.Close()
 	if err := os.Rename(b, a); err != nil {
 		t.Fatal(err)
 	}
-	fresh, kind, err := OpenPage(ctx, a, 1)
+	updated := checked()
+	fresh, kind, err := OpenPage(updated, a, 1)
 	if err != nil || kind != "image/gif" {
 		t.Fatal(kind, err)
 	}
-	defer fresh.Close()
 	if err := os.Remove(a); err != nil {
 		t.Fatal(err)
 	}
@@ -71,11 +89,33 @@ func TestReadingIndexReplacement(t *testing.T) {
 			t.Fatal(string(data), err)
 		}
 	}
+	fresh.Close()
+	if _, _, err := OpenPage(updated, a, 1); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("reused an idle file", err)
+	}
+}
+
+func TestReadingPendingCancellation(t *testing.T) {
+	// The first reader still owns the file while it builds the directory.
+	cache := newReadingCache(1, 1024)
+	entry := &readingIndex{users: 1, ready: make(chan struct{})}
+	cache.entries["stamp"] = entry
+	path := filepath.Join(t.TempDir(), "missing.zip")
+	ctx, cancel := context.WithTimeout(WithReadingVersion(context.Background(), path, "stamp"), 20*time.Millisecond)
+	defer cancel()
+	if _, err := cache.open(ctx, path); !errors.Is(err, context.DeadlineExceeded) || entry.users != 1 {
+		t.Fatalf("waiting for directory: err=%v users=%d", err, entry.users)
+	}
 }
 
 func TestReadingIndexConcurrent(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "book.zip")
 	tinyVolume(t, path, "png")
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := WithReadingVersion(context.Background(), path, FileVersion(info))
 	const n = 32
 	var wg sync.WaitGroup
 	var members [n]memberSource
@@ -83,7 +123,7 @@ func TestReadingIndexConcurrent(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			v, err := OpenForReading(context.Background(), path)
+			v, err := OpenForReading(checked, path)
 			if err != nil {
 				t.Error(err)
 				return
@@ -112,6 +152,29 @@ func TestReadingIndexConcurrent(t *testing.T) {
 	cancel()
 	if _, _, err := OpenPage(ctx, path, 2); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+func BenchmarkActiveZIP(b *testing.B) {
+	const path = "../reader/testdata/jpeg-orientation.cbz"
+	info, err := os.Stat(path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	stamp := FileVersion(info)
+	held, err := OpenForReading(context.Background(), path)
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer held.Close()
+	b.ResetTimer()
+	for range b.N {
+		ctx := WithReadingVersion(context.Background(), path, stamp)
+		v, err := OpenForReading(ctx, path)
+		if err != nil {
+			b.Fatal(err)
+		}
+		v.Close()
 	}
 }
 

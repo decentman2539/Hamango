@@ -24,7 +24,7 @@ catalog.FileChanges 合并启动、添加书库、扫描发布和管理员请求
 
 主库保存书目、用户上传的图片、候选图和手动选择。reader.NewCoversWithReader 使用主库读池核对选择，并为可重建图片管理独立 SQLite 文件和连接。服务关闭时由 Covers.Close 释放图片连接。图片清单与实体在同一缓存事务中发布。跨库只通过卷册 ID 和版本核对，原图始终从归档读取。
 
-ZIP/CBZ 的原图、尺寸、在线封面、预览和 Mihon 页列表共用 archive.OpenForReading。Linux 下按 archive.FileVersion 复用只读目录和完整尺寸，最后一个读者关闭文件，空闲索引按最近使用顺序淘汰。后台补封面走 archive.Open，不占阅读缓存。nativeimages 使用 zlib 流式解压 Deflate 条目，archive/zip 继续负责条目边界、长度与 CRC。
+ZIP/CBZ 的原图、尺寸、在线封面、预览和 Mihon 页列表共用 archive.OpenForReading。Linux 下按 archive.FileVersion 复用只读目录和完整尺寸。内页预览和预热通过 archive.WithReadingVersion 传入本次请求刚核对的路径与版本，有读者持有同版本文件时可直接借用。最后一个读者关闭文件，空闲索引按最近使用顺序淘汰。后台补封面走 archive.Open，不占阅读缓存。nativeimages 使用 zlib 流式解压 Deflate 条目，archive/zip 继续负责条目边界、长度与 CRC。
 
 scan 分批读取文件属性。catalog 复用未变化的按库快照，首次分批发布前检查身份历史。archive.Analyze 与阅读共用 ZIP 条目筛选，扫描只计页数、取资料。catalog.archiveDigester 顺序计算整卷 SHA-256 时由 archive.KOReaderSamples 提取文档标识。
 

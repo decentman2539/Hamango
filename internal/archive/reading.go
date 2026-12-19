@@ -59,6 +59,15 @@ type releaseFunc func() error
 
 func (f releaseFunc) Close() error { return f() }
 
+type readingVersionKey struct{}
+type readingVersion struct{ path, stamp string }
+
+// WithReadingVersion scopes a freshly checked FileVersion to this request
+// and path. It can only borrow a still-open file with that exact identity.
+func WithReadingVersion(ctx context.Context, path, stamp string) context.Context {
+	return context.WithValue(ctx, readingVersionKey{}, readingVersion{path, stamp})
+}
+
 // OpenForReading borrows a read-only volume. Close it after all its streams.
 // The page slice and its entries must not be modified by callers.
 func OpenForReading(ctx context.Context, path string) (*Volume, error) {
@@ -75,12 +84,29 @@ func OpenForReading(ctx context.Context, path string) (*Volume, error) {
 
 func (c *readingCache) open(ctx context.Context, path string) (*Volume, error) {
 	start := time.Now()
+	defer func() { obs.AddElapsed(ctx, "archive_ms", start) }()
+	if v, ok := ctx.Value(readingVersionKey{}).(readingVersion); ok && v.path == path && v.stamp != "" {
+		c.mu.Lock()
+		if e := c.entries[v.stamp]; e != nil && e.users > 0 {
+			e.users++
+			c.mu.Unlock()
+			obs.Note(ctx, slog.Bool("archive_reused", true))
+			return c.borrow(ctx, v.stamp, e, true)
+		}
+		c.mu.Unlock()
+	}
 	f, err := os.Open(path)
 	if err != nil {
+		obs.AddElapsed(ctx, "archive_open_ms", start)
 		return nil, err
 	}
 	info, err := f.Stat()
+	obs.AddElapsed(ctx, "archive_open_ms", start)
 	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		f.Close()
 		return nil, err
 	}
@@ -107,6 +133,17 @@ func (c *readingCache) open(ctx context.Context, path string) (*Volume, error) {
 	if f != nil {
 		f.Close()
 	}
+	if !hit {
+		e.err = e.build(info.Size())
+		close(e.ready)
+	}
+	return c.borrow(ctx, key, e, hit)
+}
+
+// The caller holds one reference, including while waiting for the first
+// reader to finish building the directory.
+func (c *readingCache) borrow(ctx context.Context, key string, e *readingIndex, hit bool) (*Volume, error) {
+	obs.Note(ctx, slog.Bool("archive_hit", hit))
 	release := sync.OnceValue(func() error {
 		c.mu.Lock()
 		e.users--
@@ -121,10 +158,7 @@ func (c *readingCache) open(ctx context.Context, path string) (*Volume, error) {
 		}
 		return nil
 	})
-	if !hit {
-		e.err = e.build(info.Size())
-		close(e.ready)
-	} else {
+	if hit {
 		select {
 		case <-e.ready:
 		case <-ctx.Done():
@@ -132,7 +166,6 @@ func (c *readingCache) open(ctx context.Context, path string) (*Volume, error) {
 			return nil, ctx.Err()
 		}
 	}
-	obs.Note(ctx, slog.Bool("archive_hit", hit), obs.Elapsed("archive_ms", start))
 	if e.err != nil || ctx.Err() != nil {
 		release()
 		if e.err != nil {

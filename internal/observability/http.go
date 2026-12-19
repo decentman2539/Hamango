@@ -235,6 +235,11 @@ func (l *logger) finish(w *response, r *http.Request, t *trace, p any) {
 		level, result = slog.LevelError, "panic"
 	case errors.Is(r.Context().Err(), context.Canceled) || errors.Is(w.err, context.Canceled):
 		result = "canceled"
+		// Keep ordinary navigation quiet. Slow page cancellations need the
+		// same stage timings as slow completions, with their own burst limit.
+		if d >= slow && t.variant != "" {
+			level = slog.LevelInfo
+		}
 	case p == http.ErrAbortHandler:
 		level, result = slog.LevelError, "aborted"
 	case w.err != nil || w.status >= 500:

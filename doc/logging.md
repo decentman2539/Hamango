@@ -45,6 +45,10 @@ journalctl --user -u hamango.service --since '1 hour ago' -o cat |
 
 `page.summary` 把已识别图片按 `variant` 分为 thumbnail、warm、original、png 和 save，属于路由流量的子集，不能与 `http.summary` 相加。慢请求先看 `file_check_ms`、`file_check_shared` 和 `file_version_unavailable`，再核对 `preview_read_ms`、`archive_ms`、`codec_ms`、`preview_write_ms`。同一请求中多页预热和复查的缓存耗时累加，同步写入与后台 `image.verify` 分开。
 
+已识别的页面图片取消且总耗时达到 500 ms 时，默认按 INFO 记录 `http.request`，结果仍为 `canceled`。同一路由的取消每分钟最多 10 条明细，超出部分看 `log.suppressed`，汇总仍计全部请求。更快的取消只在 debug 有明细。看板「慢请求 6（均已取消） 取消 12」表示 12 次取消中有 6 次达到阈值。跨旧数据时仅把已分类的慢取消当作下限。
+
+查等待先看 `queue_ms`（渲染名额或正在生成的同图），再看 `archive_ms`（ZIP 文件与目录获取，含等待目录、失败和取消）。其中 `archive_open_ms` 是尝试打开并核对文件的耗时，不能与外层耗时相加。`archive_hit` 表示命中目录索引，`archive_reused=true` 表示本次请求至少借用过一次同版本的活动文件。请求总耗时从服务端接收开始计算，无法据此判断客户端何时断开。
+
 `system.summary` 每约一分钟记录一次。按 `duration_ms` 和时间对齐慢请求，核对 `cpu_percent`（单核为 100%）、`rss_bytes`、`heap_bytes`、`goroutines`、进程存储层读写增量 `read_bytes` 和 `write_bytes`。Linux 的 `host_iowait_percent` 来自 /proc/stat，反映主机整体等待，不能单独归因给服务。主库读写连接池分别给出 `db_read_waits`、`db_read_wait_ms`、`db_write_waits` 和 `db_write_wait_ms` 的区间增量，只反映等待取连接。不可用或倒退的计数省略。多条接口一起变慢时结合 `auth_ms`、任务的 `query_ms` 或 `history_ms` 分辨共用阶段。
 
 任务历史慢时，对照 `GET /api/tasks` 的 `history_ms` 和 `json_ms`，分别检查历史查询与编码写出。公开文档 `GET /api/openapi.json` 首次生成原文和 gzip，后续 `json_ms` 只含本次协商和写出。两者都返回 `Vary: Accept-Encoding`，可按 `encoding` 和 `bytes` 核对实际传输。若两种编码均被禁用，返回 406 并计入拒绝。写出中断沿用 HTTP 计量中的失败或取消分类。
