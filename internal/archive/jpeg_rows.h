@@ -210,6 +210,10 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
         s->pending = malloc(sizeof(pending_bands) + length + 8);
         if (s->pending) s->pending->count = 0;
     }
+    // Even if indexing later fails, the 1x1 compact coefficient fallback
+    // is synchronous. Don't reserve a verifier while inflating the ZIP.
+    int released = output_bytes && can_mask && !s->pending;
+    if (released) mgJPEGSingleThread(s->input);
     JOCTET *data = s->pending ? s->pending->data :
         d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, length+8);
     memset(data+length, 0, 8);
@@ -309,5 +313,8 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
         }
     }
     if (!jpeg_start_output(d, 1)) jpeg_fail((j_common_ptr)d);
+    // Other layouts need the scan directory to rule out a pending AC check.
+    if (output_bytes && !released && (!s->pending || !s->pending->count))
+        mgJPEGSingleThread(s->input);
     return 1;
 }

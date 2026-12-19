@@ -919,14 +919,16 @@ func TestProgressiveBandDamage(t *testing.T) {
 
 func TestJPEGPreviewWorkers(t *testing.T) {
 	for _, tc := range []struct {
-		name                string
-		knownSize, deferred bool
-		releases            int
+		name                          string
+		knownSize, syncOnly, deferred bool
+		early                         bool
+		releases                      int
 	}{
-		{"blocks-420-sequential.jpg", true, false, 1},
-		{"refine-444.jpg", true, false, 1},
-		{"refine-444.jpg", false, false, 0}, // full-frame fallback
-		{"bands-444.jpg", true, true, 0},
+		{name: "blocks-420-sequential.jpg", knownSize: true, releases: 1},
+		{name: "refine-444.jpg", knownSize: true, early: true, releases: 1},
+		{name: "refine-444.jpg"}, // full-frame fallback
+		{name: "bands-444.jpg", knownSize: true, deferred: true},
+		{name: "bands-444.jpg", knownSize: true, syncOnly: true, early: true, releases: 1},
 	} {
 		data, err := os.ReadFile("testdata/" + tc.name)
 		if err != nil {
@@ -937,18 +939,25 @@ func TestJPEGPreviewWorkers(t *testing.T) {
 			t.Fatal(err)
 		}
 		releases := 0
+		input := bytes.NewReader(data)
 		var check *JPEGCheck
-		opts := DecodeOptions{Deferred: &check, RowThreads: func(parallel bool) int {
+		opts := DecodeOptions{RowThreads: func(parallel bool) int {
 			if parallel {
 				t.Error("JPEG asked for an extra worker")
+			}
+			if tc.early && input.Len() == 0 {
+				t.Errorf("%s: held the second worker while reading the entire synchronous preview", tc.name)
 			}
 			releases++
 			return 1
 		}}
+		if !tc.syncOnly {
+			opts.Deferred = &check
+		}
 		if tc.knownSize {
 			opts.Size = uint64(len(data))
 		}
-		_, err = DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, cfg.Width/8, cfg.Height/8, opts)
+		_, err = DecodeThumbnail(input, "jpeg", cfg, cfg.Width/8, cfg.Height/8, opts)
 		if check != nil {
 			check.Close()
 		}

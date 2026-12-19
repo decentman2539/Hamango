@@ -256,10 +256,7 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
         jpeg_start_decompress(d);
     }
     if (d->output_components != 4) return 0;
-    // Only synchronous scanline previews can give up the second worker.
-    // A pending AC check keeps its reservation until handed to the verifier.
-    if (!c && (sequential || rows) && (!scans->pending || !scans->pending->count))
-        mgJPEGSingleThread(input);
+    if (!c && sequential) mgJPEGSingleThread(input);
     // Both codecs share this call's error boundary. No encoded bytes
     // escape until the entire input has been validated.
     if (c) {
