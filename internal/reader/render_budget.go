@@ -28,6 +28,7 @@ var errBusy = errors.New("thumbnail renderer busy")
 var errDecodeGrowth = errors.New("image must restart with a larger reservation")
 
 type renderJob struct {
+	slots       int64
 	provisional bool
 	done        chan struct{}
 	data        []byte
@@ -240,7 +241,7 @@ func (q *renderQueue) acquire(ctx context.Context, mu *sync.Mutex, priority rend
 // Background renders share at most half the CPU slots (at least one job).
 // Stop admitting them as soon as any interactive work arrives.
 func (b *renderBudget) run(ctx context.Context, key string, priority renderPriority, generate func() ([]byte, error)) ([]byte, error) {
-	data, _, err := b.runImage(ctx, key, priority, func() ([]byte, bool, error) {
+	data, _, err := b.runImage(ctx, key, priority, func(_ func()) ([]byte, bool, error) {
 		data, err := generate()
 		return data, false, err
 	})
@@ -248,7 +249,7 @@ func (b *renderBudget) run(ctx context.Context, key string, priority renderPrior
 }
 
 // Requests sharing a render must also share its cacheability decision.
-func (b *renderBudget) runImage(ctx context.Context, key string, priority renderPriority, generate func() ([]byte, bool, error)) ([]byte, bool, error) {
+func (b *renderBudget) runImage(ctx context.Context, key string, priority renderPriority, generate func(singleThread func()) ([]byte, bool, error)) ([]byte, bool, error) {
 	started := time.Now()
 	for {
 		if err := ctx.Err(); err != nil {
@@ -287,7 +288,7 @@ func (b *renderBudget) runImage(ctx context.Context, key string, priority render
 				return j.data, j.provisional, j.err
 			}
 		}
-		job := &renderJob{done: make(chan struct{})}
+		job := &renderJob{done: make(chan struct{}), slots: b.slots(priority)}
 		if key != "" {
 			b.jobs[key] = job
 		}
@@ -301,7 +302,7 @@ func (b *renderBudget) runImage(ctx context.Context, key string, priority render
 		defer func() {
 			b.mu.Lock()
 			if acquired {
-				b.cpu.release(b.slots(priority))
+				b.cpu.release(job.slots)
 			}
 			delete(b.jobs, key)
 			close(job.done)
@@ -317,7 +318,20 @@ func (b *renderBudget) runImage(ctx context.Context, key string, priority render
 		}()
 		obs.Note(ctx, obs.Elapsed("queue_ms", started))
 		if acquired {
-			job.data, job.provisional, job.err = generate()
+			var singleThread func()
+			if priority == foreground && job.slots > 1 {
+				// A decode can restart after its memory reservation grows.
+				// Return the spare CPU only once, even across retries.
+				singleThread = func() {
+					b.mu.Lock()
+					if job.slots > 1 {
+						job.slots--
+						b.cpu.release(1)
+					}
+					b.mu.Unlock()
+				}
+			}
+			job.data, job.provisional, job.err = generate(singleThread)
 		}
 		return job.data, job.provisional, job.err
 	}

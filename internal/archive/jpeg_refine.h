@@ -176,7 +176,7 @@ static int validate_band(ac_scan *r, uintptr_t input) {
     if (r->limit > 32768) band_prefixes(r, table, r->end - r->start + 1);
     while (blocks) {
         unsigned count = blocks < 4096 ? blocks : 4096;
-        if (!mgJPEGActive(input) || !band_blocks(r, NULL, count, table)) return 0;
+        if (!mgImageActive(input) || !band_blocks(r, NULL, count, table)) return 0;
         blocks -= count;
     }
     return ac_complete(r);

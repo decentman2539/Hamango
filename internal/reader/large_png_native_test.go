@@ -10,10 +10,60 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"strconv"
 	"testing"
+	"time"
 
 	"hamango/internal/archive"
 )
+
+func TestPNGPreviewSlots(t *testing.T) {
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, 512, 512))); err != nil {
+		t.Fatal(err)
+	}
+	// Misleading suffix: charge by decoded header, not archive entry name.
+	path := webpBook(t, buf.Bytes())
+	c := testCovers(t)
+	b := newRenderBudget(8)
+	c.budget = b
+	// Hold each preview at the first decode reservation, after header sniffing.
+	b.memory.limit, b.memory.used = 1<<24, 1<<24
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	const count = 6
+	done := make(chan error, count)
+	for i := range count {
+		go func() {
+			_, _, err := c.Preview(ctx, path, 1, strconv.Itoa(i))
+			done <- err
+		}()
+	}
+	for {
+		b.mu.Lock()
+		decoding, queued, slots := b.memory.previews.Len(), b.cpu.previews.Len(), b.cpu.used
+		b.mu.Unlock()
+		if decoding+queued == count || ctx.Err() != nil {
+			if decoding != count || slots != count {
+				t.Errorf("got %d decoding, %d queued, %d slots; want six single-thread previews", decoding, queued, slots)
+			}
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if _, err := b.run(ctx, "reading", readingPage, func() ([]byte, error) { return nil, nil }); err != nil {
+		t.Errorf("reading page blocked: %v", err)
+	}
+	cancel()
+	for range count {
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Errorf("canceled preview: %v", err)
+		}
+	}
+	if b.cpu.used != 0 || b.pending != 0 {
+		t.Fatalf("leaked slots: %d, pending: %d", b.cpu.used, b.pending)
+	}
+}
 
 func TestLargePNGUsesBoundedRows(t *testing.T) {
 	var buf bytes.Buffer

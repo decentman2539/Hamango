@@ -360,8 +360,7 @@ static void png_input(png_structp p, png_bytep bytes, size_t n) {
     if (mgReadImage(input, bytes, n) != n) png_error(p, "incomplete image");
 }
 
-// Accumulate premultiplied RGBA. JPEG ignores the alpha byte,
-// while transparent reading pages need it to recover straight RGB.
+// Opaque rows sum raw samples. Only transparent pages need premultiplication.
 typedef struct {
     uint64_t red, green, blue, alpha;
     int end;
@@ -388,6 +387,7 @@ static int read_png(png_structp p, png_infop info, uintptr_t input, uint8_t *pix
     // Read compact Adam7 subimages without expanding them to full frames.
     // Partition each pass at exactly the same box boundaries as normal rows.
     const int passes = interlaced ? PNG_INTERLACE_ADAM7_PASSES : 1;
+    int check_after = 0;
     for (int pass = 0; pass < passes; pass++) {
         int sy = interlaced ? PNG_PASS_START_ROW(pass) : 0;
         int dy = interlaced ? PNG_PASS_ROW_OFFSET(pass) : 1;
@@ -399,16 +399,39 @@ static int read_png(png_structp p, png_infop info, uintptr_t input, uint8_t *pix
             int y1 = ((int64_t)(y + 1) * h + height / 2) / height;
             box *bins = interlaced ? sums + (size_t)y * width : sums;
             for (; sy < y1; sy += dy) {
+                if (check_after <= 0) {
+                    if (!mgImageActive(input)) return 0;
+                    check_after = 256 * 1024;
+                }
+                check_after -= w;
                 png_read_row(p, row, NULL);
-                int sx = start, col = 0;
-                for (int x = 0; x < width; x++) {
-                    box *b = &bins[x];
-                    if (channels == 1) {
-                        for (; sx < sums[x].end; sx += dx) b->red += row[col++];
-                    } else {
-                        for (; sx < sums[x].end; sx += dx) {
-                            uint8_t *v = row + col++ * channels;
-                            int a = channels % 2 == 0 ? v[channels - 1] : 255;
+                int sx = start;
+                const uint8_t *v = row;
+                // A row has at most 1,000,000 samples per channel; only
+                // the sums across rows and alpha products need 64 bits.
+                if (channels == 1) {
+                    for (int x = 0; x < width; x++) {
+                        uint32_t gray = 0;
+                        for (; sx < sums[x].end; sx += dx) gray += *v++;
+                        bins[x].red += gray;
+                    }
+                } else if (channels == 3) {
+                    for (int x = 0; x < width; x++) {
+                        uint32_t r = 0, g = 0, b = 0;
+                        for (; sx < sums[x].end; sx += dx, v += 3) {
+                            r += v[0];
+                            g += v[1];
+                            b += v[2];
+                        }
+                        bins[x].red += r;
+                        bins[x].green += g;
+                        bins[x].blue += b;
+                    }
+                } else {
+                    for (int x = 0; x < width; x++) {
+                        box *b = &bins[x];
+                        for (; sx < sums[x].end; sx += dx, v += channels) {
+                            int a = v[channels - 1];
                             b->alpha += a;
                             b->red += v[0] * a;
                             if (channels >= 3) {
@@ -424,7 +447,7 @@ static int read_png(png_structp p, png_infop info, uintptr_t input, uint8_t *pix
             for (int x = 0; x < width; x++) {
                 box *b = &bins[x];
                 uint64_t area = (uint64_t)(sums[x].end - x0) * (y1 - y0);
-                uint64_t count = area * (channels == 1 ? 1 : 255);
+                uint64_t count = area * (channels % 2 == 0 ? 255 : 1);
                 pixels[0] = (b->red + count / 2) / count;
                 pixels[1] = channels < 3 ? pixels[0] : (b->green + count / 2) / count;
                 pixels[2] = channels < 3 ? pixels[0] : (b->blue + count / 2) / count;

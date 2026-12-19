@@ -68,10 +68,10 @@ func TestPreviewDiagnostics(t *testing.T) {
 			if n == 0 && m["cache"] != "miss" || n == 1 && m["cache"] != "hit" {
 				t.Fatal(line)
 			}
-			for _, key := range []string{"file_check_ms", "preview_read_ms", "preview_write_ms"} {
-				if key == "preview_write_ms" && n == 1 {
+			for _, key := range []string{"file_check_ms", "preview_read_ms", "preview_write_ms", "queue_ms", "codec_ms", "decode_us", "encode_us"} {
+				if n == 1 && key != "file_check_ms" && key != "preview_read_ms" {
 					if m[key] != nil {
-						t.Errorf("cache hit recorded a write: %s", line)
+						t.Errorf("cache hit recorded %s: %s", key, line)
 					}
 				} else if d, ok := m[key].(float64); !ok || d < 0 {
 					t.Errorf("invalid %s on request %d: %v", key, n, m[key])

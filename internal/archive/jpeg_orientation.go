@@ -26,6 +26,7 @@ type DecodeOptions struct {
 	Context      context.Context
 	Size         uint64
 	Reserve      func(int64) error
+	SingleThread func()      // release a spare CPU slot once the row path is certain
 	MaxJPEGBytes uint64      // inclusive limit for row transcoding, zero means unlimited
 	Deferred     **JPEGCheck // optional output for first-scan previews only
 }

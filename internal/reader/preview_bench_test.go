@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -41,7 +42,7 @@ func benchmarkPageBatch(b *testing.B, pages int, render func(*Covers, context.Co
 		b.Fatal(err)
 	}
 	defer c.Close()
-	batch := func(round int) time.Duration {
+	batch := func(round int, latencies []time.Duration) time.Duration {
 		var wg sync.WaitGroup
 		start := time.Now()
 		for i := range pages {
@@ -49,6 +50,9 @@ func benchmarkPageBatch(b *testing.B, pages int, render func(*Covers, context.Co
 			go func() {
 				defer wg.Done()
 				data, err := render(c, context.Background(), path, i+1, fmt.Sprintf("%d-%d", round, i))
+				if latencies != nil {
+					latencies[i] = time.Since(start)
+				}
 				if err != nil || len(data) == 0 {
 					b.Errorf("page %d: %v", i+1, err)
 				}
@@ -58,14 +62,18 @@ func benchmarkPageBatch(b *testing.B, pages int, render func(*Covers, context.Co
 		return time.Since(start)
 	}
 	var cold, verified, hot time.Duration
+	latencies := make([]time.Duration, pages*b.N)
 	b.ResetTimer()
 	for i := range b.N {
 		start := time.Now()
-		cold += batch(i)
+		cold += batch(i, latencies[i*pages:(i+1)*pages])
 		c.checks.wg.Wait()
 		verified += time.Since(start)
-		hot += batch(i)
+		hot += batch(i, nil)
 	}
+	b.StopTimer()
+	slices.Sort(latencies)
+	b.ReportMetric(float64(latencies[(len(latencies)*95-1)/100].Microseconds())/1000, "cold-p95-ms")
 	b.ReportMetric(float64(cold.Microseconds())/1000/float64(b.N), "cold-ms")
 	b.ReportMetric(float64(verified.Microseconds())/1000/float64(b.N), "verified-ms")
 	b.ReportMetric(float64(hot.Microseconds())/1000/float64(b.N), "hot-ms")

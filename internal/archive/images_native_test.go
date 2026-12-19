@@ -224,6 +224,67 @@ func TestLargeProgressiveJPEG(t *testing.T) {
 	}
 }
 
+func TestPNGThumbnailCanceledAfterHeader(t *testing.T) {
+	// The complete compressed stream fits in the header reader's buffer.
+	// Cancellation must not rely on another read from the archive.
+	src := image.NewGray(image.Rect(0, 0, 1024, 1024))
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, src); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	opts := DecodeOptions{Context: ctx, Reserve: func(int64) error {
+		cancel()
+		return nil
+	}}
+	got, err := DecodeThumbnail(&buf, "png", image.Config{Width: 1024, Height: 1024}, 160, 160, opts)
+	if got != nil || !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled PNG produced pixels: %t, err=%v", got != nil, err)
+	}
+}
+
+func TestOpaquePNGBoxAverages(t *testing.T) {
+	const w, h, tw, th = 113, 79, 9, 7
+	rect := image.Rect(0, 0, w, h)
+	gray, rgb := image.NewGray(rect), image.NewRGBA(rect)
+	random := rand.New(rand.NewSource(42))
+	random.Read(gray.Pix)
+	random.Read(rgb.Pix)
+	for i := 3; i < len(rgb.Pix); i += 4 {
+		rgb.Pix[i] = 255
+	}
+	for _, src := range []image.Image{gray, rgb} {
+		var buf bytes.Buffer
+		if err := png.Encode(&buf, src); err != nil {
+			t.Fatal(err)
+		}
+		got, err := DecodeThumbnail(&buf, "png", image.Config{Width: w, Height: h}, tw, th, DecodeOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for y := range th {
+			for x := range tw {
+				var r, g, b, n uint32
+				for sy := (y*h + th/2) / th; sy < ((y+1)*h+th/2)/th; sy++ {
+					for sx := (x*w + tw/2) / tw; sx < ((x+1)*w+tw/2)/tw; sx++ {
+						red, green, blue, _ := src.At(sx, sy).RGBA()
+						r += red >> 8
+						g += green >> 8
+						b += blue >> 8
+						n++
+					}
+				}
+				avg := func(v uint32) uint8 { return uint8((v + n/2) / n) }
+				want := color.RGBA{avg(r), avg(g), avg(b), 255}
+				if pixel := got.At(x, y); pixel != want {
+					t.Fatalf("%T (%d,%d): got %v, want %v", src, x, y, pixel, want)
+				}
+			}
+		}
+	}
+}
+
 func TestPNGThumbnailWithTransparencyAndMetadata(t *testing.T) {
 	// A palette with tRNS and a text chunk that does not affect the pixels.
 	src := image.NewPaletted(image.Rect(0, 0, 8, 8), color.Palette{
@@ -262,10 +323,17 @@ func TestPNGThumbnailWithTransparencyAndMetadata(t *testing.T) {
 
 func TestAdam7Thumbnail(t *testing.T) {
 	// Encode unfiltered Adam7 rows, including dimensions with empty passes.
-	for _, size := range []image.Point{{37, 29}, {1, 37}, {37, 1}} {
-		w, h := size.X, size.Y
+	for _, tc := range []struct{ w, h, channels int }{
+		{37, 29, 4}, {1, 37, 4}, {37, 1, 4}, {37, 29, 3}, {1, 37, 3}, {37, 1, 3},
+	} {
+		w, h := tc.w, tc.h
 		src := image.NewNRGBA(image.Rect(0, 0, w, h))
 		rand.New(rand.NewSource(123)).Read(src.Pix)
+		if tc.channels == 3 {
+			for i := 3; i < len(src.Pix); i += 4 {
+				src.Pix[i] = 255
+			}
+		}
 		var plain, interlaced, compressed bytes.Buffer
 		if err := png.Encode(&plain, src); err != nil {
 			t.Fatal(err)
@@ -276,7 +344,7 @@ func TestAdam7Thumbnail(t *testing.T) {
 				z.Write([]byte{0})
 				for x := pass[0]; x < w; x += pass[2] {
 					i := src.PixOffset(x, y)
-					z.Write(src.Pix[i : i+4])
+					z.Write(src.Pix[i : i+tc.channels])
 				}
 			}
 		}
@@ -298,16 +366,20 @@ func TestAdam7Thumbnail(t *testing.T) {
 		if _, err := png.Decode(bytes.NewReader(interlaced.Bytes())); err != nil {
 			t.Fatal(err)
 		}
+		cfg := image.Config{Width: w, Height: h}
+		full := DecodeOptions{SingleThread: func() { t.Fatal("full-frame fallback released a CPU slot") }}
+		if _, err := DecodeThumbnail(bytes.NewReader(interlaced.Bytes()), "png", cfg, w, h, full); err != nil {
+			t.Fatal(tc, err)
+		}
 		decode := func(input *bytes.Buffer) []byte {
-			cfg := image.Config{Width: w, Height: h}
 			img, err := DecodeThumbnail(input, "png", cfg, max(1, w/6), max(1, h/6), DecodeOptions{})
 			if err != nil {
-				t.Fatal(size, err)
+				t.Fatal(tc, err)
 			}
 			return img.(*image.RGBA).Pix
 		}
 		if !bytes.Equal(decode(&plain), decode(&interlaced)) {
-			t.Fatalf("%v: different RGBA values", size)
+			t.Fatalf("%v: different RGBA values", tc)
 		}
 	}
 }

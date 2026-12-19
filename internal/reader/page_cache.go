@@ -183,7 +183,7 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 			return hit, false, nil
 		}
 	}
-	return c.budget.runImage(ctx, version, priority, func() ([]byte, bool, error) {
+	return c.budget.runImage(ctx, version, priority, func(singleThread func()) ([]byte, bool, error) {
 		if readErr == nil {
 			// Another request may have finished while we waited for a CPU slot.
 			hit, err := cached()
@@ -192,13 +192,13 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 			}
 		}
 		var provisional bool
-		var verify func([]byte, *archive.JPEGCheck) error
+		hooks := previewHooks{singleThread: singleThread}
 		if priority == foreground && version != "" {
 			if data, err := c.checks.lookup(version, epoch); data != nil || err != nil {
 				return data, data != nil, err
 			}
 			key := previewKey{version, epoch}
-			verify = func(data []byte, check *archive.JPEGCheck) error {
+			hooks.verify = func(data []byte, check *archive.JPEGCheck) error {
 				provisional = c.verifyLater(ctx, key, page, data, check)
 				if provisional {
 					return nil
@@ -206,7 +206,7 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 				return c.checks.verify(ctx, key, page, check, false)
 			}
 		}
-		data, err := c.budget.thumbnail(ctx, path, page, priority, nil, window, verify)
+		data, err := c.budget.thumbnail(ctx, path, page, priority, nil, window, hooks)
 		if !provisional && err == nil && version != "" && priority != backfill {
 			c.storePreview(ctx, version, epoch, data, false)
 			err = ctx.Err()

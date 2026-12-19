@@ -89,10 +89,11 @@ func mgJPEGFrameLimit(input C.uintptr_t) {
 	cgo.Handle(input).Value().(*thumbnailInput).err = ErrFullFrameLimit
 }
 
-// Buffered progressive scans no longer call Read while decoding each row.
+// Buffered JPEG scans and highly compressed PNGs can decode many rows
+// before the next read from the archive.
 //
-//export mgJPEGActive
-func mgJPEGActive(input C.uintptr_t) C.int {
+//export mgImageActive
+func mgImageActive(input C.uintptr_t) C.int {
 	in := cgo.Handle(input).Value().(*thumbnailInput)
 	if in.opts.Context != nil {
 		in.err = in.opts.Context.Err()
@@ -262,6 +263,9 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 		fullPNG := w > 1000000 || h > 1000000 || interlaced != 0 && int64(width)*int64(height)*5 >= int64(w)*int64(h)
 		if w > MaxThumbnailPixels/h && (fullPNG || width > 1800 || height > 1800) {
 			return nil, ErrFullFrameLimit
+		}
+		if !fullPNG && opts.SingleThread != nil {
+			opts.SingleThread()
 		}
 		if opts.Reserve != nil {
 			cost := int64(width)*int64(height)*4 + int64(w)*16 + int64(width)*int64(rows)*40 + (1 << 20)

@@ -126,10 +126,15 @@ func noteCache(ctx context.Context, hit bool) {
 // For an automatic front cover, firstPreview receives the uncropped page
 // from the same decode. A nil destination requests an ordinary thumbnail.
 func (b *renderBudget) renderThumbnail(ctx context.Context, path string, page int, priority renderPriority, firstPreview *[]byte) ([]byte, error) {
-	return b.thumbnail(ctx, path, page, priority, firstPreview, nil, nil)
+	return b.thumbnail(ctx, path, page, priority, firstPreview, nil, previewHooks{})
 }
 
-func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, priority renderPriority, firstPreview *[]byte, window *IndexWindow, verify func([]byte, *archive.JPEGCheck) error) ([]byte, error) {
+type previewHooks struct {
+	singleThread func()
+	verify       func([]byte, *archive.JPEGCheck) error
+}
+
+func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, priority renderPriority, firstPreview *[]byte, window *IndexWindow, hooks previewHooks) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -197,7 +202,8 @@ func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, pri
 	}
 	data, err := b.withDecode(ctx, priority, size, memory, func(opts archive.DecodeOptions) ([]byte, error) {
 		var check *archive.JPEGCheck
-		if verify != nil {
+		opts.SingleThread = hooks.singleThread
+		if hooks.verify != nil {
 			opts.Deferred = &check
 		}
 		data, err := b.decodeImage(file.Open, archive.MaxScaledPagePixels, priority, opts, firstPreview)
@@ -213,7 +219,7 @@ func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, pri
 		}
 		// Keep the original reservation until validation finishes or
 		// ownership has transferred to the bounded background queue.
-		if err := verify(data, check); err != nil {
+		if err := hooks.verify(data, check); err != nil {
 			return nil, err
 		}
 		return data, nil
@@ -567,7 +573,9 @@ func codecResult(ctx context.Context, started time.Time, err error, format, stag
 	if errors.Is(err, errDecodeGrowth) {
 		return
 	}
-	obs.Note(ctx, obs.Elapsed("codec_ms", started), slog.String("format", format))
+	decoded := slog.Int64("decode_us", decode.Microseconds())
+	encoded := slog.Int64("encode_us", encode.Microseconds())
+	obs.Note(ctx, obs.Elapsed("codec_ms", started), slog.String("format", format), decoded, encoded)
 	var book slog.Attr
 	if err != nil {
 		if id, ok := ctx.Value(warmBookKey{}).(string); ok {
@@ -576,8 +584,7 @@ func codecResult(ctx context.Context, started time.Time, err error, format, stag
 	}
 	obs.Measure(ctx, "image.codec", started, err,
 		book, slog.String("stage", stage), slog.String("format", format), slog.Int("width", cfg.Width), slog.Int("height", cfg.Height),
-		slog.Uint64("input_bytes", size), slog.Int("output_bytes", output),
-		slog.Int64("decode_us", decode.Microseconds()), slog.Int64("encode_us", encode.Microseconds()))
+		slog.Uint64("input_bytes", size), slog.Int("output_bytes", output), decoded, encoded)
 }
 
 func thumbnailSize(w, h, orientation int, firstCover bool) (int, int, bool) {

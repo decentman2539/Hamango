@@ -63,7 +63,7 @@ static JBLOCKARRAY access_row(j_common_ptr common, jvirt_barray_ptr plane,
         for (JDIMENSION y = 0; y < count; ++y)
             memset(p->blocks[y], 0, sizeof(JBLOCK) * p->width);
     } else if (!write && p == s->planes) {
-        if (s->row % 16 == 0 && !mgJPEGActive(s->input)) jpeg_fail(common);
+        if (s->row % 16 == 0 && !mgImageActive(s->input)) jpeg_fail(common);
         int expected = s->row+1 == d->total_iMCU_rows ? JPEG_SCAN_COMPLETED : JPEG_ROW_COMPLETED;
         for (int i = 0; i < s->created; ++i) {
             j_decompress_ptr scan = &s->later[i];

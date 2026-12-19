@@ -49,6 +49,8 @@ journalctl --user -u hamango.service --since '1 hour ago' -o cat |
 
 查等待先看 `queue_ms`（渲染名额或正在生成的同图），再看 `archive_ms`（ZIP 文件与目录获取，含等待目录、失败和取消）。其中 `archive_open_ms` 是尝试打开并核对文件的耗时，不能与外层耗时相加。`archive_hit` 表示命中目录索引，`archive_reused=true` 表示本次请求至少借用过一次同版本的活动文件。请求总耗时从服务端接收开始计算，无法据此判断客户端何时断开。
 
+实际进入编解码时，`http.request` 同时带上最近一次 `image.codec` 的 `format`、`codec_ms`、`decode_us` 和 `encode_us`，包括慢取消。后两项是微秒，已包含在编解码总耗时内。解码可能含读取、解压和内存等待，合并转码整体计入解码。缓存直接命中不产生编解码字段。按分钟查看 `stage.summary` 时，微秒字段为该组累计值。
+
 `system.summary` 每约一分钟记录一次。按 `duration_ms` 和时间对齐慢请求，核对 `cpu_percent`（单核为 100%）、`rss_bytes`、`heap_bytes`、`goroutines`、进程存储层读写增量 `read_bytes` 和 `write_bytes`。Linux 的 `host_iowait_percent` 来自 /proc/stat，反映主机整体等待，不能单独归因给服务。主库读写连接池分别给出 `db_read_waits`、`db_read_wait_ms`、`db_write_waits` 和 `db_write_wait_ms` 的区间增量，只反映等待取连接。不可用或倒退的计数省略。多条接口一起变慢时结合 `auth_ms`、任务的 `query_ms` 或 `history_ms` 分辨共用阶段。
 
 任务历史慢时，对照 `GET /api/tasks` 的 `history_ms` 和 `json_ms`，分别检查历史查询与编码写出。公开文档 `GET /api/openapi.json` 首次生成原文和 gzip，后续 `json_ms` 只含本次协商和写出。两者都返回 `Vary: Accept-Encoding`，可按 `encoding` 和 `bytes` 核对实际传输。若两种编码均被禁用，返回 406 并计入拒绝。写出中断沿用 HTTP 计量中的失败或取消分类。
