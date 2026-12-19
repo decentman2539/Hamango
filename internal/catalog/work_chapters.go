@@ -9,10 +9,11 @@ import (
 )
 
 var (
-	hashChapter  = regexp.MustCompile(`^(.+?)(?:[ ]?([1-9][0-9]?))? *# *([0-9]{1,3}(?:\.[0-9]+)?)(?:$|[^0-9.])`)
-	aliasChapter = regexp.MustCompile(`^([\p{Han}ぁ-んァ-ヶー]{2,}) +-[A-Za-z][A-Za-z ]*- +[〈「]?(?:第([一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九]|[0-9]{1,3})|最終)[話话巻卷]`)
-	termChapter  = regexp.MustCompile(`([1-9][0-9]?)学期(?:$|[ 〜~:「])`)
-	pairedSource = regexp.MustCompile(`^\s*[（(]([\p{Han}ぁ-んァ-ヶー]{4,})[）)]`)
+	hashChapter     = regexp.MustCompile(`^(.+?)(?:[ ]?([1-9][0-9]?))? *# *([0-9]{1,3}(?:\.[0-9]+)?)(?:$|[^0-9.])`)
+	aliasChapter    = regexp.MustCompile(`^([\p{Han}ぁ-んァ-ヶー]{2,}) +-[A-Za-z][A-Za-z ]*- +[〈「]?(?:第([一二三四五六七八九]?十[一二三四五六七八九]?|[一二三四五六七八九]|[0-9]{1,3})|最終)[話话巻卷]`)
+	subtitleChapter = regexp.MustCompile(`^([\p{Han}ぁ-んァ-ヶー]{3,4})([1-9][0-9]{0,2})?(?: *《([^《》]+)》| +([\p{Han}ぁ-んァ-ヶー]{3,}))$`)
+	termChapter     = regexp.MustCompile(`([1-9][0-9]?)学期(?:$|[ 〜~:「])`)
+	pairedSource    = regexp.MustCompile(`^\s*[（(]([\p{Han}ぁ-んァ-ヶー]{4,})[）)]`)
 )
 
 // Parsing a number here only affects presentation. In particular, it cannot
@@ -91,6 +92,20 @@ func (b *indexedBook) chapterName(title string) string {
 func (b *indexedBook) chapterBranch(title string) string {
 	if b.chapter != "" {
 		return recommendationKey(b.chapter)
+	}
+	if strings.HasSuffix(title, "》") || strings.Contains(title, " ") && strings.ContainsAny(title, "123456789") {
+		if m := subtitleChapter.FindStringSubmatch(title); m != nil && cjkName(m[1], 3) {
+			// Longer names already go through localTitle's longest-name
+			// and common-heading checks.
+			quoted := strings.ContainsFunc(m[3], titleRune)
+			numbered := m[2] != "" && m[4] != ""
+			if quoted || numbered {
+				if m[2] != "" {
+					b.chapterOrder(m[2], "")
+				}
+				return recommendationKey(m[1])
+			}
+		}
 	}
 	if at := strings.IndexAny(title, "~〜"); at > 0 {
 		mark, width := utf8.DecodeRuneInString(title[at:])

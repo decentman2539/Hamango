@@ -262,7 +262,7 @@ func TestWorkLocalTitleDoesNotProbeUnrelatedCompilations(t *testing.T) {
 func TestWorkLocalTitleFrequency(t *testing.T) {
 	var books []*indexedBook
 	for _, author := range []string{"A", "B", "C", "D", "E"} {
-		for _, name := range []string{"新刊のお知らせまとめ 春", "新刊のお知らせまとめ 秋"} {
+		for _, name := range []string{"新刊のお知らせまとめ", "新刊のお知らせまとめ 春", "新刊のお知らせまとめ 秋", "新刊のお知らせまとめ2 予約受付中", "新刊のお知らせまとめ2《予約受付中》"} {
 			books = append(books, indexRecommendation(recommendationInput{id: fmt.Sprint(len(books)), title: name, writer: author}, nil))
 		}
 	}

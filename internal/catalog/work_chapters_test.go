@@ -47,12 +47,42 @@ func TestWorkChapterGuards(t *testing.T) {
 		{"星空観測", "星空観測2年目の旅"}, {"星空日記・青", "星空日記・白"}, {"ホシゾラ日記・春", "ホシゾラ日記・秋"},
 		{"星空観測日記", "星空観測日記Finalist"}, {"星空観測日記", "星空観測日記番外編成"},
 		{"星空旅行", "星空旅行者#1 新たな旅"}, {"空空空空#1 日記", "空空空空#2 春の旅"},
+		{"星月荘", "星月荘 新たな旅"}, {"星月荘", "星月荘別館2《冬の日》"}, {"星月荘", "星月荘2《冬の日"},
+		{"星月荘", "星月荘2《》"}, {"星月荘", "星月荘2024 新刊案内"}, {"星月荘", "星月荘2年目の旅"},
+		{"星月荘", "星月荘2 《冬の日》別冊"}, {"星月荘", "星月荘2 2024年"}, {"星月", "星月2《冬の日》"},
 	} {
 		a := indexRecommendation(recommendationInput{id: "a", writer: "Sky", title: names[0]}, nil)
 		b := indexRecommendation(recommendationInput{id: "b", writer: "Sky", title: names[1]}, nil)
 		if len(publishTitles(t, a, b).links) != 0 {
 			t.Errorf("unsafe chapter pair %q", names)
 		}
+	}
+}
+
+func TestWorkShortChapterWitness(t *testing.T) {
+	main := indexRecommendation(recommendationInput{id: "main", library: "A", title: "星月荘", writer: "Sky"}, nil)
+	var volumes []*indexedBook
+	for i, title := range []string{"星月荘《雪の夜》", "星月荘2《夏の旅！》", "星月荘１０ 《新たな旅》 [DL版]", "星月荘11 冬の星空"} {
+		volumes = append(volumes, indexRecommendation(recommendationInput{
+			id: fmt.Sprint(9 - i), library: "B", title: title, writer: "Sky",
+		}, nil))
+	}
+	other := indexRecommendation(recommendationInput{id: "other", library: "B", title: "星月荘3《別の本》", writer: "Cloud"}, nil)
+	idx := publishTitles(t, append(volumes, main, other)...)
+	all := func(string) bool { return true }
+	onlyVolumes := func(lib string) bool { return lib == "B" }
+	for _, b := range volumes {
+		f := idx.family(b.workID, all)
+		if v := visibleWork(f, all, 0, 10, false); v.name != "星月荘" || v.count != 5 || !slices.Equal(v.ids, []string{"9", "main", "8", "7", "6"}) {
+			t.Errorf("from %q: heading %q, visible volumes %v", b.title, v.name, v.ids)
+		}
+		if len(idx.family(b.workID, onlyVolumes).books) != 1 {
+			t.Errorf("hidden main title linked %q", b.title)
+		}
+	}
+	disabled := indexRecommendation(recommendationInput{id: "disabled", title: "星月荘", writer: "Sky", excludeWork: true}, nil)
+	if len(publishTitles(t, append(volumes, disabled)...).links) != 0 {
+		t.Fatal("disabled library supplied a short main title")
 	}
 }
 
