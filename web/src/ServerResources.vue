@@ -10,9 +10,9 @@ const resident = computed(() => {
   const memory = props.process.memory, rss = latest.value?.rssBytes
   if (memory.source !== 'smaps' || !rss) return []
   return [
-    {label:'匿名内存', bytes:memory.anonymousBytes, color:'#a99bff'},
-    {label:'代码映射', bytes:memory.executableBytes, color:'#61d9bc'},
-    {label:'其他映射', bytes:memory.mappedBytes, color:'#72baff'},
+    {label:'匿名内存', bytes:memory.anonymousBytes, color:'var(--purple)'},
+    {label:'代码映射', bytes:memory.executableBytes, color:'var(--success)'},
+    {label:'其他映射', bytes:memory.mappedBytes, color:'var(--info)'},
   ].map(part => ({...part, percent:100 * part.bytes / rss}))
 })
 const heap = computed(() => {
@@ -26,8 +26,8 @@ const heap = computed(() => {
   }))
 })
 const metrics = [
-  {key:'cpuPercent', label:'进程 CPU', color:'#61d9bc', icon:Cpu},
-  {key:'rssBytes', label:'常驻内存', color:'#a99bff', icon:MemoryStick},
+  {key:'cpuPercent', label:'进程 CPU', color:'var(--success)', icon:Cpu},
+  {key:'rssBytes', label:'常驻内存', color:'var(--purple)', icon:MemoryStick},
 ] as const
 
 const selected = ref<number>()

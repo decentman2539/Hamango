@@ -208,12 +208,12 @@ summary {cursor:pointer;color:var(--accent);padding-block:4px}
 .call {display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 12px;padding-block:6px;border-bottom:1px solid var(--border-subtle)}
 .call time {font-variant-numeric:tabular-nums;color:var(--text-secondary)}
 .call code {white-space:normal}
-.call .rejected {color:#ff9393}
+.call .rejected {color:var(--error)}
 .sub,.key-page small,.no-keys {color:var(--text-secondary);font-size:13px}
 .sub {margin:10px 0 14px}
 .key-page input {min-width:0;width:100%;font-size:14px}
 .key-page button {flex-shrink:0;white-space:nowrap;font-size:14px}
-.key-page [role=alert],button.danger {color:#ff9393}
+.key-page [role=alert],button.danger {color:var(--error)}
 .new-key {display:grid;gap:8px;background:var(--accent-soft);padding:12px;margin-top:12px;border-radius:8px;grid-template-columns:minmax(0,1fr);font-size:13px}
 .new-key input {font-family:monospace;margin-top:6px}
 .key-list {list-style:none;margin:14px 0 0;padding:0;max-height:290px;overflow:auto}

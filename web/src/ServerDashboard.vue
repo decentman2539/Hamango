@@ -22,10 +22,10 @@ const totals = computed(() => {
   return sum
 })
 const cards = computed(() => [
-  {label:'漫画占用', value:formatBytes(totals.value.bytes), icon:HardDrive, color:'#ffb454'},
-  {label:'卷册总数', value:number(totals.value.books), icon:BookOpen, color:'#61d9bc'},
-  {label:'目录系列', value:number(totals.value.series), icon:LibraryBig, color:'#a99bff'},
-  {label:'收录页数', value:number(totals.value.pages), icon:Files, color:'#72baff'},
+  {label:'漫画占用', value:formatBytes(totals.value.bytes), icon:HardDrive, color:'var(--accent-hover)'},
+  {label:'卷册总数', value:number(totals.value.books), icon:BookOpen, color:'var(--success)'},
+  {label:'目录系列', value:number(totals.value.series), icon:LibraryBig, color:'var(--purple)'},
+  {label:'收录页数', value:number(totals.value.pages), icon:Files, color:'var(--info)'},
 ])
 </script>
 
@@ -72,10 +72,10 @@ const cards = computed(() => [
 .server-board {
   --space: clamp(12px, 1.2vw, 20px);
   --pad: clamp(16px, 1.5vw, 24px);
-  --muted: #a5adbe;
+  --muted: var(--text-secondary);
   --line: var(--border-subtle);
-  --good: #61d9bc;
-  --bad: #ff8892;
+  --good: var(--success);
+  --bad: var(--error);
   container-type: inline-size;
   font-variant-numeric: tabular-nums;
   margin: 0 auto;

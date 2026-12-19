@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import LoadingIndicator from './LoadingIndicator.vue'
 import ReadBadge from './ReadBadge.vue'
+import SortNote from './SortNote.vue'
 import ShelfSort from './ShelfSort.vue'
 import {Layers} from '@lucide/vue'
 import ShelfMode from './ShelfMode.vue'
@@ -141,6 +142,7 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
       <div class="card-cover"><img v-nearby-cover="s.bookId ? coverURL({id:s.bookId,modified:s.modified}) : seriesCoverURL(s.libraryId,s.series)" alt=""><ReadBadge v-if="s.completed"/></div>
       <strong class="card-title" :title="s.title || s.series">{{s.title || s.series}}</strong>
       <small><template v-if="s.bookId">{{s.pages}} 页</template><template v-else><Layers :size="14" aria-hidden="true"/> {{s.volumes}} 卷</template> <template v-if="!library">· {{libraries.find(l=>l.id===s.libraryId)?.name}}</template></small>
+      <SortNote :sort="sort" :item="s"/>
     </RouterLink></div>
   </template>
 </div>

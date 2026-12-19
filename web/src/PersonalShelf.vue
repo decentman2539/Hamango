@@ -6,7 +6,7 @@ import LoadingIndicator from './LoadingIndicator.vue'
 import CatalogPagination from './CatalogPagination.vue'
 import MixedSearch from './MixedSearch.vue'
 import SeriesFavorite from './SeriesFavorite.vue'
-import {waitForSeries, type SeriesTarget} from './seriesFavorites'
+import {favoriteURL, waitForSeries, type SeriesTarget} from './seriesFavorites'
 import {collectionCount, folderCover, folderLibrary, type FolderRef} from './CollectionData'
 import {appendShelfFilters, filterValues} from './shelfFilters'
 import ReadBadge from './ReadBadge.vue'
@@ -49,6 +49,11 @@ const params = computed(() => {
   }
   return p.toString()
 })
+const removed = ref(new Set<string>())
+function updateMark(key:string, enabled:boolean) {
+  if (enabled) removed.value.delete(key)
+  else removed.value.add(key)
+}
 const pages = computed(() => Math.ceil((result.value?.total ?? 0)/24))
 const subtitles = computed(() => cardSubtitles(result.value?.items.filter((i):i is ShelfCard=>'title' in i) ?? [],cardSeries))
 const failed = ref(false), saveError = ref(''), revision = ref(0)
@@ -59,6 +64,10 @@ watch(search, (value,_,cleanup) => {
 })
 watch([() => props.kind, () => user.value?.id, query, page, params, completedScan, revision, () => favorite.value && only.value!=='book' && workRevision.value],
   async ([kind,account,q,at,filters], old, cleanup) => {
+    const changed = kind !== old[0] || account !== old[1] || filters !== old[4]
+    if (changed) removed.value = new Set()
+    // Keep the current page as an undo surface across background index refreshes.
+    else if (removed.value.size && !failed.value) return
     const controller = new AbortController(), signal = controller.signal
     cleanup(() => controller.abort())
     if (kind !== old[0] || q !== old[2]) search.value = q
@@ -68,10 +77,11 @@ watch([() => props.kind, () => user.value?.id, query, page, params, completedSca
     try {
       await Promise.all([waitForMarks(kind),waitForLibraryWrites(),favorite.value && waitForSeries()])
       signal.throwIfAborted()
+      if (!changed && removed.value.size) return
       const response = await fetch('/api/me/marks/'+kind+'?'+filters,{signal})
       if (!response.ok) throw Error()
       const data = await response.json()
-      if (signal.aborted) return
+      if (signal.aborted || (!changed && removed.value.size)) return
       const last = Math.max(1,Math.ceil(data.total/24))
       if (at > last) {
         await router.replace({query:{...route.query,page:last>1 ? String(last) : undefined}})
@@ -89,14 +99,15 @@ watch([() => props.kind, () => user.value?.id, query, page, params, completedSca
     }
   },{immediate:true})
 
-async function remove(id:string) {
+async function toggle(id:string) {
+  const pageMarks = removed.value, enabled = pageMarks.has(id)
   const kind = props.kind
   saveError.value = ''
   try {
-    await setMark(kind,id,false)
-    if (kind===props.kind) revision.value++
+    await setMark(kind,id,enabled)
+    if (removed.value === pageMarks) updateMark(id,enabled)
   } catch {
-    if (kind===props.kind) saveError.value = '无法'+marks[kind].remove+'，请重试'
+    if (removed.value === pageMarks) saveError.value = '无法'+(enabled ? mark.value.action : mark.value.remove)+'，请重试'
   }
 }
 </script>
@@ -133,7 +144,7 @@ async function remove(id:string) {
               <strong class="card-title" :title="book.name">{{book.name}}</strong>
               <small class="truncate">{{'folder' in book ? folderLibrary(book.folder)+' · '+book.count+' 本' : book.coverFolder ? book.count+' 个系列' : collectionCount(book.count,book.editions)}}</small>
             </RouterLink>
-            <SeriesFavorite :target="book" :saved-name="book.name" @removed="revision++"/>
+            <SeriesFavorite :target="book" :saved-name="book.name" :removed="removed.has(favoriteURL(book))" @change="updateMark(favoriteURL(book),$event)"/>
           </template>
           <template v-else>
           <RouterLink class="card" :to="{path:'/book/'+book.id,query:{shelf:route.fullPath}}" @click.capture="rememberKeyboardLink">
@@ -141,9 +152,10 @@ async function remove(id:string) {
             <strong class="card-title" :title="book.title">{{book.title}}</strong>
             <small><template v-if="subtitles.get(book)">{{subtitles.get(book)}} · </template>{{book.pages}} 页</small>
           </RouterLink>
-          <button :class="kind" :disabled="isSaving(kind,book.id)" :aria-label="mark.remove+' '+book.title"
-            :title="mark.remove" @click="remove(book.id)">
-            <component :is="mark.icon" :size="17" fill="currentColor" aria-hidden="true"/>
+          <button :class="kind" :disabled="isSaving(kind,book.id)" :aria-pressed="!removed.has(book.id)"
+            :aria-label="(removed.has(book.id)?mark.action:mark.remove)+' '+book.title"
+            :title="removed.has(book.id)?mark.action:mark.remove" @click="toggle(book.id)">
+            <component :is="mark.icon" :size="17" :fill="removed.has(book.id)?'none':'currentColor'" aria-hidden="true"/>
           </button>
           </template>
         </div>
@@ -163,8 +175,9 @@ label svg {position:absolute;left:10px;pointer-events:none}
 .series-label {position:absolute;bottom:8px;right:8px;padding:3px 7px;color:white;background:#10131ddd;font-size:12px;border-radius:5px}
 input[type=search] {padding-left:32px;width:clamp(140px,22vw,260px);min-width:0}
 .marked-book {position:relative;min-width:0;display:grid}
-.marked-book button {position:absolute;top:12px;left:12px;width:34px;height:34px;padding:0;display:grid;place-items:center;color:var(--accent);background:#10131ddd;border:1px solid #ffffff26;border-radius:50%}
-.marked-book button.favorite {color:#ff8999}
+.marked-book button {position:absolute;top:12px;left:12px;width:34px;height:34px;padding:0;display:grid;place-items:center;color:var(--brand);background:#10131ddd;border:1px solid #ffffff26;border-radius:50%}
+.marked-book button.favorite[aria-pressed=true] {color:#ff8999}
+.marked-book button[aria-pressed=false] {color:white}
 .marked-book button:hover {background:#292d37}
 @media(max-width:420px){.catalog-heading {gap:6px}.catalog-heading h1 {font-size:22px}.types {gap:8px}}
 </style>

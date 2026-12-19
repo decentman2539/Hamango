@@ -10,6 +10,7 @@ import (
 const mixedName = "CASE WHEN shelf.loose=1 THEN shelf.title ELSE shelf.series END"
 
 type SeriesCard struct {
+	SortValue string `json:"sortValue,omitempty"`
 	SeriesRef
 	Volumes   int    `json:"volumes"`
 	CoverID   string `json:"coverId"`
@@ -47,6 +48,7 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 	}
 	order := "visible.library_id,visible.series"
 	groupColumns := "library_id,series,count(*) AS volumes"
+	sortValue := "NULL"
 	var sortArgs []any
 	switch filter.Sort {
 	case "":
@@ -69,34 +71,18 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 		order = "visible.volumes DESC,visible.series,visible.library_id"
 	case "volumes-asc":
 		order = "visible.volumes ASC,visible.series,visible.library_id"
-	case "read-desc", "read-asc":
-		groupColumns += ",max(nullif(p.read_at,0)) AS read_at"
-		direction := "DESC"
-		if filter.Sort == "read-asc" {
-			direction = "ASC"
+	case "read-desc", "read-asc", "release-desc", "release-asc", "added-desc", "added-asc", "updated-desc", "updated-asc":
+		aggregate := "max"
+		if strings.HasPrefix(filter.Sort, "release-") || strings.HasPrefix(filter.Sort, "added-") {
+			aggregate = "min"
 		}
-		order = "visible.read_at " + direction + " NULLS LAST,visible.series,visible.library_id"
-	case "release-desc", "release-asc":
-		groupColumns += ",min(nullif(shelf.release_date,'')) AS released"
-		direction := "DESC"
-		if filter.Sort == "release-asc" {
-			direction = "ASC"
+		groupColumns += "," + aggregate + "(" + shelfSortValue(filter.Sort) + ") AS sort_value"
+		sortValue = "visible.sort_value"
+		direction := " DESC"
+		if strings.HasSuffix(filter.Sort, "-asc") {
+			direction = " ASC"
 		}
-		order = "visible.released " + direction + " NULLS LAST,visible.series,visible.library_id"
-	case "added-desc", "added-asc":
-		groupColumns += ",min((SELECT added FROM discovery WHERE book_id=shelf.id)) AS added"
-		direction := "DESC"
-		if filter.Sort == "added-asc" {
-			direction = "ASC"
-		}
-		order = "visible.added " + direction + " NULLS LAST,visible.series,visible.library_id"
-	case "updated-desc", "updated-asc":
-		groupColumns += ",max(" + updatedTime + ") AS updated"
-		direction := "DESC"
-		if filter.Sort == "updated-asc" {
-			direction = "ASC"
-		}
-		order = "visible.updated " + direction + " NULLS LAST,visible.series,visible.library_id"
+		order = sortValue + direction + " NULLS LAST,visible.series,visible.library_id"
 	default:
 		seed, ok := strings.CutPrefix(filter.Sort, "random-")
 		if !ok || len(seed) != 8 {
@@ -175,7 +161,7 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
  totals AS (SELECT count(*) AS total,count(loose_id) AS books FROM grouped)
  SELECT totals.total, totals.books, cover.id IS NOT NULL, coalesce(visible.library_id,''),
  coalesce(visible.loose_id,''),iif(visible.loose_id IS NULL,'',cover.title),iif(visible.loose_id IS NULL,0,cover.pages),
- coalesce(visible.series,''), coalesce(visible.volumes,0), coalesce(cover.id,''), coalesce(cover.modified,''),` + completed + `
+ coalesce(visible.series,''), coalesce(visible.volumes,0), coalesce(cover.id,''), coalesce(cover.modified,''),` + completed + ",coalesce(" + sortValue + ",'')" + `
  FROM totals LEFT JOIN visible ON true LEFT JOIN shelf cover ON cover.id=coalesce(visible.loose_id,` + seriesCoverID + `)
  ORDER BY ` + order
 	rows, err := tx.QueryContext(ctx, query, args...)
@@ -187,7 +173,7 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 		var series SeriesCard
 		var hasCard bool
 		var books int
-		if err := rows.Scan(&page.Total, &books, &hasCard, &series.LibraryID, &series.BookID, &series.Title, &series.Pages, &series.Series, &series.Volumes, &series.CoverID, &series.Modified, &series.Completed); err != nil {
+		if err := rows.Scan(&page.Total, &books, &hasCard, &series.LibraryID, &series.BookID, &series.Title, &series.Pages, &series.Series, &series.Volumes, &series.CoverID, &series.Modified, &series.Completed, &series.SortValue); err != nil {
 			return page, err
 		}
 		if page.MixedTotals != nil {

@@ -79,7 +79,7 @@ watch([filter,day,before,attempt], async (_,__,cleanup)=>{
 dialog.history {width:min(820px,calc(100% - 24px));font-size:13px}
 .filters,footer {display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:12px 16px}
 input,select,button {min-width:0;max-width:100%;padding:6px 10px;font-size:13px}
-input,select {width:auto;color-scheme:dark}
+input,select {width:auto;color-scheme:inherit}
 .records {overflow:auto;max-height:55dvh;padding-inline:16px;min-height:96px}
 .records p {text-align:center;padding:20px 0}
 .entry {display:grid;grid-template-columns:auto minmax(76px,1fr) minmax(150px,2fr) auto;align-items:center;gap:4px 12px;padding:10px 0;border-bottom:1px solid var(--border-subtle)}
@@ -87,7 +87,7 @@ time,footer {color:var(--text-secondary);font-variant-numeric:tabular-nums}
 footer span {margin-right:auto}
 .key {display:block;border:0;background:none;padding:0;text-align:left;color:var(--accent);text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
 code {overflow-wrap:anywhere;white-space:normal}
-.bad {color:#ff9393}
+.bad {color:var(--error)}
 @media (max-width:640px) {
   .entry {grid-template-columns:minmax(0,1fr) auto}
   .entry time {grid-column:1/-1}

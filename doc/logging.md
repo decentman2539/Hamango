@@ -73,6 +73,10 @@ docker logs --since 1h Hamango 2>&1 |
   jq -Rr 'fromjson? | select(.msg=="stage.summary" and .event=="image.codec") | [.time,.format,.count,.failed,.avg_ms,.max_ms,.decode_us,.encode_us] | @tsv'
 ```
 
+读者管理按路由模板排查：`PUT /api/readers/{user}/disabled`、`DELETE /api/readers/{user}`、`PUT /api/readers/{user}/download`。成功为 204，400 参数无效，403 无管理权限，404 目标不存在或是管理员。删除任一步失败回滚；对照 500 请求号查错误分类。停用后旧会话或密钥认证失败为 401。沿用 `http.summary` 与 `http.request`，不记录邮箱、实际用户编号、布尔值或请求正文。
+
+主页查 `GET /api/dashboard` 的 `query_ms` 及同路由耗时分位数。书架等待先区分书卡、封面与正文；用 `page.summary` 的 `thumbnail`、`save` 等分组对照请求量、字节与取消。浏览器跨页面的资源时间区间可能包含取消或缓存校验，不能直接当成实际并发传输量。
+
 ## 如何判断故障阶段
 
 | 现象 | 先查什么 |

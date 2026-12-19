@@ -489,12 +489,12 @@ watch([panel, tagsLoading, tagError, pendingOptions], () => {
 .tag-option {display:flex; align-items:center; max-width:100%; border:1px solid var(--border-strong); border-radius:var(--radius-md); background:var(--bg-elevated); color:var(--text-primary)}
 .tag-option:hover {border-color:var(--text-muted)}
 .tag-option.included {background:var(--accent-soft); border-color:var(--accent); color:var(--accent-hover)}
-.tag-option.excluded {background:#ef444419; border-color:var(--danger); color:#ff9b9b}
+.tag-option.excluded {background:#ef444419; border-color:var(--danger); color:var(--error)}
 .tag-option label {display:flex; align-items:center; gap:6px; padding:5px 7px 5px 9px; margin:0; min-width:0; overflow-wrap:anywhere; cursor:pointer; font-size:inherit; color:inherit}
 .tag-option input {margin:0; flex-shrink:0; accent-color:var(--accent)}
 .tag-count {font-size:12px; font-variant-numeric:tabular-nums; color:var(--text-secondary)}
 .tag-option button {display:grid; place-items:center; width:30px; height:30px; min-height:0; flex:none; padding:0; background:transparent; color:var(--text-muted); border:0}
-.tag-option button:is(:hover,[aria-pressed="true"]) {color:#ff9b9b; background:#ef44441a}
+.tag-option button:is(:hover,[aria-pressed="true"]) {color:var(--error); background:#ef44441a}
 .more-tags {padding:5px 10px; font-size:inherit; color:var(--accent)}
 @media (pointer:coarse) {
  .tag-option button {width:38px; height:38px}

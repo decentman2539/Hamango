@@ -320,7 +320,7 @@ function startScan(task?:ScanJob) {
 }
 .pill-done {
   background: rgba(34, 197, 94, 0.14);
-  color: #4ade80;
+  color: var(--success);
 }
 .pill-running {
   background: var(--accent-soft);
@@ -328,12 +328,12 @@ function startScan(task?:ScanJob) {
 }
 .pill-warning {
   background: rgba(245, 158, 11, 0.18);
-  color: #fbbf24;
+  color: var(--accent-hover);
 }
 .pill-failed,
 .pill-interrupted {
   background: rgba(239, 68, 68, 0.16);
-  color: #f87171;
+  color: var(--error);
 }
 
 .task-metrics {
@@ -409,7 +409,7 @@ function startScan(task?:ScanJob) {
   padding: 8px 12px 8px 26px;
   border-radius: var(--radius-sm);
   background: rgba(239, 68, 68, 0.1);
-  color: #fca5a5;
+  color: var(--error);
   font-size: 12.5px;
   overflow-wrap: anywhere;
 }

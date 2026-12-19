@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {localMinute} from './activityTime'
 import {vImagePlaceholder, vNearbyCover} from './nearbyCover'
 import {libraryPath, workRevision, creatorFields, cardSeries, isStandalone, coverURL, seriesPath, formatBytes} from './library'
 import {ArrowLeft, BookOpen, ChevronLeft, ChevronRight, Download, EyeOff, Pencil, Play, X} from '@lucide/vue'
@@ -60,9 +61,7 @@ const dates = computed(() => {
     if (!value) return []
     const date = new Date(value)
     if (!Number.isFinite(date.getTime())) return []
-    const pad = (n: number) => String(n).padStart(2,'0')
-    return [{label, iso:date.toISOString(), text:
-      `${date.getFullYear()}-${pad(date.getMonth()+1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`}]
+    return [{label, iso:date.toISOString(), text:localMinute(date)}]
   })
 })
 const showManage = ref(false)
@@ -318,8 +317,8 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
   inset: 0;
   background: linear-gradient(
     to bottom,
-    rgba(15, 17, 23, 0.32) 0%,
-    rgba(15, 17, 23, 0.72) 68%,
+    light-dark(#f5f6f9df,rgba(15, 17, 23, 0.32)) 0%,
+    light-dark(#f5f6f9ed,rgba(15, 17, 23, 0.72)) 68%,
     var(--bg-canvas) 100%
   );
 }
@@ -347,7 +346,7 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
   height: 34px;
   padding: 0;
   border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
+  background:var(--border-subtle);
   border: 1px solid rgba(255, 255, 255, 0.12);
   color: var(--text-primary);
   backdrop-filter: blur(10px);
@@ -357,7 +356,7 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
 .hero-icon-btn.active {
   background: rgba(255, 255, 255, 0.18);
   border-color: rgba(255, 255, 255, 0.25);
-  color: #ffffff;
+  color:var(--text-primary);
 }
 
 .book-hero-grid {
@@ -394,7 +393,7 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
   display: grid;
   place-items: center;
   background: rgba(0, 0, 0, 0.32);
-  color: #ffffff;
+  color:white;
   opacity: 0;
   transition: opacity 0.22s var(--ease-out);
 }
@@ -438,7 +437,7 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
   font-weight: 700;
   line-height: 1.35;
   letter-spacing: 0;
-  color: #ffffff;
+  color:var(--text-primary);
   text-shadow: 0 2px 12px rgba(0, 0, 0, 0.35);
 }
 
@@ -448,7 +447,7 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
   align-items: center;
   gap: 7px;
   font-size: 13px;
-  color: rgba(255, 255, 255, 0.72);
+  color:var(--text-secondary);
 }
 
 .meta-dot {
@@ -473,7 +472,7 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
 }
 
 .secondary-btn {
-  background: rgba(255, 255, 255, 0.09);
+  background:var(--border-subtle);
   border: 1px solid rgba(255, 255, 255, 0.14);
   color: var(--text-primary);
   backdrop-filter: blur(8px);
@@ -482,7 +481,7 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
 .secondary-btn:hover {
   background: rgba(255, 255, 255, 0.17);
   border-color: rgba(255, 255, 255, 0.26);
-  color: #ffffff;
+  color:var(--text-primary);
 }
 .secondary-btn:active {
   transform: scale(0.97);
@@ -493,7 +492,7 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
   max-width: 70ch;
   font-size: 13.5px;
   line-height: 1.6;
-  color: rgba(255, 255, 255, 0.8);
+  color:var(--text-secondary);
   white-space: pre-line;
 }
 
@@ -549,7 +548,7 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
 .recommendations-section .grid {margin-top:12px}
 .series-link {display:inline-flex;align-items:center;margin-left:auto;font-size:13px}
 .related, .series-link, .mark-btn[aria-pressed="true"] {color:var(--accent)}
-.favorite[aria-pressed="true"] {color:#ff8999}
+.favorite[aria-pressed="true"] {color:var(--favorite)}
 .mark-btn span {min-width:4em}
 .favorite span {min-width:3em}
 @container (max-width: 720px) {

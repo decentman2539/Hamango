@@ -58,7 +58,7 @@ dd {display:flex;flex-wrap:wrap;gap:4px 5px;margin:0}
   overflow-wrap:anywhere;
   padding:1px 7px;
   border-radius:5px;
-  background:rgba(255,255,255,.075);
+  background:var(--bg-hover);
   border:1px solid rgba(255,255,255,.1);
   color:var(--text-primary);
   line-height:18px;

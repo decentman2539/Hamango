@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ThemeSwitch from './ThemeSwitch.vue'
+import SidebarResize, {sidebarPreference} from './SidebarResize.vue'
 import LoadingIndicator from './LoadingIndicator.vue'
 import {Heart, Bookmark, LayoutDashboard, ListOrdered} from '@lucide/vue'
 import {nextTick, onMounted, onUnmounted, ref, watch} from 'vue'
@@ -16,6 +18,7 @@ const startup = ref<'loading' | 'ready' | 'failed'>('loading')
 // Persistent sidebar state: open by default on desktop (>= 900px), closed on mobile
 const desktop = window.matchMedia('(min-width: 900px)')
 const sidebarOpen = ref(desktop.matches)
+const sidebarWidth = ref(sidebarPreference())
 function updateLayout() {
   sidebarOpen.value = desktop.matches
   closeLibMenu()
@@ -167,7 +170,7 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
 </script>
 
 <template>
-  <div class="app-shell" :class="{'sidebar-collapsed': !sidebarOpen, 'has-user': !!user,
+  <div class="app-shell" :style="{'--sidebar-width': 'min('+sidebarWidth+'px, 38vw)'}" :class="{'sidebar-collapsed': !sidebarOpen, 'has-user': !!user,
       'reading': route.name === 'reader' && startup === 'ready' && !!user}">
     <!-- Mobile backdrop -->
     <div v-if="user && sidebarOpen" class="sidebar-backdrop" @click="sidebarOpen = false" aria-hidden="true"></div>
@@ -179,9 +182,10 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
           <img src="/logo.png" alt="Hamango" class="brand-logo">
           <span class="brand-text">Hamango</span>
         </RouterLink>
+        <ThemeSwitch v-if="sidebarOpen"/>
       </div>
 
-      <nav ref="sidebarNav" class="sidebar-nav" aria-label="主导航">
+      <nav id="sidebar-nav" ref="sidebarNav" class="sidebar-nav" aria-label="主导航">
         <RouterLink to="/" class="nav-item" @click="closeSidebarOnMobile">
           <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
           <span>主页</span>
@@ -299,6 +303,7 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
           <span>退出登录</span>
         </button>
       </nav>
+      <SidebarResize v-model="sidebarWidth"/>
     </aside>
 
     <!-- Main workspace column -->
@@ -312,6 +317,7 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
           <span class="brand-text">Hamango</span>
         </RouterLink>
         <MixedSearch v-if="user" :key="user.id"/>
+        <ThemeSwitch v-if="user && !sidebarOpen"/>
       </header>
 
       <div role="status" v-if="message" class="notice"><span>{{message}}</span> <button @click="message=''">关闭</button></div>
@@ -322,7 +328,10 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
         <span>无法读取登录状态</span> <button @click="init">重试</button>
       </p>
 
-      <AccountForm v-else-if="startup === 'ready' && !user" @done="init"/>
+      <template v-else-if="startup === 'ready' && !user">
+        <ThemeSwitch class="login-theme"/>
+        <AccountForm @done="init"/>
+      </template>
       <main v-else-if="startup === 'ready'">
         <p v-if="!canOpenShelf(route.params.library)" class="wrap" role="alert">书库不可用</p>
         <p v-else-if="!route.matched.length" class="wrap" role="alert">页面不存在</p>

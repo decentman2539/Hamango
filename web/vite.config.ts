@@ -14,6 +14,17 @@ export default defineConfig({
     }
   },
   plugins: [vue(), {
+    name: 'initial-appearance',
+    // Both HTML entries need the user's override before the first paint.
+    transformIndexHtml() {
+      return [{tag:'script', injectTo:'head-prepend', children:`
+        try {
+          const mode = localStorage.getItem('hamango.theme')
+          if (mode === 'light' || mode === 'dark') document.documentElement.dataset.theme = mode
+        } catch {}
+      `}]
+    }
+  }, {
     name: 'precompress-assets',
     apply: 'build',
     enforce: 'post',

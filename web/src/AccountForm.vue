@@ -119,7 +119,7 @@ async function submit() {
   width: 58px;
   height: 58px;
   border-radius: 14px;
-  box-shadow: 0 8px 24px rgba(245, 166, 35, 0.22);
+  box-shadow: var(--logo-shadow);
   margin-bottom: 4px;
 }
 
@@ -128,7 +128,7 @@ async function submit() {
   font-size: 22px;
   font-weight: 700;
   overflow-wrap: anywhere;
-  color: #ffffff;
+  color: var(--text-primary);
 }
 
 
@@ -162,13 +162,13 @@ async function submit() {
   width: 100%;
   padding: 10px 12px 10px 38px;
   border-radius: 9px;
-  background: rgba(15, 17, 23, 0.72);
+  background: var(--bg-input);
   border: 1px solid rgba(255, 255, 255, 0.1);
   font-size: 14px;
 }
 .input-wrap input:focus {
   border-color: var(--accent);
-  background: rgba(15, 17, 23, 0.92);
+  background: var(--bg-surface);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
@@ -196,7 +196,7 @@ async function submit() {
   border-radius: 8px;
   background: rgba(239, 68, 68, 0.12);
   border: 1px solid rgba(239, 68, 68, 0.28);
-  color: #fca5a5;
+  color: var(--error);
   font-size: 13px;
   text-align: center;
 }

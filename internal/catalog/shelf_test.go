@@ -425,6 +425,9 @@ INSERT INTO progress SELECT 2,id,1,20 FROM shelf WHERE title='A';`); err != nil 
 		if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0].Title != tc.want {
 			t.Fatalf("%+v: %+v %v", tc, page, err)
 		}
+		if expected, ok := map[string]string{"release-asc": "2024-02-29", "read-asc": "10", "file-size-desc": "100", "updated-asc": "1735689600000"}[tc.sort]; ok && page.Items[0].SortValue != expected {
+			t.Errorf("%s: %+v", tc.sort, page.Items[0])
+		}
 	}
 }
 
@@ -583,6 +586,15 @@ INSERT INTO progress VALUES (1,'a',1,10),(1,'b',1,5),(1,'e',1,20),(1,'f',1,30),(
 			page, err := store.FilteredSeriesPage(context.Background(), ShelfFilter{Libraries: []string{testLibrary, testOtherLibrary}, Search: "match", UserID: 1, Sort: sort, Limit: 1, Offset: offset})
 			if err != nil || page.Total != 3 || len(page.Items) != 1 || page.Items[0].CoverID != id {
 				t.Fatalf("sort %q offset %d: got %+v, %v; want %s", sort, offset, page, err, id)
+			}
+			if sort == "added-asc" || sort == "read-desc" {
+				expected := map[string]string{"a": "20", "b": "10"}[id]
+				if sort == "read-desc" {
+					expected = map[string]string{"a": "10", "b": "20"}[id]
+				}
+				if page.Items[0].SortValue != expected {
+					t.Errorf("%s: %+v, want %q", sort, page.Items[0], expected)
+				}
 			}
 		}
 	}

@@ -18,7 +18,7 @@ defineProps<{label:string; inline?:boolean; immediate?:boolean}>()
   z-index:5;
 }
 @media (min-width:900px) {
-  .app-shell.has-user:not(.sidebar-collapsed,.reading) .loading-indicator:not(.inline) {left:248px}
+  .app-shell.has-user:not(.sidebar-collapsed,.reading) .loading-indicator:not(.inline) {left:var(--sidebar-width)}
 }
 .app-shell:is(.reading,:not(.has-user)) .loading-indicator {top:0}
 .loading-indicator.inline {
@@ -32,6 +32,7 @@ defineProps<{label:string; inline?:boolean; immediate?:boolean}>()
   width:64px;
   aspect-ratio:1;
   border-radius:24%;
+  box-shadow:var(--logo-shadow);
   background:url('/logo.png') center / contain no-repeat;
   animation:appear .12s .15s backwards;
 }

@@ -171,7 +171,7 @@ async function onKey(event: KeyboardEvent) {
 .mixed-search button:hover {background:var(--bg-hover); color:var(--text-primary)}
 .tokens {display:flex; gap:4px; max-width:55%; overflow-x:auto; scrollbar-width:thin; scrollbar-color:var(--border-subtle) transparent}
 .tokens button {padding:4px 7px; gap:4px; background:var(--accent-soft); color:var(--accent-hover); font-size:13px; border-radius:6px; max-width:100%}
-.tokens button.excluded {background:rgb(239 68 68 / 14%); color:#ffaaa5}
+.tokens button.excluded {background:rgb(239 68 68 / 14%); color:var(--error)}
 .tokens span {white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
 .tokens svg {flex:none}
 .collection-search {margin-left:auto; max-width:440px; flex:1 1 250px}

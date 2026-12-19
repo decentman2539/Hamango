@@ -15,6 +15,7 @@ import {completedScan,cardSeries,seriesCoverURL,coverURL,seriesPath,type Book} f
 import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
 import {waitForLibraryWrites} from './bookEdits'
 import {user} from './session'
+import ResumeCard from './ResumeCard.vue'
 import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter} from 'vue-router'
 const route=useRoute()
 const router=useRouter()
@@ -112,24 +113,13 @@ const sections=computed(()=>[
       <CatalogPagination :page="page" :has-next="hasNext" label="历史分页"/>
     </div>
     <div class="grid history-grid">
-      <RouterLink
-        v-for="entry in history"
-        :key="entry.book.id"
-        class="card"
-        :to="{path:'/book/'+entry.book.id+'/read', query:{from:'history', historyPage:page > 1 ? page : undefined}}"
-        @click="rememberKeyboardLink"
-      >
-        <div class="card-cover">
-          <img v-nearby-cover="coverURL(entry.book)" alt="">
-          <ReadBadge v-if="entry.page>=entry.book.pages"/>
-          <progress v-else :value="entry.page" :max="entry.book.pages" :aria-label="entry.book.title+' 阅读进度'"></progress>
-        </div>
-        <strong class="card-title" :title="entry.book.title">{{entry.book.title}}</strong>
+      <ResumeCard v-for="entry in history" :key="entry.book.id" :book="entry.book" :page="entry.page"
+        :read="{path:'/book/'+entry.book.id+'/read', query:{from:'history', historyPage:page > 1 ? page : undefined}}">
         <small class="history-meta">
           <span>{{entry.page}}/{{entry.book.pages}} 页</span>
           <time v-if="entry.readAt" :datetime="new Date(entry.readAt).toISOString()" :title="new Date(entry.readAt).toLocaleString()">{{shortDate.format(entry.readAt)}}</time>
         </small>
-      </RouterLink>
+      </ResumeCard>
     </div>
     </template>
   </template>
@@ -138,14 +128,17 @@ const sections=computed(()=>[
     <p v-else-if="!error && !sections.length" class="empty-state">书库中还没有书籍</p>
     <section v-for="section in sections" :key="section.id" class="home-section">
     <h2>{{section.name}}</h2>
-    <div class="carousel" :data-home-row="section.id"><RouterLink v-for="item in section.items" :key="item.link" :to="item.link" class="card" @click="rememberKeyboardLink">
+    <div class="carousel" :data-home-row="section.id"><template v-for="item in section.items" :key="item.link">
+      <ResumeCard v-if="'progress' in item" :book="item.book" :page="Number(item.progress)" :read="item.link">
+        <small>{{item.note}}</small>
+      </ResumeCard>
+      <RouterLink v-else :to="item.link" class="card" @click.capture="rememberKeyboardLink">
       <div class="card-cover">
         <img v-nearby-cover="item.link.startsWith('/library/') ? seriesCoverURL(item.book.libraryId,item.book.series) : coverURL(item.book)" alt="">
         <ReadBadge v-if="'completed' in item && item.completed"/>
-        <progress v-if="'progress' in item" :value="Number(item.progress)" :max="item.book.pages" :aria-label="item.title+' 阅读进度'"></progress>
       </div>
       <strong class="card-title" :title="item.title">{{item.title}}</strong><small v-if="item.note">{{item.note}}</small>
-    </RouterLink></div>
+    </RouterLink></template></div>
   </section></template>
 </div>
 </template>
@@ -175,7 +168,7 @@ const sections=computed(()=>[
 @media (max-width: 600px) {
   .home-section {margin-block: 20px}
   .home-section h2 {margin-block: 0 10px}
-  .carousel .card strong {
+  .carousel .card :deep(strong) {
     display: -webkit-box;
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
@@ -190,17 +183,4 @@ const sections=computed(()=>[
   background: var(--bg-input);
 }
 .card-cover img {display: block}
-.card-cover progress {
-  position: absolute;
-  inset: auto 0 0;
-  width: 100%;
-  height: 4px;
-  border: 0;
-  border-radius: 0;
-  overflow: hidden;
-  background: rgba(15, 17, 23, 0.72);
-}
-progress::-webkit-progress-bar {background: rgba(15, 17, 23, 0.72)}
-progress::-webkit-progress-value {background: var(--accent)}
-progress::-moz-progress-bar {background: var(--accent)}
 </style>

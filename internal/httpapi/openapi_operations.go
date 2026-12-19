@@ -17,12 +17,12 @@ func describeCatalog(paths *apiPaths) {
 	g.add("GET libraries", member, "列出可读书库", "", nil, 200, "书库数组，含 id、name、primary、scanHours、autoCollections").example([]object{{"id": "A0000001", "name": "漫画", "primary": true, "scanHours": 24, "autoCollections": true}})
 	book := sampleCard()
 	book["source"] = "星海/01.cbz"
-	books := g.add("GET books", member, "搜索卷册与标签", shelfQuery+" series excludeList source[] expand", nil, 200, "items 为在线卷册书卡，total 为可见总数。按 source 查询时按书架排序，用 libraryId 和 source 关联结果，未找到或无权访问返回空页。expand=metadata 返回完整卷册，含 id、source、pages、tags 和 releaseDate（无日期为空字符串）。默认书卡支持 ETag，指定 source、expand 或 excludeList 时除外")
+	books := g.add("GET books", member, "搜索卷册与标签", shelfQuery+" series excludeList source[] expand", nil, 200, "items 为在线卷册书卡，total 为可见总数。按 source 查询时按书架排序，用 libraryId 和 source 关联结果，未找到或无权访问返回空页。expand=metadata 返回完整卷册，含 id、source、pages、tags 和 releaseDate（无日期为空字符串）。默认书卡按时间或文件大小排序时另有 sortValue 字符串（入库、更新和阅读为 Unix 毫秒，发行为原日期，大小为字节；无值省略），文件名取 source 末段。默认书卡支持 ETag，指定 source、expand 或 excludeList 时除外")
 	books.example(object{"items": []object{book}, "total": 1})
 	books["responses"].(object)["409"] = object{"description": "查询期间卷册路径发生变化，请重新查询"}
 	g.add("GET library/version", member, "检查书目与合集索引版本", "", nil, 200, "version 书目版本，workVersion 合集版本").example(object{"version": "CATALOG_VERSION", "workVersion": 42})
 	g.add("GET dashboard", member, "首页与继续阅读", "library", nil, 200, "books、series、recent、continue 四组书卡")
-	g.add("GET series", member, "搜索目录系列及散本", shelfQuery+" mixed initial", nil, 200, "items 含系列、卷数和封面，total 为总数。混排还返回 seriesTotal、bookTotal").example(object{"items": []object{{"series": "星海", "libraryId": "A0000001", "volumes": 2, "coverId": "BOOK_ID", "modified": book["modified"]}}, "total": 1})
+	g.add("GET series", member, "搜索目录系列及散本", shelfQuery+" mixed initial", nil, 200, "items 含系列、卷数和封面，total 为总数。混排还返回 seriesTotal、bookTotal。按时间排序时，sortValue 为筛选后最早入库、最早发行、最近更新或最近阅读的字符串（发行保留原日期，其余为 Unix 毫秒；缺失省略）").example(object{"items": []object{{"series": "星海", "libraryId": "A0000001", "volumes": 2, "coverId": "BOOK_ID", "modified": book["modified"]}}, "total": 1})
 	g.add("GET shelf/cards", member, "批量读取卷册书卡", "id[]!", nil, 200, "按请求顺序返回可见书卡数组，最多 24 个 ID")
 	g.add("GET shelf/tags", member, "按标签名称或别名补全", "q library series order after", nil, 200, "items、counts、aliases 和 hasMore。用最后一个标签作 after 续查").example(object{"items": []string{"题材:科幻"}, "counts": object{"题材:科幻": 3}, "hasMore": false})
 	for _, field := range [][2]string{{"writers", "作者"}, {"publishers", "出版社"}, {"genres", "题材"}, {"languages", "语言"}, {"creators", "创作者"}, {"release-years", "发行年份"}, {"age-ratings", "年龄分级"}} {
