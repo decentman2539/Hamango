@@ -4,14 +4,16 @@ import {createRouter,createWebHashHistory,type RouteLocationNormalized} from 'vu
 import Search from './Search.vue'
 import App from './App.vue'
 import Dashboard from './Dashboard.vue'
-import {clearShelfScroll,deferShelfFocus,deferShelfScroll,deferSearchEntry} from './shelfScroll'
+import {captureShelfPosition,clearShelfScroll,deferShelfFocus,deferSearchEntry,scrollToShelf} from './shelfScroll'
 import Shelf from './Shelf.vue'
 import SeriesBrowser from './SeriesBrowser.vue'
 import Detail from './Detail.vue'
 import './style.css'
 const watchedCatalog = {keepMountedDuringLibraryRefresh:true, watchCatalogVersion:true}
 const scopedShelf = {...watchedCatalog, shelfSearch:true}
-let readingShelfPosition: {path: string; left: number; top: number; focus?: string; entry?: number} | undefined
+let shelfEntry: number | undefined
+let readingShelfPosition: ReturnType<typeof captureShelfPosition> | undefined
+let readingDetailEntry: number | undefined
 const router=createRouter({history:createWebHashHistory(),routes:[
  {path:'/search',component:Search,meta:{...watchedCatalog, volumeShelf:true,returnLabel:'返回搜索'}},
  {path:'/manage/duplicates',component:()=>import('./Duplicates.vue'),meta:{...watchedCatalog,scrollList:true}},
@@ -47,17 +49,30 @@ const router=createRouter({history:createWebHashHistory(),routes:[
  }
  const restoresList = to.path === '/' || to.path === '/history' || to.path === '/search' || to.matched.some(record =>
   record.components?.default === Shelf || record.components?.default === SeriesBrowser || record.meta.scrollList)
- const readingPosition = shelfReturnPosition(to, from)
- const position = saved ?? readingPosition
- if(position && position.top > 0 && restoresList && !document.querySelector('.shelf-ready')){
-  deferShelfScroll(to.fullPath,position)
+ // Re-opening the same book after Back reuses its history index and URL.
+ // Router's pop cache may still refer to the discarded visit; a push to the
+ // reader recorded the actual departure position on this history entry.
+ const returningToDetail = saved && from.name === 'reader' && readingDetailEntry !== undefined &&
+  history.state?.position === readingDetailEntry && isDetail(to)
+ const origin = shelfReturnPosition(to, from)
+ const position = (returningToDetail && history.state.scroll) || saved || origin
+ const zoom = !saved || origin?.entry === history.state?.position ? origin?.zoom : undefined
+ if(position && restoresList && (position.top > 0 || zoom)){
+  scrollToShelf(to.fullPath, position, zoom)
   return false
  }
- return position || {top:0}
+ if (position?.top || position?.left) return position
+ // At pinch zoom, scrollTo(0, 0) can leave the visual viewport below the top.
+ // Align both viewports before new content grows and anchors that offset.
+ document.documentElement.scrollIntoView({block:'start', inline:'start'})
+ return false
 }})
+function isDetail(route: RouteLocationNormalized) {
+ return route.matched.some(record => record.components?.default === Detail)
+}
 function shelfReturnPosition(to: RouteLocationNormalized, from: RouteLocationNormalized) {
  const returnedFromBook = to.meta.volumeShelf && from.query.shelf === to.fullPath &&
-  (from.name === 'reader' || from.matched.some(record => record.components?.default === Detail))
+  (from.name === 'reader' || isDetail(from))
  return returnedFromBook && readingShelfPosition?.path === to.fullPath ? readingShelfPosition : undefined
 }
 router.beforeEach((to,from)=>{
@@ -65,10 +80,17 @@ router.beforeEach((to,from)=>{
  const origin = shelfReturnPosition(to, from)
  deferShelfFocus(origin?.focus)
  deferSearchEntry(to.path === "/search" ? origin?.entry : undefined)
- if (from.meta.volumeShelf && to.query.shelf === from.fullPath &&
-     to.matched.some(record => record.components?.default === Detail)) {
-  readingShelfPosition = {path: from.fullPath, left: window.scrollX, top: window.scrollY, focus: history.state?.shelfFocus, entry: history.state?.position}
+ if (to.name === 'reader' && from.name !== 'reader') {
+  // On Back/Forward the browser has already switched to the destination.
+  readingDetailEntry = isDetail(from) && history.state?.current === from.fullPath ? history.state.position : undefined
  }
+ if (from.meta.volumeShelf && to.query.shelf === from.fullPath && isDetail(to)) {
+  readingShelfPosition = captureShelfPosition(from.fullPath, shelfEntry)
+ }
+})
+// On a pop the next beforeEach already sees the destination's history state.
+router.afterEach((to, _from, failure) => {
+ if (!failure && to.meta.volumeShelf) shelfEntry = history.state?.position
 })
 observeLoads()
 createApp(App).use(router).mount('#app')

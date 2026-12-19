@@ -1967,6 +1967,76 @@ async function checkCatalogRetry(admin, base) {
   assert.equal(new URL(admin.url()).hash, '#/library')
 }
 
+async function checkCollectionNavigation(admin) {
+  const page = await admin.context().browser().newPage({
+    storageState:await admin.context().storageState(), viewport:{width:390,height:700}, isMobile:true, hasTouch:true
+  })
+  try {
+    page.setDefaultTimeout(5000)
+    await page.goto(admin.url())
+    const lastRow = page.locator('.shelf-ready .card').filter({hasText:'Aurora 8'})
+    await lastRow.waitFor()
+    const touch = await page.context().newCDPSession(page)
+    await touch.send('Emulation.setPageScaleFactor', {pageScaleFactor:1.5})
+    const position = () => page.evaluate(() => [scrollY, visualViewport.pageTop, visualViewport.pageLeft, visualViewport.scale])
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
+    // Pan the visual viewport too: scrollTo alone only moves the layout viewport.
+    const finger = (type,x,y) => touch.send('Input.dispatchTouchEvent', {type, touchPoints:x === undefined ? [] : [{x,y}]})
+    await finger('touchStart',350,630)
+    for (let i = 1; i <= 8; i++) await finger('touchMove',350 - 40*i,630 - 70*i)
+    await finger('touchEnd')
+    await page.waitForFunction(() => visualViewport.pageLeft + visualViewport.width >= innerWidth - 1 &&
+      visualViewport.pageTop + visualViewport.height >= document.documentElement.scrollHeight - 1)
+    const bottom = await position()
+    assert(bottom[0] > 0 && bottom[1] > bottom[0] && bottom[2] > 0)
+    const tap = async link => page.touchscreen.tap(...await link.evaluate(el => {
+      const {top,left,width,height} = el.getBoundingClientRect()
+      return [left + width/2 - visualViewport.offsetLeft, top + height/2 - visualViewport.offsetTop]
+    }))
+    await tap(lastRow)
+    const opened = page.getByRole('heading', {name:'Aurora 8', exact:true})
+    await opened.waitFor()
+    await page.locator('.series-link').waitFor()
+    assert.deepEqual(await position(), [0, 0, 0, 1.5], '从合集末行打开卷册应显示详情顶部，保留缩放')
+    await page.goBack()
+    await lastRow.waitFor()
+    assert.deepEqual(await position(), bottom, '后退应恢复合集末行的可视位置')
+    await page.goForward()
+    await opened.waitFor()
+    await page.locator('.series-link').waitFor()
+    assert.deepEqual(await position(), [0, 0, 0, 1.5], '前进应恢复详情顶部')
+    await tap(page.getByRole('link', {name:'返回', exact:true}))
+    await lastRow.waitFor()
+    assert.deepEqual(await position(), bottom, '详情返回应恢复合集末行的可视位置')
+    await tap(lastRow)
+    await opened.waitFor()
+    await touch.send('Emulation.setPageScaleFactor', {pageScaleFactor:1.25})
+    await tap(page.getByRole('link', {name:'返回', exact:true}))
+    await lastRow.waitFor()
+    assert.deepEqual(await position(), [bottom[0], bottom[0], 0, 1.25], '缩放变化后只恢复常规滚动位置')
+    await touch.send('Emulation.setPageScaleFactor', {pageScaleFactor:1})
+    await lastRow.press('Enter')
+    await page.locator('.series-link').waitFor()
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
+    await page.goBack()
+    await lastRow.press('Enter')
+    await page.locator('.series-link').waitFor()
+    assert.equal(await page.evaluate(() => scrollY), 0, '重新打开同一卷应从顶部开始')
+    await page.evaluate(() => scrollTo(0, 80))
+    await page.getByRole('link', {name:'无痕阅读', exact:true}).click()
+    await page.locator('.reader-stage img').first().waitFor()
+    await page.goBack()
+    await page.locator('.series-link').waitFor()
+    assert.equal(await page.evaluate(() => scrollY), 80, '从阅读器后退应恢复本次详情位置')
+    await page.goBack()
+    await lastRow.waitFor()
+    assert.equal(await page.evaluate(() => scrollY), bottom[0])
+    assert(await lastRow.evaluate(el => document.activeElement === el), '后退应恢复原卷焦点')
+  } finally {
+    await page.close()
+  }
+}
+
 async function verify() {
   const temp = fs.mkdtempSync(path.join(os.tmpdir(), 'hamango-reader-'))
   const executable = process.env.HAMANGO_CHECK_SERVER ? path.resolve(process.env.HAMANGO_CHECK_SERVER) : path.join(temp, 'hamango')
@@ -2024,13 +2094,13 @@ from io import BytesIO
 from zipfile import ZipFile
 from PIL import Image
 from random import Random
-titles = ["Aurora 1", "Aurora 2", "Aurora 3", "[Studio (Sky)] 1年星組の天体観測日記",
+titles = [f"Aurora {i}" for i in range(1, 9)] + ["[Studio (Sky)] 1年星組の天体観測日記",
           "[Studio (Sky)] 2年星組の天体観測日記 冬の星空と流れ星", "[Sky] 3年星組の天体観測日記complete",
           "星空観測記", "星空観測記 4.5 冬の星", "星空観測記 4 秋の星", "星空観測記 10 遠い空"]
 for volume, name in enumerate(titles, 1):
     rng = Random(volume)
     with ZipFile(f'.local/library/{name}.cbz', 'w') as book:
-        if volume > 3:
+        if not name.startswith("Aurora "):
             book.writestr("ComicInfo.xml", f"<ComicInfo><Title>{name}</Title><Writer>Sky</Writer></ComicInfo>".encode())
         for page in range(1, 6):
             data = BytesIO()
@@ -2738,6 +2808,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       await card('Aurora 1').click()
       await link('查看合集').click()
       await card('Aurora 2').waitFor()
+      await checkCollectionNavigation(admin)
       await admin.goto(base+'/#/collections?q='+encodeURIComponent('冬の星空'))
       await card('天体観測日記').click()
       await card('冬の星空').waitFor()
