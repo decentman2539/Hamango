@@ -112,7 +112,7 @@ func convertPNG(open func() (io.ReadCloser, error), opts archive.DecodeOptions) 
 	decodeStart := time.Now()
 	var bitmap image.Image
 	if format == "webp" {
-		bitmap, err = archive.DecodeWebP(reader, cfg.Width, cfg.Height, opts.Size)
+		bitmap, err = archive.DecodeWebP(reader, cfg.Width, cfg.Height, opts)
 	} else {
 		bitmap, _, err = image.Decode(reader)
 	}

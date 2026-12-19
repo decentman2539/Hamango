@@ -17,7 +17,8 @@ var errWebPAnimation = errors.New("invalid WebP animation")
 
 // DecodeWebP renders a still or the first displayed frame. Original pages
 // bypass this path so browsers keep the animation.
-func DecodeWebP(r io.Reader, width, height int, size uint64) (image.Image, error) {
+func DecodeWebP(r io.Reader, width, height int, opts DecodeOptions) (image.Image, error) {
+	size := opts.Size
 	if width < 1 || height < 1 || width > MaxThumbnailPixels/height {
 		return nil, errors.New("invalid WebP size")
 	}
@@ -30,7 +31,7 @@ func DecodeWebP(r io.Reader, width, height int, size uint64) (image.Image, error
 		return nil, err
 	}
 	if string(header[12:16]) != "VP8X" || header[20]&2 == 0 {
-		return decodeWebPStill(br, width, height, size)
+		return decodeWebPStill(br, width, height, opts)
 	}
 	header, err = br.Peek(30)
 	if err != nil {
@@ -57,7 +58,7 @@ func DecodeWebP(r io.Reader, width, height int, size uint64) (image.Image, error
 		return nil, errors.New("encoded image size mismatch")
 	}
 	if rect.Size() == canvas {
-		return decodeWebPFrame(data, width, height)
+		return decodeWebPFrame(data, width, height, nil)
 	}
 
 	// Frame coordinates are relative to the canvas, not to the thumbnail.
@@ -67,7 +68,7 @@ func DecodeWebP(r io.Reader, width, height int, size uint64) (image.Image, error
 		scale(rect.Max.X, width, canvas.X), scale(rect.Max.Y, height, canvas.Y))
 	dst.Max.X = max(dst.Min.X+1, dst.Max.X)
 	dst.Max.Y = max(dst.Min.Y+1, dst.Max.Y)
-	frame, err := decodeWebPFrame(data, dst.Dx(), dst.Dy())
+	frame, err := decodeWebPFrame(data, dst.Dx(), dst.Dy(), nil)
 	if err != nil {
 		return nil, err
 	}

@@ -55,10 +55,10 @@ func DecodeAVIF(r io.Reader, _, _ int, size uint64, _ int) (image.Image, error) 
 	return avif.Decode(boundedAVIF(r))
 }
 
-func decodeWebPStill(r io.Reader, _, _ int, _ uint64) (image.Image, error) {
+func decodeWebPStill(r io.Reader, _, _ int, _ DecodeOptions) (image.Image, error) {
 	return webp.Decode(r)
 }
 
-func decodeWebPFrame(data []byte, _, _ int) (image.Image, error) {
+func decodeWebPFrame(data []byte, _, _ int, _ func(bool) int) (image.Image, error) {
 	return webp.Decode(bytes.NewReader(data))
 }

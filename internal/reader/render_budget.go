@@ -92,9 +92,9 @@ func availableCores(procs int, quota string) int {
 	return procs
 }
 
-// Large foreground AVIFs can use both slots charged to a preview.
+// A typical 1024x1536 AVIF already benefits from the second worker.
 func (b *renderBudget) avifThreads(priority renderPriority, pixels int) int {
-	if priority == foreground && b.slots(priority) == 2 && pixels >= 4_000_000 {
+	if priority == foreground && b.slots(priority) == 2 && pixels >= 1_500_000 {
 		return 2
 	}
 	return 1
@@ -147,7 +147,7 @@ func (b *renderBudget) growDecode(current, next int64) bool {
 	return true
 }
 
-// Preview slots cover the possible extra AVIF worker.
+// Preview slots cover a possible second decoder or JPEG verification worker.
 func (b *renderBudget) slots(priority renderPriority) int64 {
 	if b.cpu.limit >= 4 && priority != readingPage {
 		return 2
@@ -241,7 +241,7 @@ func (q *renderQueue) acquire(ctx context.Context, mu *sync.Mutex, priority rend
 // Background renders share at most half the CPU slots (at least one job).
 // Stop admitting them as soon as any interactive work arrives.
 func (b *renderBudget) run(ctx context.Context, key string, priority renderPriority, generate func() ([]byte, error)) ([]byte, error) {
-	data, _, err := b.runImage(ctx, key, priority, func(_ func()) ([]byte, bool, error) {
+	data, _, err := b.runImage(ctx, key, priority, func(previewHooks) ([]byte, bool, error) {
 		data, err := generate()
 		return data, false, err
 	})
@@ -249,7 +249,7 @@ func (b *renderBudget) run(ctx context.Context, key string, priority renderPrior
 }
 
 // Requests sharing a render must also share its cacheability decision.
-func (b *renderBudget) runImage(ctx context.Context, key string, priority renderPriority, generate func(singleThread func()) ([]byte, bool, error)) ([]byte, bool, error) {
+func (b *renderBudget) runImage(ctx context.Context, key string, priority renderPriority, generate func(previewHooks) ([]byte, bool, error)) ([]byte, bool, error) {
 	started := time.Now()
 	for {
 		if err := ctx.Err(); err != nil {
@@ -318,20 +318,24 @@ func (b *renderBudget) runImage(ctx context.Context, key string, priority render
 		}()
 		obs.Note(ctx, obs.Elapsed("queue_ms", started))
 		if acquired {
-			var singleThread func()
+			var hooks previewHooks
 			if priority == foreground && job.slots > 1 {
-				// A decode can restart after its memory reservation grows.
-				// Return the spare CPU only once, even across retries.
-				singleThread = func() {
+				// Prefer another waiting page over a second worker. Once
+				// returned, a slot stays returned across memory retries.
+				hooks.rowThreads = func(parallel bool) int {
 					b.mu.Lock()
-					if job.slots > 1 {
+					defer b.mu.Unlock()
+					// Starting another preview cannot help if one is
+					// already stuck on memory. Always yield to readers.
+					waiting := b.cpu.readers.Len() > 0 || (b.cpu.previews.Len() > 0 && b.memory.previews.Len() == 0)
+					if job.slots > 1 && (!parallel || waiting) {
 						job.slots--
 						b.cpu.release(1)
 					}
-					b.mu.Unlock()
+					return int(job.slots)
 				}
 			}
-			job.data, job.provisional, job.err = generate(singleThread)
+			job.data, job.provisional, job.err = generate(hooks)
 		}
 		return job.data, job.provisional, job.err
 	}

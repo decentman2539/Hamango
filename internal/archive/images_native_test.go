@@ -399,6 +399,13 @@ func TestGrayPNGRows(t *testing.T) {
 
 var adam7Passes = [][4]int{{0, 0, 8, 8}, {4, 0, 8, 8}, {0, 4, 4, 8}, {2, 0, 4, 4}, {0, 2, 2, 4}, {1, 0, 2, 2}, {0, 1, 1, 2}}
 
+func rejectRowWorkers(t *testing.T) func(bool) int {
+	return func(bool) int {
+		t.Error("full-frame decode requested row workers")
+		return 1
+	}
+}
+
 func TestAdam7Thumbnail(t *testing.T) {
 	// Encode unfiltered Adam7 rows, including dimensions with empty passes.
 	for _, tc := range []struct{ w, h, channels int }{
@@ -439,7 +446,7 @@ func TestAdam7Thumbnail(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg := image.Config{Width: w, Height: h}
-		full := DecodeOptions{SingleThread: func() { t.Fatal("full-frame fallback released a CPU slot") }}
+		full := DecodeOptions{RowThreads: rejectRowWorkers(t)}
 		if _, err := DecodeThumbnail(bytes.NewReader(interlaced.Bytes()), "png", cfg, w, h, full); err != nil {
 			t.Fatal(tc, err)
 		}
@@ -909,6 +916,47 @@ func TestProgressiveBandDamage(t *testing.T) {
 	}
 }
 
+func TestJPEGPreviewWorkers(t *testing.T) {
+	for _, tc := range []struct {
+		name                string
+		knownSize, deferred bool
+		releases            int
+	}{
+		{"blocks-420-sequential.jpg", true, false, 1},
+		{"refine-444.jpg", true, false, 1},
+		{"refine-444.jpg", false, false, 0}, // full-frame fallback
+		{"bands-444.jpg", true, true, 0},
+	} {
+		data, err := os.ReadFile("testdata/" + tc.name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		releases := 0
+		var check *JPEGCheck
+		opts := DecodeOptions{Deferred: &check, RowThreads: func(parallel bool) int {
+			if parallel {
+				t.Error("JPEG asked for an extra worker")
+			}
+			releases++
+			return 1
+		}}
+		if tc.knownSize {
+			opts.Size = uint64(len(data))
+		}
+		_, err = DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, cfg.Width/8, cfg.Height/8, opts)
+		if check != nil {
+			check.Close()
+		}
+		if err != nil || (check != nil) != tc.deferred || releases != tc.releases {
+			t.Errorf("%+v: released %d, pending %t: %v", tc, releases, check != nil, err)
+		}
+	}
+}
+
 func TestProgressiveRefinement(t *testing.T) {
 	data, err := os.ReadFile("testdata/refine-444.jpg")
 	if err != nil {
@@ -1095,13 +1143,57 @@ func TestEncodeJPEGSubimage(t *testing.T) {
 	}
 }
 
+func TestWebPRowWorkers(t *testing.T) {
+	src := image.NewNRGBA(image.Rect(0, 0, 1280, 1600))
+	for i := 0; i < len(src.Pix); i += 4 {
+		src.Pix[i], src.Pix[i+1], src.Pix[i+3] = byte(i/4), byte(i/src.Stride), 255
+	}
+	data, err := EncodeWebP(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reference []byte
+	for _, workers := range []int{1, 2} {
+		calls := 0
+		opts := DecodeOptions{Size: uint64(len(data)), RowThreads: func(parallel bool) int {
+			if !parallel {
+				t.Error("opaque VP8 cannot use second worker")
+			}
+			calls++
+			return workers
+		}}
+		img, err := DecodeWebP(bytes.NewReader(data), 320, 400, opts)
+		if err != nil || calls != 1 {
+			t.Fatalf("%d workers: %v, %d requests", workers, err, calls)
+		}
+		pixels := img.(*image.RGBA).Pix
+		if reference != nil && !bytes.Equal(reference, pixels) {
+			t.Fatal("parallel VP8 changed thumbnail pixels")
+		}
+		reference = pixels
+	}
+	src.Pix[3] = 0
+	alpha, err := EncodeWebP(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := DecodeOptions{RowThreads: rejectRowWorkers(t)}
+	if _, err := DecodeWebP(bytes.NewReader(alpha), 320, 400, opts); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := DecodeWebP(bytes.NewReader(data), 1280, 1600, opts); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestWebPScaledDecode(t *testing.T) {
 	// A solid blue lossless 640x320 frame.
 	data, err := base64.StdEncoding.DecodeString("UklGRioAAABXRUJQVlA4TB4AAAAvf8JPAAcQ0f/+BwQkSf/3B0b0P+M///nPf/7zfwI=")
 	if err != nil {
 		t.Fatal(err)
 	}
-	img, err := DecodeWebP(bytes.NewReader(data), 320, 160, uint64(len(data)))
+	opts := DecodeOptions{Size: uint64(len(data)), RowThreads: rejectRowWorkers(t)}
+	img, err := DecodeWebP(bytes.NewReader(data), 320, 160, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1112,7 +1204,7 @@ func TestWebPScaledDecode(t *testing.T) {
 	if b <= r {
 		t.Fatal("expected blue")
 	}
-	if _, err := DecodeWebP(bytes.NewReader(data[:20]), 320, 160, 0); err == nil {
+	if _, err := DecodeWebP(bytes.NewReader(data[:20]), 320, 160, DecodeOptions{}); err == nil {
 		t.Fatal("accepted truncated WebP")
 	}
 }

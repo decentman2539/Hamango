@@ -24,17 +24,10 @@ static int encodePage(const uint8_t *pixels, int width, int height, int stride, 
     return ok;
 }
 
-static int scaledWebP(const uint8_t *data, size_t size, uint8_t *pixels, int width, int height, int full_limit, int scaled_limit) {
+static int scaledWebP(const uint8_t *data, size_t size, uint8_t *pixels, int width, int height, int parallel) {
     WebPDecoderConfig cfg;
-    if (!WebPInitDecoderConfig(&cfg) ||
-        WebPGetFeatures(data, size, &cfg.input) != VP8_STATUS_OK ||
-        cfg.input.has_animation || cfg.input.height < 1) return 0;
-    if (cfg.input.width > scaled_limit / cfg.input.height) return -1;
-    // Only opaque lossy VP8 scales by rows. VP8L and separate alpha
-    // planes can require a full source allocation.
-    if (cfg.input.width > full_limit / cfg.input.height &&
-        (cfg.input.format != 1 || cfg.input.has_alpha || width > 1800 || height > 1800 ||
-         width > cfg.input.width || height > cfg.input.height)) return -1;
+    if (!WebPInitDecoderConfig(&cfg)) return 0;
+    cfg.options.use_threads = parallel;
     cfg.options.use_scaling = 1;
     cfg.options.scaled_width = width;
     cfg.options.scaled_height = height;
@@ -74,20 +67,36 @@ func EncodeWebP(img *image.NRGBA) ([]byte, error) {
 	return C.GoBytes(unsafe.Pointer(writer.mem), C.int(writer.size)), nil
 }
 
-func decodeWebPStill(r io.Reader, width, height int, size uint64) (image.Image, error) {
-	data, err := readEncodedImage(r, size)
+func decodeWebPStill(r io.Reader, width, height int, opts DecodeOptions) (image.Image, error) {
+	data, err := readEncodedImage(r, opts.Size)
 	if err != nil {
 		return nil, err
 	}
-	return decodeWebPFrame(data, width, height)
+	return decodeWebPFrame(data, width, height, opts.RowThreads)
 }
 
-func decodeWebPFrame(data []byte, width, height int) (image.Image, error) {
-	out := image.NewRGBA(image.Rect(0, 0, width, height))
-	switch C.scaledWebP((*C.uint8_t)(&data[0]), C.size_t(len(data)), (*C.uint8_t)(&out.Pix[0]), C.int(width), C.int(height), MaxThumbnailPixels, MaxScaledPagePixels) {
-	case -1:
+func decodeWebPFrame(data []byte, width, height int, rowThreads func(bool) int) (image.Image, error) {
+	src, size := (*C.uint8_t)(&data[0]), C.size_t(len(data))
+	var info C.WebPBitstreamFeatures
+	if C.WebPGetFeatures(src, size, &info) != C.VP8_STATUS_OK || info.has_animation != 0 || info.width < 1 || info.height < 1 {
+		return nil, errors.New("invalid WebP frame")
+	}
+	// VP8X can contain either codec. Only opaque VP8 can shrink by rows;
+	// VP8L and separate alpha planes may allocate the whole source.
+	w, h := int(info.width), int(info.height)
+	rows := info.format == 1 && info.has_alpha == 0 && width <= 1800 && height <= 1800 && width <= w && height <= h
+	if w > MaxScaledPagePixels/h || !rows && w > MaxThumbnailPixels/h {
 		return nil, ErrFullFrameLimit
-	case 0:
+	}
+	var parallel C.int
+	if rows && rowThreads != nil && (width < w || height < h) {
+		// libwebp only splits VP8 work at source widths of at least 512.
+		if rowThreads(w >= 512) > 1 {
+			parallel = 1
+		}
+	}
+	out := image.NewRGBA(image.Rect(0, 0, width, height))
+	if C.scaledWebP(src, size, (*C.uint8_t)(&out.Pix[0]), C.int(width), C.int(height), parallel) == 0 {
 		return nil, errors.New("cannot decode WebP frame")
 	}
 	return out, nil

@@ -219,6 +219,7 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
     d->scale_denom = denom;
     d->out_color_space = d->num_components == 4 ? JCS_CMYK : JCS_EXT_RGBA;
     jpeg_calc_output_dimensions(d);
+    int sequential = !jpeg_has_multiple_scans(d);
     int64_t cost = (int64_t)w * h * (d->num_components == 4 ? 8 : 6);
     if (compact_blocks(d)) {
         d->mem->request_virt_barray = request_blocks;
@@ -238,7 +239,7 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
             store->dense_cost = blocks * (10 + 63 * sizeof(JCOEF));
             cost = blocks * 10 + store->remaining;
         }
-    } else if (!jpeg_has_multiple_scans(d)) {
+    } else if (sequential) {
         // Sequential JPEG streams only need scanlines, never a full
         // coefficient array. Reserve a row workspace and the output.
         cost = (int64_t)w * 128 + (int64_t)width * height * 4 + (1 << 20);
@@ -247,7 +248,7 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
     if (!rows) {
         // A progressive page above the frame limit is safe only when
         // prepare_rows validated its scans and reserved row buffers.
-        if (rowsOnly && jpeg_has_multiple_scans(d)) {
+        if (rowsOnly && !sequential) {
             mgJPEGFrameLimit(input);
             return 0;
         }
@@ -255,6 +256,10 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
         jpeg_start_decompress(d);
     }
     if (d->output_components != 4) return 0;
+    // Only synchronous scanline previews can give up the second worker.
+    // A pending AC check keeps its reservation until handed to the verifier.
+    if (!c && (sequential || rows) && (!scans->pending || !scans->pending->count))
+        mgJPEGSingleThread(input);
     // Both codecs share this call's error boundary. No encoded bytes
     // escape until the entire input has been validated.
     if (c) {

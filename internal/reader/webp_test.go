@@ -133,7 +133,7 @@ func TestAnimatedWebPLossless(t *testing.T) {
 	data = append(append(data[:first+24], lossless[12:]...), data[second:]...)
 	binary.LittleEndian.PutUint32(data[first+4:], uint32(16+len(lossless)-12))
 	binary.LittleEndian.PutUint32(data[4:], uint32(len(data)-8))
-	img, err := archive.DecodeWebP(bytes.NewReader(data), 16, 8, uint64(len(data)))
+	img, err := archive.DecodeWebP(bytes.NewReader(data), 16, 8, archive.DecodeOptions{Size: uint64(len(data))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -226,16 +226,16 @@ func TestAnimatedWebPValidation(t *testing.T) {
 	for _, at := range []int{first + 8, first + 14, first + 7, bytes.Index(data, []byte("ALPH")) + 7, bytes.Index(data, []byte("ANIM"))} {
 		bad := bytes.Clone(data)
 		bad[at] = 255
-		if _, err := archive.DecodeWebP(bytes.NewReader(bad), 12, 8, 0); err == nil {
+		if _, err := archive.DecodeWebP(bytes.NewReader(bad), 12, 8, archive.DecodeOptions{}); err == nil {
 			t.Fatalf("accepted malformed frame at %d", at)
 		}
 	}
 	bad := bytes.Clone(data)
 	bad[first+14]-- // still inside the canvas, but different from the actual VP8 width
-	if _, err := archive.DecodeWebP(bytes.NewReader(bad), 12, 8, 0); err == nil {
+	if _, err := archive.DecodeWebP(bytes.NewReader(bad), 12, 8, archive.DecodeOptions{}); err == nil {
 		t.Fatal("accepted inconsistent bitstream width")
 	}
-	img, err := archive.DecodeWebP(bytes.NewReader(data), 12, 8, 0)
+	img, err := archive.DecodeWebP(bytes.NewReader(data), 12, 8, archive.DecodeOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,11 +244,11 @@ func TestAnimatedWebPValidation(t *testing.T) {
 	if img.Bounds().Size() != image.Pt(12, 8) || edge != 0 || center < 31500 || center > 34000 {
 		t.Fatalf("scaled frame: %v, alpha %d/%d", img.Bounds(), edge, center)
 	}
-	if _, err := archive.DecodeWebP(bytes.NewReader(data[:len(data)-1]), 12, 8, 0); err == nil {
+	if _, err := archive.DecodeWebP(bytes.NewReader(data[:len(data)-1]), 12, 8, archive.DecodeOptions{}); err == nil {
 		t.Fatal("accepted truncated animation")
 	}
 	badCRC := io.MultiReader(bytes.NewReader(data), iotest.ErrReader(zip.ErrChecksum))
-	if _, err := archive.DecodeWebP(badCRC, 12, 8, uint64(len(data))); !errors.Is(err, zip.ErrChecksum) {
+	if _, err := archive.DecodeWebP(badCRC, 12, 8, archive.DecodeOptions{Size: uint64(len(data))}); !errors.Is(err, zip.ErrChecksum) {
 		t.Fatalf("lost archive error: %v", err)
 	}
 }

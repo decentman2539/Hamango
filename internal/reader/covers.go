@@ -130,8 +130,8 @@ func (b *renderBudget) renderThumbnail(ctx context.Context, path string, page in
 }
 
 type previewHooks struct {
-	singleThread func()
-	verify       func([]byte, *archive.JPEGCheck) error
+	rowThreads func(parallel bool) int
+	verify     func([]byte, *archive.JPEGCheck) error
 }
 
 func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, priority renderPriority, firstPreview *[]byte, window *IndexWindow, hooks previewHooks) ([]byte, error) {
@@ -202,7 +202,7 @@ func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, pri
 	}
 	data, err := b.withDecode(ctx, priority, size, memory, func(opts archive.DecodeOptions) ([]byte, error) {
 		var check *archive.JPEGCheck
-		opts.SingleThread = hooks.singleThread
+		opts.RowThreads = hooks.rowThreads
 		if hooks.verify != nil {
 			opts.Deferred = &check
 		}
@@ -476,7 +476,7 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 	case "avif":
 		source, err = archive.DecodeAVIF(pixels, w, h, size, b.avifThreads(priority, config.Width*config.Height))
 	case "webp":
-		source, err = archive.DecodeWebP(pixels, w, h, size)
+		source, err = archive.DecodeWebP(pixels, w, h, opts)
 	case "jpeg", "png":
 		if reading && format == "jpeg" && orientation == 1 {
 			if size >= minReadingBytes {

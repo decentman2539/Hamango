@@ -111,26 +111,26 @@ func (c *Covers) cover(ctx context.Context, id, path, version string, total int,
 		return data, nil
 	}
 	key := "cover:" + id + ":" + k.version + ":" + strconv.Itoa(k.page) + ":" + strconv.FormatUint(epoch, 10)
-	data, err = c.budget.run(ctx, key, priority, func() ([]byte, error) {
+	data, _, err = c.budget.runImage(ctx, key, priority, func(hooks previewHooks) ([]byte, bool, error) {
 		if hit, err := c.variant(ctx, k, coverFull); len(hit) > 0 || err != nil && (priority == backfill || ctx.Err() != nil) {
-			return hit, err
+			return hit, false, err
 		}
 		var first []byte
 		var preview *[]byte
 		if page == 1 {
 			preview = &first
 		}
-		image, err := c.budget.renderThumbnail(ctx, path, page, priority, preview)
+		image, err := c.budget.thumbnail(ctx, path, page, priority, preview, nil, hooks)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		if priority == backfill && c.current == nil {
 			var present bool
 			if err := c.catalogReads.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM shelf WHERE id=?)", id).Scan(&present); err != nil || !present {
-				return image, err
+				return image, false, err
 			}
 		}
-		return image, c.publish(ctx, k, priority, coverFull, image, first)
+		return image, false, c.publish(ctx, k, priority, coverFull, image, first)
 	})
 	if err != nil || !card {
 		return data, err

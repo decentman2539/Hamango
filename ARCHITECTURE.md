@@ -52,7 +52,7 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/archive/thumbnail_native.c`、`internal/archive/png/`、`deflate_native.go` | PNG 逐行还原与缩放，ZIP 条目流式解压 | Linux 原生构建由 scripts/native-go.sh 私有链接 libpng 与 zlib-ng，PNG 和 ZIP 共用解压库。libpng 在还原 8 位灰度行时选择专用 Sub、Average 和 Paeth，其他格式沿用上游分派。reader 仍掌管预算、取消和缓存。 |
 | `internal/archive/webp.go`、`webp_native.go`、`images_portable.go` | WebP 静图和动画首帧 | reader 生成封面、预览和兼容 PNG 时调用 DecodeWebP。archive 校验帧边界和画布，按构建选择 libwebp 或 Go 解码。原图流不经过此入口。 |
 | `internal/archive/thumbnail_native.c`、`jpeg_rows.h`、`jpeg_refine.h`、`jpeg_blocks.h` | 原生 JPEG 系数存储、逐行缩放和编码 | libjpeg 校验图像头后向 reader 申请预算。按分量、频段和精度核对渐进扫描，各轮共用一个 iMCU 行。完整频段的 AC 细化按非零位置处理。全精度 AC 频带逐行解码，当各分量只需 DC 且没有细化时只校验 AC 码流。 |
-| `internal/reader/render_budget.go` | 读图、预览和后台任务共用 CPU 与内存预算 | Covers 合并同页生成。正文按可用逻辑 CPU 数扩展，预览在容量充足时给正文留出名额。archive 确认走原生 PNG 逐行缩放后，通过 DecodeOptions 通知 reader 归还前台预览的额外名额。CPU 和解码内存用同一排队规则，正文优先，连续三次后轮到等待最久的预览。 |
+| `internal/reader/render_budget.go` | 读图、预览和后台任务共用 CPU 与内存预算 | Covers 合并同页生成，容量充足时为正文留出名额。archive 确认原生 PNG、同步 JPEG 或不透明有损 WebP 可逐行缩放后，由 DecodeOptions.RowThreads 向 reader 确认用量并归还多余名额。AVIF 按像素和前台预算选择线程。CPU 和解码内存共用排队规则，正文优先，连续三次后轮到等待最久的预览。 |
 | `internal/reader/png_page.go`、`reading_image.go` | 兼容 PNG 转换、省流图和原图决定缓存 | HTTP 鉴权后调用 Covers。archive.LookupPage 延迟打开图片流。reader 统筹预算与输出体积，archive 负责图像头、原生转码和固实 RAR 顺读。 |
 | `web/src/cancelImage.ts` | 移除未加载的图片时取消请求 | PageThumbnail 和 Webtoon 共用。分页阅读由 ComicPage 管理预取和取消 |
 | `internal/httpapi/page_stamp.go` | 同一归档并发请求共用在途文件检查 | 注册路由时注入页面与封面选页处理器。每个请求可单独取消，检查结束即移除，文件版本规则仍在 archive。 |

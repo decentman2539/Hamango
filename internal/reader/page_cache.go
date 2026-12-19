@@ -183,7 +183,7 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 			return hit, false, nil
 		}
 	}
-	return c.budget.runImage(ctx, version, priority, func(singleThread func()) ([]byte, bool, error) {
+	return c.budget.runImage(ctx, version, priority, func(hooks previewHooks) ([]byte, bool, error) {
 		if readErr == nil {
 			// Another request may have finished while we waited for a CPU slot.
 			hit, err := cached()
@@ -192,7 +192,6 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 			}
 		}
 		var provisional bool
-		hooks := previewHooks{singleThread: singleThread}
 		if priority == foreground && version != "" {
 			if data, err := c.checks.lookup(version, epoch); data != nil || err != nil {
 				return data, data != nil, err

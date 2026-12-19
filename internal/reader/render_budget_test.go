@@ -333,6 +333,43 @@ func TestLargeJPEGAdmission(t *testing.T) {
 	}
 }
 
+func TestPreviewRowWorkers(t *testing.T) {
+	b := newRenderBudget(5) // two previews and a reserved reading slot
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, _, err := b.runImage(ctx, "first", foreground, func(hooks previewHooks) ([]byte, bool, error) {
+		if got := hooks.rowThreads(true); got != 2 {
+			t.Fatalf("idle VP8 got %d workers", got)
+		}
+		return b.runImage(ctx, "second", foreground, func(other previewHooks) ([]byte, bool, error) {
+			ready := make(chan struct{})
+			b.cpu.previews.PushBack(renderWaiter{2, ready})
+			blocked := b.memory.previews.PushBack(renderWaiter{1, make(chan struct{})})
+			if hooks.rowThreads(true) != 2 {
+				t.Error("VP8 yielded to a preview that would only wait for memory")
+			}
+			b.memory.previews.Remove(blocked)
+			if hooks.rowThreads(true) != 1 || other.rowThreads(false) != 1 {
+				t.Error("queued work did not reclaim both spare slots")
+			}
+			select {
+			case <-ready:
+			default:
+				t.Fatal("queued preview did not start")
+			}
+			_, err := b.run(ctx, "reader", readingPage, func() ([]byte, error) { return nil, nil })
+			b.cpu.release(2)
+			if hooks.rowThreads(true) != 1 {
+				t.Error("retry used a slot that had already been returned")
+			}
+			return nil, false, err
+		})
+	})
+	if err != nil || b.cpu.used != 0 || b.pending != 0 {
+		t.Fatalf("queued preview and reader: %v, slots %d, pending %d", err, b.cpu.used, b.pending)
+	}
+}
+
 func TestAVIFWorkerLimit(t *testing.T) {
 	for _, tc := range []struct {
 		procs        int
@@ -340,6 +377,11 @@ func TestAVIFWorkerLimit(t *testing.T) {
 		priority     renderPriority
 		pixels, want int
 	}{
+		{4, "", foreground, 1_499_999, 1},
+		{4, "", foreground, 1_500_000, 2},
+		{8, "", foreground, 1024 * 1536, 2},
+		{8, "", foreground, 1408 * 2048, 2},
+		{8, "300000 100000", foreground, 1408 * 2048, 1},
 		{4, "max 100000", foreground, 28000000, 2},
 		{8, "400000 100000", foreground, 28000000, 2},
 		{8, "250000 100000", foreground, 28000000, 1},

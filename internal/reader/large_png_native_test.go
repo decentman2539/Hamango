@@ -35,7 +35,12 @@ func TestPNGPreviewSlots(t *testing.T) {
 	done := make(chan error, count)
 	for i := range count {
 		go func() {
-			_, _, err := c.Preview(ctx, path, 1, strconv.Itoa(i))
+			var err error
+			if i%2 == 0 {
+				_, err = c.Image(ctx, strconv.Itoa(i), path, "version", 1)
+			} else {
+				_, _, err = c.Preview(ctx, path, 1, strconv.Itoa(i))
+			}
 			done <- err
 		}()
 	}

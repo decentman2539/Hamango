@@ -84,6 +84,14 @@ func mgReserveJPEG(input C.uintptr_t, bytes C.int64_t) C.int {
 	return 1
 }
 
+//export mgJPEGSingleThread
+func mgJPEGSingleThread(input C.uintptr_t) {
+	in := cgo.Handle(input).Value().(*thumbnailInput)
+	if in.opts.RowThreads != nil {
+		in.opts.RowThreads(false)
+	}
+}
+
 //export mgJPEGFrameLimit
 func mgJPEGFrameLimit(input C.uintptr_t) {
 	cgo.Handle(input).Value().(*thumbnailInput).err = ErrFullFrameLimit
@@ -236,6 +244,7 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 		denom, sw, sh = jpegScale(w, h, width, height)
 		if sw > 2*width || sh > 2*height {
 			width, height = sw, sh
+			opts.RowThreads = nil // the caller still needs a parallel resize
 		}
 		// Reserve the actual RGBA frame before allocating it. libjpeg
 		// refines this estimate once it knows the scan layout.
@@ -264,8 +273,8 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 		if w > MaxThumbnailPixels/h && (fullPNG || width > 1800 || height > 1800) {
 			return nil, ErrFullFrameLimit
 		}
-		if !fullPNG && opts.SingleThread != nil {
-			opts.SingleThread()
+		if !fullPNG && opts.RowThreads != nil {
+			opts.RowThreads(false)
 		}
 		if opts.Reserve != nil {
 			cost := int64(width)*int64(height)*4 + int64(w)*16 + int64(width)*int64(rows)*40 + (1 << 20)
