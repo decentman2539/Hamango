@@ -5,6 +5,8 @@
 !cmd/**
 !internal/
 !internal/**
+!scripts/
+!scripts/native-go.sh
 !web/
 !web/index.html
 !web/docs.html

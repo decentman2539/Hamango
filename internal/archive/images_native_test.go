@@ -321,6 +321,84 @@ func TestPNGThumbnailWithTransparencyAndMetadata(t *testing.T) {
 	}
 }
 
+func writePNGChunk(dst *bytes.Buffer, name string, data []byte) {
+	binary.Write(dst, binary.BigEndian, uint32(len(data)))
+	block := append([]byte(name), data...)
+	dst.Write(block)
+	binary.Write(dst, binary.BigEndian, crc32.ChecksumIEEE(block))
+}
+
+func TestGrayPNGRows(t *testing.T) {
+	// Supply filtered bytes directly so each filter runs, even on short
+	// Adam7 rows. Use the Go decoder as the reference for the original pixels.
+	const w, h = 43, 37
+	for _, interlace := range []byte{0, 1} {
+		passes := [][4]int{{0, 0, 1, 1}}
+		if interlace != 0 {
+			passes = adam7Passes
+		}
+		var compressed bytes.Buffer
+		z := zlib.NewWriter(&compressed)
+		rng := rand.New(rand.NewSource(42))
+		for _, pass := range passes {
+			n := (w - pass[0] + pass[2] - 1) / pass[2]
+			row := make([]byte, n+1)
+			for y := pass[1]; y < h; y += pass[3] {
+				row[0] = byte((4 + (y-pass[1])/pass[3]) % 5)
+				rng.Read(row[1:])
+				z.Write(row)
+			}
+		}
+		if err := z.Close(); err != nil {
+			t.Fatal(err)
+		}
+		file := func(stream []byte) []byte {
+			var buf bytes.Buffer
+			buf.WriteString("\x89PNG\r\n\x1a\n")
+			writePNGChunk(&buf, "IHDR", []byte{0, 0, 0, w, 0, 0, 0, h, 8, 0, 0, 0, interlace})
+			// Split both the zlib header and the trailing Adler-32.
+			writePNGChunk(&buf, "IDAT", stream[:1])
+			writePNGChunk(&buf, "IDAT", stream[1:len(stream)-2])
+			writePNGChunk(&buf, "IDAT", stream[len(stream)-2:])
+			writePNGChunk(&buf, "IEND", nil)
+			return buf.Bytes()
+		}
+		data := file(compressed.Bytes())
+		ref, err := png.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		decode := func(data []byte) (image.Image, error) {
+			return DecodeThumbnail(bytes.NewReader(data), "png", image.Config{Width: w, Height: h}, 1, h, DecodeOptions{})
+		}
+		got, err := decode(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		gray := ref.(*image.Gray)
+		for y := range h {
+			sum := 0
+			for x := range w {
+				sum += int(gray.GrayAt(x, y).Y)
+			}
+			v := uint8((sum + w/2) / w)
+			if got.At(0, y) != (color.RGBA{v, v, v, 255}) {
+				t.Fatalf("interlace %d row %d: got %v, want gray %d", interlace, y, got.At(0, y), v)
+			}
+		}
+		bad := bytes.Clone(compressed.Bytes())
+		bad[len(bad)-1] ^= 1    // Recompute the chunk CRC, leaving only Adler-32 wrong.
+		data[len(data)-13] ^= 1 // Last IDAT CRC.
+		for reason, damaged := range map[string][]byte{"CRC": data, "Adler-32": file(bad), "truncated": file(bad[:len(bad)/2])} {
+			if img, err := decode(damaged); err == nil || img != nil {
+				t.Errorf("interlace %d accepted damaged PNG (%s): %v", interlace, reason, err)
+			}
+		}
+	}
+}
+
+var adam7Passes = [][4]int{{0, 0, 8, 8}, {4, 0, 8, 8}, {0, 4, 4, 8}, {2, 0, 4, 4}, {0, 2, 2, 4}, {1, 0, 2, 2}, {0, 1, 1, 2}}
+
 func TestAdam7Thumbnail(t *testing.T) {
 	// Encode unfiltered Adam7 rows, including dimensions with empty passes.
 	for _, tc := range []struct{ w, h, channels int }{
@@ -339,7 +417,7 @@ func TestAdam7Thumbnail(t *testing.T) {
 			t.Fatal(err)
 		}
 		z := zlib.NewWriter(&compressed)
-		for _, pass := range [][4]int{{0, 0, 8, 8}, {4, 0, 8, 8}, {0, 4, 4, 8}, {2, 0, 4, 4}, {0, 2, 2, 4}, {1, 0, 2, 2}, {0, 1, 1, 2}} {
+		for _, pass := range adam7Passes {
 			for y := pass[1]; y < h && pass[0] < w; y += pass[3] {
 				z.Write([]byte{0})
 				for x := pass[0]; x < w; x += pass[2] {
@@ -352,17 +430,11 @@ func TestAdam7Thumbnail(t *testing.T) {
 			t.Fatal(err)
 		}
 		interlaced.Write(plain.Bytes()[:8])
-		chunk := func(name string, data []byte) {
-			binary.Write(&interlaced, binary.BigEndian, uint32(len(data)))
-			block := append([]byte(name), data...)
-			interlaced.Write(block)
-			binary.Write(&interlaced, binary.BigEndian, crc32.ChecksumIEEE(block))
-		}
 		header := bytes.Clone(plain.Bytes()[16:29])
 		header[12] = 1
-		chunk("IHDR", header)
-		chunk("IDAT", compressed.Bytes())
-		chunk("IEND", nil)
+		writePNGChunk(&interlaced, "IHDR", header)
+		writePNGChunk(&interlaced, "IDAT", compressed.Bytes())
+		writePNGChunk(&interlaced, "IEND", nil)
 		if _, err := png.Decode(bytes.NewReader(interlaced.Bytes())); err != nil {
 			t.Fatal(err)
 		}

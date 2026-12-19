@@ -3,7 +3,6 @@
 package archive
 
 /*
-#cgo LDFLAGS: -lz
 #include <stdlib.h>
 #include <zlib.h>
 

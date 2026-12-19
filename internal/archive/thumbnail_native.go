@@ -3,7 +3,7 @@
 package archive
 
 /*
-#cgo LDFLAGS: -ljpeg -lpng
+#cgo LDFLAGS: -ljpeg -lpng -lz -lm
 #include <stdint.h>
 #include <stdlib.h>
 #include <jmorecfg.h>

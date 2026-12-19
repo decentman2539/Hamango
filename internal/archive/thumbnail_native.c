@@ -380,6 +380,10 @@ static int read_png(png_structp p, png_infop info, uintptr_t input, uint8_t *pix
     png_set_expand(p);
     png_set_strip_16(p);
     png_read_update_info(p, info);
+    // If the Adler-32 spans IDATs, libpng can discover a bad checksum
+    // after the last pixel and downgrade it to a warning. Reject these
+    // rows before publishing a thumbnail, without tightening metadata rules.
+    png_set_benign_errors(p, 0);
     int channels = png_get_channels(p, info);
     if (channels < 1 || channels > 4 || png_get_rowbytes(p, info) != w * channels) return 0;
     for (int x = 0; x < width; x++)
@@ -459,6 +463,7 @@ static int read_png(png_structp p, png_infop info, uintptr_t input, uint8_t *pix
             y0 = y1;
         }
     }
+    png_set_benign_errors(p, 1);
     png_read_end(p, NULL);
     return 1;
 }
