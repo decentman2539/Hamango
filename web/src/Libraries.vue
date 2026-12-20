@@ -712,7 +712,7 @@ button.collection-switch {
   margin: 0;
   padding: 4px;
   list-style: none;
-  background: #1f2430;
+  background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
   box-shadow: var(--shadow-lg);
@@ -776,12 +776,12 @@ button.collection-switch {
 .btn-danger {
   background: rgba(239, 68, 68, 0.16);
   border-color: rgba(239, 68, 68, 0.35);
-  color: #fca5a5;
+  color: var(--error);
 }
 .btn-danger:hover:not(:disabled) {
   background: rgba(239, 68, 68, 0.28);
   border-color: rgba(239, 68, 68, 0.5);
-  color: #ffffff;
+  color: var(--text-primary);
 }
 
 @media (max-width: 600px) {

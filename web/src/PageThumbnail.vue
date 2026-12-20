@@ -1,14 +1,15 @@
 <script setup lang="ts">
-import {vImagePlaceholder} from './nearbyCover'
-import {onBeforeUnmount, ref} from 'vue'
+import {vImagePlaceholder, vNearbyPreview} from './nearbyCover'
+import {computed, onBeforeUnmount, ref} from 'vue'
 import {RotateCw} from '@lucide/vue'
 import LoadingIndicator from './LoadingIndicator.vue'
 import {vCancelImage} from './cancelImage'
 
-defineProps<{page:number; src:string}>()
+const props = defineProps<{page:number; src:string; nearby?:boolean}>()
 const emit = defineEmits<{select:[]}>()
 const delays = [400, 1500]
 const attempt = ref(0)
+const thumbnail = computed(() => props.src+'&thumbnail=1'+(attempt.value?'&retry='+attempt.value:''))
 const waiting = ref(false)
 const failed = ref(false)
 let timer: number | undefined
@@ -37,7 +38,9 @@ onBeforeUnmount(() => window.clearTimeout(timer))
   <button @click="choose">
     <span v-if="failed" class="retry"><RotateCw aria-hidden="true" />重新加载</span>
     <span v-else-if="waiting" class="waiting"><LoadingIndicator inline immediate :label="'正在重试第 '+page+' 页'"/></span>
-    <img draggable="false" v-image-placeholder v-else v-cancel-image :src="src+'&thumbnail=1'+(attempt?'&retry='+attempt:'')" alt="" loading="lazy" decoding="async" @error="retry">
+    <img draggable="false" v-image-placeholder v-else v-cancel-image v-nearby-preview
+      :src="nearby ? undefined : thumbnail" :data-preview="nearby ? thumbnail : undefined"
+      alt="" :loading="nearby?'eager':'lazy'" decoding="async" @error="retry">
     <span class="page-number">第 {{page}} 页</span>
     <slot/>
   </button>

@@ -19,6 +19,7 @@ type User struct {
 	Email       string          `json:"email"`
 	Permissions map[string]bool `json:"permissions,omitempty"`
 	Download    bool            `json:"download"`
+	Disabled    bool            `json:"disabled,omitempty"`
 	Admin       bool            `json:"admin"`
 }
 type Accounts struct{ db, credentials *sql.DB }
@@ -29,19 +30,37 @@ func New(db *sql.DB) (*Accounts, error) {
 
 // NewWithCredentialReader uses a separate pool for read-only request authentication.
 func NewWithCredentialReader(db, credentials *sql.DB) (*Accounts, error) {
-	_, err := db.Exec(keySchema + `CREATE TABLE IF NOT EXISTS users(id INTEGER PRIMARY KEY,email TEXT UNIQUE NOT NULL,password BLOB NOT NULL,admin INTEGER NOT NULL);
- CREATE TABLE IF NOT EXISTS sessions(hash BLOB PRIMARY KEY,user_id INTEGER NOT NULL,expires INTEGER NOT NULL); CREATE TABLE IF NOT EXISTS library_permissions(user_id INTEGER NOT NULL,library_id TEXT NOT NULL,allowed INTEGER NOT NULL,PRIMARY KEY(user_id,library_id));`)
+	// Never recycle deleted identities: delayed writes and retained audit
+	// records must not become visible to a new reader with the same email.
+	const users = `CREATE TABLE IF NOT EXISTS users(
+ id INTEGER PRIMARY KEY AUTOINCREMENT,email TEXT UNIQUE NOT NULL,password BLOB NOT NULL,
+ admin INTEGER NOT NULL,download INTEGER NOT NULL DEFAULT 1,disabled INTEGER NOT NULL DEFAULT 0);`
+	tx, err := db.Begin()
 	if err != nil {
 		return nil, err
 	}
-	var present bool
-	if err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('users') WHERE name='download')").Scan(&present); err != nil {
+	defer tx.Rollback()
+	if _, err = tx.Exec(users + keySchema + `
+ CREATE TABLE IF NOT EXISTS sessions(hash BLOB PRIMARY KEY,user_id INTEGER NOT NULL,expires INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS library_permissions(user_id INTEGER NOT NULL,library_id TEXT NOT NULL,allowed INTEGER NOT NULL,PRIMARY KEY(user_id,library_id));`); err != nil {
+		return nil, err
+	}
+	var present, download bool
+	if err = tx.QueryRow("SELECT max(name='disabled'),max(name='download') FROM pragma_table_info('users')").Scan(&present, &download); err != nil {
 		return nil, err
 	}
 	if !present {
-		if _, err = db.Exec("ALTER TABLE users ADD COLUMN download INTEGER NOT NULL DEFAULT 1"); err != nil {
+		column := "1"
+		if download {
+			column = "download"
+		}
+		if _, err = tx.Exec("ALTER TABLE users RENAME TO old_users;" + users +
+			"INSERT INTO users(id,email,password,admin,download) SELECT id,email,password,admin," + column + " FROM old_users; DROP TABLE old_users;"); err != nil {
 			return nil, err
 		}
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
 	}
 	if err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('api_keys') WHERE name='created_at')").Scan(&present); err != nil {
 		return nil, err
@@ -86,7 +105,7 @@ const SessionLifetime = 30 * 24 * time.Hour
 func (a *Accounts) Login(email, password string) (string, error) {
 	var hash []byte
 	var id int64
-	err := a.db.QueryRow("SELECT id,password FROM users WHERE email=?", strings.ToLower(strings.TrimSpace(email))).Scan(&id, &hash)
+	err := a.db.QueryRow("SELECT id,password FROM users WHERE disabled=0 AND email=?", strings.ToLower(strings.TrimSpace(email))).Scan(&id, &hash)
 	if err != nil || bcrypt.CompareHashAndPassword(hash, []byte(password)) != nil {
 		return "", errors.New("邮箱或密码错误")
 	}
@@ -96,7 +115,7 @@ func (a *Accounts) Login(email, password string) (string, error) {
 	}
 	token := base64.RawURLEncoding.EncodeToString(raw)
 	digest := sha256.Sum256([]byte(token))
-	result, err := a.db.Exec("INSERT INTO sessions(hash,user_id,expires) SELECT ?,id,? FROM users WHERE id=? AND password=?", digest[:], time.Now().Add(SessionLifetime).Unix(), id, hash)
+	result, err := a.db.Exec("INSERT INTO sessions(hash,user_id,expires) SELECT ?,id,? FROM users WHERE disabled=0 AND id=? AND password=?", digest[:], time.Now().Add(SessionLifetime).Unix(), id, hash)
 	if err != nil {
 		return "", err
 	}
@@ -111,7 +130,7 @@ func (a *Accounts) Login(email, password string) (string, error) {
 }
 func (a *Accounts) Resolve(token string) (User, error) {
 	digest := sha256.Sum256([]byte(token))
-	return a.readUser(a.credentials.QueryRow("SELECT u.id,u.email,u.admin,u.download,0 FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.hash=? AND s.expires>?", digest[:], time.Now().Unix()))
+	return a.readUser(a.credentials.QueryRow("SELECT u.id,u.email,u.admin,u.download,0 FROM users u JOIN sessions s ON s.user_id=u.id WHERE u.disabled=0 AND s.hash=? AND s.expires>?", digest[:], time.Now().Unix()))
 }
 
 func (a *Accounts) readUser(row *sql.Row) (User, error) {
@@ -187,4 +206,45 @@ func (a *Accounts) replacePassword(id int64, previous []byte, replacement string
 func (a *Accounts) RemoveLibraryPermissions(tx *sql.Tx, id string) error {
 	_, err := tx.Exec("DELETE FROM library_permissions WHERE library_id=?", id)
 	return err
+}
+
+func (a *Accounts) SetDisabled(id int64, disabled bool) error {
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = tx.QueryRow("UPDATE users SET disabled=? WHERE id=? AND admin=0 RETURNING id", disabled, id).Scan(&id); err != nil {
+		return err
+	}
+	if disabled {
+		if _, err = tx.Exec("DELETE FROM sessions WHERE user_id=?", id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+// DeleteReader shares the account transaction with the owners of personal data.
+func (a *Accounts) DeleteReader(id int64, removeProgress, removeMarks func(*sql.Tx, int64) error) error {
+	tx, err := a.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = tx.QueryRow("DELETE FROM users WHERE id=? AND admin=0 RETURNING id", id).Scan(&id); err != nil {
+		return err
+	}
+	for _, table := range []string{"sessions", "api_keys", "library_permissions"} {
+		if _, err = tx.Exec("DELETE FROM "+table+" WHERE user_id=?", id); err != nil {
+			return err
+		}
+	}
+	if err = removeProgress(tx, id); err != nil {
+		return err
+	}
+	if err = removeMarks(tx, id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

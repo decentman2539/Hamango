@@ -5,6 +5,7 @@ import CatalogPagination from './CatalogPagination.vue'
 import {routePage, samePageSet} from './pagination'
 import {user} from "./session"
 import ReadBadge from './ReadBadge.vue'
+import SortNote from './SortNote.vue'
 import ShelfSort from './ShelfSort.vue'
 import { Pencil} from '@lucide/vue'
 import ShelfMode from './ShelfMode.vue'
@@ -157,7 +158,7 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
 <template v-else>
 <div ref="shelfGrid" class="grid" :class="{'shelf-ready':layoutReady}"><div class="volume-card" v-for="b in results" :key="b.id">
 <label class="cover-select"><input type="checkbox" v-model="selectedBooks" :value="b.id" :aria-label="'选择 '+b.title" :disabled="savingSelection"></label>
-<RouterLink class="card" @click.capture="rememberKeyboardLink" :to="{path:'/book/'+b.id, query:{list:route.query.readList, shelf:route.fullPath}}"><div class="card-cover"><img v-nearby-cover="coverURL(b)" alt=""><ReadBadge v-if="b.completed"/></div><strong class="card-title" :title="b.title">{{series ? seriesVolumeTitle(b) : b.title}}</strong><small class="card-meta"><span v-if="subtitles.get(b)" class="series-name" :title="subtitles.get(b)">{{subtitles.get(b)}}</span><span>{{subtitles.get(b) ? '· ' : ''}}{{b.pages}} 页</span></small></RouterLink></div></div>
+<RouterLink class="card" @click.capture="rememberKeyboardLink" :to="{path:'/book/'+b.id, query:{list:route.query.readList, shelf:route.fullPath}}"><div class="card-cover"><img v-nearby-cover="coverURL(b)" alt=""><ReadBadge v-if="b.completed"/></div><strong class="card-title" :title="b.title">{{series ? seriesVolumeTitle(b) : b.title}}</strong><small class="card-meta"><span v-if="subtitles.get(b)" class="series-name" :title="subtitles.get(b)">{{subtitles.get(b)}}</span><span>{{subtitles.get(b) ? '· ' : ''}}{{b.pages}} 页</span></small><SortNote :sort="sort" :item="b"/></RouterLink></div></div>
 <template v-if="!total">
   <EmptyShelfStatus :active="!!showScanStatus" fallback="没有找到书籍"/>
 </template>

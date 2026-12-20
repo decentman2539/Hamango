@@ -5,7 +5,7 @@ import {formatBytes, libraryPath} from './library'
 import {number, share, type LibraryStats} from './serverDashboard'
 
 const props = defineProps<{libraries:LibraryStats[]; totalBytes:number}>()
-const colors = ['#ffb454','#61d9bc','#a99bff','#70baff','#ff8597','#f5dc79','#72d5ef']
+const colors = ['var(--accent-hover)','var(--success)','var(--purple)','var(--info)','var(--favorite)','light-dark(#85661a,#f5dc79)','light-dark(#06778e,#72d5ef)']
 const focus = ref('')
 const rows = computed(() => {
   let offset = 0

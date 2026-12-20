@@ -272,6 +272,7 @@ type ShelfFilter struct {
 	Limit, Offset    int
 }
 type ShelfItem struct {
+	SortValue string `json:"sortValue,omitempty"`
 	Completed bool   `json:"completed,omitempty"`
 	Source    string `json:"source,omitempty"`
 	ID        string `json:"id"`
@@ -299,7 +300,23 @@ func libraryFilter(libraries []string) (string, []any) {
 
 var completedVolume = "EXISTS(SELECT 1 FROM progress r WHERE r.book_id=shelf.id AND r.user_id=? AND r.page>=" + lastPageSQL("shelf") + ")"
 
-const updatedTime = "julianday(coalesce((SELECT updated FROM source_metadata WHERE book_id=shelf.id),shelf.modified))"
+// The API returns the exact value used by ORDER BY. Dates with a time are
+// Unix milliseconds, release dates retain their original precision.
+func shelfSortValue(sort string) string {
+	switch sort {
+	case "oldest", "newest", "added-asc", "added-desc":
+		return "(SELECT added FROM discovery WHERE book_id=shelf.id)"
+	case "updated-asc", "updated-desc":
+		return "CAST(round(unixepoch(coalesce((SELECT updated FROM source_metadata WHERE book_id=shelf.id),shelf.modified),'subsec')*1000) AS INTEGER)"
+	case "release-asc", "release-desc":
+		return "nullif(shelf.release_date,'')"
+	case "read-asc", "read-desc":
+		return "nullif(p.read_at,0)"
+	case "file-size-asc", "file-size-desc":
+		return "(SELECT bytes FROM archive_analysis WHERE book_id=shelf.id)"
+	}
+	return ""
+}
 
 const defaultVolumeOrder = "library_id,series," + volumeOrder
 
@@ -315,34 +332,18 @@ func (s *Tags) Shelf(ctx context.Context, q ShelfFilter) (ShelfPage, error) {
 		order = "title,id"
 	case "title-desc":
 		order = "title DESC,id"
-	case "newest":
-		order = "(SELECT added FROM discovery WHERE book_id=shelf.id) DESC,title,id"
-	case "oldest":
-		order = "(SELECT added FROM discovery WHERE book_id=shelf.id),title,id"
-	case "release-asc":
-		order = "nullif(release_date,'') ASC NULLS LAST,title,id"
-	case "release-desc":
-		order = "nullif(release_date,'') DESC NULLS LAST,title,id"
+	case "newest", "release-desc", "file-size-desc", "updated-desc", "read-desc":
+		order = "sort_value DESC NULLS LAST,title,id"
+	case "oldest", "release-asc", "file-size-asc", "updated-asc", "read-asc":
+		order = "sort_value ASC NULLS LAST,title,id"
 	case "file-name-asc":
 		order = "(SELECT file_name_key(relative) FROM archive_analysis WHERE book_id=shelf.id) ASC NULLS LAST,title,id"
 	case "file-name-desc":
 		order = "(SELECT file_name_key(relative) FROM archive_analysis WHERE book_id=shelf.id) DESC NULLS LAST,title,id"
-	case "file-size-asc":
-		order = "(SELECT bytes FROM archive_analysis WHERE book_id=shelf.id) ASC NULLS LAST,title,id"
-	case "file-size-desc":
-		order = "(SELECT bytes FROM archive_analysis WHERE book_id=shelf.id) DESC NULLS LAST,title,id"
 	case "pages-asc":
 		order = "pages,title,id"
 	case "pages-desc":
 		order = "pages DESC,title,id"
-	case "updated-asc":
-		order = updatedTime + " ASC NULLS LAST,title,id"
-	case "updated-desc":
-		order = updatedTime + " DESC NULLS LAST,title,id"
-	case "read-asc":
-		order = "nullif(p.read_at,0) ASC NULLS LAST,title,id"
-	case "read-desc":
-		order = "nullif(p.read_at,0) DESC NULLS LAST,title,id"
 	default:
 		return result, ErrShelfSort
 	}
@@ -393,6 +394,11 @@ func queryShelfPage(ctx context.Context, tx *sql.Tx, q ShelfFilter, selection sh
 	columns := cardColumns + "," + completed
 	var b ShelfItem
 	dest := []any{&b.ID, &b.LibraryID, &b.Title, &b.Series, &b.Pages, &b.Modified, &b.Completed}
+	var sortValue sql.NullString
+	if expr := shelfSortValue(q.Sort); expr != "" {
+		columns += "," + expr + " AS sort_value"
+		dest = append(dest, &sortValue)
+	}
 	if len(q.Sources) > 0 {
 		columns += ",matched.path_source"
 		dest = append(dest, &b.Source)
@@ -406,6 +412,7 @@ func queryShelfPage(ctx context.Context, tx *sql.Tx, q ShelfFilter, selection sh
 		if err := rows.Scan(dest...); err != nil {
 			return result, err
 		}
+		b.SortValue = sortValue.String
 		result.Items = append(result.Items, b)
 	}
 	return result, rows.Err()

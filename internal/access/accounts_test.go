@@ -242,3 +242,65 @@ func accountsDB(t *testing.T) *sql.DB {
 	}
 	return db
 }
+
+func TestUpgradeAndSuspendReader(t *testing.T) {
+	db := accountsDB(t)
+	if _, err := db.Exec(`CREATE TABLE users(id INTEGER PRIMARY KEY,email TEXT UNIQUE NOT NULL,password BLOB NOT NULL,admin INTEGER NOT NULL,download INTEGER NOT NULL DEFAULT 1);
+INSERT INTO users VALUES(7,'admin@example.test',x'01',1,1),(8,'legacy@example.test',x'02',0,0)`); err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err = New(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	readers, err := a.Readers()
+	if err != nil || len(readers) != 1 || readers[0].ID != 8 || readers[0].Download || readers[0].Disabled {
+		t.Fatal(readers, err)
+	}
+	if err := a.ResetReaderPassword(8, "test password"); err != nil {
+		t.Fatal(err)
+	}
+	login := func() (string, error) { return a.Login("legacy@example.test", "test password") }
+	token, err := login()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := a.CreateKey(8, "device")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.SetDisabled(7, true); err != sql.ErrNoRows {
+		t.Fatal(err)
+	}
+	if err := a.SetDisabled(8, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Resolve(token); err == nil {
+		t.Fatal("session survived")
+	}
+	if _, err := login(); err == nil {
+		t.Fatal("login while disabled")
+	}
+	if _, err := a.ResolveKey(key.Secret); err == nil {
+		t.Fatal("key while disabled")
+	}
+	if _, err := a.CreateKey(8, "other"); err == nil {
+		t.Fatal("created key while disabled")
+	}
+	if err := a.SetDisabled(8, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.Resolve(token); err == nil {
+		t.Fatal("session resurrected")
+	}
+	if _, err := login(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.ResolveKey(key.Secret); err != nil {
+		t.Fatal(err)
+	}
+}

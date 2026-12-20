@@ -11,6 +11,7 @@ import {accountError, connectionError, user} from './session'
 type Reader = {
   id: number
   email: string
+  disabled?: boolean
   download?: boolean
   permissions?: Record<string, boolean>
 }
@@ -122,6 +123,36 @@ async function toggleDownload(reader: Reader, event: Event) {
   }
 }
 
+type ReaderAction = '停用'|'启用'|'删除'
+const action = ref<{reader:Reader; name:ReaderAction}>()
+const failure = ref('')
+function ask(reader:Reader,name:ReaderAction) {
+  failure.value = ''
+  action.value = {reader,name}
+}
+async function confirmAction() {
+  if (!action.value || busyKey.value) return
+  const {reader,name} = action.value
+  busyKey.value = String(reader.id)
+  failure.value = ''
+  try {
+    const url = '/api/readers/'+reader.id
+    const disabled = name === '停用'
+    const res = name === '删除'
+      ? await fetch(url,{method:'DELETE'})
+      : await fetch(url+'/disabled',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify(disabled)})
+    if (!res.ok) throw Error()
+    if (name === '删除') readers.value = readers.value.filter(r => r.id !== reader.id)
+    else reader.disabled = disabled
+    action.value = undefined
+    message.value = '读者已'+name
+  } catch {
+    failure.value = name+'失败，请重试'
+  } finally {
+    busyKey.value = ''
+  }
+}
+
 onMounted(loadReaders)
 </script>
 
@@ -132,7 +163,7 @@ onMounted(loadReaders)
       <div class="users-toolbar">
         <LoadingIndicator v-if="loading && !readers.length" inline label="正在加载用户"/>
         <div v-else class="users-count">{{ 1 + readers.length }} 位用户</div>
-        <button type="button" class="primary" @click="showAddModal = true; addError = ''">
+        <button type="button" class="primary" :disabled="!!busyKey || loading" @click="showAddModal = true; addError = ''">
           <Plus :size="16" aria-hidden="true"/>
           添加读者
         </button>
@@ -159,13 +190,15 @@ onMounted(loadReaders)
               <td class="access">
                 <ReaderLibrarySelect :model-value="libraries.map(library => library.id)" :label="user.email" disabled/>
               </td>
-              <td class="muted download">允许</td>
+              <td class="download">
+                <label class="check-pill"><input type="checkbox" :aria-label="user.email + ' 下载权限'" checked disabled>允许</label>
+              </td>
               <td class="muted placeholder">—</td>
             </tr>
             <!-- Readers -->
             <tr v-for="r in readers" :key="r.id">
               <td class="user-email">{{ r.email }}</td>
-              <td><span class="role-badge role-reader">读者</span></td>
+              <td><span class="role-badge role-reader" :class="{inactive:r.disabled}">{{ r.disabled ? '已停用' : '读者' }}</span></td>
               <td class="access">
                 <ReaderLibrarySelect :model-value="selectedLibraries(r)" :label="r.email"
                   :busy="busyKey === `${r.id}:libraries`" :disabled="!!busyKey && busyKey !== `${r.id}:libraries`"
@@ -183,8 +216,12 @@ onMounted(loadReaders)
                   <span>{{ r.download ? '允许' : '禁止' }}</span>
                 </label>
               </td>
-              <td>
-                <button type="button" class="btn-xs" @click="resetTarget = r">重置密码</button>
+              <td class="manage">
+                <div>
+                  <button class="btn-xs" :disabled="!!busyKey" @click="resetTarget = r">重置密码</button>
+                  <button class="btn-xs" :disabled="!!busyKey" @click="ask(r,r.disabled?'启用':'停用')">{{ r.disabled?'启用':'停用' }}</button>
+                  <button class="btn-xs danger" :disabled="!!busyKey" @click="ask(r,'删除')">删除</button>
+                </div>
               </td>
             </tr>
           </tbody>
@@ -214,6 +251,20 @@ onMounted(loadReaders)
         </form>
       </AdminDialog>
     </Teleport>
+
+    <AdminDialog v-if="action" :title="action.name+'读者'" :busy="!!busyKey" @dismiss="action=undefined">
+      <div class="modal-body">
+        <strong>{{action.reader.email}}</strong>
+        <p v-if="action.name==='删除'">永久删除此账号及其密钥、书库授权、阅读进度、偏好、收藏和稍后阅读。此操作无法撤销。</p>
+        <p v-else-if="action.name==='停用'">立即退出所有设备并暂停密钥访问。书库授权和个人记录会保留。</p>
+        <p v-else>恢复登录和原有密钥的访问权限。读者需要重新登录。</p>
+        <p v-if="failure" role="alert">{{failure}}</p>
+      </div>
+      <div class="modal-footer">
+        <button autofocus :disabled="!!busyKey" @click="action=undefined">取消</button>
+        <button :class="action.name==='删除'?'danger':'primary'" :disabled="!!busyKey" @click="confirmAction">确认{{action.name}}</button>
+      </div>
+    </AdminDialog>
 
     <!-- Reset Reader Password Modal -->
     <Teleport to="body">
@@ -304,7 +355,7 @@ onMounted(loadReaders)
   color: var(--accent-hover);
 }
 .role-reader {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--bg-hover);
   color: var(--text-secondary);
 }
 
@@ -332,7 +383,11 @@ onMounted(loadReaders)
   font-size: 12.5px;
 }
 
-@container (max-width: 720px) {
+.manage div {display:flex; flex-wrap:wrap; gap:6px}
+.danger,.inactive {color:var(--danger)}
+.inactive {white-space:nowrap;background:color-mix(in srgb,var(--danger) 10%,transparent)}
+.check-pill:has(:disabled) {cursor:default}
+@container (max-width: 800px) {
   .users-table, .users-table tbody { display: block; }
   .users-table thead {
     position: absolute;
@@ -361,6 +416,7 @@ onMounted(loadReaders)
   .access::before { content: '可访问书库'; }
   .download::before { content: '下载权限'; }
   .placeholder { display: none; }
+  .manage {grid-column:1 / -1}
   .btn-xs { min-height: 40px; }
 }
 

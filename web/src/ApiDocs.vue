@@ -200,10 +200,10 @@ function curl(op:Endpoint) {
 .operation-list button:hover {background:var(--bg-hover)}
 .operation-list button[aria-pressed=true] {background:var(--accent-soft);box-shadow:inset 3px 0 var(--accent)}
 .operation-list code {display:block;font-size:12px;color:var(--text-secondary);overflow-wrap:anywhere;margin-top:3px}
-.verb {font:bold 11px/21px monospace;border-radius:5px;text-align:center;min-width:54px;color:#8cbeff;background:#7daaff18}
-.verb[data-verb=GET] {color:#72ddbc;background:#42dba418}
-.verb[data-verb=DELETE] {color:#fb9494;background:#f871711a}
-.verb[data-verb=PUT],.verb[data-verb=PATCH] {color:#ffcc7a;background:var(--accent-soft)}
+.verb {font:bold 11px/21px monospace;border-radius:5px;text-align:center;min-width:54px;color:var(--info);background:#7daaff18}
+.verb[data-verb=GET] {color:var(--success);background:#42dba418}
+.verb[data-verb=DELETE] {color:var(--error);background:#f871711a}
+.verb[data-verb=PUT],.verb[data-verb=PATCH] {color:var(--accent-hover);background:var(--accent-soft)}
 .operation {padding:20px;overflow-wrap:anywhere;font-size:13px}
 .operation-title {justify-content:space-between}
 .operation-title h3 {font-size:17px;margin:0}
@@ -214,7 +214,7 @@ function curl(op:Endpoint) {
 .operation p code {color:var(--text-primary)}
 .example {display:grid;align-items:center;grid-template-columns:1fr auto;padding:7px 10px 12px 14px;background:var(--bg-canvas);border-radius:var(--radius-md)}
 .response-sample {background:var(--bg-canvas);padding:12px 14px;border-radius:var(--radius-md)}
-.example pre,.response-sample {grid-column:1/-1;white-space:pre-wrap;margin:8px 0 0;color:#b3d8ee;min-width:0;line-height:1.65;user-select:all}
+.example pre,.response-sample {grid-column:1/-1;white-space:pre-wrap;margin:8px 0 0;color:var(--text-secondary);min-width:0;line-height:1.65;user-select:all}
 .operation h4 {margin:18px 0 6px;font-size:14px}
 .param,.response {display:grid;gap:8px;grid-template-columns:minmax(108px,23%) 96px minmax(0,1fr);padding:7px 0;border-top:1px solid var(--border-subtle);color:var(--text-secondary)}
 .param code,.response .success {color:var(--text-primary)}

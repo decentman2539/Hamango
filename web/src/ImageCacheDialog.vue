@@ -171,7 +171,7 @@ select {width:100%; max-width:none; padding:8px}
 .confirm p {text-align:left; margin-bottom:8px}
 .confirm button + button {margin-left:8px}
 p {margin:0; line-height:1.5}
-.failure {color:#fca5a5}
+.failure {color:var(--error)}
 @media (max-width:400px) {
   .cache {padding:10px 12px 14px; font-size:12px}
   .controls button {padding:8px 10px}

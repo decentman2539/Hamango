@@ -31,6 +31,8 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | 位置 | 负责的规则与数据 | 谁来调用 |
 | --- | --- | --- |
 | `internal/observability/` | 结构化日志、请求号、静态路由、响应计量、错误分类与栈、限流、分钟汇总、接口与密钥历史和进程采样 | cmd 启停日志和进程采样并包住 HTTP 服务。httpapi、scan、catalog、archive、reader 在已有处理入口报告结果和计时。该包不调用业务模块。cmd 注入 SQLite 连接，activity.go 管理自有的 api_traffic、api_traffic_latency 和 api_key_calls 表。latency.go 统一日志和看板的分位估计。TrackProcess 读取主库连接池 Stats 与进程计数，不查业务表 |
+| `web/src/ThemeSwitch.vue`、`SidebarResize.vue`、`App.vue` | 日月按钮与系统外观、主导航宽度 | Vite 在两个 HTML 入口首绘前应用本机主题；style.css 提供共用颜色和布局，App 调用按钮与分隔条。正文背景沿用阅读偏好。 |
+| `web/src/SortNote.vue`、`ResumeCard.vue`、`nearbyCover.ts` | 补充排序值，分开详情和续读，按视口启动封面和详情缩略图 | Shelf 和 SeriesBrowser 用 catalog 的 shelfSortValue 返回值。Dashboard 在主页与历史共用 ResumeCard，RecentCards 先查完整的最近批次。BookPreviews 通过 PageThumbnail 观察内外滚动区。 |
 | `web/src/ServerDashboard.vue`、`serverDashboard.ts`、`internal/httpapi/server_dashboard.go` | 管理员服务器看板。LibraryDistribution、ServerResources、ServerTraffic 和 ServerTasks 展示同一份快照 | Vue 在可见时轮询。httpapi 鉴权后读取 catalog.LibraryStats、scan.Jobs.RecentSummaries、reader.Covers.CacheStatus 和 observability 的进程与路由统计。仅管理员快照附书库路径。ServerTraffic 选择统计范围，activityTime.ts 将本地日期转成 Unix 毫秒区间，observability.ReadTraffic 从自然分钟汇总计算各列。提前拒绝请求通过 observability.TraceRejectedRoute 查注册模板。 |
 | `internal/catalog/index_memory.go`、`internal/reader/reading_image.go`、`internal/observability/process_linux.go` | 索引与缓存的估算用量，进程常驻内存的实测构成 | catalog 在书目、标签与推荐索引发布时维护用量，Library.IndexMemory 读取已发布数值。reader.Covers.MemoryCache 复用图片缓冲区容量与 archive.IdleIndexBytes。observability 每 10 秒采集进程映射，独立于看板请求。 |
 | `web/src/diagnostics.ts`、`internal/httpapi/diagnostics.go` | 同源资源加载和分页阅读中每张图片解码的异常、慢样本 | main 和 ComicPage 采样，已登录接口校验类别、时间和请求号，再写入诊断日志。 |
@@ -79,7 +81,7 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `web/src/ApiKeys.vue`、`KeyHistory.vue`、`CopyButton.vue`、`internal/httpapi/api_keys.go` | 设备密钥和客户端连接地址 | 登录会话管理当前账号密钥，access 验证散列。httpapi 在密钥认证成功后传递账号与密钥编号。observability 在 HTTP 请求结束时按模板批量记录，按账号和时间查询，支持撤销后回查。KeyHistory 复用 activityTime.ts 计算日期区间。通用复制按钮处理公开地址和示例。一次性密钥只保留在当前页面的创建结果中 |
 | `internal/httpapi/book_navigation.go`、`shelf.go` | 正文页、同卷版本、书架与阅读历史的分页输出 | 调用 catalog 的 BodyPages、Editions、Shelf 和 ReadingCards。版本和推荐复用可读范围内的聚簇，元数据展开仅批量查当页标签。按路径查询由 shelfSelection 从 volume_identity 的库号和路径索引查在线书架，标签仅筛选命中卷册。HTTP 逐卷核对查询时的路径与 Library.Lookup。 |
 | `web/src/Users.vue`、`ReaderLibrarySelect.vue`、`internal/access/libraries.go` | 读者书库权限与可搜索的多选下拉框 | Users 计算授权差量，经 httpapi 的 PATCH 一次提交。access 在单次事务中验证读者和每个库号并写入。管理员固定拥有全部权限。 |
-| `internal/access/` | 用户身份和可访问的书库范围 | 需要鉴权的入口从这里取得范围，再传给业务查询 |
+| `internal/access/` | 用户身份、停用状态和可访问的书库范围 | 鉴权入口统一检查会话和密钥。Users 通过 httpapi 的管理员路由停用、恢复或删除读者；DeleteReader 负责事务，reader 和 catalog 分别清除个人进度与标记。 |
 | `internal/httpapi/`、`cmd/<命令>/` | HTTP 参数、响应与错误映射，程序装配和命令行参数 | 把请求交给业务包。基准命令直接调用被测查询，另测 HTTP 开销 |
 | `web/` | 书架、筛选 URL、浏览器列表缓存与滚动恢复 | 页面共享筛选状态和 API 调用入口，按用户和书库隔离缓存 |
 | `web/src/MixedSearch.vue`、`shelfFilters.ts` | 顶栏和合集搜索共用输入草稿、键盘操作与标签联想。路由保存已提交的文本、包含和排除项 | ShelfFilters 与顶栏共用标签范围、选中规则和候选请求。Shelf、SeriesBrowser 和 Search 共用筛选参数，catalog 在分页前取交集。 |

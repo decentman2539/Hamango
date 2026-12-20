@@ -1,4 +1,5 @@
 import type {ObjectDirective} from 'vue'
+import {cancelImage} from './cancelImage'
 
 function settled(event: Event) {
   const image = event.currentTarget as HTMLImageElement
@@ -17,6 +18,21 @@ export const vImagePlaceholder: ObjectDirective<HTMLImageElement> = {
     image.removeEventListener('load', settled)
     image.removeEventListener('error', settled)
   }
+}
+
+// Native lazy loading can fetch the entire overscan row of a nested
+// scroller. Wait for the thumbnail to intersect both the strip and viewport.
+const previews = new IntersectionObserver(entries => {
+  for (const {target,isIntersecting} of entries) {
+    const image = target as HTMLImageElement
+    if (!isIntersecting || !image.isConnected) continue
+    previews.unobserve(image)
+    image.src = image.dataset.preview!
+  }
+})
+export const vNearbyPreview: ObjectDirective<HTMLImageElement> = {
+  mounted(image) { if (image.dataset.preview) previews.observe(image) },
+  unmounted(image) { previews.unobserve(image) }
 }
 
 function setCover(image: HTMLImageElement, url: string) {
@@ -39,8 +55,11 @@ const coverSizes = new ResizeObserver(entries => {
     }
     image.sizes = Math.ceil(entry.contentRect.width) + 'px'
   }
-  for (const image of visible) {
+  // Reserve high priority for the first covers; the rest can share the
+  // browser's normal queue without crowding navigation and page requests.
+  for (const [i,image] of visible.entries()) {
     nearbyCovers.unobserve(image)
+    if (i < 2 && !image.hasAttribute('fetchpriority')) image.fetchPriority = 'high'
     setCover(image, image.dataset.cover!)
   }
 })
@@ -50,6 +69,8 @@ const nearbyCovers = new IntersectionObserver(entries => {
     const image = entry.target as HTMLImageElement
     if (image.hasAttribute('src') || !entry.boundingClientRect.width) continue
     image.sizes = Math.ceil(entry.boundingClientRect.width) + 'px'
+    const box = entry.boundingClientRect
+    if (box.bottom <= 0 || box.top >= innerHeight) image.fetchPriority = 'low'
     setCover(image, image.dataset.cover!)
     nearbyCovers.unobserve(image)
   }
@@ -69,5 +90,6 @@ export const vNearbyCover: ObjectDirective<HTMLImageElement, string> = {
   unmounted(image) {
     nearbyCovers.unobserve(image)
     coverSizes.unobserve(image)
+    cancelImage(image)
   }
 }

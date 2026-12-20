@@ -185,7 +185,7 @@ function slowDetail(r:Traffic['routes'][number]) {
 <style scoped>
 .period {display:flex;align-items:center;flex-wrap:wrap;justify-content:flex-end;gap:6px 10px;min-width:0}
 .period select,.period input {width:auto;min-width:0;min-height:32px;padding:4px 8px;font-size:13px;border-radius:8px}
-.period input {color-scheme:dark}
+.period input {color-scheme:inherit}
 @container (max-width:480px) {
   .traffic .panel-heading {flex-wrap:wrap}
   .period {justify-content:flex-start}

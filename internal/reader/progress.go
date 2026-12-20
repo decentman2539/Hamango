@@ -223,3 +223,11 @@ func (p *Progress) RemoveOfflineProgress(tx *sql.Tx, ids string) error {
 	_, err := tx.Exec("DELETE FROM progress WHERE book_id IN (SELECT value FROM json_each(?))", ids)
 	return err
 }
+
+func RemoveReaderProgress(tx *sql.Tx, id int64) error {
+	if _, err := tx.Exec("DELETE FROM progress WHERE user_id=?", id); err != nil {
+		return err
+	}
+	_, err := tx.Exec("DELETE FROM reader_preferences WHERE user_id=?", id)
+	return err
+}

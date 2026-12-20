@@ -75,7 +75,7 @@ li>span {white-space:nowrap;}
 .done {color:var(--good);}
 .warning,.interrupted {color:var(--accent-hover);}
 .failed {color:var(--bad);}
-.running {color:#72baff;}
+.running {color:var(--info);}
 @container (max-width:360px) {
   li {gap:7px; font-size:12px;}
   .info,.meta {gap:6px;}

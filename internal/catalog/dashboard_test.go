@@ -218,3 +218,78 @@ func TestSeriesCoverSelectionAndFallback(t *testing.T) {
 	}
 	check(books[0].ID)
 }
+
+func TestRecentCardsCompleteBatchesAndScope(t *testing.T) {
+	store, err := OpenTags(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	if _, err = Load(t.TempDir(), store.db); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = reader.New(store.db); err != nil {
+		t.Fatal(err)
+	}
+	// The most recent library is inaccessible. The next batch is one
+	// series, with the first titles at the *end* of a timestamp tie.
+	if _, err = store.db.Exec(`WITH RECURSIVE volumes(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM volumes WHERE n<400)
+ INSERT INTO shelf(id,library_id,series,title,search,pages,modified)
+ SELECT printf('%03d',n),CASE WHEN n>250 THEN 'B0000002' ELSE 'A0000001' END,
+ CASE WHEN n<=20 THEN printf('S%02d',n) ELSE 'Moon' END, printf('%03d',500-n),'',10,'' FROM volumes;
+ INSERT INTO discovery SELECT id,CASE WHEN id>'250' THEN 3 WHEN id>'020' THEN 2 ELSE 1 END FROM shelf;`); err != nil {
+		t.Fatal(err)
+	}
+	check := func(libs []string, series bool, first, last string) {
+		t.Helper()
+		got, err := store.RecentCards(1, libs, series)
+		if err != nil || len(got) != 12 || got[0].ID != first || got[11].ID != last {
+			t.Fatalf("series=%t: %+v %v", series, got, err)
+		}
+	}
+	check([]string{testLibrary}, false, "250", "239")
+	check([]string{testLibrary}, true, "250", "011")
+	check([]string{testLibrary, testOtherLibrary}, true, "400", "010")
+	if got, err := store.RecentCards(1, nil, true); err != nil || len(got) > 0 {
+		t.Fatal(got, err)
+	}
+	if _, err = store.db.Exec("UPDATE discovery SET added=CAST(book_id AS INTEGER) WHERE book_id<='020'"); err != nil {
+		t.Fatal(err)
+	}
+	check([]string{testLibrary}, true, "020", "009")
+	check([]string{testLibrary}, false, "020", "009")
+}
+
+func BenchmarkRecentCards50k(b *testing.B) {
+	store, err := OpenTags(filepath.Join(b.TempDir(), "catalog.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer store.Close()
+	if _, err = Load(b.TempDir(), store.db); err != nil {
+		b.Fatal(err)
+	}
+	if _, err = reader.New(store.db); err != nil {
+		b.Fatal(err)
+	}
+	if _, err = store.db.Exec(`WITH RECURSIVE volumes(n) AS (SELECT 1 UNION ALL SELECT n+1 FROM volumes WHERE n<50000)
+ INSERT INTO shelf(id,library_id,series,title,search,pages,modified)
+ SELECT printf('%064d',n),'A0000001',printf('series %04d',n%3000),printf('title %05d',n),'',100,'' FROM volumes;
+ INSERT INTO discovery SELECT id,CAST(id AS INTEGER)/100 FROM shelf;`); err != nil {
+		b.Fatal(err)
+	}
+	for _, series := range []bool{false, true} {
+		name := "books"
+		if series {
+			name = "series"
+		}
+		b.Run(name, func(b *testing.B) {
+			for range b.N {
+				cards, err := store.RecentCards(1, []string{testLibrary}, series)
+				if err != nil || len(cards) != 12 {
+					b.Fatal(cards, err)
+				}
+			}
+		})
+	}
+}

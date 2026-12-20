@@ -31,14 +31,14 @@ func readPermissions(db *sql.DB, user int64) (map[string]bool, error) {
 }
 
 func (a *Accounts) Readers() ([]User, error) {
-	rows, err := a.db.Query("SELECT id,email,download FROM users WHERE admin=0 ORDER BY email")
+	rows, err := a.db.Query("SELECT id,email,download,disabled FROM users WHERE admin=0 ORDER BY email")
 	if err != nil {
 		return nil, err
 	}
 	var users = []User{}
 	for rows.Next() {
 		var user User
-		if err := rows.Scan(&user.ID, &user.Email, &user.Download); err != nil {
+		if err := rows.Scan(&user.ID, &user.Email, &user.Download, &user.Disabled); err != nil {
 			rows.Close()
 			return nil, err
 		}

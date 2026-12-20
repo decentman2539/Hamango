@@ -3,6 +3,10 @@ export function localDate(at = Date.now()) {
   const d = new Date(at)
   return [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')
 }
+export function localMinute(date:Date) {
+  const time = [date.getHours(),date.getMinutes()].map(n=>String(n).padStart(2,'0')).join(':')
+  return localDate(date.getTime())+' '+time
+}
 export function historyBounds() {
   const now = Date.now()
   return {min:localDate(now-90*86400000), max:localDate(now)}
