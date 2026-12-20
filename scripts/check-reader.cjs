@@ -4590,7 +4590,13 @@ with sqlite3.connect(sys.argv[1]) as db:
       await admin.waitForFunction(()=>document.querySelector('.strip-page').clientWidth>880)
       const zoomed = await width(first)
       assert(Math.abs(await first.evaluate(e=> (400-e.getBoundingClientRect().top)/e.getBoundingClientRect().height)-480/880)<0.004)
+      const longAPI = base+'/api/books/'+id('Long Strip')
+      const {fileVersion} = await (await admin.request.get(longAPI)).json()
+      assert((await admin.request.put(longAPI+'/ad-pages',{data:{fileVersion,previous:[],pages:[2]}})).ok())
+      const openingSizes = admin.waitForRequest(req=>req.url().startsWith(longAPI+'/page-sizes?'))
       await open('Long Strip')
+      const selection = new URL((await openingSizes).url()).searchParams.get('pages').split(',').map(Number)
+      assert.deepEqual(selection.slice(0,3),[1,3,4],'尺寸窗口按正文取样，使用原文件页码')
       await strip.getByAltText('第 1 页',{exact:true}).evaluate(e=>e.decode())
       assert(Math.abs(await width(first)-zoomed)<1)
       await admin.mouse.move(640,520)
@@ -4786,8 +4792,13 @@ with sqlite3.connect(sys.argv[1]) as db:
       const longBook = books.find(item => item.title === 'Long Strip')
       const longProgress = base+'/api/books/'+longBook.id+'/progress?location=true'
       const requested = new Set()
+      const sizesRequested = []
       admin.on('request', request => {
-        const pathname = new URL(request.url()).pathname
+        const {pathname,searchParams} = new URL(request.url())
+        if (pathname === '/api/books/'+longBook.id+'/page-sizes') {
+          const pages = searchParams.get('pages')
+          sizesRequested.push(pages ? pages.split(',').map(Number) : [])
+        }
         const prefix = '/api/books/'+longBook.id+'/pages/'
         if (pathname.startsWith(prefix)) requested.add(Number(pathname.slice(prefix.length)))
       })
@@ -4809,11 +4820,15 @@ with sqlite3.connect(sys.argv[1]) as db:
       const before = memory ? await chromePssKiB() : 0
       await admin.goto(base+'/#/book/'+longBook.id+'/read?incognito=true')
       await strip.getByAltText('第 1 页',{exact:true}).evaluate(img => img.decode())
+      assert.equal(sizesRequested.length,1)
+      assert(sizesRequested[0].includes(1) && sizesRequested[0].length<=16,'首屏不应读取整卷尺寸')
       const first = memory ? await chromePssKiB() : 0
       const showToolbar = admin.getByRole('button',{name:'显示工具栏',exact:true})
       if (await showToolbar.count()) await admin.mouse.click(160, 280)
       await admin.getByRole('slider',{name:'页码'}).fill('250')
       await strip.getByAltText('第 250 页',{exact:true}).evaluate(img => img.decode())
+      assert(sizesRequested.some(p=>p.includes(250)) && sizesRequested.every(p=>p.length>0 && p.length<=16 && !p.includes(150)),'远跳无需经过中间页')
+      assert(Math.abs(await strip.locator('[data-page="250"]').evaluate(e=>e.getBoundingClientRect().top-e.closest('.reader-stage').getBoundingClientRect().top))<2,'尺寸就绪后仍在目标页顶部')
       await strip.getByAltText('第 1 页',{exact:true}).waitFor({state:'detached'})
       assert(await strip.locator('img').count() <= 3)
       assert([...requested].every(page => page <= 2 || (page >= 249 && page <= 251)), [...requested].join(','))
@@ -4949,7 +4964,10 @@ with sqlite3.connect(sys.argv[1]) as db:
         await memory.detach()
       }
       const pageSlider = admin.getByRole('slider', {name:'页码'})
+      await admin.route(`**/api/books/${longBook.id}/page-sizes?*`, route => route.fulfill({json: []}), {times:1})
       await pageSlider.fill('270')
+      await admin.getByRole('alert').filter({hasText:'无法读取页面尺寸'}).waitFor()
+      await admin.getByRole('button', {name:'重试', exact:true}).click()
       await strip.getByAltText('第 270 页', {exact:true}).evaluate(img => img.decode())
       assert.equal(await pageSlider.inputValue(), '270', '跳到矮页后仍应显示该页的页码')
       await admin.locator('.reader-stage').evaluate(stage => {

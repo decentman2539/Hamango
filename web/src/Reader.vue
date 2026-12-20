@@ -4,7 +4,7 @@ import PageExplorer from './PageExplorer.vue'
 import PageSlider from './PageSlider.vue'
 import ComicPage from './ComicPage.vue'
 import {X, ChevronLeft, ChevronRight, SkipBack, SkipForward, Images, Keyboard, Maximize, Minimize, Settings2, EyeOff} from '@lucide/vue'
-import {computed,nextTick,ref,watch,onMounted,onUnmounted} from 'vue'
+import {computed,nextTick,ref,shallowRef,watch,onMounted,onUnmounted} from 'vue'
 import {onBeforeRouteLeave,onBeforeRouteUpdate,useRoute,useRouter,type RouteLocationRaw} from 'vue-router'
 import {useShelfReturn} from './shelfScroll'
 import Webtoon from './Webtoon.vue'
@@ -288,10 +288,10 @@ const isPDF = computed(() => detail.value?.format === 'pdf')
 const continuous = computed(() => !isEpub.value && readingLayout.value === 'webtoon')
 const largeBook = computed(() => !!book.value?.pages && book.value.bytes >= book.value.pages * 4 * 1024 * 1024)
 const {quality, current, next, limited, prefetch} = useReadingQuality(pageURL, largeBook)
-const supportsQuality = computed(() => detail.value?.format === 'zip')
+const isZip = computed(() => detail.value?.format === 'zip')
 const originalScale = computed(() => (continuous.value ? preferences.value.continuousScale : preferences.value.scale) === 'original')
 function qualityQuery(mode:typeof current.value) {
-  if (!supportsQuality.value || originalScale.value || mode === 'original') return ''
+  if (!isZip.value || originalScale.value || mode === 'original') return ''
   return '&quality=' + mode
 }
 const variant = computed(() => qualityQuery(current.value))
@@ -301,12 +301,8 @@ const vertical = computed(() => !isEpub.value && !continuous.value && readingDir
 const horizontalDirection = computed(() => readingDirection.value === 'rtl' ? 'rtl' : 'ltr')
 const doublePage = computed(() => !isEpub.value && ['cover', 'paired'].includes(readingLayout.value))
 const needsSizes = computed(() => doublePage.value || continuous.value)
-const allSizes = ref<{width:number; height:number}[]>()
-const pageSizes = computed(()=>{
-  const sizes=allSizes.value
-  if(!sizes || !order.value.key) return sizes
-  return Array.from({length:order.value.count},(_,i)=>sizes[order.value.physical(i+1)-1]!)
-})
+type PageSize = {width:number; height:number}
+const pageSizes = shallowRef<(PageSize | undefined)[]>()
 const webtoon = ref<InstanceType<typeof Webtoon>>()
 const zoom = useReaderZoom(stage,computed(()=>book.value?.id),stripBook,()=>webtoon.value?.zoomed())
 const zoomable = computed(()=>canRender.value && !isEpub.value && !pageFailed.value)
@@ -314,25 +310,61 @@ function goToPage(page:number) {
   if (continuous.value) webtoon.value?.jump(page)
   else n.value = page
 }
-const orientationFailed = ref(false)
+const sizeError = ref(false)
+// A failed look-ahead must not take away a page already on screen.
+const orientationFailed = computed(() => sizeError.value && !pageSizes.value?.[n.value-1])
 const orientationAttempt = ref(0)
-watch([() => book.value?.id, () => book.value?.pages, fileVersion, needsSizes, orientationAttempt],
-  async ([id, count, version, enabled], _, cleanup) => {
-    allSizes.value = undefined
-    orientationFailed.value = false
-    if (!id || !enabled) return
-    const request = new AbortController()
-    cleanup(() => request.abort())
-    try {
-      const response = await fetch(`/api/books/${id}/page-sizes?v=${version}`, {signal: request.signal})
-      if (!response.ok) throw Error()
-      const pages: {width: number; height: number}[] = await response.json()
-      if (pages.length !== count) throw Error()
-      if (!request.signal.aborted) allSizes.value = pages
-    } catch {
-      if (!request.signal.aborted) orientationFailed.value = true
-    }
-  }, {immediate: true})
+// ZIP entries support random access. Spreads need all preceding orientations;
+// a solid archive or PDF is better read in one pass.
+const sizeBlock = 8
+const sizeMode = computed(() => {
+  if (!needsSizes.value || !ready.value || preferencesState.value === 'loading') return
+  return continuous.value && isZip.value && (book.value?.pages ?? 0) > 2*sizeBlock ? 'window' : 'full'
+})
+watch([() => book.value?.id, () => book.value?.pages, fileVersion, sizeMode, () => order.value.key, orientationAttempt],
+  ([id, count, version, mode], _, cleanup) => {
+    pageSizes.value = undefined
+    sizeError.value = false
+    if (!id || !count || !mode) return
+    const visible = order.value
+    const url = `/api/books/${id}/page-sizes?v=${version}`
+    // Overlap each block on both sides so normal scrolling can
+    // continue during a fetch. A distant jump only needs its own block.
+    const blockStart = () => mode === 'full' ? 0 : Math.floor((n.value-1)/sizeBlock)*sizeBlock
+    const stop = watch(blockStart, async (start, _, cancel) => {
+      sizeError.value = false
+      const sizes = pageSizes.value ?? Array<PageSize | undefined>(visible.count)
+      const missing:number[] = []
+      if (mode === 'window') {
+        const margin = sizeBlock / 2
+        const end = Math.min(visible.count, start + sizeBlock + margin)
+        for (let i=Math.max(0, start-margin); i<end; i++) {
+          if (!sizes[i]) missing.push(i)
+        }
+        if (!missing.length) return
+      }
+      const selection = missing.map(i => visible.physical(i+1))
+      const request = new AbortController()
+      cancel(() => request.abort())
+      try {
+        const response = await fetch(url + (selection.length ? '&pages='+selection.join(',') : ''), {signal:request.signal})
+        if (!response.ok) throw Error()
+        const pages:PageSize[] = await response.json()
+        if (request.signal.aborted) return
+        if (pages.length !== (selection.length || count)) throw Error()
+        if (mode === 'full') {
+          pageSizes.value = visible.key ? Array.from({length:visible.count}, (_,i)=>pages[visible.physical(i+1)-1]) : pages
+        } else {
+          const updated = sizes.slice()
+          missing.forEach((i,j)=>{ updated[i] = pages[j] })
+          pageSizes.value = updated
+        }
+      } catch {
+        if (!request.signal.aborted) sizeError.value = true
+      }
+    }, {immediate:true})
+    cleanup(stop)
+  }, {immediate:true})
 
 const canRender = computed(() => ready.value && preferencesState.value !== 'loading' && (!needsSizes.value || pageSizes.value !== undefined))
 const stripNotice = ref(false)
@@ -344,8 +376,8 @@ watch(() => canRender.value && autoStrip.value && preferencesState.value === 're
 })
 interface Spread {first: number; last: number; blank?: 'before' | 'after'}
 const spreadByPage = computed(() => {
-  const pages = pageSizes.value?.map(({width, height}) => width <= 0 || height <= 0 || width > height)
-  if (!doublePage.value || !pages) return []
+  if (!doublePage.value || !pageSizes.value) return []
+  const pages = pageSizes.value.map(size => !size || size.width <= 0 || size.height <= 0 || size.width > size.height)
   const groups: Spread[] = []
   const cover = readingLayout.value === 'cover'
   for (let first = 1; first <= pages.length;) {
@@ -869,7 +901,7 @@ onUnmounted(() => {
               <option v-if="!isEpub" value="vertical">竖向翻页</option>
             </select>
           </label>
-          <label v-if="supportsQuality">阅读画质
+          <label v-if="isZip">阅读画质
             <select v-model="quality" :disabled="originalScale">
               <option value="auto">自动</option><option value="save">省流</option><option value="original">原图</option>
             </select>

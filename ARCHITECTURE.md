@@ -24,7 +24,7 @@ catalog.FileChanges 合并启动、添加书库、扫描发布和管理员请求
 
 主库保存书目、用户上传的图片、候选图和手动选择。reader.NewCoversWithReader 使用主库读池核对选择，并为可重建图片管理独立 SQLite 文件和连接。服务关闭时由 Covers.Close 释放图片连接。图片清单与实体在同一缓存事务中发布。跨库只通过卷册 ID 和版本核对，原图始终从归档读取。
 
-ZIP/CBZ 的原图、尺寸、在线封面、预览和 Mihon 页列表共用 archive.OpenForReading。Linux 下按 archive.FileVersion 复用只读目录和完整尺寸。内页预览和预热通过 archive.WithReadingVersion 传入本次请求刚核对的路径与版本，有读者持有同版本文件时可直接借用。最后一个读者关闭文件，空闲索引按最近使用顺序淘汰。后台补封面走 archive.Open，不占阅读缓存。nativeimages 使用 zlib 流式解压 Deflate 条目，archive/zip 继续负责条目边界、长度与 CRC。
+ZIP/CBZ 的原图、尺寸、在线封面、预览和 Mihon 页列表共用 archive.OpenForReading。Linux 下按 archive.FileVersion 复用只读目录和完整尺寸。连续阅读长 ZIP 时，Reader 按正文页序分批请求原页尺寸，Webtoon 补齐尺寸时保持阅读位置。局部查询和条漫识别共用 SamplePageSizes，不写成全卷缓存。 内页预览和预热通过 archive.WithReadingVersion 传入本次请求刚核对的路径与版本，有读者持有同版本文件时可直接借用。最后一个读者关闭文件，空闲索引按最近使用顺序淘汰。后台补封面走 archive.Open，不占阅读缓存。nativeimages 使用 zlib 流式解压 Deflate 条目，archive/zip 继续负责条目边界、长度与 CRC。
 
 scan 分批读取文件属性。catalog 复用未变化的按库快照，首次分批发布前检查身份历史。archive.Analyze 与阅读共用 ZIP 条目筛选，扫描只计页数、取资料。catalog.archiveDigester 顺序计算整卷 SHA-256 时由 archive.KOReaderSamples 提取文档标识。
 
@@ -72,7 +72,7 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/catalog/work_match.go`、`collection_filter.go` | 推荐索引发布后由单个后台任务查各个标题和署名，复用首页起和合订本末卷附近的五页亮度指纹。按书库保存可验证的同作品关联。workCache 由 RunWorkMatching 独占，保留上次完整匹配的指纹、无署名候选和版本关系。可读版本的标签取并集，先筛选后分页 | cmd/hamango 将 reader.Covers.IndexPreviews 接到 Tags.RunWorkMatching。catalog 在窗口前后核对文件版本，reader 按窗口复用打开的归档，逐页释放计算资源。相同文件先用扫描摘要建立直接证据，再按权限选代表。后台和 HTTP 共用 reader.PageValidator。开头、内页和版本由 readWindows 统一调度，采样后批量写入 work_prints。work_series 和 recommendations 按当前权限调用 family，手动合集与目录合集共用标签规则。 |
 | `internal/catalog/libraries.go`、`web/src/Libraries.vue` | 书库增改和自动合集开关。library_roots 持久化设置，Library 在书目锁内发布排除范围，资格变更唤醒 RunIndexes | 管理员通过 POST /api/libraries 和 PATCH /api/libraries/{id} 设置 autoCollections。推荐快照仅为参与者生成作品键，workCandidates 从有键的书构建署名、摘要和页面证据。 |
 | `internal/catalog/work_series.go`、`manual_series.go`、`collections.go` | 自动合集随推荐索引更新。work_series 通过 lockWorks 校对书目版本并锁定已发布的推荐索引，按参与遍历的书库权限复用最多四份列表快照，书目和匹配结果发布时由 invalidateWorkLists 统一失效并递增 workVersion。会话与书目版本接口携带该值，前端只刷新自动合集、对应搜索行和推荐。手动合集复用有序书单的 SQLite 存储与版本检查。目录合集引用书库及目录系列 | HTTP 的 work-series、manual-series、collections 分别提供可见成员。Collections 和 Search 调用列表，CollectionEditor 分页选书或选目录。手动修改提交后更新推荐反查。 |
-| `internal/catalog/recommendation*.go` | 根据有效标题、创作者和分类标签维护内存倒排索引，按可读范围排序、合并版本，批量读取当前账号的完成状态 | cmd 在恢复在线书目后运行 Tags.RunIndexes，和启动复扫并行。首次推荐请求等候正在运行的标签预热，复用修订号一致的标签快照。图片匹配等待复扫结束。书目发布和元数据、标签编辑唤醒后台刷新。Detail 通过 `GET /api/books/{id}/recommendations` 调用 Tags.Recommendations，与后台共用构建入口。 |
+| `internal/catalog/recommendation*.go` | 根据有效标题、创作者和分类标签维护内存倒排索引，按可读范围排序、合并版本，批量读取当前账号的完成状态 | cmd 在恢复在线书目后运行 Tags.RunIndexes，和启动复扫并行。首次推荐请求等候正在运行的标签预热，复用修订号一致的标签快照。按可用 CPU 并行准备独立卷特征，按原书目顺序发布。图片匹配等待复扫结束。书目发布和元数据、标签编辑唤醒后台刷新。Detail 通过 `GET /api/books/{id}/recommendations` 调用 Tags.Recommendations，与后台共用构建入口。 |
 | `internal/catalog/ad_pages.go`、`internal/httpapi/ad_pages.go`、`web/src/bookDetail.ts` | 保存每本书确认的原始页号和文件版本，按已有采样给出其他书的广告建议 | HTTP 调用 Library 和 Tags。索引按正文窗口取原页，封面预热与交付共用 Library.CoverSource。详情、预览、封面选页和阅读器共用 pageOrder，保存书签前转换回原页。 |
 | `web/src/PageExplorer.vue`、`PageThumbnail.vue`、`previewWindow.ts` | 选页弹窗滚动定位当前页、长按多选和广告标记。详情和弹窗按可见行及上下各一行加载 | BookPreviews 和 PageExplorer 共用 previewWindow 与 PageThumbnail。每张图独立管理重试和取消 |
 | `web/src/Reader.vue`、`PageSlider.vue` | Reader 管理手势与页序，PageSlider 管理拖动期间的目标页、缩略图和取消 | 使用 Reader 的逻辑页到原页映射。释放后才调用 goToPage，浏览缩略图不写进度。 |

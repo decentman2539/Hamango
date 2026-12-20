@@ -45,7 +45,7 @@ journalctl --user -u hamango.service --since '1 hour ago' -o cat |
 
 `page.summary` 把已识别图片按 `variant` 分为 thumbnail、warm、original、png 和 save，属于路由流量的子集，不能与 `http.summary` 相加。慢请求先看 `file_check_ms`、`file_check_shared` 和 `file_version_unavailable`，再核对 `preview_read_ms`、`archive_ms`、`codec_ms`、`preview_write_ms`。同一请求中多页预热和复查的缓存耗时累加，同步写入与后台 `image.verify` 分开。
 
-已识别的页面图片取消且总耗时达到 500 ms 时，默认按 INFO 记录 `http.request`，结果仍为 `canceled`。同一路由的取消每分钟最多 10 条明细，超出部分看 `log.suppressed`，汇总仍计全部请求。更快的取消只在 debug 有明细。看板「慢请求 6（均已取消） 取消 12」表示 12 次取消中有 6 次达到阈值。跨旧数据时仅把已分类的慢取消当作下限。
+已识别的页面图片或页面尺寸请求取消且总耗时达到 500 ms 时，默认按 INFO 记录 `http.request`，结果仍为 `canceled`。同一路由的取消每分钟最多 10 条明细，超出部分看 `log.suppressed`，汇总仍计全部请求。更快的取消只在 debug 有明细。看板「慢请求 6（均已取消） 取消 12」表示 12 次取消中有 6 次达到阈值。跨旧数据时仅把已分类的慢取消当作下限。
 
 查等待先看 `queue_ms`（渲染名额或正在生成的同图），再看 `archive_ms`（ZIP 文件与目录获取，含等待目录、失败和取消）。其中 `archive_open_ms` 是尝试打开并核对文件的耗时，不能与外层耗时相加。`archive_hit` 表示命中目录索引，`archive_reused=true` 表示本次请求至少借用过一次同版本的活动文件。请求总耗时从服务端接收开始计算，无法据此判断客户端何时断开。
 
@@ -94,6 +94,7 @@ docker logs --since 1h Hamango 2>&1 |
 | 书架翻页慢 | 对照 `GET /api/books`、`GET /api/series` 的 `http.summary` 及浏览器 `catalog` 慢样本。翻页会取消上一次未完成的请求，滚动和编辑页码不触发分页请求。 |
 | 首次可见，重读预览失败 | `preview_pending=true` 表示本次仅交付临时图。按卷册和原页码查 `image.verify`，其中 `background` 区分后台校验和同步回退，`queue_us` 为等待时间，`duration_ms` 为校验耗时。校验失败时记录发起请求的 `request_id`、`book_id`、`page` 和错误类别。用 `select(.msg=="stage.summary" and .event=="image.verify")` 看分钟汇总。原有同步解码仍计入 `image.codec`。 |
 | 广告标记未生效或缺少建议 | 按请求号查 `PUT /api/books/{id}/ad-pages` 的 `save_ms` 和 `items`（提交的广告页总数），400 检查页码和是否还剩正文，409 核对文件版本或并发修改。按 `book_id` 关联卷册，后台发布检查 `index.recommendations`、`index.work_aliases` 和 `index.work_editions`，`index.work_page` 失败位置使用原页号。`GET /api/books/{id}/ad-suggestions` 的 `query_ms` 和 `items` 对应查询耗时和候选页数。无已采样的连续匹配时返回零条。常规请求看 `http.summary`。 |
+| 长卷打开或跳页慢 | 查 `GET /api/books/{id}/page-sizes` 的 `http.summary`，先区分 `slow_canceled`。慢请求或调试明细中，`items` 是本次请求页数，`pages` 是全卷页数，`sizes_ms` 包括打开归档、等待和读取尺寸，`archive_ms` 是其中打开 ZIP 的部分，另看 `json_ms`。不记录请求的页码列表，不计入图片 `page.summary`。 |
 | 两卷画面比对慢或漏页 | 查 `GET /api/books/{id}/similarity` 的 `http.summary` 及慢请求或调试 `http.request`。核对 `compare_ms`、命中 `items`、`failed_pages`、`left_cached` 和 `right_cached`（整卷指纹命中）。按 request_id 查 `image.codec`；取消查 canceled，409 为卷册变化，422 为页数超限，429 为运行名额已满。逐页明细只在授权响应中提供。 |
 | 自动合集的版本合并异常 | 在同轮 `index.work_aliases` 后查 `index.work_editions`。`families` 为包含至少两本的候选作品组数，`reused_families` 和 `reused_matches` 分别统计整组复用的组数和其中的直接相似对数。其余数量只计算重新比较的组。`pairs` 是其中页数接近的候选对数。`filtered_families` 统计完成指纹筛选的大组，`pruned_pairs` 是其中排除的书对数。`filter_fallbacks` 记录因指纹碰撞或候选过多而恢复完整比较的组数。小组直接比较，不计为回退。发布成功时，`pairs` 减去 `pruned_pairs` 是进入有序对齐的书对数。`adjusted_tails` 是本轮识别出公共附页并前移结尾的书本数，包含复用的组。`verified` 是进入最终核对的对数，`matches` 统计直接相似的书籍对。`cached` 和 `generated` 统计本阶段复用与新取的五页采样块，包含复用开头的指纹。`published` 表示本轮是否发布。检查 `duration_ms`、`failed_pages` 和同阶段第一条 `index.work_page`。 |
 | 采样失败后跟踪重试 | 长时间冷启动按分钟查看 index.work_progress 的 phase、checked_windows（本阶段尝试过的五页块数）、failed_pages 和 reused_pages（本阶段复用相邻块内已有页的次数）。后台缩略图出错时 image.codec 可按 book_id 对照。采样解码失败后，后台对不超过 32 MiB 的 ZIP 成员做独立校验。确认解压短读、坏压缩流、ZIP 格式或 CRC 损坏、空条目、主图扫描开始后缺少结束标记的 JPEG（内嵌缩略图的结束标记不算，incomplete image）或确定性解码上限时按缺页保存其余指纹，文件变化后重采。查同时间的 index.work_page、阶段汇总和 index.work_retry。attempt 从 1 开始，delay 为下一次尝试的等待时间。普通页面失败仅重试两次，数据库故障退避上限五分钟。新一轮书目变更可以打断等待。普通标签增量更新不再触发图片匹配。 |

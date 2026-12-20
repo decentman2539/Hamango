@@ -106,6 +106,25 @@ var jsonEncoders = sync.Pool{New: func() any {
 	return z
 }}
 
+func requestedSizePages(values []string, total int) ([]int, bool) {
+	if values == nil {
+		return nil, true
+	}
+	if len(values) != 1 || strings.Count(values[0], ",") >= 64 {
+		return nil, false
+	}
+	fields := strings.Split(values[0], ",")
+	pages := make([]int, len(fields))
+	for i, field := range fields {
+		n, ok := parsePage(field, total)
+		if !ok || i > 0 && n <= pages[i-1] {
+			return nil, false
+		}
+		pages[i] = n
+	}
+	return pages, true
+}
+
 func writePageSizes(w http.ResponseWriter, r *http.Request, pages []archive.PageSize) {
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, r, pages, len(pages) >= 40)

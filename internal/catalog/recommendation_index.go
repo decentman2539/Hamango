@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"maps"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -341,6 +342,30 @@ func (idx *recommendationIndex) publish(ctx context.Context, updates, retained [
 	return nil
 }
 
+// Only immutable startup inputs are shared. Keep the original order for
+// ranking ties and leave missing labels to the existing batched SQL lookup.
+func indexSnapshot(ctx context.Context, inputs []recommendationInput, labels map[string][]string, out []*indexedBook) {
+	workers := min(8, max(1, runtime.GOMAXPROCS(0)/2), (len(inputs)+1023)/1024)
+	var wg sync.WaitGroup
+	for worker := range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			end := (worker + 1) * len(inputs) / workers
+			for i := worker * len(inputs) / workers; i < end; i++ {
+				if ctx.Err() != nil {
+					return
+				}
+				if tags, ok := labels[inputs[i].id]; ok {
+					out[i] = indexRecommendation(inputs[i], tags)
+					out[i].sharedLabels = true
+				}
+			}
+		}()
+	}
+	wg.Wait()
+}
+
 func (s *Tags) buildRecommendations(ctx context.Context, lib *Library, reset bool, dirty map[string]bool) (rev uint64, resultErr error) {
 	started := time.Now()
 	idx := &s.recommendations
@@ -367,6 +392,9 @@ func (s *Tags) buildRecommendations(ctx context.Context, lib *Library, reset boo
 	}
 	const batch = 1024
 	updates := make([]*indexedBook, len(changed))
+	if len(labels) != 0 {
+		indexSnapshot(ctx, changed, labels, updates)
+	}
 	for offset := 0; offset < len(changed); offset += batch {
 		if err := ctx.Err(); err != nil {
 			return 0, err
@@ -374,9 +402,7 @@ func (s *Tags) buildRecommendations(ctx context.Context, lib *Library, reset boo
 		group := changed[offset:min(offset+batch, len(changed))]
 		var ids []string
 		for i, in := range group {
-			if tags, ok := labels[in.id]; ok {
-				updates[offset+i] = indexRecommendation(in, tags)
-				updates[offset+i].sharedLabels = true
+			if updates[offset+i] != nil {
 				reused++
 				continue
 			}

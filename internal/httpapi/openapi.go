@@ -149,6 +149,7 @@ func pathParam(path, name string) parameter {
 }
 
 var queryDescriptions = map[string]string{
+	"pages":    "用逗号分隔 1～64 个严格递增的原文件页码，从 1 开始，不可重复或越界。省略则返回全卷",
 	"other":    "另一本可读卷册的 ID，须与路径中的卷册不同",
 	"reader":   "1 附加条漫尺寸识别结果 webtoon",
 	"pageSize": "每页条数，1–" + strconv.Itoa(maxGridSize) + "，默认 " + strconv.Itoa(defaultGridSize) + "。连续翻页时保持此值一致",

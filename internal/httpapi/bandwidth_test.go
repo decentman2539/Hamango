@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"fmt"
 	"image"
 	"image/jpeg"
@@ -177,6 +178,40 @@ func TestReadingVariants(t *testing.T) {
 		}
 	})
 	t.Run("dimensions", func(t *testing.T) {
+		read := func(suffix string) []archive.PageSize {
+			t.Helper()
+			w := get("/page-sizes"+suffix, "", secret, "identity")
+			var sizes []archive.PageSize
+			if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &sizes) != nil {
+				t.Fatalf("dimension request %q failed: %d", suffix, w.Code)
+			}
+			return sizes
+		}
+		if got := read("?pages=1,4,100"); len(got) != 3 || got[0].Width != 1600 || got[1].Width != 3600 || got[2].Width != 200 {
+			t.Fatalf("wrong selected dimensions: %d entries", len(got))
+		}
+		var batch []string
+		for i := 1; i <= 64; i++ {
+			batch = append(batch, fmt.Sprint(i))
+		}
+		atLimit := strings.Join(batch, ",")
+		if len(read("?pages="+atLimit)) != 64 {
+			t.Fatal("missing dimensions at batch limit")
+		}
+		for _, bad := range []string{"", "0", "101", "1,,3", "2,2", "4,1", "2&pages=4", atLimit + ",65", "1%xx"} {
+			if w := get("/page-sizes?pages="+bad, "", secret, "identity"); w.Code != 400 {
+				t.Errorf("invalid pages %q: %d", bad, w.Code)
+			}
+		}
+		if w := get("/page-sizes?pages=1", "", "", "identity"); w.Code != http.StatusUnauthorized {
+			t.Fatalf("unauthenticated dimensions: %d", w.Code)
+		}
+		if got := read(""); len(got) != 100 || got[1].Width != 200 {
+			t.Fatal("sample polluted full dimensions")
+		}
+		if got := read("?pages=4,99"); len(got) != 2 || got[0].Height != 4800 || got[1].Height != 300 {
+			t.Fatal("wrong window from cached full dimensions")
+		}
 		plain := get("/page-sizes", "", secret, "gzip;q=0")
 		compressed := get("/page-sizes", "", secret, "gzip")
 		if compressed.Header().Get("Content-Encoding") != "gzip" || plain.Header().Get("Content-Encoding") != "" || compressed.Body.Len() >= plain.Body.Len() {

@@ -42,7 +42,7 @@ func describeCatalog(paths *apiPaths) {
 	g.add("GET "+bookPath+"pages", member, "正文页列表与缩略图", "page", nil, 200, "按正文分页，跳过广告页。读取图片、保存进度请使用 number 原文件页码。url、thumbnail 是相对地址，EPUB 无缩略图。total 为正文页数，fileVersion 为文件版本").example(object{"items": []object{{"number": 2, "url": "/api/books/BOOK_ID/pages/2", "thumbnail": "/api/books/BOOK_ID/pages/2?thumbnail=1"}}, "total": 1, "fileVersion": "FILE_VERSION"})
 	op := g.add("GET "+bookPath+"pages/{page}", member, "读取原页、缩略图或省流图", "thumbnail quality convert warm", nil, 200, "*/* | 原文件页码对应的图像或章节，支持 ETag 校验。渐进式 JPEG 的首轮缩略图在后台校验完成前返回 private, no-store，不带 ETag。校验失败后再次请求该页缩略图可能返回 500")
 	op["responses"].(object)["204"] = object{"description": "已处理预热请求"}
-	g.add("GET "+bookPath+"page-sizes", member, "获取原页尺寸", "", nil, 200, "按原页顺序返回尺寸数组，EPUB 除外")
+	g.add("GET "+bookPath+"page-sizes", member, "获取原页尺寸", "pages=1,3,4", nil, 200, "按所选原页顺序返回显示尺寸数组（width、height），省略 pages 返回全卷。非法页码或重复参数返回 400，EPUB 除外")
 	compare := g.add("GET "+bookPath+"similarity", member, "比对两卷的相似页面", "other!=BOOK_ID_2", nil, 200, "两卷均须可读，EPUB 除外。排除广告，按原页码有序一对一配对。与系列合集共用 16×16 亮度指纹，differentBits 不超过 42，单页 similarity=1−differentBits/256。pages 为正文数，comparable 排除低信息量 ignored 和读取失败 failed；coverage 为命中数除以本卷可比页数。整卷 similarity=2×命中数/双方可比页数之和，无可比页时为 0。")
 	compare.example(object{"left": object{"id": "BOOK_ID", "pages": 2, "comparable": 1, "coverage": 1.0, "ignored": []int{2}, "failed": []int{}}, "right": object{"id": "BOOK_ID_2", "pages": 4, "comparable": 3, "coverage": 0.3333333333333333, "ignored": []int{}, "failed": []int{4}}, "matched": 1, "similarity": 0.5, "matches": []object{{"page": 1, "otherPage": 2, "similarity": 0.96875, "differentBits": 8}}})
 	compare.conflict()

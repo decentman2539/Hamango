@@ -111,6 +111,24 @@ func TestQuickPageCancellationStaysQuiet(t *testing.T) {
 	}
 }
 
+func TestSlowSizeCancellation(t *testing.T) {
+	var out bytes.Buffer
+	stop := startTrafficTest(t, &out)
+	mux := NewMux()
+	mux.HandleFunc("GET /api/books/{id}/page-sizes", func(w http.ResponseWriter, r *http.Request) {
+		Note(r.Context(), slog.Int("items", 48))
+		w.(*response).start = time.Now().Add(-time.Second)
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	HTTP(mux).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/api/books/secret/page-sizes?pages=2,3", nil).WithContext(ctx))
+	stop()
+	got := records(t, &out, "http.request")
+	if len(got) != 1 || got[0]["result"] != "canceled" || got[0]["items"] != float64(48) || strings.Contains(out.String(), "secret") || len(records(t, &out, "page.summary")) != 0 {
+		t.Fatal(out.String())
+	}
+}
+
 func TestPageSummarySeparatesVariantsAndCanceled(t *testing.T) {
 	var out bytes.Buffer
 	stop := startTrafficTest(t, &out)

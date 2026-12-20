@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"hamango/internal/reader"
@@ -11,7 +12,7 @@ import (
 
 // Each volume has two very popular tags plus two more selective ones. Use
 // full-length IDs and include the final progress lookup in both warm cases.
-func recommendationSamples(b *testing.B, count int) (*Tags, *Library) {
+func recommendationSamples(b testing.TB, count int) (*Tags, *Library) {
 	b.Helper()
 	store, err := OpenTags(filepath.Join(b.TempDir(), "catalog.db"))
 	if err != nil {
@@ -52,6 +53,35 @@ func recommendationSamples(b *testing.B, count int) (*Tags, *Library) {
 		b.Fatalf("got %d books, want %d", len(lib.books), count)
 	}
 	return store, lib
+}
+
+func TestRecommendationBatchOrder(t *testing.T) {
+	store, lib := recommendationSamples(t, 2051)
+	ctx := context.Background()
+	if err := store.WarmTagIndex(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// One source has not reached the tag snapshot yet. Its neighbors must
+	// retain both their original slots and their own labels.
+	delete(lib.byID, lib.books[1024].ID)
+	lib.books[1024].ID = "new"
+	lib.byID["new"] = 1024
+	if err := store.WarmRecommendations(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	for slot, book := range lib.books {
+		b := store.recommendations.books[book.ID]
+		if b == nil || b.slot != slot {
+			t.Fatalf("missing or reordered slot %d", slot)
+		}
+		if book.ID == "new" {
+			if b.sharedLabels || len(b.labels) != 0 {
+				t.Fatal("source missing from snapshot inherited tags")
+			}
+		} else if !b.sharedLabels || !slices.Contains(b.tags, "male:"+book.ID[len(book.ID)-3:]) {
+			t.Fatalf("wrong tags for slot %d: %v", slot, b.tags)
+		}
+	}
 }
 
 func BenchmarkRecommendations50k(b *testing.B) {

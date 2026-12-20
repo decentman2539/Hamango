@@ -246,7 +246,7 @@ func (l *logger) finish(w *response, r *http.Request, t *trace, p any) {
 		result = "canceled"
 		// Keep ordinary navigation quiet. Slow page cancellations need the
 		// same stage timings as slow completions, with their own burst limit.
-		if d >= slow && t.variant != "" {
+		if d >= slow && (t.variant != "" || t.route == "GET /api/books/{id}/page-sizes") {
 			level = slog.LevelInfo
 		}
 	case p == http.ErrAbortHandler:

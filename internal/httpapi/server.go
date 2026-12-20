@@ -697,7 +697,25 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			http.NotFound(w, r)
 			return
 		}
-		pages, err := archive.PageSizes(r.Context(), book.Path, book.Pages)
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		selected, ok := requestedSizePages(query["pages"], book.Pages)
+		if err != nil || !ok {
+			http.Error(w, "请按升序指定 1 至 64 个不重复的原页码", http.StatusBadRequest)
+			return
+		}
+		start := time.Now()
+		var pages []archive.PageSize
+		items := book.Pages
+		if selected == nil {
+			pages, err = archive.PageSizes(r.Context(), book.Path, book.Pages)
+		} else {
+			items = len(selected)
+			pages, err = archive.SamplePageSizes(r.Context(), book.Path, book.Pages, selected, false)
+		}
+		obs.Note(r.Context(), obs.Elapsed("sizes_ms", start), slog.Int("items", items), slog.Int("pages", book.Pages))
+		if r.Context().Err() != nil {
+			return
+		}
 		if err != nil {
 			obs.Fail(w, err, "无法读取页面尺寸", http.StatusInternalServerError)
 			return

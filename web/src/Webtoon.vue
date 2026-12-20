@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import {computed, onMounted, onBeforeUnmount, reactive, ref, watch} from 'vue'
+import {computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch} from 'vue'
 import RenderedImage from './RenderedImage.vue'
 import {vCancelImage} from './cancelImage'
 
-const props = defineProps<{sizes: {width:number; height:number}[]; page:number; url:(page:number)=>string; pdf:boolean; limited:boolean; scale:'width'|'original'; gap:number; sidePadding:number}>()
+const props = defineProps<{sizes: ({width:number; height:number} | undefined)[]; page:number; url:(page:number)=>string; pdf:boolean; limited:boolean; scale:'width'|'original'; gap:number; sidePadding:number}>()
 const stripWidth = computed(() => {
   const fraction = (100 - 2 * props.sidePadding) / 100
   return `calc(min(${100 - 2 * props.sidePadding}%, ${880 * fraction}px) * var(--page-zoom))`
@@ -88,6 +88,20 @@ function stripImage(event: Event, page: number) {
   if (event.type === 'error') failed.add(page)
   else ready(page)
 }
+// Filling in pages above the viewport can move the reading line by many
+// screens. Measure before Vue patches the placeholders, then correct only
+// the remaining shift (the browser may already have anchored the page).
+watch(() => props.sizes, async (next, before) => {
+  const page = current
+  const target = strip.value?.children[page-1]
+  if (!stage || !target) return
+  const top = target.getBoundingClientRect().top
+  await nextTick()
+  if (!stage || current !== page || !target.isConnected) return
+  fitEndPadding()
+  if (!before[page-1] && next[page-1]) jump(page)
+  else stage.scrollTop += target.getBoundingClientRect().top - top
+})
 watch([() => props.scale, () => props.gap], () => {
   fitEndPadding()
   jump(current, pageFraction)
@@ -148,8 +162,8 @@ defineExpose({jump, sample, zoomed})
   <div ref="strip" class="webtoon" :style="{'--page-gap': `${gap}px`, width: stripWidth}">
     <div v-for="(size, i) in sizes" :key="i" :data-page="i+1" class="strip-page"
       :class="{current:i+1===page}"
-      :style="{maxWidth: scale === 'original' && size.width > 0 ? `calc(${size.width}px * var(--page-zoom))` : undefined, aspectRatio: size.width > 0 && size.height > 0 ? `${size.width} / ${size.height}` : '2 / 3'}">
-      <template v-if="nearby.has(i+1)">
+      :style="{maxWidth: scale === 'original' && size && size.width > 0 ? `calc(${size.width}px * var(--page-zoom))` : undefined, aspectRatio: size && size.width > 0 && size.height > 0 ? `${size.width} / ${size.height}` : '2 / 3'}">
+      <template v-if="size && nearby.has(i+1)">
         <div v-if="failed.has(i+1)" class="strip-error" @click.stop>
           <p role="alert">无法读取第 {{i+1}} 页</p>
           <button @click="failed.delete(i+1)">重新加载本页</button>
