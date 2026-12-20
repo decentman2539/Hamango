@@ -13,7 +13,7 @@ import (
 
 type coverKey struct {
 	id, version string
-	page        int
+	page        int // Saved choice (1 = automatic), before resolving hidden pages.
 	epoch       uint64
 }
 
@@ -21,9 +21,6 @@ func (c *Covers) choice(ctx context.Context, id string) (page int, candidate int
 	err = c.catalogReads.QueryRowContext(ctx, "SELECT page,coalesce(candidate_id,0) FROM cover_choices WHERE book_id=?", id).Scan(&page, &candidate)
 	if errors.Is(err, sql.ErrNoRows) {
 		page, err = 1, nil
-	}
-	if c.current != nil && err == nil && candidate == 0 {
-		_, _, _, page, _ = c.current(id, page, 0)
 	}
 	return
 }
@@ -85,9 +82,6 @@ func (c *Covers) cover(ctx context.Context, id, path, version string, total int,
 		return data, err
 	}
 	k := coverKey{id, coverVersion(path, version), page, epoch}
-	if page > total {
-		page = 1
-	}
 	kind := coverFull
 	if card {
 		kind = coverCard
@@ -115,6 +109,13 @@ func (c *Covers) cover(ctx context.Context, id, path, version string, total int,
 		if hit, err := c.variant(ctx, k, coverFull); len(hit) > 0 || err != nil && (priority == backfill || ctx.Err() != nil) {
 			return hit, false, err
 		}
+		// An automatic cover starting on visible page 2 must stay distinct
+		// from a user explicitly choosing that same page.
+		if c.current != nil {
+			_, _, _, page, _ = c.current(id, k.page, 0)
+		} else if page > total {
+			page = 1
+		}
 		var first []byte
 		var preview *[]byte
 		if page == 1 {
@@ -125,9 +126,9 @@ func (c *Covers) cover(ctx context.Context, id, path, version string, total int,
 			return nil, false, err
 		}
 		// A banner cropped like a spread looks portrait. Keep its full preview.
-		if page == 1 && total > 1 && first != nil && (len(first) > 0 || !portraitCover(image)) {
+		if k.page == 1 && total > 1 && (page != 1 || first != nil) && (len(first) > 0 || !portraitCover(image)) {
 			if replacement := c.stripCover(ctx, id, path, total, priority, hooks); replacement != nil {
-				if len(first) == 0 {
+				if page == 1 && len(first) == 0 {
 					first = image
 				}
 				image = replacement
@@ -199,8 +200,8 @@ func (c *Covers) publish(ctx context.Context, k coverKey, priority renderPriorit
 	}
 	defer tx.Rollback()
 	if c.current != nil {
-		path, version, _, page, _ := c.current(k.id, k.page, 0)
-		if path == "" || page != k.page || coverVersion(path, version) != k.version {
+		path, version, _, _, _ := c.current(k.id, k.page, 0)
+		if path == "" || coverVersion(path, version) != k.version {
 			return nil
 		}
 	}

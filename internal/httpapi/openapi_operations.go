@@ -38,7 +38,7 @@ func describeCatalog(paths *apiPaths) {
 	detail := sampleCard()
 	detail["tags"] = []string{"题材:科幻"}
 	detail["source"] = book["source"]
-	g.add("GET books/{id}", member, "卷册详情与前后卷", "overview=1 reader=1", nil, 200, "book 为完整卷册，示例节选常用字段。adPages 为广告原页码。overview=1 增加原文件进度 recordedPage、favorite、later 和 download。reader=1 增加布尔值 webtoon，按前六张正文页的显示尺寸判断条漫，EPUB 或证据不足为 false，不修改阅读偏好").example(object{"book": detail, "format": "zip", "fileVersion": "FILE_VERSION", "adPages": []int{1}, "previous": "", "next": "NEXT_BOOK_ID", "position": 1, "readingDirection": "rtl", "webtoon": false, "recordedPage": 12, "favorite": true, "later": false, "download": true})
+	g.add("GET books/{id}", member, "卷册详情与前后卷", "overview=1 reader=1", nil, 200, "book 为完整卷册，示例节选常用字段。adPages 为广告原页码。overview=1 增加原文件进度 recordedPage、favorite、later 和 download。reader=1 增加布尔值 webtoon，按前六张正文的显示尺寸识别条漫，超过六张时另参考前 18 张正文中最后四张，EPUB 或证据不足为 false，不修改阅读偏好").example(object{"book": detail, "format": "zip", "fileVersion": "FILE_VERSION", "adPages": []int{1}, "previous": "", "next": "NEXT_BOOK_ID", "position": 1, "readingDirection": "rtl", "webtoon": false, "recordedPage": 12, "favorite": true, "later": false, "download": true})
 	g.add("GET "+bookPath+"pages", member, "正文页列表与缩略图", "page", nil, 200, "按正文分页，跳过广告页。读取图片、保存进度请使用 number 原文件页码。url、thumbnail 是相对地址，EPUB 无缩略图。total 为正文页数，fileVersion 为文件版本").example(object{"items": []object{{"number": 2, "url": "/api/books/BOOK_ID/pages/2", "thumbnail": "/api/books/BOOK_ID/pages/2?thumbnail=1"}}, "total": 1, "fileVersion": "FILE_VERSION"})
 	op := g.add("GET "+bookPath+"pages/{page}", member, "读取原页、缩略图或省流图", "thumbnail quality convert warm", nil, 200, "*/* | 原文件页码对应的图像或章节，支持 ETag 校验。渐进式 JPEG 的首轮缩略图在后台校验完成前返回 private, no-store，不带 ETag。校验失败后再次请求该页缩略图可能返回 500")
 	op["responses"].(object)["204"] = object{"description": "已处理预热请求"}
@@ -73,7 +73,7 @@ func describeCatalog(paths *apiPaths) {
 		}
 		base := prefix + "cover"
 		coverQuery := q
-		description := "image/jpeg | 从原文件第 1 页自动生成时，双开页取左半，识别出展开书衣时取左侧折口与书脊之间的正封。条漫优先按裁切前的完整首页判断，不适合作封面且第 2 页是非广告竖版时改用第 2 页。size=card 沿用相同构图"
+		description := "image/jpeg | 从原文件第 1 页自动生成时，双开页取左半，识别出展开书衣时取左侧折口与书脊之间的正封。条漫按裁切前的首张正文判断，若不适合则在前六张正文中依次尝试可解码的竖版页，跳过广告。找不到时保留原构图，手选和上传优先。size=card 沿用相同构图"
 		if prefix == bookPath {
 			coverQuery = "page"
 			description += "。管理员用 page 预览指定页时保留完整画面，尚在校验的缩略图返回 private, no-store"

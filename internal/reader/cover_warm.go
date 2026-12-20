@@ -12,6 +12,12 @@ import (
 	obs "hamango/internal/observability"
 )
 
+// When an ad hides the original first page, its preview must come from the
+// page reader, never from the automatic cover's visible starting page.
+func needsFirstPreview(selected, physical int, version string) bool {
+	return selected == 1 && physical == 1 && !strings.HasPrefix(version, "epub-")
+}
+
 // WarmCover checks just one manifest row. Startup uses WarmBatch instead.
 func (c *Covers) WarmCover(ctx context.Context, id, path, version string, total int) (bool, error) {
 	epoch := c.epoch.Load()
@@ -23,10 +29,14 @@ func (c *Covers) WarmCover(ctx context.Context, id, path, version string, total 
 	var card, first bool
 	err = c.reads.QueryRowContext(ctx, `SELECT card IS NOT NULL,first_preview IS NOT NULL
  FROM cover_state WHERE book_id=? AND version=? AND page=?`, id, key.version, page).Scan(&card, &first)
-	missingFirst := err == nil && page == 1 && !first && !strings.HasPrefix(key.version, "epub-")
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return false, err
 	}
+	physical := page
+	if err == nil && !first && c.current != nil {
+		_, _, _, physical, _ = c.current(id, page, 0)
+	}
+	missingFirst := err == nil && !first && needsFirstPreview(page, physical, key.version)
 	if card && !missingFirst {
 		return true, nil
 	}
@@ -139,8 +149,8 @@ func (c *Covers) skipReady(ctx context.Context, ids map[string]struct{}) error {
 	if err := choices.Err(); err != nil {
 		return err
 	}
-	rows, err := c.reads.QueryContext(ctx, `SELECT book_id,version,page FROM cover_state
- WHERE card IS NOT NULL AND (page<>1 OR first_preview IS NOT NULL OR version LIKE 'epub-%')`+filter, args...)
+	rows, err := c.reads.QueryContext(ctx, `SELECT book_id,version,page,first_preview IS NOT NULL
+ FROM cover_state WHERE card IS NOT NULL`+filter, args...)
 	if err != nil {
 		return err
 	}
@@ -148,14 +158,16 @@ func (c *Covers) skipReady(ctx context.Context, ids map[string]struct{}) error {
 	for rows.Next() {
 		var id, version string
 		var page int
-		if err := rows.Scan(&id, &version, &page); err != nil {
+		var first bool
+		if err := rows.Scan(&id, &version, &page, &first); err != nil {
 			return err
 		}
 		if _, ok := ids[id]; !ok {
 			continue
 		}
-		path, stamp, _, want, _ := c.current(id, max(1, selected[id]), 0)
-		if want == page && version == coverVersion(path, stamp) {
+		want := max(1, selected[id])
+		path, stamp, _, physical, _ := c.current(id, want, 0)
+		if want == page && version == coverVersion(path, stamp) && (first || !needsFirstPreview(page, physical, version)) {
 			delete(ids, id)
 		}
 	}

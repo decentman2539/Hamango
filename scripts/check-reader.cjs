@@ -2218,7 +2218,7 @@ from io import BytesIO
 from zipfile import ZipFile
 from PIL import Image
 with ZipFile('.local/library/Strip Intro.cbz', 'w') as book:
-    for i, h in enumerate([160,240,224,640,800,640], 1):
+    for i, h in enumerate([160,240,224,224,224,640,800,640,800], 1):
         image = BytesIO()
         Image.new('RGB', (160,h), (20*i,60,110)).save(image,'PNG')
         book.writestr(f'{i}.png', image.getvalue())
@@ -4570,10 +4570,11 @@ with sqlite3.connect(sys.argv[1]) as db:
       assert.deepEqual(await size('/cover?size=card'),[160,240])
       assert.deepEqual(await size('/pages/1?thumbnail=1'),[160,160])
       await ads([],[2])
-      assert.deepEqual(await size('/cover'),[160,160])
-      await ads([2],[3,4,5])
+      assert.deepEqual(await size('/cover'),[160,224])
+      await ads([2],[3,4,5,6,7,8])
       assert.equal((await inspect()).webtoon,false)
-      await ads([3,4,5],[])
+      assert.deepEqual(await size('/cover'),[160,160])
+      await ads([3,4,5,6,7,8],[])
       assert.deepEqual(await size('/cover'),[160,240])
       await open('Strip Intro')
       const notice = admin.getByText(/已临时切换为竖向滚动/)

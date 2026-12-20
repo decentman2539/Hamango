@@ -16,17 +16,19 @@ type coverMigration struct {
 }
 
 // Only an uncropped separate card proves the original was portrait.
-// A cropped banner may also have produced a portrait card.
+// A cropped banner may also have produced a portrait card. On masked
+// books older versions recorded the resolved page, not the saved choice.
 func reusePortraitCovers(cache *sql.DB) error {
 	start := time.Now()
 	result, err := cache.Exec(`UPDATE cover_state SET version=? || substr(version,length('cover-5:')+1)
- WHERE version GLOB 'cover-[567]:*' AND (page<>1 OR (first_preview=0 AND card>0))`, automaticCoverPrefix)
+ WHERE version GLOB 'cover-[5678]:*'
+ AND ((page<>1 AND version NOT LIKE '%:body:%') OR (page=1 AND first_preview=0 AND card>0))`, automaticCoverPrefix)
 	var reused int64
 	if err == nil {
 		reused, err = result.RowsAffected()
 	}
 	if err != nil || reused > 0 {
-		obs.Event(context.Background(), "cache.migrate", start, err, slog.String("stage", "cover-8"), slog.Int64("covers", reused))
+		obs.Event(context.Background(), "cache.migrate", start, err, slog.String("stage", "cover-9"), slog.Int64("covers", reused))
 	}
 	return err
 }

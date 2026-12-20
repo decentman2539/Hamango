@@ -26,7 +26,17 @@ func stripBook(t *testing.T, heights ...int) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if height > 0 {
+		if height < 0 {
+			// Valid dimensions but no pixels. Trying this candidate must
+			// not prevent a later portrait from supplying the cover.
+			var buf bytes.Buffer
+			if err := png.Encode(&buf, image.NewGray(image.Rect(0, 0, 100, -height))); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := w.Write(buf.Bytes()[:33]); err != nil {
+				t.Fatal(err)
+			}
+		} else if height > 0 {
 			if err := png.Encode(w, image.NewGray(image.Rect(0, 0, 100, height))); err != nil {
 				t.Fatal(err)
 			}
@@ -41,6 +51,46 @@ func stripBook(t *testing.T, heights ...int) string {
 	return name
 }
 
+func TestStripCoverAfterHiddenFirst(t *testing.T) {
+	c := testCovers(t)
+	ctx := context.Background()
+	path := stripBook(t, 150, 90, 132, 400, 400, 400)
+	c.BindCoverSource(func(id string, selected, limit int) (string, string, int, int, []int) {
+		body := []int{2, 3, 4, 5, 6}
+		return path, "masked", 6, max(selected, 2), body[:min(limit, len(body))]
+	})
+	check := func(want int) {
+		t.Helper()
+		data, err := c.BookCard(ctx, "book", path, "masked", 6)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+		if err != nil || cfg.Height != want {
+			t.Fatalf("got height %d, want %d: %v", cfg.Height, want, err)
+		}
+		if first, err := c.FirstPreview(ctx, "book", path, "masked"); err != nil || len(first) != 0 {
+			t.Fatal("a visible page was cached as the hidden first page", err)
+		}
+		if hit, err := c.WarmCover(ctx, "book", path, "masked", 6); !hit || err != nil {
+			t.Fatal("cover not reused", err)
+		}
+		pending := map[string]struct{}{"book": {}}
+		if err := c.skipReady(ctx, pending); err != nil || len(pending) != 0 {
+			t.Fatal("startup warm-up skipped a cache hit", err)
+		}
+	}
+	check(132)
+	if err := c.Select("book", 2, 6); err != nil {
+		t.Fatal(err)
+	}
+	check(90)
+	if err := c.Select("book", 1, 6); err != nil {
+		t.Fatal(err)
+	}
+	check(132)
+}
+
 func TestStripCoverAndPreview(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -50,6 +100,13 @@ func TestStripCoverAndPreview(t *testing.T) {
 		{"square intro", []int{100, 150, 400, 400, 400}, 150},
 		{"banner and two title pages", []int{53, 140, 140, 824, 964, 897}, 140},
 		{"banner mistaken for spread", []int{70, 140, 140, 824, 964, 897}, 140},
+		{"four title pages", []int{53, 140, 140, 140, 140, 1018, 1260, 991, 1077}, 140},
+		{"two banners", []int{28, 28, 148, 472, 583, 583}, 148},
+		{"bad candidate", []int{53, 0, 150, 440, 520, 620}, 150},
+		{"broken pixels", []int{53, -140, 150, 440, 520, 620}, 150},
+		{"extra titles", []int{53, 142, 143, 144, 145, 146, 147, 140, 140, 140, 140, 140, 140, 140, 800, 900, 950, 800}, 142},
+		{"two foldouts", []int{100, 150, 140, 150, 145, 155, 400, 400}, 100},
+		{"no opening portrait", []int{100, 400, 440, 520, 610, 700, 140, 140}, 100},
 		{"very tall", []int{400, 140}, 140},
 		{"portrait", []int{130, 150, 400, 400, 400}, 130},
 		{"two long pages", []int{400, 450}, 400},
@@ -77,6 +134,13 @@ func TestStripCoverAndPreview(t *testing.T) {
 			data, err = c.FirstPreview(ctx, "book", path, "v")
 			check(data, err, tc.heights[0])
 			if len(tc.heights) > 2 {
+				pages := make([]int, len(tc.heights))
+				for i := range pages {
+					pages[i] = i + 1
+				}
+				if tc.want != tc.heights[0] && !InspectStrip(ctx, path, len(pages), pages) {
+					t.Fatal("cover and reader disagree on strip classification")
+				}
 				if err := c.Select("book", 3, len(tc.heights)); err != nil {
 					t.Fatal(err)
 				}

@@ -11,13 +11,19 @@ import (
 	obs "hamango/internal/observability"
 )
 
-// A banner and two title pages can precede the first run of long panels.
-const StripSample = 6
+// Only the opening can supply a cover. A separate sample past a run of
+// title pages can establish the reading mode without decoding those pages.
+const (
+	StripSample  = 18
+	stripOpening = 6
+	stripBody    = 4
+)
 
 // An isolated foldout in an otherwise ordinary book isn't a strip.
 func isStrip(sizes []archive.PageSize) bool {
 	long := 0
-	for _, s := range sizes {
+	opening := sizes[:min(len(sizes), stripOpening)]
+	for _, s := range opening {
 		if s.Width <= 0 {
 			continue
 		}
@@ -28,7 +34,19 @@ func isStrip(sizes []archive.PageSize) bool {
 			long++
 		}
 	}
-	return long >= 2 && long*2 >= len(sizes)
+	if long >= 2 && long*2 >= len(opening) {
+		return true
+	}
+	if len(sizes) <= stripOpening {
+		return false
+	}
+	long = 0
+	for _, s := range sizes[len(sizes)-stripBody:] {
+		if s.Width > 0 && s.Height >= 3*s.Width {
+			long++
+		}
+	}
+	return long >= 3
 }
 
 // InspectStrip is advisory. A failed probe must not block ordinary reading.
@@ -39,6 +57,10 @@ func InspectStrip(ctx context.Context, path string, total int, pages []int) bool
 
 func inspectStrip(ctx context.Context, path string, total int, pages []int, priority renderPriority) (bool, []archive.PageSize) {
 	start := time.Now()
+	pages = pages[:min(len(pages), StripSample)]
+	if len(pages) > stripOpening+stripBody {
+		pages = append(pages[:stripOpening:stripOpening], pages[len(pages)-stripBody:]...)
+	}
 	sizes, err := archive.SamplePageSizes(ctx, path, total, pages, priority == backfill)
 	strip := isStrip(sizes)
 	obs.Measure(ctx, "reader.strip", start, err, slog.Int("items", len(pages)), slog.Bool("strip", strip))
@@ -63,17 +85,23 @@ func (c *Covers) stripCover(ctx context.Context, id, path string, total int, pri
 			pages = append(pages, i)
 		}
 	}
-	if len(pages) < 2 || pages[0] != 1 || pages[1] != 2 {
+	if len(pages) < 2 {
 		return nil
 	}
 	strip, sizes := inspectStrip(ctx, path, total, pages, priority)
-	if !strip || !portrait(sizes[1].Width, sizes[1].Height) {
+	if !strip {
 		return nil
 	}
-	data, err := c.budget.thumbnail(ctx, path, 2, priority, nil, nil, hooks)
-	if err != nil || !portraitCover(data) {
-		return nil
+	for i := 1; i < min(stripOpening, len(sizes)) && ctx.Err() == nil; i++ {
+		if !portrait(sizes[i].Width, sizes[i].Height) {
+			continue
+		}
+		data, err := c.budget.thumbnail(ctx, path, pages[i], priority, nil, nil, hooks)
+		if err != nil || !portraitCover(data) {
+			continue
+		}
+		obs.Note(ctx, slog.Int("cover_page", pages[i]))
+		return data
 	}
-	obs.Note(ctx, slog.Int("cover_page", 2))
-	return data
+	return nil
 }
