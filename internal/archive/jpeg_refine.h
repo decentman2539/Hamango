@@ -1,4 +1,4 @@
-// ITU T.81 Annexes F and G. Sequential restart rows and progressive
+// ITU T.81 Annexes F and G. Sequential and progressive
 // scans share bounded Huffman lookups and bit reads. For progressive
 // scans index_scans excludes restart markers and checks the progression.
 static const uint8_t zigzag[64] = {

@@ -987,6 +987,65 @@ func TestRestartRowPreview(t *testing.T) {
 	}
 }
 
+func TestSequentialPreviewStream(t *testing.T) {
+	gray := image.NewGray(image.Rect(0, 0, 2003, 999))
+	rand.New(rand.NewSource(108)).Read(gray.Pix)
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, gray, &jpeg.Options{Quality: 90}); err != nil {
+		t.Fatal(err)
+	}
+	// jpegtran -restart 5B inserts a restart every five MCUs, so the
+	// intervals cross the eight-MCU rows and the RST sequence wraps.
+	// chroma-444 has gray edges and four identical orange blocks in
+	// the middle. Zero chroma differences do not imply gray pixels.
+	for _, name := range []string{"blocks-444-sequential.jpg", "restart-444.jpg", "interval-444.jpg", "chroma-444.jpg", "gray"} {
+		t.Run(name, func(t *testing.T) {
+			data := encoded.Bytes()
+			if name != "gray" {
+				var err error
+				data, err = os.ReadFile("testdata/" + name)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			w, h := cfg.Width/8, cfg.Height/8
+			// TranscodeJPEG uses libjpeg scanlines even at 1/8 scale.
+			want, err := TranscodeJPEG(bytes.NewReader(data), cfg, w, h, 85, DecodeOptions{})
+			if err != nil || len(want) == 0 {
+				t.Fatalf("reference: %v", err)
+			}
+			opts := DecodeOptions{Size: uint64(len(data))}
+			img, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, w, h, opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := EncodeJPEG(img, 85)
+			if err != nil || !bytes.Equal(got, want) {
+				t.Fatalf("changed pixels after scaling: %v", err)
+			}
+			for _, bad := range [][]byte{
+				slices.Insert(bytes.Clone(data), len(data)-2, 0),
+				slices.Delete(bytes.Clone(data), len(data)-32, len(data)-2),
+			} {
+				if img, err := DecodeThumbnail(bytes.NewReader(bad), "jpeg", cfg, w, h, DecodeOptions{Size: uint64(len(bad))}); err == nil || img != nil {
+					t.Error("accepted invalid entropy length")
+				}
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			opts.Context = ctx
+			opts.RowThreads = func(bool) int { cancel(); return 1 }
+			if img, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, w, h, opts); !errors.Is(err, context.Canceled) || img != nil {
+				t.Errorf("lost cancellation: %v", err)
+			}
+		})
+	}
+}
+
 func TestRestartRowZeroRuns(t *testing.T) {
 	// One 4:4:4 MCU. DC category 0 = 0; AC ZRL = 0 and EOB = 10.
 	// Three ZRLs fit a block. Eight must not wrap around to an EOB.

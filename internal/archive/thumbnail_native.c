@@ -16,7 +16,7 @@ typedef struct {
     struct jpeg_source_mgr src;
     uintptr_t input;
     int fills;
-    struct restart_rows *restart;
+    struct sequential_scan *scan;
     JOCTET buffer[32768];
 } jpeg_stream;
 
@@ -57,7 +57,7 @@ static void jpeg_skip(j_decompress_ptr d, long n) {
     d->src->bytes_in_buffer -= n;
 }
 
-#include "jpeg_restart.h"
+#include "jpeg_sequential.h"
 
 static void start_jpeg(j_decompress_ptr d, jpeg_stream *s) {
     jpeg_create_decompress(d);
@@ -93,7 +93,7 @@ int mgJPEGDimensions(uintptr_t input, int *w, int *h) {
 
 static int read_rgba(j_decompress_ptr d, JSAMPROW row) {
     jpeg_stream *stream = (jpeg_stream *)d->src;
-    if (stream->restart) return restart_rgba(d, stream->restart, row);
+    if (stream->scan) return sequential_rgba(d, stream->scan, row);
     if (jpeg_read_scanlines(d, &row, 1) != 1) return 0;
     if (d->out_color_space == JCS_CMYK) {
         // Assume Adobe's inverted channels even without APP14, as Pillow
@@ -263,7 +263,7 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
     if (d->output_components != 4) return 0;
     if (!c && sequential) {
         mgJPEGSingleThread(input);
-        s.restart = prepare_restart_rows(d);
+        s.scan = prepare_sequential(d);
     }
     // Both codecs share this call's error boundary. No encoded bytes
     // escape until the entire input has been validated.
@@ -293,9 +293,9 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
             } else if (!jpeg_finish_decompress(&scans->later[i])) return 0;
         }
     }
-    // restart_rgba consumed and checked the final marker. libjpeg's
+    // sequential_rgba consumed and checked the final marker. libjpeg's
     // scan decoder has not run; mgJPEG destroys its pool on return.
-    if (s.restart) return d->output_scanline == d->output_height;
+    if (s.scan) return d->output_scanline == d->output_height;
     if (!jpeg_finish_decompress(d)) return 0;
     if (c) jpeg_finish_compress(c);
     return 1;
