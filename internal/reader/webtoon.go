@@ -96,7 +96,7 @@ func (c *Covers) stripCover(ctx context.Context, id, path string, total int, pri
 		if !portrait(sizes[i].Width, sizes[i].Height) {
 			continue
 		}
-		data, err := c.budget.thumbnail(ctx, path, pages[i], priority, nil, nil, hooks)
+		data, err := c.budget.thumbnail(ctx, path, pages[i], priority, thumbnailOptions{}, nil, hooks)
 		if err != nil || !portraitCover(data) {
 			continue
 		}

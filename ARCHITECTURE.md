@@ -45,12 +45,14 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/reader/image_cache.go`、`cache_migrate.go` | 图片库生命周期、旧图迁移、统计、清理和回收 | cmd 创建 Covers。管理操作按主库 volume_identity 限定卷册。书库和离线卷册删除沿用原清理入口 |
 | `internal/reader/cover_store.go`、`cover_warm.go` | 核对 cover_state，按需读取 cover_images 中的封面、书卡或完整首页 | cmd 注入当前书目查询。前台请求与预热共用渲染预算和发布逻辑，发布前核对版本、选页及清理代次 |
 | `internal/reader/webtoon.go`、`internal/archive/orientations.go` | 按开头六张和前 18 张正文末尾四张的显示尺寸识别条漫。仅在前六张正文内顺延找竖版封面 | 阅读详情 `reader=1` 和生成封面共用判定。catalog 的 BodyPages 与 CoverSource 提供正文页序，CoverVersion 计入广告标记。封面缓存和预热使用所选页码，生成时解析原页码。archive 只取样本头，不把局部尺寸当作全卷缓存。 |
+| `internal/reader/strip_thumbnail.go` | 从按显示方向缩小的长图选取 2～4 个画面，按原序合成一张 JPEG | `thumbnail=strip` 使用独立变体，复用 page_cache、渲染预算、校验和淘汰；整页分析与封面保留完整预览。 |
 | `internal/reader/page_cache.go`、`preview_check.go`、`reading_image.go` | 内页预览和省流图按版本复用，按数量和总字节数淘汰 | httpapi 鉴权后用 WithCacheBook 标明卷册，reader 在缓存库内同步维护统计。原生解码器可将独立 AC 频带交给 reader 限量后台校验。待校验的预览仅供当前显示，校验通过后才写入缓存。 |
 | `web/src/ImageCacheDialog.vue`、`internal/httpapi/image_cache.go` | 书库管理中的图片统计、按库清理与预热 | Libraries 打开管理弹窗。管理员接口调用 Covers.CacheStats、ClearCache 和 catalog.QueueCoverWarm，预热与扫描共用队列 |
 | `web/src/ComicPage.vue` | 漫画与 PDF 分页解码、整组换帧、滑动动画和漫画单页预取 | Reader 提供版本化 URL、页组与方向，整组显示后记录进度。连续阅读和 EPUB 使用各自的视图 |
 | `web/src/renderedImage.ts`、`RenderedImage.vue` | 可取消的渲染图请求及临时图片地址 | ComicPage 与 RenderedImage 共用请求，各自负责释放地址。Webtoon 的 PDF 和 CoverPicker 使用 RenderedImage |
 | `web/src/main.ts`、`shelfScroll.ts` | 管理返回书架和详情的位置、键盘焦点及加载时的临时高度 | 路由在新开页面时对齐布局视口和缩放后的可视区域，返回时按历史条目恢复位置，页面成功或失败后释放占位。Dashboard、Search 与 BookPreviews 按历史记录保存局部滚动位置。 |
 | `web/src/readingQuality.ts` | 设备画质偏好、同源传输测速和预取策略 | Reader 按页选择原图或省流图，单页、双页和连续滚动共用同一 URL 规则 |
+| `web/src/stripWindow.ts`、`PageSlider.vue` | 卷轴累计高度、超长卷局部布局、拖动预览和细调 | Webtoon 共用阅读线与定位，Reader 负责可见正文尺寸的前台请求和空闲校准。详情、选页和进度预览共用 bookDetail 生成的缩略图地址。 |
 | `web/src/readerZoom.ts`、`Webtoon.vue`、`ComicPage.vue` | 普通滚轮滚动、Ctrl + 滚轮与双指缩放锚点、条漫比例记忆、连续与分页布局 | Reader 按账号和卷册处理手动方向覆盖。readerZoom 控制画面比例；Webtoon 在缩放后更新阅读线，按可见区域挂载；ComicPage 保留整组换帧。 |
 | `internal/archive/jpeg_encode.go` | 缩放后的封面、预览和阅读图 JPEG 编码，原生构建复用 libjpeg-turbo | reader 选择输出尺寸、方向和画质，archive 校验像素布局并编码 |
 | `internal/archive/thumbnail_native.c`、`internal/archive/png/`、`deflate_native.go` | PNG 逐行还原与缩放，ZIP 条目流式解压 | Linux 原生构建由 scripts/native-go.sh 私有链接 libpng 与 zlib-ng，PNG 和 ZIP 共用解压库。libpng 在还原 8 位灰度行时选择专用 Sub、Average 和 Paeth，其他格式沿用上游分派。reader 仍掌管预算、取消和缓存。 |
@@ -61,7 +63,7 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `web/src/cancelImage.ts` | 移除未加载的图片时取消请求 | PageThumbnail 和 Webtoon 共用。分页阅读由 ComicPage 管理预取和取消 |
 | `internal/httpapi/page_stamp.go` | 同一归档并发请求共用在途文件检查 | 注册路由时注入页面与封面选页处理器。每个请求可单独取消，检查结束即移除，文件版本规则仍在 archive。 |
 | `internal/httpapi/transfer.go` | 协商 JS、CSS 和 JSON 的传输编码 | Vite 在 writeBundle 中预压缩最终资源。Go 按需压缩书架、详情、首页、页面尺寸表、看板和任务历史。openapi.go 只生成一次公开文档原文和 gzip 字节，与动态响应共用 negotiateJSON。 |
-| `web/src/bookDetail.ts`、`BookPreviews.vue` | 详情和阅读器共用卷册格式和带版本的页面地址。BookPreviews 从完整第 1 页开始，最多展示三行，只渲染可见行和相邻行 | Detail 通过路由状态把选中页交给 Reader，Reader 初始化后消费一次，后续照常续读。 |
+| `web/src/bookDetail.ts`、`BookPreviews.vue` | 详情和阅读器共用卷册格式和带版本的页面地址。BookPreviews 从第 1 页开始，条漫最多两行，普通卷最多三行，只渲染可见行和相邻行 | Detail 通过路由状态把选中页交给 Reader，Reader 初始化后消费一次，后续照常续读。 |
 | `internal/catalog/tag_index.go`、`tag_options.go` | 从在线书架和标签关联构建有序倒排索引，按可见书库、系列统计候选及执行包含、任选和排除。SQLite 同事务登记每卷最新变化 | Tags.RunIndexes 与推荐共用书目通知。Shelf、FilteredSeriesPage、PopularTags、ShelfTags 在同一读事务校验版本。OpenWithReader 复用 WAL 只读连接查询书库范围。 |
 | `internal/catalog/series_favorites.go`、`internal/httpapi/series_favorites.go` | SeriesTarget 引用目录或任一合集。按账号保存引用，从目录索引、手动成员或可见自动合集恢复封面、名称与计数。按过滤和权限去重后交给 PersonalShelf 合并分页 | SeriesFavorite 走单项接口，PersonalShelf 通过 marks 获取列表。withAccounts 处理个人操作。 |
 | `internal/catalog/marks.go`、`internal/httpapi/marks.go` | 按账号保存收藏和稍后阅读。PersonalShelf.Page 按时间合并可见系列与在线卷册，复用 queryShelfPage 加载当前页的卷册和进度。批量添加在一个事务里完成 | PersonalShelf、Detail 和 VolumeActions 共用 bookMarks。普通账号由 withAccounts 处理自己的标记，详情 overview 直接带回两个状态。 |

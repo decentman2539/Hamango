@@ -128,7 +128,12 @@ func noteCache(ctx context.Context, hit bool) {
 // For an automatic front cover, firstPreview receives the uncropped page
 // from the same decode. A nil destination requests an ordinary thumbnail.
 func (b *renderBudget) renderThumbnail(ctx context.Context, path string, page int, priority renderPriority, firstPreview *[]byte) ([]byte, error) {
-	return b.thumbnail(ctx, path, page, priority, firstPreview, nil, previewHooks{})
+	return b.thumbnail(ctx, path, page, priority, thumbnailOptions{firstPreview: firstPreview}, nil, previewHooks{})
+}
+
+type thumbnailOptions struct {
+	firstPreview *[]byte
+	strip        bool
 }
 
 type previewHooks struct {
@@ -136,23 +141,27 @@ type previewHooks struct {
 	verify     func([]byte, *archive.JPEGCheck) error
 }
 
-func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, priority renderPriority, firstPreview *[]byte, window *IndexWindow, hooks previewHooks) ([]byte, error) {
+func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, priority renderPriority, thumb thumbnailOptions, window *IndexWindow, hooks previewHooks) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if archive.IsPDF(path) {
-		if firstPreview == nil {
+		if thumb.firstPreview == nil && !thumb.strip {
 			return archive.RenderPDF(ctx, path, page, 320)
 		}
 		// Rasterize enough pixels for both panels, then use the same rule as archives.
-		data, err := archive.RenderPDF(ctx, path, page, 640)
+		size := 640
+		if thumb.strip {
+			size = stripMaxHeight
+		}
+		data, err := archive.RenderPDF(ctx, path, page, size)
 		if err != nil {
 			return nil, err
 		}
 		return b.withDecode(ctx, priority, uint64(len(data)), 0, func(opts archive.DecodeOptions) ([]byte, error) {
 			return b.decodeImage(func() (io.ReadCloser, error) {
 				return io.NopCloser(bytes.NewReader(data)), nil
-			}, archive.MaxThumbnailPixels, priority, opts, firstPreview)
+			}, archive.MaxThumbnailPixels, priority, opts, thumb)
 		})
 	}
 	var volume *archive.Volume
@@ -179,7 +188,7 @@ func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, pri
 	}
 	file := volume.Pages[page-1]
 	if strings.HasSuffix(file.Name, ".chapter") {
-		firstPreview = nil
+		thumb = thumbnailOptions{}
 		if volume.EPUBCover != nil {
 			file = *volume.EPUBCover
 		} else {
@@ -208,7 +217,7 @@ func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, pri
 		if hooks.verify != nil {
 			opts.Deferred = &check
 		}
-		data, err := b.decodeImage(file.Open, archive.MaxScaledPagePixels, priority, opts, firstPreview)
+		data, err := b.decodeImage(file.Open, archive.MaxScaledPagePixels, priority, opts, thumb)
 		if check == nil {
 			return data, err
 		}
@@ -329,7 +338,7 @@ func (r pageInput) Read(p []byte) (int, error) {
 
 func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadCloser, error), scaledLimit int, priority renderPriority, size uint64, window int64) ([]byte, error) {
 	return b.withDecode(ctx, priority, size, window, func(opts archive.DecodeOptions) ([]byte, error) {
-		return b.decodeImage(open, scaledLimit, priority, opts, nil)
+		return b.decodeImage(open, scaledLimit, priority, opts, thumbnailOptions{})
 	})
 }
 
@@ -383,7 +392,7 @@ func (b *renderBudget) withDecode(ctx context.Context, priority renderPriority, 
 	}
 }
 
-func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLimit int, priority renderPriority, opts archive.DecodeOptions, firstPreview *[]byte) (data []byte, err error) {
+func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLimit int, priority renderPriority, opts archive.DecodeOptions, thumb thumbnailOptions) (data []byte, err error) {
 	ctx, size := opts.Context, opts.Size
 	started := time.Now()
 	var config image.Config
@@ -462,7 +471,7 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 	}
 	var source image.Image
 	var encoded []byte
-	w, h, layout := thumbnailSize(config.Width, config.Height, orientation, firstPreview != nil)
+	w, h, layout := thumb.size(config.Width, config.Height, orientation)
 	quality := 85
 	if reading {
 		w, h = readingSize(config.Width, config.Height)
@@ -501,7 +510,7 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 		source, _, err = image.Decode(pixels)
 		if err == nil {
 			// A GIF's first frame can occupy only part of its logical screen.
-			w, h, layout = thumbnailSize(source.Bounds().Dx(), source.Bounds().Dy(), orientation, firstPreview != nil)
+			w, h, layout = thumb.size(source.Bounds().Dx(), source.Bounds().Dy(), orientation)
 		}
 	}
 	decode = time.Since(decodeStart)
@@ -522,6 +531,10 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 		target = imaging.Resize(source, w, h, imaging.Box)
 	}
 	target = orientCover(target, orientation)
+	if thumb.strip {
+		target = stripThumbnail(target)
+	}
+	firstPreview := thumb.firstPreview
 	if firstPreview != nil {
 		*firstPreview = []byte{}
 	}
@@ -595,14 +608,17 @@ func codecResult(ctx context.Context, started time.Time, err error, format, stag
 		slog.Uint64("input_bytes", size), slog.Int("output_bytes", output), decoded, encoded)
 }
 
-func thumbnailSize(w, h, orientation int, firstCover bool) (int, int, coverLayout) {
+func (thumb thumbnailOptions) size(w, h, orientation int) (int, int, coverLayout) {
 	rotated := orientation >= 5 && orientation <= 8
 	if rotated {
 		w, h = h, w
 	}
 	layout := singlePage
-	maxWidth := 320.0
-	if firstCover && w*5 >= h*6 && w <= 3*h {
+	maxWidth, maxHeight := 320.0, 480.0
+	if thumb.strip && h >= 3*w {
+		maxWidth, maxHeight = 168, stripMaxHeight
+	}
+	if thumb.firstPreview != nil && w*5 >= h*6 && w <= 3*h {
 		if w*5 <= h*9 {
 			layout, maxWidth = spreadCover, 640
 		} else {
@@ -610,7 +626,7 @@ func thumbnailSize(w, h, orientation int, firstCover bool) (int, int, coverLayou
 			layout, maxWidth = jacketCover, 3*480
 		}
 	}
-	scale := min(1.0, maxWidth/float64(w), 480.0/float64(h))
+	scale := min(1.0, maxWidth/float64(w), maxHeight/float64(h))
 	w, h = max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))
 	if rotated {
 		return h, w, layout

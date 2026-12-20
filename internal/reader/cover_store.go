@@ -121,7 +121,7 @@ func (c *Covers) cover(ctx context.Context, id, path, version string, total int,
 		if page == 1 {
 			preview = &first
 		}
-		image, err := c.budget.thumbnail(ctx, path, page, priority, preview, nil, hooks)
+		image, err := c.budget.thumbnail(ctx, path, page, priority, thumbnailOptions{firstPreview: preview}, nil, hooks)
 		if err != nil {
 			return nil, false, err
 		}

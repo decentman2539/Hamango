@@ -9,7 +9,7 @@ const props = defineProps<{page:number; src:string; nearby?:boolean}>()
 const emit = defineEmits<{select:[]}>()
 const delays = [400, 1500]
 const attempt = ref(0)
-const thumbnail = computed(() => props.src+'&thumbnail=1'+(attempt.value?'&retry='+attempt.value:''))
+const thumbnail = computed(() => props.src+(attempt.value?'&retry='+attempt.value:''))
 const waiting = ref(false)
 const failed = ref(false)
 let timer: number | undefined

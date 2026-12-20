@@ -1,10 +1,14 @@
 package httpapi
 
 import (
+	"archive/zip"
 	"bytes"
 	"database/sql"
 	"image"
+	"image/color"
+	"image/draw"
 	"image/jpeg"
+	"image/png"
 	"math/rand"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +22,63 @@ import (
 	"hamango/internal/catalog"
 	"hamango/internal/reader"
 )
+
+func TestStripThumbnail(t *testing.T) {
+	var data bytes.Buffer
+	z := zip.NewWriter(&data)
+	img := image.NewRGBA(image.Rect(0, 0, 200, 2100))
+	draw.Draw(img, img.Bounds(), image.White, image.Point{}, draw.Src)
+	for i, y := range []int{30, 1000, 1880} {
+		col := []color.RGBA{{220, 30, 30, 255}, {30, 220, 30, 255}, {30, 30, 220, 255}}[i]
+		draw.Draw(img, image.Rect(0, y, 200, y+160), image.NewUniform(col), image.Point{}, draw.Src)
+	}
+	for name, page := range map[string]image.Image{"1.png": img, "2.png": image.NewGray(image.Rect(0, 0, 160, 240))} {
+		f, err := z.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := png.Encode(f, page); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	_, app, prefix, secret := pageFixture(t, data.Bytes())
+	get := func(path, tag, key string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", prefix+path, nil)
+		r.Header.Set("X-API-Key", key)
+		r.Header.Set("If-None-Match", tag)
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, r)
+		return w
+	}
+	const strip = "/pages/1?thumbnail=strip"
+	get("/cover", "", secret)
+	full := get("/pages/1?thumbnail=1", "", secret)
+	w := get(strip, full.Header().Get("ETag"), secret)
+	preview, err := jpeg.Decode(w.Body)
+	if w.Code != 200 || err != nil || preview.Bounds().Dx() < 160 || preview.Bounds().Dy() > 400 {
+		t.Fatal("expected a compact strip JPEG", w.Code, err)
+	}
+	for i := range 3 {
+		r, g, b, _ := preview.At(preview.Bounds().Dx()/2, preview.Bounds().Dy()*(2*i+1)/6).RGBA()
+		values := []uint32{r, g, b}
+		if values[i] < 45000 || values[(i+1)%3] > 15000 || values[(i+2)%3] > 15000 {
+			t.Fatalf("lost or reordered content in band %d: %v", i, values)
+		}
+	}
+	tag := w.Header().Get("ETag")
+	if tag == "" || get(strip, tag, secret).Code != 304 || get(strip, tag, "").Code != 401 {
+		t.Fatal("strip variant must validate after authorization")
+	}
+	if !bytes.Equal(full.Body.Bytes(), get("/pages/1?thumbnail=1", tag, secret).Body.Bytes()) {
+		t.Fatal("strip overwrote complete thumbnail")
+	}
+	if !bytes.Equal(get("/pages/2?thumbnail=strip", "", secret).Body.Bytes(), get("/pages/2?thumbnail=1", "", secret).Body.Bytes()) {
+		t.Fatal("cropped ordinary page")
+	}
+}
 
 func TestCardCoverVariant(t *testing.T) {
 	data, err := os.ReadFile("../reader/testdata/jpeg-orientation.cbz")

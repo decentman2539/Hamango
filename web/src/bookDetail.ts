@@ -60,7 +60,7 @@ export function useBookDetail(overview = false) {
       await Promise.all([waitForBookEdits(String(id)), overview && waitForProgress(String(id)), overview && waitForMarks(undefined,String(id))])
       if (request.signal.aborted) return
       const prior = overview && detail.value ? {favorite:detail.value.favorite, later:detail.value.later} : undefined
-      const response = await fetch('/api/books/' + encodeURIComponent(String(id)) + (overview ? '?overview=1' : '?reader=1'), {signal: request.signal})
+      const response = await fetch('/api/books/' + encodeURIComponent(String(id)) + (overview ? '?overview=1&reader=1' : '?reader=1'), {signal: request.signal})
       if (!response.ok) {
         if (!request.signal.aborted) {
           if (response.status < 500) detail.value = undefined
@@ -89,6 +89,7 @@ export function useBookDetail(overview = false) {
   const isEpub = computed(() => detail.value?.format === 'epub')
   const fileVersion = computed(() => encodeURIComponent(detail.value?.fileVersion ?? ''))
   const imageURL = (page:number) => '/api/books/'+book.value?.id+'/pages/'+page+'?v='+fileVersion.value
+  const previewURL = (page:number) => imageURL(page) + (detail.value?.webtoon ? '&thumbnail=strip' : '&thumbnail=1')
   const body = computed(()=>pageOrder(book.value?.pages ?? 0,detail.value?.adPages))
-  return {detail, book, body, isEpub, fileVersion, imageURL, error, refresh}
+  return {detail, book, body, isEpub, fileVersion, imageURL, previewURL, error, refresh}
 }

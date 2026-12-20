@@ -8,7 +8,7 @@ import PageThumbnail from './PageThumbnail.vue'
 import {previewWindow} from './previewWindow'
 const props=defineProps<{
   page:number; order:ReturnType<typeof pageOrder>; url:(page:number)=>string
-  bookId:string; version:string; ads:number[]; showAds:boolean
+  webtoon?:boolean; bookId:string; version:string; ads:number[]; showAds:boolean
 }>()
 const emit=defineEmits<{close:[];select:[number,boolean];saved:[number[]]}>()
 const dialog=ref<HTMLDialogElement>()
@@ -21,8 +21,11 @@ const current=computed(()=>props.order.physical(props.page))
 const page=computed(()=>order.value.ordinal(current.value))
 const gap=8
 const width=ref(0), height=ref(0), top=ref(0)
-const columns=computed(()=>Math.max(2,Math.floor((width.value+gap)/166)))
-const pitch=computed(()=>Math.round((width.value+gap)/columns.value*1.4)+22)
+const columns=computed(()=>Math.max(2,Math.floor((width.value+gap)/(props.webtoon ? 176 : 166))))
+const pitch=computed(()=>{
+  const cell=(width.value+gap)/columns.value
+  return props.webtoon ? Math.round((cell-gap-8)*2.3)+30+gap : Math.round(cell*1.4)+22
+})
 const fullHeight=computed(()=>Math.ceil(count.value/columns.value)*pitch.value-gap)
 const windowRows=computed(()=>previewWindow(count.value,columns.value,pitch.value,gap,top.value,height.value))
 const pages=computed(()=>width.value ? windowRows.value.pages.map(n=>({n,physical:order.value.physical(n)})) : [])

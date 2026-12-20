@@ -8,23 +8,23 @@ import {useRoute} from 'vue-router'
 import PageThumbnail from './PageThumbnail.vue'
 import {previewWindow} from './previewWindow'
 
-const props = defineProps<{count:number; url:(page:number) => string}>()
+const props = defineProps<{count:number; webtoon?:boolean; url:(page:number) => string}>()
 const emit = defineEmits<{select:[page:number]}>()
 const strip = ref<HTMLElement>()
 const heading = ref<HTMLElement>()
 const gap = 12
-const visibleRows = 3
+const visibleRows = computed(() => props.webtoon ? 2 : 3)
 const width = ref(0)
 const scrollTop = ref(0)
 const entry = positions.key(useRoute().fullPath)
-const columns = computed(() => Math.max(2, Math.min(10, Math.floor((width.value + gap) / 142))))
-const rowHeight = computed(() => Math.round(((width.value + gap) / columns.value - gap) * 1.5))
+const columns = computed(() => Math.max(2, Math.min(10, Math.floor((width.value + gap) / (props.webtoon ? 176 : 142)))))
+const rowHeight = computed(() => Math.round(((width.value + gap) / columns.value - gap) * (props.webtoon ? 2.3 : 1.5)))
 const pitch = computed(() => rowHeight.value + gap)
 const rows = computed(() => Math.ceil(props.count / columns.value))
 const gridHeight = (n:number) => n * pitch.value - gap
-const lastTopRow = computed(() => Math.max(0, rows.value - visibleRows))
+const lastTopRow = computed(() => Math.max(0, rows.value - visibleRows.value))
 
-const windowRows = computed(() => previewWindow(props.count,columns.value,pitch.value,gap,scrollTop.value,gridHeight(visibleRows)))
+const windowRows = computed(() => previewWindow(props.count,columns.value,pitch.value,gap,scrollTop.value,gridHeight(visibleRows.value)))
 
 function scroll() {
   scrollTop.value = Math.max(0, Math.min(strip.value!.scrollTop, lastTopRow.value * pitch.value))

@@ -18,7 +18,7 @@ import {waitForProgress,writeProgress} from './readStatus'
 import {completedScan,message,refreshCover} from './library'
 import {user} from './session'
 const route=useRoute(), router=useRouter()
-const {book,detail,body,isEpub,fileVersion,imageURL:physicalURL,error,refresh}=useBookDetail()
+const {book,detail,body,isEpub,fileVersion,imageURL:physicalURL,previewURL,error,refresh}=useBookDetail()
 const showAds=ref(false)
 const position=ref(1)
 const order=computed(()=>showAds.value ? pageOrder(book.value?.pages ?? 0) : body.value)
@@ -26,6 +26,7 @@ const n=computed({
   get:()=>order.value.ordinal(position.value) || 1,
   set:(value:number)=>{position.value=order.value.physical(value)}
 })
+const previewBodyURL=(page:number)=>previewURL(order.value.physical(page))
 const imageURL=(page:number)=>physicalURL(order.value.physical(page))
 function adsSaved(pages:number[]){
   if(!detail.value)return
@@ -316,7 +317,19 @@ const orientationFailed = computed(() => sizeError.value && !pageSizes.value?.[n
 const orientationAttempt = ref(0)
 // ZIP entries support random access. Spreads need all preceding orientations;
 // a solid archive or PDF is better read in one pass.
+const explorerOpen = ref(false)
+const visible = ref(!document.hidden)
+const pageSlider = ref<InstanceType<typeof PageSlider>>()
+const idleStrip = computed(() => pageSlider.value && !pageSlider.value.scrubbing && stripBook.value &&
+  !explorerOpen.value && !settings.value && visible.value && !limited.value && displayedPage.value===pageURL.value)
 const sizeBlock = 8
+async function fetchSizes(url:string, selection:number[], signal:AbortSignal, low=false):Promise<PageSize[]> {
+  const response = await fetch(url + (selection.length ? '&pages='+selection.join(',') : ''), {signal, priority:low?'low':'auto'})
+  if (!response.ok) throw Error()
+  const pages:PageSize[] = await response.json()
+  if (pages.length !== (selection.length || book.value?.pages)) throw Error()
+  return pages
+}
 const sizeMode = computed(() => {
   if (!needsSizes.value || !ready.value || preferencesState.value === 'loading') return
   return continuous.value && isZip.value && (book.value?.pages ?? 0) > 2*sizeBlock ? 'window' : 'full'
@@ -328,42 +341,71 @@ watch([() => book.value?.id, () => book.value?.pages, fileVersion, sizeMode, () 
     if (!id || !count || !mode) return
     const visible = order.value
     const url = `/api/books/${id}/page-sizes?v=${version}`
+    // Keep measured headers across canceled refinements. Publish a snapshot
+    // only for a foreground window or once the whole timeline is ready.
+    const sizes = Array<PageSize | undefined>(mode==='window' ? visible.count : 0)
+    async function fill(indices:number[], signal:AbortSignal, low=false) {
+      const pages = await fetchSizes(url,indices.map(i=>visible.physical(i+1)),signal,low)
+      if (signal.aborted) return
+      indices.forEach((index,j)=>{sizes[index]=pages[j]})
+    }
     // Overlap each block on both sides so normal scrolling can
     // continue during a fetch. A distant jump only needs its own block.
     const blockStart = () => mode === 'full' ? 0 : Math.floor((n.value-1)/sizeBlock)*sizeBlock
     const stop = watch(blockStart, async (start, _, cancel) => {
       sizeError.value = false
-      const sizes = pageSizes.value ?? Array<PageSize | undefined>(visible.count)
       const missing:number[] = []
       if (mode === 'window') {
         const margin = sizeBlock / 2
         const end = Math.min(visible.count, start + sizeBlock + margin)
+        let publish = false
         for (let i=Math.max(0, start-margin); i<end; i++) {
           if (!sizes[i]) missing.push(i)
+          else if (!pageSizes.value?.[i]) publish = true
         }
-        if (!missing.length) return
+        if (!missing.length) {
+          if (publish) pageSizes.value = sizes.slice()
+          return
+        }
       }
-      const selection = missing.map(i => visible.physical(i+1))
       const request = new AbortController()
       cancel(() => request.abort())
       try {
-        const response = await fetch(url + (selection.length ? '&pages='+selection.join(',') : ''), {signal:request.signal})
-        if (!response.ok) throw Error()
-        const pages:PageSize[] = await response.json()
-        if (request.signal.aborted) return
-        if (pages.length !== (selection.length || count)) throw Error()
         if (mode === 'full') {
+          const pages = await fetchSizes(url,[],request.signal)
+          if (request.signal.aborted) return
           pageSizes.value = visible.key ? Array.from({length:visible.count}, (_,i)=>pages[visible.physical(i+1)-1]) : pages
         } else {
-          const updated = sizes.slice()
-          missing.forEach((i,j)=>{ updated[i] = pages[j] })
-          pageSizes.value = updated
+          await fill(missing,request.signal)
+          if (!request.signal.aborted) pageSizes.value = sizes.slice()
         }
       } catch {
         if (!request.signal.aborted) sizeError.value = true
       }
     }, {immediate:true})
     cleanup(stop)
+    if (mode!=='window') return
+    // A jump or scrub must not queue behind a full archive scan.
+    const refine = watch([idleStrip,n], ([idle],_,cancel) => {
+      if (!idle || !sizes.includes(undefined)) return
+      const request = new AbortController()
+      const timer = window.setTimeout(async () => {
+        let block:number[] = []
+        try {
+          for (let i=0;i<sizes.length;i++) {
+            if (!sizes[i]) block.push(i)
+            if (block.length===32 || (block.length && i===sizes.length-1)) {
+              await fill(block,request.signal,true)
+              if (request.signal.aborted) return
+              block = []
+            }
+          }
+          pageSizes.value = sizes.slice()
+        } catch { /* Foreground windows retry missing dimensions on demand. */ }
+      },1500)
+      cancel(()=>{window.clearTimeout(timer);request.abort()})
+    }, {immediate:true})
+    cleanup(refine)
   }, {immediate:true})
 
 const canRender = computed(() => ready.value && preferencesState.value !== 'loading' && (!needsSizes.value || pageSizes.value !== undefined))
@@ -592,15 +634,14 @@ function tap(event: MouseEvent) {
   else toggleControls()
 }
 
-const explorerOpen = ref(false)
 const explorer=ref<InstanceType<typeof PageExplorer>>()
-const visible = ref(!document.hidden)
 watch([displayedPage, pageURL, explorerOpen, visible, pageFailed, limited], ([displayed], _, cleanup) => {
   const page = activeSpread.value?.last ?? n.value
   if (displayed !== imageURL(page) || explorerOpen.value || !visible.value || pageFailed.value || limited.value) return
   const request = new AbortController()
+  const url = previewBodyURL(page)+'&warm=1'
   const timer = window.setTimeout(() => {
-    void fetch(displayed+'&warm=1', {signal:request.signal, priority:'low'}).catch(() => {})
+    void fetch(url, {signal:request.signal, priority:'low'}).catch(() => {})
   }, 700)
   cleanup(() => { window.clearTimeout(timer); request.abort() })
 })
@@ -621,6 +662,7 @@ const shortcuts = computed(() => [
   [vertical.value ? '↑ / ↓' : '← / →', '翻页'],
   ...(!isEpub.value ? [['Ctrl + 滚轮 / 双指', '缩放画面'], ['拖动', '平移放大的画面']] : []),
   ...(continuous.value ? [['拖动 / 滚轮', '滚动卷轴']] : []),
+  ...(continuous.value && stripBook.value ? [['按住进度条上移', '左右拖动细调']] : []),
   ...(continuous.value ? [['↑ / ↓', '滚动页面'], ['Space / PageUp / PageDown', '按屏滚动'], ['N', '切换页间距'], ['P', '切换两侧留白']] : []),
   ...(!continuous.value && !isEpub.value ? [['Space / PageDown / PageUp', '整页翻阅']] : []),
   ['Home / End', '首页 / 末页'],
@@ -795,7 +837,6 @@ function submitPage(input:HTMLInputElement) {
   if (input.value && input.validity.valid) goToPage(input.valueAsNumber)
   pageSlider.value?.focus()
 }
-const pageSlider = ref<InstanceType<typeof PageSlider>>()
 watch(n, page => {
   if (isEpub.value) stage.value?.scrollTo(0, 0)
   const focused = document.activeElement
@@ -845,7 +886,7 @@ onUnmounted(() => {
         <button @click="orientationAttempt++">重试</button>
       </div>
       <Webtoon v-else-if="canRender && continuous && pageSizes" ref="webtoon" :key="book.id+':'+fileVersion+':'+order.key"
-        :sizes="pageSizes" :scale="preferences.continuousScale" :gap="preferences.pageGap" :side-padding="preferences.sidePadding" :page="n" :url="readingURL" :limited="limited" :pdf="!!isPDF" @position="n=$event" @viewed="record(0,$event)"/>
+        :sizes="pageSizes" :webtoon="stripBook" :scale="preferences.continuousScale" :gap="preferences.pageGap" :side-padding="preferences.sidePadding" :page="n" :url="readingURL" :limited="limited" :pdf="!!isPDF" @position="n=$event" @viewed="record(0,$event)"/>
       <EpubPage :bottom-inset="bottomInset" :inset="controls ? chapterInset : 0" ref="epubPage" v-else-if="ready && isEpub" :key="pageURL" :src="pageURL" :page="n" :target="anchorTarget" @jump="jumpToEntry" @load="record" @error="pageFailed=true"/>
       <ComicPage v-else-if="canRender" :key="book.id+':'+fileVersion+':'+readingLayout+':'+order.key"
         :pages="displayedPages" :spread="doublePage" :count="order.count" :url="readingURL" :pdf="isPDF"
@@ -868,7 +909,7 @@ onUnmounted(() => {
     </dialog>
     <PageExplorer ref="explorer" v-if="explorerOpen && detail" :key="book.id+fileVersion" :page="n" :order="order" :book-id="book.id"
       :version="detail.fileVersion" :ads="detail.adPages ?? []" :show-ads="showAds"
-      :url="physicalURL" @close="explorerOpen=false" @select="selectPreview" @saved="adsSaved"/>
+      :url="previewURL" :webtoon="stripBook" @close="explorerOpen=false" @select="selectPreview" @saved="adsSaved"/>
     <button ref="controlsButton" class="show-controls" v-if="!controls" aria-keyshortcuts="M" @click="toggleControls">显示工具栏</button>
     <template v-if="controls">
       <nav ref="toolbar" class="reader-top" aria-label="阅读工具栏">
@@ -948,7 +989,8 @@ onUnmounted(() => {
         <RouterLink v-if="siblings?.previous" :to="{path:'/book/'+siblings.previous+'/read',query:readingQuery}" aria-label="阅读上一本" title="阅读上一本"><SkipBack :size="18"/></RouterLink>
         <button ref="previousPageButton" :disabled="!canRender || (activeSpread?.first ?? n)===1" @click="move(-1)" aria-label="上一页" title="上一页"><ChevronLeft/></button>
         <PageSlider ref="pageSlider" :key="book.id+fileVersion+order.key" :page="n" :count="order.count" :dir="continuous ? 'ltr' : horizontalDirection"
-          :url="isEpub ? undefined : imageURL" @jump="goToPage"/>
+          :timeline="stripBook && continuous ? webtoon?.timeline : undefined" :estimated="pageSizes?.includes(undefined)"
+          :url="isEpub ? undefined : previewBodyURL" :webtoon="stripBook" @jump="goToPage"/>
         <input v-if="editingPage" class="jump-page" aria-label="跳至页码" type="number" inputmode="numeric" min="1" :max="order.count" :value="n"
           ref="jumpInput" @keydown.enter.prevent="submitPage($event.target as HTMLInputElement)" @blur="editingPage=false" @keydown.esc.stop.prevent="editingPage=false; pageSlider?.focus()">
         <button v-else class="page-number" title="跳至页码" aria-label="跳至页码" @click="editingPage=true"><output>{{activeSpread && activeSpread.first !== activeSpread.last ? `${activeSpread.first}–${activeSpread.last}` : n}} / {{order.count}}</output></button>

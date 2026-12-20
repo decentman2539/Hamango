@@ -86,6 +86,7 @@ func cacheBook(ctx context.Context) string {
 }
 
 const ThumbnailVariant = "-thumbnail-v1"
+const StripVariant = "-strip-v1"
 
 // PageValidator is both the HTTP ETag and the cache key for a page variant.
 func PageValidator(id, path string, n int, stamp, suffix string) string {
@@ -120,13 +121,21 @@ func (w *IndexWindow) Page(ctx context.Context, page int) ([]byte, error) {
 			return data, err
 		}
 	}
-	data, _, err := w.c.preview(ctx, w.path, page, PageValidator(w.id, w.path, page, w.stamp, ThumbnailVariant), backfill, w)
+	data, _, err := w.c.preview(ctx, w.path, page, PageValidator(w.id, w.path, page, w.stamp, ThumbnailVariant), backfill, w, false)
 	return data, err
 }
 
 // Preview returns a provisional flag for images that must not be cached by clients.
 func (c *Covers) Preview(ctx context.Context, path string, page int, version string) ([]byte, bool, error) {
-	return c.preview(ctx, path, page, version, foreground, nil)
+	return c.preview(ctx, path, page, version, foreground, nil, false)
+}
+
+func (c *Covers) StripPreview(ctx context.Context, path string, page int, version string, warm bool) ([]byte, bool, error) {
+	priority := foreground
+	if warm {
+		priority = speculative
+	}
+	return c.preview(ctx, path, page, version, priority, nil, true)
 }
 
 // WarmPreview never waits behind a foreground render or transfers the JPEG.
@@ -134,11 +143,11 @@ func (c *Covers) WarmPreview(ctx context.Context, path string, page int, version
 	if version == "" {
 		return nil
 	}
-	_, _, err := c.preview(ctx, path, page, version, speculative, nil)
+	_, _, err := c.preview(ctx, path, page, version, speculative, nil, false)
 	return err
 }
 
-func (c *Covers) preview(ctx context.Context, path string, page int, version string, priority renderPriority, window *IndexWindow) ([]byte, bool, error) {
+func (c *Covers) preview(ctx context.Context, path string, page int, version string, priority renderPriority, window *IndexWindow, strip bool) ([]byte, bool, error) {
 	epoch := c.epoch.Load()
 	cached := func() ([]byte, error) {
 		if version == "" {
@@ -205,7 +214,7 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 				return c.checks.verify(ctx, key, page, check, false)
 			}
 		}
-		data, err := c.budget.thumbnail(ctx, path, page, priority, nil, window, hooks)
+		data, err := c.budget.thumbnail(ctx, path, page, priority, thumbnailOptions{strip: strip}, window, hooks)
 		if !provisional && err == nil && version != "" && priority != backfill {
 			c.storePreview(ctx, version, epoch, data, false)
 			err = ctx.Err()

@@ -731,7 +731,8 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 		}
 		query := r.URL.Query()
 		warm := query.Get("warm") == "1"
-		thumbnail := warm || query.Get("thumbnail") == "1"
+		strip := query.Get("thumbnail") == "strip"
+		thumbnail := warm || strip || query.Get("thumbnail") == "1"
 		convertPNG := !thumbnail && query.Get("convert") == "png"
 		obs.Note(r.Context(), slog.String("book_id", book.ID), slog.String("library_id", book.LibraryID), slog.Int("page", n))
 		ext := strings.ToLower(filepath.Ext(book.Path))
@@ -741,10 +742,15 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 		}
 		variant, mode := "", "original"
 		switch {
-		case warm:
-			mode = "warm"
 		case thumbnail:
 			variant, mode = reader.ThumbnailVariant, "thumbnail"
+			if strip {
+				variant = reader.StripVariant
+				obs.Note(r.Context(), slog.Bool("strip", true))
+			}
+			if warm {
+				mode = "warm"
+			}
 		case convertPNG:
 			variant, mode = "-png-v1", "png"
 		}
@@ -764,8 +770,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 					if page < 1 || page > book.Pages || book.IsAd(page) {
 						continue
 					}
-					key := reader.PageValidator(book.ID, book.Path, page, stamp, reader.ThumbnailVariant)
-					if _, _, err := pageThumbnail(r.Context(), covers, book, page, stamp, key, true); err != nil {
+					if _, _, err := pageThumbnail(r.Context(), covers, book, page, stamp, variant, true); err != nil {
 						obs.Note(r.Context(), slog.Bool("warm_incomplete", true))
 						break
 					}
@@ -829,7 +834,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			}
 		}
 		if thumbnail {
-			data, provisional, err := pageThumbnail(r.Context(), covers, book, n, stamp, validator, false)
+			data, provisional, err := pageThumbnail(r.Context(), covers, book, n, stamp, variant, false)
 			if err != nil {
 				obs.Fail(w, err, "cannot render page thumbnail", http.StatusInternalServerError)
 				return
@@ -897,10 +902,11 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 	})
 }
 
-func pageThumbnail(ctx context.Context, covers *reader.Covers, book catalog.Book, page int, stamp, key string, warm bool) ([]byte, bool, error) {
+func pageThumbnail(ctx context.Context, covers *reader.Covers, book catalog.Book, page int, stamp, variant string, warm bool) ([]byte, bool, error) {
 	ctx = reader.WithCacheBook(ctx, book.ID)
+	key := reader.PageValidator(book.ID, book.Path, page, stamp, variant)
 	// Match the current file, even if it changed since the last catalog scan.
-	if page == 1 && stamp != "" {
+	if page == 1 && stamp != "" && variant == reader.ThumbnailVariant {
 		data, err := covers.FirstPreview(ctx, book.ID, book.Path, book.CoverVersion(catalog.StampedVersion(archive.AnalysisVersion(book.Path), stamp)))
 		if err != nil || data != nil {
 			return data, false, err
@@ -908,6 +914,9 @@ func pageThumbnail(ctx context.Context, covers *reader.Covers, book catalog.Book
 	}
 	if stamp != "" {
 		ctx = archive.WithReadingVersion(ctx, book.Path, stamp)
+	}
+	if variant == reader.StripVariant {
+		return covers.StripPreview(ctx, book.Path, page, key, warm)
 	}
 	if warm {
 		return nil, false, covers.WarmPreview(ctx, book.Path, page, key)

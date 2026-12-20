@@ -83,6 +83,13 @@ async function checkCancellation(env, start, leave) {
   assert.fail('离开页面两秒后，旧 PDF 渲染进程仍在运行')
 }
 
+async function enterPage(page,number) {
+  await page.locator('.reader-bottom .page-number').click()
+  const jump = page.locator('.reader-bottom .jump-page')
+  await jump.fill(String(number))
+  await jump.press('Enter')
+}
+
 async function verifySkippedPage(page, base) {
   await page.goto(base + '/#/library')
   await page.locator('.volume-card .card').filter({hasText:'Moon Atlas'}).click()
@@ -3261,7 +3268,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       assert.equal(await admin.evaluate(() => scrollY), detailY, '工具栏返回详情时应保留浏览位置')
       await admin.goForward()
       await admin.locator('.reader-stage img').first().waitFor()
-      await delayed('**/api/books/'+book.id+'?overview=1', () => admin.goBack(), async () => {
+      await delayed('**/api/books/'+book.id+'?overview=1&reader=1', () => admin.goBack(), async () => {
         assert.equal(await admin.evaluate(() => scrollY), detailY)
         await admin.evaluate(() => scrollTo(0, 54))
       })
@@ -3270,7 +3277,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       assert.equal(await admin.evaluate(() => scrollY), 54)
       await admin.goForward()
       await admin.locator('.reader-stage img').first().waitFor()
-      await admin.route('**/api/books/'+book.id+'?overview=1', route => route.fulfill({status:503}), {times:1})
+      await admin.route('**/api/books/'+book.id+'?overview=1&reader=1', route => route.fulfill({status:503}), {times:1})
       await admin.goBack()
       await admin.getByRole('alert').waitFor()
       assert.equal(await anchor(), 'auto')
@@ -3304,15 +3311,15 @@ with sqlite3.connect(sys.argv[1]) as db:
           return box.top >= top - 1 && box.bottom <= bottom + 1
         }).map(button => Number(button.innerText.match(/\d+/)[0]))
       })
-      assert.deepEqual(await visiblePages(), Array.from({length:21}, (_,i) => i+1))
+      assert.deepEqual(await visiblePages(), Array.from({length:10}, (_,i) => i+1))
       assert(await strip.evaluate(el => el.scrollHeight > el.clientHeight))
       await strip.scrollIntoViewIfNeeded()
-      await admin.waitForFunction(() => document.querySelectorAll('.preview-strip img[src]').length >= 21)
+      await admin.waitForFunction(() => document.querySelectorAll('.preview-strip img[src]').length >= 10)
       await strip.locator('img[src]').evaluateAll(images => Promise.all(images.map(i => i.decode())))
-      assert((await thumbs.count()) > 21, '应保留一行滚动占位')
-      const count = 21
+      assert((await thumbs.count()) > 10, '应保留一行滚动占位')
+      const count = 10
       assert.equal(images.length, count, '滚动区外的占位行不应请求缩略图')
-      assert(images.every(url => url.searchParams.get('v') && url.searchParams.get('thumbnail')==='1'))
+      assert(images.every(url => url.searchParams.get('v') && url.searchParams.get('thumbnail')==='strip'))
       assert.deepEqual(images.map(url => Number(url.pathname.split('/').pop())).sort((a,b) => a-b),
         Array.from({length: count}, (_,i) => i+1))
       const recommended = admin.locator('.recommendations-section .card')
@@ -3324,7 +3331,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       assert((await preview.boundingBox()).y < (await admin.locator('.recommendations-section').boundingBox()).y)
       await strip.evaluate(el => {
         const buttons = el.querySelectorAll('button')
-        const columns = 7
+        const columns = 5
         const row = Math.floor((1500 - 1) / columns)
         el.scrollTop = row * (buttons[columns].offsetTop - buttons[0].offsetTop)
       })
@@ -3335,14 +3342,14 @@ with sqlite3.connect(sys.argv[1]) as db:
       await admin.setViewportSize({width:390,height:844})
       await admin.waitForFunction(() => document.querySelectorAll('.preview-strip img').length <= 12)
       const mobile = await visiblePages()
-      assert.equal(mobile.length, 6)
+      assert.equal(mobile.length, 4)
       assert(mobile.includes(middle[0]))
       assert(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
       await strip.evaluate(el => el.scrollTop = el.scrollHeight)
       await preview.getByRole('button', {name:'第 3000 页', exact:true}).waitFor()
-      assert.deepEqual(await visiblePages(), [2995,2996,2997,2998,2999,3000])
+      assert.deepEqual(await visiblePages(), [2997,2998,2999,3000])
       assert(images.length < 100)
-      assert(images.every(url => url.searchParams.get('thumbnail')==='1'))
+      assert(images.every(url => url.searchParams.get('thumbnail')==='strip'))
       assert.deepEqual(writes, [])
       const page = 2998
       const target = preview.getByRole('button', {name:'第 '+page+' 页', exact:true})
@@ -3359,7 +3366,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       assert((await next).ok())
       await admin.goBack()
       await strip.waitFor()
-      assert.deepEqual(await visiblePages(), [2995,2996,2997,2998,2999,3000])
+      assert.deepEqual(await visiblePages(), [2997,2998,2999,3000])
       await admin.goForward()
       await admin.getByAltText('第 '+(page+1)+' 页', {exact:true}).waitFor()
       await admin.reload()
@@ -4586,6 +4593,41 @@ with sqlite3.connect(sys.argv[1]) as db:
       await admin.mouse.wheel(0,80)
       await admin.waitForFunction(()=>document.querySelector('.reader-stage').scrollTop===80,null,{timeout:2500})
       assert.equal(await width(first),880,'普通滚轮只能滚动')
+      await admin.keyboard.press('m')
+      const progress = admin.getByRole('slider',{name:'阅读进度'})
+      const track = await progress.boundingBox()
+      const pointer = ratio=>admin.mouse.move(track.x+8+(track.width-16)*ratio,track.y+track.height/2)
+      const ratio = () => stage.evaluate(e=>e.scrollTop/(e.scrollHeight-e.clientHeight))
+      await pointer(.5)
+      await admin.mouse.down()
+      await admin.locator('.scrub-preview img[src*="thumbnail=strip"]').evaluate(img=>img.decode())
+      assert.equal(await stage.evaluate(e=>e.scrollTop),80)
+      await admin.keyboard.press('Escape')
+      await admin.mouse.up()
+      assert.equal(await stage.evaluate(e=>e.scrollTop),80,'取消拖动不应跳页')
+      for (const destination of [.48,.52]) {
+        await pointer(destination)
+        await admin.mouse.down()
+        await admin.mouse.up()
+        assert(Math.abs(await ratio()-destination)<.002,'按卷轴高度跳转')
+        assert.equal(await strip.locator('.current').getAttribute('data-page'),'7','应能两次停在同一长页内')
+      }
+      const beforeFine = await ratio()
+      await pointer(beforeFine)
+      await admin.mouse.down()
+      const x = track.x+8+(track.width-16)*beforeFine
+      await admin.mouse.move(x,track.y-60)
+      await admin.mouse.move(x+36,track.y-60)
+      await admin.getByText('细调中',{exact:true}).waitFor()
+      await admin.mouse.up()
+      assert((await ratio())>beforeFine && (await ratio())<beforeFine+.008,'细调应减速且不在抬手时跳回手指位置')
+      await progress.press('End')
+      assert(Math.abs(await ratio()-1)<.0001)
+      await progress.press('Home')
+      assert.equal(await ratio(),0)
+      await stage.evaluate(e=>e.scrollTop=80)
+      await admin.keyboard.press('m')
+      await admin.mouse.move(640,400)
       await zoomBy(-100)
       await admin.waitForFunction(()=>document.querySelector('.strip-page').clientWidth>880)
       const zoomed = await width(first)
@@ -4607,7 +4649,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       assert.equal(await admin.locator('.reader-top').count(),0)
       await admin.mouse.click(1190,400)
       assert.equal(await stage.evaluate(e=>e.scrollTop),300,'点击卷轴边缘不能跳走')
-      await admin.getByRole('slider',{name:'页码'}).fill('250')
+      await enterPage(admin,250)
       const far = strip.locator('[data-page="250"]')
       await far.locator('img').evaluate(e=>e.decode())
       const fraction = () => far.evaluate(e=>(400-e.getBoundingClientRect().top)/e.getBoundingClientRect().height)
@@ -4620,6 +4662,30 @@ with sqlite3.connect(sys.argv[1]) as db:
       await admin.waitForFunction(w=>Math.abs(document.querySelector('.strip-page').clientWidth-w)<1,zoomed)
       assert(Math.abs(await fraction()-anchor)<0.001)
       assert(await strip.locator('img').count()<=3)
+      // More than Chrome's 33,554,432 CSS pixels. The final page must
+      // still be reachable at 400%, even with unmeasured pages in between.
+      await admin.route(longAPI+'/page-sizes?*',async route=>{
+        const pages=new URL(route.request().url()).searchParams.get('pages').split(',')
+        await route.fulfill({json:pages.map(()=>({width:160,height:6400}))})
+      })
+      await admin.reload()
+      await first.locator('img').evaluate(e=>e.decode())
+      for (let i=0;i<6;i++) await zoomBy(-200)
+      await admin.waitForFunction(()=>document.querySelector('.strip-page').clientWidth>3500)
+      await admin.keyboard.press('m')
+      await progress.press('End')
+      await strip.locator('[data-page="299"].current img').evaluate(e=>e.decode())
+      assert(Number(await progress.getAttribute('max'))>40_000_000)
+      await progress.fill(String(Math.round(Number(await progress.getAttribute('max'))/2)))
+      await strip.locator('[data-page="150"].current img').evaluate(e=>e.decode())
+      await progress.press('Home')
+      await first.locator('img').evaluate(e=>e.decode())
+      await admin.unroute(longAPI+'/page-sizes?*')
+      await admin.keyboard.press('s')
+      await admin.getByRole('button',{name:'重置缩放'}).click()
+      await admin.keyboard.press('Escape')
+      await admin.mouse.move(640,400)
+      await zoomBy(-100)
       await admin.keyboard.press('Home')
       await first.locator('img').evaluate(e=>e.decode())
       await admin.keyboard.press('s')
@@ -4825,7 +4891,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       const first = memory ? await chromePssKiB() : 0
       const showToolbar = admin.getByRole('button',{name:'显示工具栏',exact:true})
       if (await showToolbar.count()) await admin.mouse.click(160, 280)
-      await admin.getByRole('slider',{name:'页码'}).fill('250')
+      await enterPage(admin,250)
       await strip.getByAltText('第 250 页',{exact:true}).evaluate(img => img.decode())
       assert(sizesRequested.some(p=>p.includes(250)) && sizesRequested.every(p=>p.length>0 && p.length<=16 && !p.includes(150)),'远跳无需经过中间页')
       assert(Math.abs(await strip.locator('[data-page="250"]').evaluate(e=>e.getBoundingClientRect().top-e.closest('.reader-stage').getBoundingClientRect().top))<2,'尺寸就绪后仍在目标页顶部')
@@ -4842,11 +4908,12 @@ with sqlite3.connect(sys.argv[1]) as db:
         return rect.top>=grid.top && rect.bottom<=grid.bottom
       }))
       const preview = explorer.getByRole('button', {name:'第 250 页', exact:true}).locator('img')
-      assert.equal(await preview.evaluate(async img => {
+      assert.deepEqual(await preview.evaluate(async img => {
         await img.decode()
-        return img.naturalHeight
-      }), 480)
+        return [img.naturalWidth,img.naturalHeight]
+      }), [160,363])
       const thumbnailURL = await preview.evaluate(img => img.src)
+      assert.equal(new URL(thumbnailURL).searchParams.get('thumbnail'),'strip')
       const thumbnail = await admin.request.get(thumbnailURL)
       assert.equal(thumbnail.headers()['content-type'], 'image/jpeg')
       const validator = thumbnail.headers().etag
@@ -4939,9 +5006,8 @@ with sqlite3.connect(sys.argv[1]) as db:
       if (memory) {
         const page250 = await chromePssKiB()
         const samples = [first, page250]
-        const slider = admin.getByRole('slider', {name:'页码'})
         for (const page of [30, 170, 290, 1, 250]) {
-          await slider.fill(String(page))
+          await enterPage(admin,page)
           await strip.getByAltText(`第 ${page} 页`, {exact:true}).evaluate(img => img.decode())
           samples.push(await chromePssKiB())
         }
@@ -4963,13 +5029,12 @@ with sqlite3.connect(sys.argv[1]) as db:
         console.log(`Chrome PSS (KiB): before=${before}, page1=${first}, page250=${page250}, sampledMax=${Math.max(...samples)}, page260=${samples.at(-1)}`)
         await memory.detach()
       }
-      const pageSlider = admin.getByRole('slider', {name:'页码'})
       await admin.route(`**/api/books/${longBook.id}/page-sizes?*`, route => route.fulfill({json: []}), {times:1})
-      await pageSlider.fill('270')
+      await enterPage(admin,270)
       await admin.getByRole('alert').filter({hasText:'无法读取页面尺寸'}).waitFor()
       await admin.getByRole('button', {name:'重试', exact:true}).click()
       await strip.getByAltText('第 270 页', {exact:true}).evaluate(img => img.decode())
-      assert.equal(await pageSlider.inputValue(), '270', '跳到矮页后仍应显示该页的页码')
+      assert.equal(await admin.locator('.reader-bottom output').textContent(), '270 / 300', '跳到矮页后仍应显示该页的页码')
       await admin.locator('.reader-stage').evaluate(stage => {
         stage.scrollTop = stage.scrollHeight
       })
@@ -4986,7 +5051,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       await admin.goto(base + '/#/book/' + longBook.id + '/read?list=' + listID + '&incognito=true')
       await admin.keyboard.press('Escape')
       await admin.getByRole('link', {name:'阅读下一本', exact:true}).waitFor()
-      await admin.getByRole('slider', {name:'页码'}).fill(String(longBook.pages))
+      await admin.getByRole('slider', {name:'阅读进度'}).press('End')
       await strip.getByAltText(`第 ${longBook.pages} 页`, {exact:true}).evaluate(img => img.decode())
       assert(await admin.getByRole('button', {name:'下一页', exact:true}).isDisabled())
       await admin.evaluate(() => {
@@ -7884,7 +7949,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     const versionBeforeScan = await (await admin.request.get(versionEndpoint)).json()
     const holdVersion = route => route.fulfill({json:versionBeforeScan})
     await admin.route(versionEndpoint, holdVersion)
-    await admin.route(detailEndpoint+'?overview=1', route => route.fulfill({status:503}), {times:1})
+    await admin.route(detailEndpoint+'?overview=1&reader=1', route => route.fulfill({status:503}), {times:1})
     await rescan()
     await admin.getByRole('status').filter({hasText:'扫描完成'}).waitFor()
     const refreshError = admin.getByRole('alert').filter({hasText:'无法加载卷册'})
@@ -7940,7 +8005,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     const moonFile = path.join(temp, '.local/library/星图选集/007.cbz')
     const outsideLibrary = path.join(temp, 'removed.cbz')
     fs.renameSync(moonFile, outsideLibrary)
-    const removedResponse = admin.waitForResponse(r => r.url() === detailEndpoint+'?overview=1' && r.status() === 404)
+    const removedResponse = admin.waitForResponse(r => r.url() === detailEndpoint+'?overview=1&reader=1' && r.status() === 404)
     await removeScan()
     await removedResponse
     await admin.getByRole('alert').filter({hasText:'书籍不存在'}).waitFor()

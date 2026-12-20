@@ -86,7 +86,7 @@ func TestLargePNGUsesBoundedRows(t *testing.T) {
 			continue
 		}
 		cfg, err := jpeg.DecodeConfig(bytes.NewReader(out))
-		w, h, _ := thumbnailSize(4724, 7087, 0, false)
+		w, h, _ := (thumbnailOptions{}).size(4724, 7087, 0)
 		if priority == readingPage {
 			w, h = readingSize(4724, 7087)
 		}

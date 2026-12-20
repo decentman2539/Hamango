@@ -1,9 +1,27 @@
 <script setup lang="ts">
 import {computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch} from 'vue'
 import RenderedImage from './RenderedImage.vue'
+import {StripWindow} from './stripWindow'
 import {vCancelImage} from './cancelImage'
 
-const props = defineProps<{sizes: ({width:number; height:number} | undefined)[]; page:number; url:(page:number)=>string; pdf:boolean; limited:boolean; scale:'width'|'original'; gap:number; sidePadding:number}>()
+type Size = {width:number; height:number}
+const props = defineProps<{sizes: (Size | undefined)[]; webtoon:boolean; page:number; url:(page:number)=>string; pdf:boolean; limited:boolean; scale:'width'|'original'; gap:number; sidePadding:number}>()
+// Freeze the initial estimate. A short interlude discovered after a distant
+// jump must not resize thousands of unseen pages under the user's finger.
+function estimate() {
+  if (!props.webtoon) return
+  const long = props.sizes.filter((s):s is Size => !!s && s.width>0 && s.height>=2.5*s.width)
+  long.sort((a,b)=>a.height/a.width-b.height/b.width)
+  return long[Math.floor(long.length/2)]
+}
+const placeholder = estimate()
+function pageStyle(size?:Size) {
+  const s = size?.width && size.height>0 ? size : placeholder
+  return {
+    maxWidth: props.scale==='original' && s ? `calc(${s.width}px * var(--page-zoom))` : undefined,
+    aspectRatio: s ? `${s.width} / ${s.height}` : '2 / 3'
+  }
+}
 const stripWidth = computed(() => {
   const fraction = (100 - 2 * props.sidePadding) / 100
   return `calc(min(${100 - 2 * props.sidePadding}%, ${880 * fraction}px) * var(--page-zoom))`
@@ -22,21 +40,40 @@ let frame = 0
 let width = 0
 let readingInset = 0
 let pageFraction = 0
+let pendingTop = 0
+const layout = new StripWindow()
+const timeline = reactive({offset:0, max:0, screen:0, pageAt, seek})
 
+// Use the rendered geometry for both scrub previews and actual scrolling.
+// Scrolling and pointer movement need only a binary search.
+function pageAt(offset:number) {
+  if (!stage || !strip.value || offset<=0) return 1
+  return layout.index(strip.value,offset,readingInset)+1
+}
+function seek(offset:number) {
+  if (!stage || !strip.value) return
+  pendingTop = 0
+  layout.center(strip.value,offset)
+  stage.scrollTop = offset-layout.base
+  sample()
+}
 function sample() {
   if (!stage || !strip.value || strip.value.clientWidth !== width) return
   if (readingInset !== Math.min(72, stage.clientHeight / 4)) return
-  const pages = strip.value.children
-  const line = stage.getBoundingClientRect().top + readingInset
-  let low = 0, high = stage.scrollTop <= 0 ? 0 : pages.length - 1
-  while (low < high) {
-    const middle = (low + high) >>> 1
-    if (pages[middle]!.getBoundingClientRect().bottom <= line) low = middle + 1
-    else high = middle
+  const offset = layout.base+stage.scrollTop
+  const base = layout.base
+  layout.center(strip.value,offset)
+  if (layout.base!==base) stage.scrollTop=offset-layout.base
+  const page = pageAt(offset)
+  if (props.webtoon) {
+    timeline.screen = stage.clientHeight
+    timeline.max = Math.max(0,Math.round(layout.height || stage.scrollHeight)-stage.clientHeight)
+    const atEnd = page===props.sizes.length && stage.scrollHeight-stage.clientHeight-stage.scrollTop<=1
+    timeline.offset = atEnd ? timeline.max : Math.max(0,Math.min(timeline.max,offset))
   }
-  const bounds = pages[low]!.getBoundingClientRect()
+  const line = stage.getBoundingClientRect().top + readingInset
+  const bounds = strip.value.children[page-1]!.getBoundingClientRect()
   pageFraction = Math.min(0.999, Math.max(0, (line - bounds.top) / bounds.height))
-  const page = low + 1
   if (page !== current) {
     current = page
     emit('position', page)
@@ -52,14 +89,14 @@ function scroll() {
 }
 function jump(page:number, fraction?:number) {
   const target = strip.value?.children[page - 1]
-  if (!target || !stage) return
+  if (!target || !stage || !strip.value) return
   const bounds = target.getBoundingClientRect()
   const inset = Math.min(72, stage.clientHeight / 4)
   // Keep the reading line inside short pages when jumping to them.
   const anchor = fraction === undefined ? Math.min(inset, bounds.height / 2) : bounds.height * fraction
   const offset = anchor - inset
-  stage.scrollTop += bounds.top - stage.getBoundingClientRect().top + offset
-  sample()
+  seek(layout.top(strip.value,page-1)+offset)
+  pendingTop = fraction===undefined && !props.sizes[page-1] ? page : 0
 }
 function fitEndPadding() {
   const lastPage = strip.value?.lastElementChild
@@ -67,7 +104,9 @@ function fitEndPadding() {
   const height = lastPage.getBoundingClientRect().height
   const inset = Math.min(72, stage.clientHeight / 4)
   const anchor = Math.min(inset, height / 2)
-  strip.value.style.paddingBottom = `${Math.max(0, stage.clientHeight - height - inset + anchor)}px`
+  const padding = Math.max(0, stage.clientHeight - height - inset + anchor)
+  strip.value.style.paddingBottom = `${padding}px`
+  layout.measure(strip.value,props.gap,padding)
 }
 // The zoom gesture already restored its own anchor. Accept the new geometry
 // before ResizeObserver tries to restore the old reading line as well.
@@ -96,11 +135,17 @@ watch(() => props.sizes, async (next, before) => {
   const target = strip.value?.children[page-1]
   if (!stage || !target) return
   const top = target.getBoundingClientRect().top
+  const end = page===props.sizes.length && stage.scrollTop>0 && stage.scrollHeight-stage.clientHeight-stage.scrollTop<=1
+  const fraction = pageFraction
   await nextTick()
   if (!stage || current !== page || !target.isConnected) return
   fitEndPadding()
-  if (!before[page-1] && next[page-1]) jump(page)
-  else stage.scrollTop += target.getBoundingClientRect().top - top
+  if (end && !pendingTop) seek(layout.height || stage.scrollHeight)
+  else if (!before[page-1] && next[page-1]) jump(page, pendingTop===page ? undefined : fraction)
+  else {
+    stage.scrollTop += target.getBoundingClientRect().top - top
+    sample()
+  }
 })
 watch([() => props.scale, () => props.gap], () => {
   fitEndPadding()
@@ -140,7 +185,10 @@ onMounted(() => {
     const nextWidth = strip.value?.clientWidth
     if (!stage || !nextWidth) return
     const nextInset = Math.min(72, stage.clientHeight / 4)
-    if (nextWidth === width && nextInset === readingInset) return
+    if (nextWidth === width && nextInset === readingInset) {
+      sample()
+      return
+    }
     width = nextWidth
     readingInset = nextInset
     jump(current, pageFraction)
@@ -155,14 +203,14 @@ onBeforeUnmount(() => {
   stage?.removeEventListener('scroll', scroll)
   cancelAnimationFrame(frame)
 })
-defineExpose({jump, sample, zoomed})
+defineExpose({jump, sample, zoomed, timeline})
 </script>
 
 <template>
   <div ref="strip" class="webtoon" :style="{'--page-gap': `${gap}px`, width: stripWidth}">
     <div v-for="(size, i) in sizes" :key="i" :data-page="i+1" class="strip-page"
       :class="{current:i+1===page}"
-      :style="{maxWidth: scale === 'original' && size && size.width > 0 ? `calc(${size.width}px * var(--page-zoom))` : undefined, aspectRatio: size && size.width > 0 && size.height > 0 ? `${size.width} / ${size.height}` : '2 / 3'}">
+      :style="pageStyle(size)">
       <template v-if="size && nearby.has(i+1)">
         <div v-if="failed.has(i+1)" class="strip-error" @click.stop>
           <p role="alert">无法读取第 {{i+1}} 页</p>
@@ -176,7 +224,8 @@ defineExpose({jump, sample, zoomed})
 </template>
 
 <style scoped>
-.webtoon{margin:auto}
+.webtoon{margin:auto;position:relative}
+.strip-page[data-parked]{position:absolute;bottom:calc(100% + 500px);visibility:hidden}
 .strip-page{position:relative;width:100%;margin-inline:auto}
 .strip-page:not(:last-child){margin-bottom:var(--page-gap)}
 .strip-page :deep(img){display:block;width:100%;height:100%;position:absolute;object-fit:contain}

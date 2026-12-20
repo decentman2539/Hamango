@@ -19,7 +19,7 @@ import BookLoadStatus from './BookLoadStatus.vue'
 import {useBookDetail} from './bookDetail'
 import {marks, markKinds, isSaving, setMark, type MarkKind} from './bookMarks'
 
-const {detail, book, body, imageURL, isEpub, error, refresh} = useBookDetail(true)
+const {detail, book, body, previewURL, isEpub, error, refresh} = useBookDetail(true)
 const route = useRoute()
 const router = useRouter()
 const returnShelf = useShelfReturn()
@@ -232,8 +232,8 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
         </div>
       </section>
 
-      <BookPreviews v-if="book.pages > 0 && !isEpub" :key="imageURL(1)+body.key"
-        class="book-body" :count="body.count" :url="page=>imageURL(body.physical(page))" @select="readPage"/>
+      <BookPreviews v-if="book.pages > 0 && !isEpub" :key="previewURL(1)+body.key" :webtoon="detail?.webtoon"
+        class="book-body" :count="body.count" :url="page=>previewURL(body.physical(page))" @select="readPage"/>
 
       <section v-if="recommendations.length" class="book-body recommendations-section">
         <h2>推荐漫画
