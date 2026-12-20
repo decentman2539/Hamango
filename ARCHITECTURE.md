@@ -44,14 +44,14 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/reader/` | 页面与封面交付、缩略图缓存失效、按用户和书籍保存进度、按用户保存阅读设置 | 阅读接口调用，书籍身份取自 catalog，页面取自 archive |
 | `internal/reader/image_cache.go`、`cache_migrate.go` | 图片库生命周期、旧图迁移、统计、清理和回收 | cmd 创建 Covers。管理操作按主库 volume_identity 限定卷册。书库和离线卷册删除沿用原清理入口 |
 | `internal/reader/cover_store.go`、`cover_warm.go` | 核对 cover_state，按需读取 cover_images 中的封面、书卡或完整首页 | cmd 注入当前书目查询。前台请求与预热共用渲染预算和发布逻辑，发布前核对版本、选页及清理代次 |
-| `internal/reader/webtoon.go`、`internal/archive/orientations.go` | 按正文显示尺寸识别条漫，为不合适的自动首页检查竖版第二页 | 阅读详情 `reader=1` 和生成封面共用判定。catalog 的 BodyPages 与 CoverSource 提供正文页序，CoverVersion 计入广告标记。archive 只取样本头，不把局部尺寸当作全卷缓存。 |
+| `internal/reader/webtoon.go`、`internal/archive/orientations.go` | 按前六张正文的显示尺寸识别条漫，在裁剪前的首页不适合做封面时检查竖版第二页 | 阅读详情 `reader=1` 和生成封面共用判定。catalog 的 BodyPages 与 CoverSource 提供正文页序，CoverVersion 计入广告标记。archive 只取样本头，不把局部尺寸当作全卷缓存。 |
 | `internal/reader/page_cache.go`、`preview_check.go`、`reading_image.go` | 内页预览和省流图按版本复用，按数量和总字节数淘汰 | httpapi 鉴权后用 WithCacheBook 标明卷册，reader 在缓存库内同步维护统计。原生解码器可将独立 AC 频带交给 reader 限量后台校验。待校验的预览仅供当前显示，校验通过后才写入缓存。 |
 | `web/src/ImageCacheDialog.vue`、`internal/httpapi/image_cache.go` | 书库管理中的图片统计、按库清理与预热 | Libraries 打开管理弹窗。管理员接口调用 Covers.CacheStats、ClearCache 和 catalog.QueueCoverWarm，预热与扫描共用队列 |
 | `web/src/ComicPage.vue` | 漫画与 PDF 分页解码、整组换帧、滑动动画和漫画单页预取 | Reader 提供版本化 URL、页组与方向，整组显示后记录进度。连续阅读和 EPUB 使用各自的视图 |
 | `web/src/renderedImage.ts`、`RenderedImage.vue` | 可取消的渲染图请求及临时图片地址 | ComicPage 与 RenderedImage 共用请求，各自负责释放地址。Webtoon 的 PDF 和 CoverPicker 使用 RenderedImage |
 | `web/src/main.ts`、`shelfScroll.ts` | 管理返回书架和详情的位置、键盘焦点及加载时的临时高度 | 路由在新开页面时对齐布局视口和缩放后的可视区域，返回时按历史条目恢复位置，页面成功或失败后释放占位。Dashboard、Search 与 BookPreviews 按历史记录保存局部滚动位置。 |
 | `web/src/readingQuality.ts` | 设备画质偏好、同源传输测速和预取策略 | Reader 按页选择原图或省流图，单页、双页和连续滚动共用同一 URL 规则 |
-| `web/src/readerZoom.ts`、`Webtoon.vue`、`ComicPage.vue` | 阅读画面的滚轮与双指锚点、条漫比例记忆、连续与分页布局 | Reader 按账号和卷册处理手动方向覆盖。readerZoom 控制画面比例；Webtoon 在缩放后更新阅读线，按可见区域挂载；ComicPage 保留整组换帧。 |
+| `web/src/readerZoom.ts`、`Webtoon.vue`、`ComicPage.vue` | 普通滚轮滚动、Ctrl + 滚轮与双指缩放锚点、条漫比例记忆、连续与分页布局 | Reader 按账号和卷册处理手动方向覆盖。readerZoom 控制画面比例；Webtoon 在缩放后更新阅读线，按可见区域挂载；ComicPage 保留整组换帧。 |
 | `internal/archive/jpeg_encode.go` | 缩放后的封面、预览和阅读图 JPEG 编码，原生构建复用 libjpeg-turbo | reader 选择输出尺寸、方向和画质，archive 校验像素布局并编码 |
 | `internal/archive/thumbnail_native.c`、`internal/archive/png/`、`deflate_native.go` | PNG 逐行还原与缩放，ZIP 条目流式解压 | Linux 原生构建由 scripts/native-go.sh 私有链接 libpng 与 zlib-ng，PNG 和 ZIP 共用解压库。libpng 在还原 8 位灰度行时选择专用 Sub、Average 和 Paeth，其他格式沿用上游分派。reader 仍掌管预算、取消和缓存。 |
 | `internal/archive/webp.go`、`webp_native.go`、`images_portable.go` | WebP 静图和动画首帧 | reader 生成封面、预览和兼容 PNG 时调用 DecodeWebP。archive 校验帧边界和画布，按构建选择 libwebp 或 Go 解码。原图流不经过此入口。 |
@@ -65,6 +65,7 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/catalog/tag_index.go`、`tag_options.go` | 从在线书架和标签关联构建有序倒排索引，按可见书库、系列统计候选及执行包含、任选和排除。SQLite 同事务登记每卷最新变化 | Tags.RunIndexes 与推荐共用书目通知。Shelf、FilteredSeriesPage、PopularTags、ShelfTags 在同一读事务校验版本。OpenWithReader 复用 WAL 只读连接查询书库范围。 |
 | `internal/catalog/series_favorites.go`、`internal/httpapi/series_favorites.go` | SeriesTarget 引用目录或任一合集。按账号保存引用，从目录索引、手动成员或可见自动合集恢复封面、名称与计数。按过滤和权限去重后交给 PersonalShelf 合并分页 | SeriesFavorite 走单项接口，PersonalShelf 通过 marks 获取列表。withAccounts 处理个人操作。 |
 | `internal/catalog/marks.go`、`internal/httpapi/marks.go` | 按账号保存收藏和稍后阅读。PersonalShelf.Page 按时间合并可见系列与在线卷册，复用 queryShelfPage 加载当前页的卷册和进度。批量添加在一个事务里完成 | PersonalShelf、Detail 和 VolumeActions 共用 bookMarks。普通账号由 withAccounts 处理自己的标记，详情 overview 直接带回两个状态。 |
+| `internal/catalog/similarity.go`、`internal/httpapi/similarity.go` | 两卷逐页画面比对。Tags 复用 cachedPagePrints、fingerprint、pageDistance、editionDistance，按文件及正文版本保留八卷指纹。alignPages 恢复一对一有序页码；不修改自动合集 | HTTP 检查两卷权限与版本，限制并发，传入 reader.IndexPreviews。每个读取窗口用 observability.WorkerContext 隔离请求耗时字段。 |
 | `internal/catalog/work_editions.go`、`work_candidates.go` | 在自动合集内部复用 work_prints，按页数限定候选。密集大组按有序匹配的位置范围和指纹分段筛选。从原始末十页识别公共附页，筛选和正文复核共用调整后的结尾。成员指针和结尾调整量一致的组复用直接证据和采样窗口 | work_match 在别名发布后调用。work_series 和 recommendations 先检查可读性，再共用 editionLinks.cluster 选择可读的最大文件。 |
 | `internal/catalog/work_variants.go`、`work_chapters.go`、`work_volumes.go` | 按署名和有旁证的分支、角色、遮字、连续卷号、章节格式和合订出处生成关联。chapterBranch 识别短名分篇；work_volumes 识别副题前后的罗马卷号、特装附册、英文分期与话数。recommendation_index 解析章节与排序，推荐快照保存匹配依赖，变动后由后台重新计算 | localTitleEvidence 汇总标题证据；work_match 复用按库见证，在开头比对时核对简称合订本和异写标题。work_series 为列表、详情和收藏选出可见主名。 |
 | `internal/catalog/work_title.go` | 在推荐快照中保存主标题边界，按署名、独立书名与明确的分卷或合订标记生成关联。 | recommendation_index 在书目变化时更新特征。recommendation_title 复用长标题匹配计算相关度。work_match 按书库保存直接证据，work_series 按权限选主标题，版本由 work_editions 核对 |

@@ -52,6 +52,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 	checkStamp := sharePageStamps(pageStamp)
 	registerCovers(mux, lib, covers, checkStamp)
 	registerAdPages(mux, lib, tags)
+	registerSimilarity(mux, lib, tags, covers)
 	registerImageCache(mux, lib, covers)
 	registerServerDashboard(mux, lib, tags, jobs, covers)
 	registerSeriesCover(mux, lib, tags, covers)

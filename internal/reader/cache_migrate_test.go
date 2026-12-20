@@ -45,7 +45,7 @@ func TestImageMigrationPreservesChoicesAndImages(t *testing.T) {
  INSERT INTO cover_candidates VALUES(8,'existing',x'cc'),(9,'existing',x'ff');
  INSERT INTO covers VALUES('existing',1,'uploaded',x'cc',x'aa',NULL),('upload',1,'uploaded',x'dd',NULL,NULL),
  ('pending',4,'',NULL,NULL,NULL),('manual',2,'cover-5:v',x'11',x'22',NULL),
- ('spread',1,'cover-5:v',x'33',x'',x'44'),('portrait',1,'cover-5:v',x'55',NULL,x'');
+ ('spread',1,'cover-8:v',x'33',x'',x'44'),('portrait',1,'cover-5:v',x'55',NULL,x'');
  CREATE TABLE progress(book_id TEXT PRIMARY KEY,page INTEGER);
  INSERT INTO progress VALUES('manual',7);`)
 	store, err := NewCovers(db)
@@ -74,13 +74,15 @@ func TestImageMigrationPreservesChoicesAndImages(t *testing.T) {
 	}
 }
 
-func TestJacketUpgradeRechecksUncroppedCoversOnly(t *testing.T) {
+func TestStripUpgradeRechecksBannersAndSpreads(t *testing.T) {
 	store := testCovers(t)
 	// Old wide covers reused the same JPEG for the card and first preview.
 	if _, err := store.cache.Exec(`INSERT INTO cover_state VALUES
  ('wide','cover-5:v',1,1,0,0), ('pending','cover-5:v',1,1,NULL,0),
  ('portrait','cover-5:v',1,1,1,0), ('spread','cover-5:v',1,1,0,1),
- ('strip','cover-6:v',1,1,0,0), ('jacket','cover-6:v',1,1,0,1);
+ ('strip','cover-6:v',1,1,0,0), ('jacket','cover-6:v',1,1,0,1),
+ ('banner','cover-7:v',1,1,0,0), ('cropped','cover-7:v',1,1,1,1),
+ ('selected','cover-7:v',2,1,0,0), ('normal','cover-7:v',1,1,1,0);
  INSERT INTO cover_images SELECT book_id,0,x'11' FROM cover_state;
  INSERT INTO cover_images VALUES('portrait',1,x'22'),('spread',2,x'33')`); err != nil {
 		t.Fatal(err)
@@ -97,18 +99,19 @@ func TestJacketUpgradeRechecksUncroppedCoversOnly(t *testing.T) {
 		Msg, Stage string
 		Covers     int
 	}
-	if err := json.Unmarshal(out.Bytes(), &event); err != nil || event.Msg != "cache.migrate" || event.Stage != "cover-7" || event.Covers != 3 {
+	if err := json.Unmarshal(out.Bytes(), &event); err != nil || event.Msg != "cache.migrate" || event.Stage != "cover-8" || event.Covers != 3 {
 		t.Fatalf("expected one summary for the three reused covers: %s", out.String())
 	}
 	ctx := context.Background()
-	for _, id := range []string{"wide", "pending", "strip"} {
+	checkMigrationCount(t, store.cache, "SELECT count(*) FROM cover_state WHERE book_id='selected' AND version='cover-8:v'", 1)
+	for _, id := range []string{"wide", "pending", "strip", "spread", "jacket", "banner", "cropped"} {
 		if _, err := again.Image(ctx, id, "missing.cbz", "v", 1); err == nil {
 			t.Errorf("%s: stale jacket accepted without checking the source", id)
 		}
 	}
-	for _, id := range []string{"portrait", "spread", "jacket"} {
+	for _, id := range []string{"portrait", "normal"} {
 		if hit, err := again.WarmCover(ctx, id, "missing.cbz", "v", 1); err != nil || !hit {
-			t.Errorf("%s: discarded a known portrait or spread: %v", id, err)
+			t.Errorf("%s: discarded a known portrait: %v", id, err)
 		}
 	}
 }

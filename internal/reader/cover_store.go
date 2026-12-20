@@ -124,9 +124,13 @@ func (c *Covers) cover(ctx context.Context, id, path, version string, total int,
 		if err != nil {
 			return nil, false, err
 		}
-		if page == 1 && total > 1 && first != nil && len(first) == 0 && !portraitCover(image) {
+		// A banner cropped like a spread looks portrait. Keep its full preview.
+		if page == 1 && total > 1 && first != nil && (len(first) > 0 || !portraitCover(image)) {
 			if replacement := c.stripCover(ctx, id, path, total, priority, hooks); replacement != nil {
-				first, image = image, replacement
+				if len(first) == 0 {
+					first = image
+				}
+				image = replacement
 			}
 			if err := ctx.Err(); err != nil {
 				return nil, false, err

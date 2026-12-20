@@ -2218,7 +2218,7 @@ from io import BytesIO
 from zipfile import ZipFile
 from PIL import Image
 with ZipFile('.local/library/Strip Intro.cbz', 'w') as book:
-    for i, h in enumerate([160,240,700,640,800,640], 1):
+    for i, h in enumerate([160,240,224,640,800,640], 1):
         image = BytesIO()
         Image.new('RGB', (160,h), (20*i,60,110)).save(image,'PNG')
         book.writestr(f'{i}.png', image.getvalue())
@@ -2771,6 +2771,16 @@ with sqlite3.connect(sys.argv[1]) as db:
       assert.equal(items.length,1)
       const pages=await (await run('/api/books/'+items[0].id+'/pages')).json()
       assert.equal((await run(pages.items[0].thumbnail)).status,200)
+      const compare=spec.paths['/api/books/{id}/similarity'].get
+      assert(compare.parameters.some(p=>p.name==='other' && p.required))
+      const other=(await fixtureBooks(admin,base)).find(b=>b.id!==items[0].id && b.source.endsWith('.cbz'))
+      const comparison=await run('/api/books/'+items[0].id+'/similarity?other='+other.id)
+      assert.equal(comparison.status,200)
+      const pairs=await comparison.json()
+      assert.equal(pairs.left.id,items[0].id)
+      assert.equal(pairs.right.id,other.id)
+      assert.equal(pairs.matches.length,pairs.matched)
+      assert.deepEqual([...pairs.left.failed,...pairs.right.failed],[])
       await admin.getByRole('button',{name:'已保存'}).click()
       await admin.reload()
       await admin.getByText('Desktop client',{exact:true}).waitFor()
@@ -4535,6 +4545,11 @@ with sqlite3.connect(sys.argv[1]) as db:
       const page = admin.locator('.comic-frame img')
       const first = strip.locator('[data-page="1"]')
       const stage = admin.locator('.reader-stage')
+      const zoomBy = async delta => {
+        await admin.keyboard.down('Control')
+        try { await admin.mouse.wheel(0,delta) }
+        finally { await admin.keyboard.up('Control') }
+      }
       const width = el => el.evaluate(e=>e.getBoundingClientRect().width)
       await admin.setViewportSize({width:1280,height:800})
       const api = base+'/api/books/'+id('Strip Intro')
@@ -4566,10 +4581,11 @@ with sqlite3.connect(sys.argv[1]) as db:
       await first.locator('img').evaluate(e=>e.decode())
       assert.equal(await width(first),880)
       await notice.waitFor({state:'hidden'})
-      await admin.keyboard.press('ArrowDown')
-      await admin.waitForFunction(()=>document.querySelector('.reader-stage').scrollTop===80)
       await admin.mouse.move(640,400)
-      await admin.mouse.wheel(0,-100)
+      await admin.mouse.wheel(0,80)
+      await admin.waitForFunction(()=>document.querySelector('.reader-stage').scrollTop===80,null,{timeout:2500})
+      assert.equal(await width(first),880,'普通滚轮只能滚动')
+      await zoomBy(-100)
       await admin.waitForFunction(()=>document.querySelector('.strip-page').clientWidth>880)
       const zoomed = await width(first)
       assert(Math.abs(await first.evaluate(e=> (400-e.getBoundingClientRect().top)/e.getBoundingClientRect().height)-480/880)<0.004)
@@ -4590,10 +4606,10 @@ with sqlite3.connect(sys.argv[1]) as db:
       const fraction = () => far.evaluate(e=>(400-e.getBoundingClientRect().top)/e.getBoundingClientRect().height)
       const anchor = await fraction()
       await admin.mouse.move(640,400)
-      await admin.mouse.wheel(0,-100)
+      await zoomBy(-100)
       await admin.waitForFunction(w=>document.querySelector('.strip-page').clientWidth>w+20,zoomed)
       assert(Math.abs(await fraction()-anchor)<0.001)
-      await admin.mouse.wheel(0,100)
+      await zoomBy(100)
       await admin.waitForFunction(w=>Math.abs(document.querySelector('.strip-page').clientWidth-w)<1,zoomed)
       assert(Math.abs(await fraction()-anchor)<0.001)
       assert(await strip.locator('img').count()<=3)
@@ -4613,9 +4629,11 @@ with sqlite3.connect(sys.argv[1]) as db:
       await open('Amber Coast')
       await page.evaluate(e=>e.decode())
       const before = await width(page)
-      await admin.mouse.wheel(0,-100)
+      await admin.mouse.wheel(0,100)
+      await zoomBy(-100)
       await admin.waitForFunction(w=>document.querySelector('.comic-frame img').getBoundingClientRect().width>w,before)
-      for (let i=0;i<5;i++) await admin.mouse.wheel(0,-200)
+      assert(Math.abs(await width(page)/before-zoomed/880)<0.002)
+      for (let i=0;i<5;i++) await zoomBy(-200)
       await admin.waitForFunction(()=>document.querySelector('.reader-stage').scrollWidth>4000)
       await admin.keyboard.press('ArrowRight')
       await page.and(admin.getByAltText('第 2 页',{exact:true})).waitFor()
@@ -4915,9 +4933,7 @@ with sqlite3.connect(sys.argv[1]) as db:
         for (let page = 251; page <= 260; page++) {
           const distance = await strip.locator(`[data-page="${page}"]`).evaluate(el =>
             Math.round(el.getBoundingClientRect().top - el.closest('.reader-stage').getBoundingClientRect().top))
-          await admin.keyboard.down('Alt')
           await admin.mouse.wheel(0, distance)
-          await admin.keyboard.up('Alt')
           await strip.getByAltText(`第 ${page} 页`, {exact:true}).evaluate(img => img.decode())
           await admin.waitForFunction(number => {
             const target = document.querySelector(`.webtoon [data-page="${number}"]`)

@@ -15,18 +15,18 @@ type coverMigration struct {
 	bytes                               int64
 }
 
-// Separate first previews are already cropped spreads or jackets. Separate
-// cards imply 224 < width <= 320 and 336 < height <= 480: always portraits.
+// Only an uncropped separate card proves the original was portrait.
+// A cropped banner may also have produced a portrait card.
 func reusePortraitCovers(cache *sql.DB) error {
 	start := time.Now()
 	result, err := cache.Exec(`UPDATE cover_state SET version=? || substr(version,length('cover-5:')+1)
- WHERE version GLOB 'cover-[56]:*' AND (page<>1 OR first_preview>0 OR card>0)`, automaticCoverPrefix)
+ WHERE version GLOB 'cover-[567]:*' AND (page<>1 OR (first_preview=0 AND card>0))`, automaticCoverPrefix)
 	var reused int64
 	if err == nil {
 		reused, err = result.RowsAffected()
 	}
 	if err != nil || reused > 0 {
-		obs.Event(context.Background(), "cache.migrate", start, err, slog.String("stage", "cover-7"), slog.Int64("covers", reused))
+		obs.Event(context.Background(), "cache.migrate", start, err, slog.String("stage", "cover-8"), slog.Int64("covers", reused))
 	}
 	return err
 }

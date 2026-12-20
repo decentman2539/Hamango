@@ -69,6 +69,15 @@ type trace struct {
 
 func traceOf(ctx context.Context) *trace { t, _ := ctx.Value(traceKey{}).(*trace); return t }
 
+// WorkerContext retains the request ID and cancellation but isolates Note
+// and AddElapsed from the handler's mutable fields. Use once per goroutine.
+func WorkerContext(ctx context.Context) context.Context {
+	if t := traceOf(ctx); t != nil {
+		return context.WithValue(ctx, traceKey{}, &trace{id: t.id})
+	}
+	return ctx
+}
+
 // Note annotates the final request record in the handler goroutine.
 func Note(ctx context.Context, fields ...slog.Attr) {
 	if t := traceOf(ctx); t != nil {

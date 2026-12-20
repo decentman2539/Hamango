@@ -11,9 +11,9 @@ import (
 	obs "hamango/internal/observability"
 )
 
-const StripSample = 5
+// A banner and two title pages can precede the first run of long panels.
+const StripSample = 6
 
-// A title page and an ordinary cover can precede the first long panels.
 // An isolated foldout in an otherwise ordinary book isn't a strip.
 func isStrip(sizes []archive.PageSize) bool {
 	long := 0

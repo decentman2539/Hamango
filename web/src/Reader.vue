@@ -587,8 +587,8 @@ watch(() => route.params.id, () => { explorerOpen.value = false; showAds.value=f
 const shortcutHelp = ref<HTMLDialogElement>()
 const shortcuts = computed(() => [
   [vertical.value ? '↑ / ↓' : '← / →', '翻页'],
-  ...(!isEpub.value ? [['滚轮 / 双指', '缩放画面'], ['拖动', '平移放大的画面']] : []),
-  ...(continuous.value ? [['拖动 / Alt + 滚轮', '滚动卷轴']] : []),
+  ...(!isEpub.value ? [['Ctrl + 滚轮 / 双指', '缩放画面'], ['拖动', '平移放大的画面']] : []),
+  ...(continuous.value ? [['拖动 / 滚轮', '滚动卷轴']] : []),
   ...(continuous.value ? [['↑ / ↓', '滚动页面'], ['Space / PageUp / PageDown', '按屏滚动'], ['N', '切换页间距'], ['P', '切换两侧留白']] : []),
   ...(!continuous.value && !isEpub.value ? [['Space / PageDown / PageUp', '整页翻阅']] : []),
   ['Home / End', '首页 / 末页'],

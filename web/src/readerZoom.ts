@@ -62,8 +62,7 @@ export function useReaderZoom(stage:Ref<HTMLElement|undefined>, book:Ref<string|
   }
 
   function wheel(event:WheelEvent) {
-    if (event.altKey || event.shiftKey || !event.deltaY || !event.cancelable) return
-    if (!(event.target as Element).closest('.strip-page, .page-surface') && !event.ctrlKey && !event.metaKey) return
+    if (!event.ctrlKey || event.altKey || event.shiftKey || !event.deltaY || !event.cancelable) return
     event.preventDefault()
     const unit = event.deltaMode === 1 ? 32 : event.deltaMode === 2 ? 120 : 1
     const delta = Math.min(200,Math.max(-200,event.deltaY*unit))

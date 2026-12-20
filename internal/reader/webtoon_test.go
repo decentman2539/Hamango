@@ -48,6 +48,8 @@ func TestStripCoverAndPreview(t *testing.T) {
 		want    int
 	}{
 		{"square intro", []int{100, 150, 400, 400, 400}, 150},
+		{"banner and two title pages", []int{53, 140, 140, 824, 964, 897}, 140},
+		{"banner mistaken for spread", []int{70, 140, 140, 824, 964, 897}, 140},
 		{"very tall", []int{400, 140}, 140},
 		{"portrait", []int{130, 150, 400, 400, 400}, 130},
 		{"two long pages", []int{400, 450}, 400},
