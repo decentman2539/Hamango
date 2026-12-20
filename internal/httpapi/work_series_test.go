@@ -162,6 +162,21 @@ func TestWorkSeriesScopeAndPaging(t *testing.T) {
 	if len(detail.Items) != 2 || detail.Items[1].Title != "Star Voyage Vol. 25" {
 		t.Fatalf("wrong final page: %+v", detail)
 	}
+	request(pathBase+"/"+id+"?pageSize=25", false, 200, &detail)
+	if len(detail.Items) != 25 || detail.Total != 26 || detail.Items[24].Title != "Star Voyage Vol. 24" {
+		t.Fatal("wrong first grid page", len(detail.Items), detail.Total)
+	}
+	request(pathBase+"/"+id+"?pageSize=25&page=2", false, 200, &detail)
+	if len(detail.Items) != 1 || detail.Items[0].Title != "Star Voyage Vol. 25" {
+		t.Fatal("wrong grid offset", detail.Items)
+	}
+	request(pathBase+"/"+id+"?pageSize=114&editions=all", false, 200, &detail)
+	if len(detail.Items) != 26 || detail.Total != 26 {
+		t.Fatal("wrong visible editions", len(detail.Items), detail.Total)
+	}
+	for _, bad := range []string{"", "0", "1.5", "513", "25&pageSize=36"} {
+		request(pathBase+"?pageSize="+bad, false, 400, nil)
+	}
 	var rec []catalog.Recommendation
 	request("/api/books/"+first+"/recommendations?limit=2", false, 200, &rec)
 	if len(rec) != 2 || rec[0].Reason != "series" || rec[0].CollectionID != id || rec[1].Title == rec[0].Title || !strings.Contains(rec[1].Title, "2") {

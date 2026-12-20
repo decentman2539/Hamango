@@ -11,7 +11,8 @@ type ReadingCard struct {
 const cardColumns = "id,library_id,title,series,pages,modified"
 
 func (s *Tags) ReadingCards(user int64, libraries []string, incomplete bool, limit, offset int) ([]ReadingCard, error) {
-	if limit < 1 || limit > 100 || offset < 0 {
+	// Allow a lookahead row for hasNext on a full history page.
+	if limit < 1 || limit > MaxShelfPageSize+1 || offset < 0 {
 		return nil, errors.New("invalid pagination")
 	}
 	scope, args := libraryFilter(libraries)

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import LoadingIndicator from './LoadingIndicator.vue'
 import {vImagePlaceholder, vNearbyCover} from "./nearbyCover"
+import GridCapacity from './GridCapacity.vue'
 import CatalogPagination from './CatalogPagination.vue'
 import {routePage, samePageSet} from './pagination'
 import {user} from "./session"
@@ -40,13 +41,14 @@ const sort=computed({
  get:()=>String(route.query.sort || 'series'),
  set:(value:string)=>router.push({query:{...route.query,sort:value==='series'?undefined:value,page:undefined}})
 })
+const pageSize = ref(0)
 const page=computed(() => routePage(route.query.page))
 
 const results=ref<ShelfCard[]>([]), total=ref(0)
 const subtitles=computed(() => cardSubtitles(results.value, b => series.value ? undefined : cardSeries(b)))
 const loading=ref(true), error=ref<Error>(), retry=ref(0)
 const displayedPage = ref<{query:string; userId:number}>()
-const pages=computed(()=>Math.max(1,Math.ceil(total.value/24)))
+const pages=computed(()=>Math.max(1,Math.ceil(total.value/pageSize.value)))
 const scope=computed(()=>{
  const query=new URLSearchParams()
  if(route.params.library)query.set('library',String(route.params.library))
@@ -55,6 +57,7 @@ const scope=computed(()=>{
 const query=computed(()=>{
  const params=new URLSearchParams(scope.value)
  params.set('page',String(page.value))
+ params.set('pageSize',String(pageSize.value))
  appendShelfFilters(params, route.query)
  if(sort.value!=='series')params.set('sort',sort.value)
  if(route.params.series)params.set('series',String(route.params.series))
@@ -81,6 +84,7 @@ watch([completedScan, savingSelection], ([revision, saving]) => {
   if (!saving) scanRevision.value = revision
 })
 watch([query,retry,scanRevision],async ([params],_,onCleanup)=>{
+ if (!pageSize.value) return
  const controller=new AbortController()
  onCleanup(()=>controller.abort())
  loading.value=true
@@ -106,7 +110,7 @@ watch([query,retry,scanRevision],async ([params],_,onCleanup)=>{
   }
  }
 },{immediate:true})
-const showScanStatus = computed(() => user.value?.admin && !loading.value && !error.value && total.value === 0 && query.value === 'page=1')
+const showScanStatus = computed(() => user.value?.admin && !loading.value && !error.value && total.value === 0 && query.value === 'page=1&pageSize='+pageSize.value)
 const filtersReady = ref(true)
 const layoutReady=computed(()=>!loading.value && !error.value && filtersReady.value)
 const keepVisibleDuringRefresh = computed(() => results.value.length > 0 &&
@@ -152,6 +156,7 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
   </template>
   <template #after><ShelfScan/></template>
 </ShelfFilters>
+<GridCapacity v-model="pageSize" :page="page" :ready="layoutReady" :paused="!!selectedBooks.length || savingSelection" :sort="sort"/>
 <VolumeActions select-all-label="全选本页" :key="query" v-model="selectedBooks" v-model:saving="savingSelection" :books="results" @changed="afterVolumeProgressChange"/>
 <p v-if="error" role="alert">{{error.message}} <button v-if="!(error instanceof ShelfFilterError)" @click="retryShelf">重试</button></p>
 <LoadingIndicator v-else-if="loading && !keepVisibleDuringRefresh" label="正在加载书架"/>

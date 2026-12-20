@@ -96,6 +96,10 @@ func TestManualSeriesVisibilityAndIndex(t *testing.T) {
 		t.Fatal(created)
 	}
 	detail := url + "/" + created.ID
+	last := request("GET", detail+"?pageSize=1&page=2", nil, false, 200)
+	if !bytes.Contains(last, []byte(b)) || bytes.Contains(last, []byte(a)) || bytes.Contains(last, []byte(h)) {
+		t.Fatal("pagination should follow permission filtering", string(last))
+	}
 	for range 2 {
 		result := request("GET", url+"?q=RAV&tag=星空&tag=旅行&excludeTag=隐藏", nil, false, 200)
 		if !bytes.Contains(result, []byte(`"count":2`)) || !bytes.Contains(result, []byte(a)) {

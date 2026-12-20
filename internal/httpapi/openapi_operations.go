@@ -1,8 +1,8 @@
 package httpapi
 
 const (
-	shelfQuery  = "library q tag[] excludeTag[] page sort state[] genre[] creator[] format writer publisher language seriesStatus[] releaseYear[] ageRating complete collection readList"
-	filterQuery = "q tag[] excludeTag[] page"
+	shelfQuery  = "library q tag[] excludeTag[] page pageSize sort state[] genre[] creator[] format writer publisher language seriesStatus[] releaseYear[] ageRating complete collection readList"
+	filterQuery = "q tag[] excludeTag[] page pageSize"
 	seriesQuery = "library! series!"
 	bookPath    = "books/{id}/"
 )
@@ -87,7 +87,7 @@ func describeCatalog(paths *apiPaths) {
 
 func describePersonal(paths *apiPaths) {
 	g := apiGroup{paths, "我的阅读"}
-	g.add("GET me/history", member, "分页浏览阅读历史", "page library", nil, 200, "items 含 book、正文页码 page 和时间 readAt（Unix 毫秒），hasNext 表示还有下一页").example(object{"items": []object{{"book": sampleCard(), "page": 12, "readAt": int64(1767225600000)}}, "hasNext": false})
+	g.add("GET me/history", member, "分页浏览阅读历史", "page pageSize library", nil, 200, "items 含 book、正文页码 page 和时间 readAt（Unix 毫秒），hasNext 表示还有下一页").example(object{"items": []object{{"book": sampleCard(), "page": 12, "readAt": int64(1767225600000)}}, "hasNext": false})
 	g.add("GET me/marks/{kind}", member, "查询收藏与稍后阅读", filterQuery+" type", nil, 200, "items 和 total。收藏默认混排卷册及系列，稍后阅读只支持卷册和标题搜索").example(object{"items": []object{sampleCard()}, "total": 1})
 	g.add("PUT me/marks/{kind}", member, "批量收藏或加入稍后阅读", "", object{"books": []string{"BOOK_ID"}}, 204, "所有卷册均可读时加入清单")
 	g.add("PUT me/marks/{kind}/{id}", member, "收藏卷册或加入稍后阅读", "", nil, 204, "已加入清单")
@@ -137,9 +137,9 @@ func describeCollections(paths *apiPaths) {
 	g.add("PUT series/metadata", adminOnly, "替换目录系列资料", seriesQuery, object{"summary": "简介", "language": "zh", "genres": []string{"冒险"}}, 200, "保存后的完整系列资料")
 	g.add("GET series/file", download, "下载整个目录系列", seriesQuery, nil, 200, "application/zip | 按卷序打包的 ZIP")
 	g.add("GET work-series", member, "检索自动系列合集", filterQuery, nil, 200, "items 为自动合集摘要，total 为总数").example(object{"items": []object{{"id": "COLLECTION_ID", "name": "星海", "count": 2, "editions": 3, "cover": sampleCard()}}, "total": 1})
-	g.add("GET work-series/{id}", member, "自动合集成员与版本", "page editions", nil, 200, "id、name、tags、editions、items 和 total，默认按版本簇去重").example(object{"id": "COLLECTION_ID", "name": "星海", "tags": []string{"题材:科幻"}, "editions": 2, "items": []object{sampleCard()}, "total": 1})
+	g.add("GET work-series/{id}", member, "自动合集成员与版本", "page pageSize editions", nil, 200, "id、name、tags、editions、items 和 total，默认按版本簇去重").example(object{"id": "COLLECTION_ID", "name": "星海", "tags": []string{"题材:科幻"}, "editions": 2, "items": []object{sampleCard()}, "total": 1})
 	g.add("GET manual-series", member, "检索手动合集", filterQuery, nil, 200, "items 为手动合集摘要，total 为总数")
-	g.add("GET manual-series/{id}", member, "读取手动合集成员", "page", nil, 200, "id、name、tags、items 和 total，管理员另有 revision 和 books")
+	g.add("GET manual-series/{id}", member, "读取手动合集成员", "page pageSize", nil, 200, "id、name、tags、items 和 total，管理员另有 revision 和 books")
 	g.add("POST manual-series", adminOnly, "创建或更新手动合集", "", object{"name": "精选", "books": []string{"BOOK_ID"}}, 200, "返回 id，更新时附带 id 与 revision").conflict()
 	g.add("DELETE manual-series/{id}", adminOnly, "删除手动合集", "revision!", nil, 204, "已删除合集").conflict()
 	g.add("GET collections", member, "读取目录合集", "id q tag[] excludeTag[]", nil, 200, "可见目录合集数组，可按编号或标签筛选")

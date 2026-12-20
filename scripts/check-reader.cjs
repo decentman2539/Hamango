@@ -1522,13 +1522,54 @@ updated.replace(volume)
 async function verifyCollectionPager(page, base) {
   const path = '**/api/work-series?*'
   const next = page.getByRole('navigation', {name:'合集分页'}).getByRole('link', {name:'下一页'})
+  const requests = []
+  await page.route(path, route => {
+    const params = new URL(route.request().url()).searchParams
+    const size = Number(params.get('pageSize') || 24)
+    const start = (Number(params.get('page')) - 1) * size
+    requests.push([start,size])
+    return route.fulfill({json:{total:2336, items:Array.from({length:Math.min(size,2336-start)}, (_,i) =>
+      ({id:'a'+(start+i), name:'样本合集 '+(start+i)+' 长标题'.repeat(9), count:3}))}})
+  })
+  try {
+    await page.setViewportSize({width:2560,height:1324})
+    await page.goto(base+'/#/collections')
+    const cards = page.locator('.shelf-ready .grid .card')
+    await cards.first().waitFor()
+    const capacity = await cards.evaluateAll(nodes => {
+      const grid = nodes[0].closest('.grid')
+      const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length
+      const stride = nodes[columns].offsetTop - nodes[0].offsetTop
+      return columns * (1 + Math.floor((innerHeight - nodes[0].getBoundingClientRect().bottom)/stride))
+    })
+    assert(capacity > 25)
+    assert.deepEqual(requests, [[0,capacity]], '宽屏首次请求应一次取满完整行')
+    await next.click()
+    await cards.first().filter({hasText:'样本合集 '+capacity+' '}).waitFor()
+    await page.setViewportSize({width:390,height:810})
+    await page.waitForFunction(() => document.querySelectorAll('.shelf-ready .grid .card').length === 25)
+    assert.equal(await cards.filter({hasText:'样本合集 '+capacity+' '}).count(),1)
+    assert.deepEqual(requests, [[0,capacity],[capacity,capacity],[Math.floor(capacity/25)*25,25]])
+    // The old first item (#26) is on page 1 after expanding to 4K.
+    await page.setViewportSize({width:3840,height:2160})
+    await cards.first().filter({hasText:'样本合集 0 '}).waitFor()
+    const wide = await cards.count()
+    assert(wide > 100)
+    assert.equal(requests.length,4)
+    assert.deepEqual(requests.at(-1), [0,wide])
+    assert.equal(new URL(page.url()).hash,'#/collections')
+    assert(await cards.last().evaluate(el => el.getBoundingClientRect().bottom <= innerHeight))
+  } finally {
+    await page.unroute(path)
+    await page.goto('about:blank')
+  }
   for (const width of [1487, 390, 320]) {
     let release
     const pending = new Promise(resolve => { release = resolve })
     const serve = async route => {
       const number = new URL(route.request().url()).searchParams.get('page')
       if (number === '10') await pending
-      const items = Array.from({length:24}, (_, i) =>
+      const items = Array.from({length:25}, (_, i) =>
         ({id:'a'+number+'-'+i, name:'样本合集 '+number+(i?'-'+i:''), count:3}))
       await route.fulfill({json:{total:2308, items}})
     }
@@ -1546,7 +1587,7 @@ async function verifyCollectionPager(page, base) {
       await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight))
       assert(await page.evaluate(() => scrollY > 0))
       assert.deepEqual(await original.boundingBox(), box, width+'px 吸顶后下一页按钮移动')
-      await Promise.all([page.waitForRequest('**/api/work-series?page=10'), next.click()])
+      await Promise.all([page.waitForRequest('**/api/work-series?page=10&pageSize=25'), next.click()])
       await page.getByRole('status', {name:'正在加载合集'}).waitFor({state:'attached'})
       assert.deepEqual(await original.boundingBox(), box, width+'px 翻页等待时下一页按钮被移除或位移')
       assert.equal(await page.getByText('2308 个合集', {exact:true}).count(), 1)
@@ -1677,7 +1718,7 @@ async function verifyPagedShelfReturn(page, base, temp) {
     const images = page.locator('.volume-card img')
     await page.locator('.volume-card:first-child img[src]').evaluate(image => image.decode())
     await page.waitForLoadState('networkidle')
-    assert.equal(await images.count(), 24)
+    assert.equal(await images.count(), 25)
     console.log('手机书架首屏封面请求数：' + requestedCovers.size)
     assert(requestedCovers.size > 0 && requestedCovers.size <= 8)
     await images.last().scrollIntoViewIfNeeded()
@@ -1693,7 +1734,7 @@ async function verifyPagedShelfReturn(page, base, temp) {
   const lastPageTitles = page.locator('.volume-card strong')
   await lastPageTitles.first().waitFor()
   assert.deepEqual(await lastPageTitles.allTextContents(),
-    Array.from({length:8}, (_, i) => '分页样书0' + (8-i)))
+    Array.from({length:5}, (_, i) => '分页样书0' + (5-i)))
   assert.equal(new URLSearchParams(new URL(page.url()).hash.split('?')[1]).get('page'), '4')
   await page.getByRole('button', {name:/跳转到指定页/}).click()
   const jumpPage = page.getByRole('spinbutton', {name:'跳转页码', exact:true})
@@ -1796,7 +1837,7 @@ async function verifyPagedShelfReturn(page, base, temp) {
   await exclude.click()
   await page.getByText('79 本书', {exact:true}).waitFor({timeout:3000})
   assert.equal(await last.count(), 0)
-  const historyBooks = books.filter(book => book.title.startsWith('分页样书')).slice(0, 24)
+  const historyBooks = books.filter(book => book.title.startsWith('分页样书')).slice(0, 25)
   for (const book of historyBooks) {
     assert((await page.request.put(base + '/api/books/' + book.id + '/progress', {data:2})).ok())
   }
@@ -1809,18 +1850,18 @@ async function verifyPagedShelfReturn(page, base, temp) {
   const covers = page.locator('.history-grid img')
   await page.locator('.history-grid .card:first-child img[src]').evaluate(image => image.decode())
   await page.waitForLoadState('networkidle')
-  assert.equal(await covers.count(), 24)
+  assert.equal(await covers.count(), 25)
   console.log('阅读历史首屏封面请求数：' + coverRequests)
   assert(coverRequests > 0 && coverRequests <= 12, '阅读历史首屏请求了整页的 ' + coverRequests + ' 张封面')
   await covers.last().scrollIntoViewIfNeeded()
   await page.locator('.history-grid .card:last-child img[src]').evaluate(image => image.decode())
   const lastMember = books.find(book => book.title.startsWith('分页样书') && !historyBooks.includes(book))
-  assert((await page.request.put(base + '/api/books/' + books.filter(book => book.title.startsWith('分页样书'))[25].id + '/progress', {data:2})).ok())
+  assert((await page.request.put(base + '/api/books/' + books.filter(book => book.title.startsWith('分页样书'))[26].id + '/progress', {data:2})).ok())
   await page.reload()
   const historyPagination = page.getByRole('navigation', {name:'历史分页', exact:true})
   const forward = await historyPagination.getByRole('link', {name:'下一页'}).elementHandle()
-  const second = '**/api/me/history?page=2'
-  const samplePage = await (await page.request.get(base + '/api/me/history?page=2')).json()
+  const second = '**/api/me/history?page=2&pageSize=25'
+  const samplePage = await (await page.request.get(base + '/api/me/history?page=2&pageSize=25')).json()
   let resume
   const paused = new Promise(resolve => { resume = resolve })
   await page.route(second, async route => {
@@ -1841,7 +1882,7 @@ async function verifyPagedShelfReturn(page, base, temp) {
   await historyPagination.getByRole('link', {name:'上一页'}).click()
   await historyPagination.getByText('1', {exact:true}).waitFor()
   await page.locator('.history-grid').waitFor()
-  await page.route('**/api/me/history?page=2', route => route.fulfill({status:503}), {times:1})
+  await page.route('**/api/me/history?page=2&pageSize=25', route => route.fulfill({status:503}), {times:1})
   await historyPagination.getByRole('link', {name:'下一页', exact:true}).click()
   await page.waitForURL(url => url.hash === '#/history?page=2')
   const oldestReading = page.locator('.history-grid .card').filter({hasText:historyBooks[0].title})
@@ -1861,7 +1902,7 @@ async function verifyPagedShelfReturn(page, base, temp) {
   await historyPagination.getByText('2', {exact:true}).waitFor()
   await page.locator('.history-grid a').first().waitFor()
   const response = await page.request.post(base + '/api/readlists', {
-    data:{name:'手机封面验收', books:[...historyBooks, lastMember].map(book => book.id)}
+    data:{name:'手机封面验收', books:[...historyBooks.slice(0,24), lastMember].map(book => book.id)}
   })
   assert(response.ok())
   const list = await response.json()
@@ -1893,7 +1934,7 @@ async function verifyPagedShelfReturn(page, base, temp) {
   await finalEntry.locator('img[src]').evaluate(image => image.decode())
   await finalEntry.getByRole('link').click()
   await page.getByAltText('第 2 页', {exact:true}).evaluate(image => image.decode())
-  assert(page.url().includes('/book/' + historyBooks.at(-1).id + '/read'))
+  assert(page.url().includes('/book/' + historyBooks[23].id + '/read'))
   await page.keyboard.press('Escape')
   const returnToList = page.getByRole('link', {name:'← 手机封面验收'})
   await returnToList.click()
@@ -1926,18 +1967,18 @@ async function verifyPagedShelfReturn(page, base, temp) {
   const range = topPages.getByRole('spinbutton')
   await range.fill('2')
   await range.press('Enter')
-  const volume25 = page.locator('.volume-card .card').filter({hasText:'分页样书25'})
-  await volume25.waitFor()
+  const volume26 = page.locator('.volume-card .card').filter({hasText:'分页样书26'})
+  await volume26.waitFor()
   assert(await jumpTrigger.evaluate(button => document.activeElement === button), '切换卷册范围后应保留键盘焦点')
   await topPages.getByRole('link', {name:'上一页', exact:true}).press('Enter')
   await page.locator('.volume-card .card').filter({hasText:'分页样书01'}).waitFor()
   await topPages.getByRole('link', {name:'下一页', exact:true}).press('Enter')
-  await volume25.waitFor()
-  await volume25.click()
+  await volume26.waitFor()
+  await volume26.click()
   await page.getByRole('link', {name:/^(继续)?阅读$/}).click()
   await page.keyboard.press('Escape')
   await page.getByRole('link', {name:'阅读上一本'}).click()
-  const previousBook = books.find(book => book.title === '分页样书24')
+  const previousBook = books.find(book => book.title === '分页样书25')
   await page.waitForURL(url => url.hash.split('?')[0] === '#/book/' + previousBook.id + '/read')
   await page.goto(base + '/#/search?q=分页样书')
   const matches = page.getByRole('region', {name:'卷册', exact:true})
@@ -6424,7 +6465,7 @@ for i in range(24):
           await reader.waitForFunction(({bytesByBook, direction}) => {
             const sizes = [...document.querySelectorAll('.shelf-ready .volume-card a.card')]
               .map(link => bytesByBook[link.hash.split('?')[0].split('/').pop()])
-            return sizes.length === 24 && sizes.every((n, index) => !index || direction * (n - sizes[index - 1]) >= 0)
+            return sizes.length === 25 && sizes.every((n, index) => !index || direction * (n - sizes[index - 1]) >= 0)
           }, {bytesByBook, direction})
         }
         for (const [sort, direction] of [['pages-asc', 1], ['pages-desc', -1]]) {
@@ -6441,7 +6482,7 @@ for i in range(24):
           }, direction)
         }
         await reader.goto(base + '/#/browse-series?q=翻页系列&filters=open')
-        await reader.locator('.shelf-ready .card').nth(23).waitFor()
+        await reader.locator('.shelf-ready .card').nth(24).waitFor()
         const tagSearch = reader.getByRole('searchbox', {name:'搜索标签'})
         const seriesScroll = await reader.evaluate(() => {
           window.scrollTo(0, 140)
@@ -6482,12 +6523,12 @@ for i in range(24):
         await reader.waitForURL(url => /sort=random-[0-9a-f]{8}/.test(url.hash))
         const randomURL = reader.url()
         const seriesTitles = reader.locator('.shelf-ready .card-title')
-        await seriesTitles.nth(23).waitFor()
+        await seriesTitles.nth(24).waitFor()
         const firstPage = await seriesTitles.allTextContents()
         await reader.getByRole('navigation', {name:'系列分页', exact:true}).getByRole('link', {name:'下一页', exact:true}).click()
-        await seriesTitles.nth(1).waitFor()
+        await seriesTitles.first().waitFor()
         const secondPage = await seriesTitles.allTextContents()
-        assert.equal(secondPage.length, 2)
+        assert.equal(secondPage.length, 1)
         assert.equal(new Set([...firstPage, ...secondPage]).size, 26)
         await reader.goBack()
         await reader.waitForURL(randomURL)
@@ -6560,15 +6601,15 @@ for i in range(24):
           reader.off('response', recordPaginationResponse)
           await reader.unroute(versionRoute, deferVersionCheck)
         }
-        await reader.locator('.shelf-ready .card').getByText('翻页系列02', {exact:true}).waitFor()
+        await reader.locator('.shelf-ready .card').getByText('翻页系列01', {exact:true}).waitFor()
         await reader.waitForFunction(() => {
           const cards = [...document.querySelectorAll('.shelf-ready .card strong')]
-          return cards.map(card => card.textContent).join(',') === '翻页系列02,翻页系列01'
+          return cards.map(card => card.textContent).join(',') === '翻页系列01'
         })
         await reader.getByRole('link', {name:'按卷册浏览'}).click()
         await reader.getByRole('link', {name:'按系列浏览'}).click()
         assert.equal(new URLSearchParams(new URL(reader.url()).hash.split('?')[1]).get('page'), '2')
-        await reader.locator('.shelf-ready .card').getByText('翻页系列02', {exact:true}).waitFor()
+        await reader.locator('.shelf-ready .card').getByText('翻页系列01', {exact:true}).waitFor()
         let releaseYearRefresh
         const yearRefreshGate = new Promise(resolve => { releaseYearRefresh = resolve })
         let holdYearRefresh = false
@@ -6718,7 +6759,7 @@ for i in range(24):
         const returnShelf = reader.url()
         const firstListedVolume = collectionVolumes.and(reader.locator(`a[href^="#/book/${newestRead.id}"]`))
         await firstListedVolume.waitFor()
-        assert.equal(await collectionVolumes.count(), 3)
+        assert.equal(await collectionVolumes.count(), 2)
         await reader.setViewportSize({width: 390, height: 600})
         for (const incognito of [false, true]) {
           await firstListedVolume.evaluate(card => card.scrollIntoView({block: 'center'}))
@@ -6853,7 +6894,7 @@ for i in range(24):
         const replacement = adminBooks.find(candidate => candidate.source.endsWith('.cbz') && candidate.pages !== book.pages && candidate.libraryId === book.libraryId)
         assert(replacement, '需要同库中页数不同的模拟卷')
         fs.copyFileSync(path.join(folder, replacement.source), path.join(folder, book.source))
-        const historyAPI = '**/api/me/history?page=1'
+        const historyAPI = '**/api/me/history?page=1&pageSize=25'
         let releaseHistory
         const held = new Promise(resolve => {releaseHistory = resolve})
         await reader.route(historyAPI, async route => { await held; await route.continue() }, {times:1})

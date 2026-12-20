@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -133,14 +134,14 @@ func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags) {
 			}
 			response = dashboard
 		case "/api/me/history":
-			page, valid := optionalPage(query, maxHistoryPage)
+			offset, size, valid := gridPage(query, maxHistoryPage)
 			if !valid {
 				http.Error(w, "无效页码", 400)
 				return
 			}
 			var cards []catalog.ReadingCard
-			cards, err = store.ReadingCards(currentUser(r).ID, allowed, false, 25, (page-1)*24)
-			response = map[string]any{"items": cards[:min(len(cards), 24)], "hasNext": len(cards) > 24}
+			cards, err = store.ReadingCards(currentUser(r).ID, allowed, false, size+1, offset)
+			response = map[string]any{"items": cards[:min(len(cards), size)], "hasNext": len(cards) > size}
 		case "/api/shelf/writers":
 			w.Header().Set("Cache-Control", "private, no-store")
 			response, err = store.WriterSuggestions(r.Context(), allowed, query.Get("series"), query.Get("q"))
@@ -170,7 +171,7 @@ func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags) {
 				response, err = store.ShelfTags(r.Context(), allowed, query.Get("series"), query.Get("q"), query.Get("after"), 24)
 			}
 		default:
-			page, valid := catalogPage(query)
+			offset, size, valid := gridPage(query, maxCatalogPage)
 
 			if len(query["tag"])+len(query["excludeTag"]) > maxTagFilters {
 				http.Error(w, fmt.Sprintf("包含和排除合计最多可选 %d 个标签", maxTagFilters), http.StatusBadRequest)
@@ -200,7 +201,7 @@ func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags) {
 				Initial:         initial, Complete: complete, AnyGenres: query["genre"], ReleaseYears: query["releaseYear"], AgeRating: query.Get("ageRating"), Language: query.Get("language"), Publisher: query.Get("publisher"),
 				SeriesStatuses: query["seriesStatus"], Sort: query.Get("sort"), Format: query.Get("format"), Writer: query.Get("writer"),
 				Libraries: allowed, Search: query.Get("q"), UserID: currentUser(r).ID,
-				States: query["state"], Tags: query["tag"], ExcludedTags: query["excludeTag"], Limit: 24, Offset: (page - 1) * 24,
+				States: query["state"], Tags: query["tag"], ExcludedTags: query["excludeTag"], Limit: size, Offset: offset,
 			}
 			for _, token := range query["creator"] {
 				role, name, ok := strings.Cut(token, ":")
@@ -316,9 +317,31 @@ func libraryScope(sources []catalog.Source, filter string) []string {
 }
 
 const (
-	maxCatalogPage = 100_000_000
-	maxHistoryPage = 10_000_000
+	maxCatalogPage  = 100_000_000
+	maxHistoryPage  = 10_000_000
+	defaultGridSize = 24
+	maxGridSize     = catalog.MaxShelfPageSize
 )
+
+// Grid clients request the visible capacity. Fixed batches (e.g. search
+// carousels and volume pickers) omit pageSize and retain their original stride.
+func gridPage(query url.Values, maximum int) (offset, size int, valid bool) {
+	page, ok := optionalPage(query, maximum)
+	if !ok {
+		return 0, 0, false
+	}
+	size = defaultGridSize
+	if values, supplied := query["pageSize"]; supplied {
+		size, ok = parsePage(query.Get("pageSize"), maxGridSize)
+		if len(values) != 1 || !ok {
+			return 0, 0, false
+		}
+	}
+	if page > math.MaxInt/size {
+		return 0, 0, false
+	}
+	return (page - 1) * size, size, true
+}
 
 func catalogPage(query url.Values) (int, bool) {
 	return optionalPage(query, maxCatalogPage)

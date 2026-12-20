@@ -28,13 +28,11 @@ func collectionSearch(w http.ResponseWriter, r *http.Request, s *catalog.Tags) (
 func registerWorkSeries(mux routes, lib *catalog.Library, store *catalog.Tags) {
 	read := func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		page, valid := catalogPage(q)
+		offset, size, valid := gridPage(q, maxCatalogPage)
 		if !valid {
 			http.Error(w, "无效页码", http.StatusBadRequest)
 			return
 		}
-		const size = 24
-		offset := (page - 1) * size
 		user := currentUser(r)
 		started := time.Now()
 		w.Header().Set("Cache-Control", "private, no-store")

@@ -240,6 +240,9 @@ func shelfFormat(source string) string {
 	return ""
 }
 
+// MaxShelfPageSize bounds a single grid request, including large desktop displays.
+const MaxShelfPageSize = 512
+
 type ShelfFilter struct {
 	Mixed            bool
 	SeriesStatuses   []string
@@ -322,7 +325,7 @@ const defaultVolumeOrder = "library_id,series," + volumeOrder
 
 func (s *Tags) Shelf(ctx context.Context, q ShelfFilter) (ShelfPage, error) {
 	result := ShelfPage{Items: []ShelfItem{}}
-	if q.Limit < 1 || q.Limit > 100 || q.Offset < 0 {
+	if q.Limit < 1 || q.Limit > MaxShelfPageSize || q.Offset < 0 {
 		return result, errors.New("invalid pagination")
 	}
 	order := defaultVolumeOrder

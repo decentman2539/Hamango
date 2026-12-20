@@ -43,7 +43,7 @@ func (s *Tags) FilteredSeriesPage(ctx context.Context, filter ShelfFilter) (Seri
 func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName string) (SeriesPage, error) {
 	limit, offset := filter.Limit, filter.Offset
 	page := SeriesPage{Items: []SeriesCard{}}
-	if limit < 1 || limit > 100 || offset < 0 {
+	if limit < 1 || limit > MaxShelfPageSize || offset < 0 {
 		return page, errors.New("invalid pagination")
 	}
 	order := "visible.library_id,visible.series"

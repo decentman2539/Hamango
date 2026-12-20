@@ -68,7 +68,7 @@ func registerMarks(mux routes, accounts *access.Accounts, lib *catalog.Library, 
 			return
 		}
 		query := r.URL.Query()
-		page, valid := catalogPage(query)
+		offset, size, valid := gridPage(query, maxCatalogPage)
 		if !valid {
 			http.Error(w, "无效页码", 400)
 			return
@@ -88,8 +88,7 @@ func registerMarks(mux routes, accounts *access.Accounts, lib *catalog.Library, 
 			}
 		}
 		service := catalog.PersonalShelf{Library: lib, Tags: tags, Collections: collections, User: user.ID, CanRead: user.CanRead}
-		const size = 24
-		items, total, err := service.Page(r.Context(), scope, kind, only, filter, (page-1)*size, size)
+		items, total, err := service.Page(r.Context(), scope, kind, only, filter, offset, size)
 		itemType := only
 		if kind == "later" {
 			itemType = "book"

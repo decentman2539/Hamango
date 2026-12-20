@@ -9,6 +9,7 @@ import ShelfScan from './ShelfScan.vue'
 import EmptyShelfStatus from './EmptyShelfStatus.vue'
 import ShelfFilters from './ShelfFilters.vue'
 import {appendShelfFilters, shelfFilters} from './shelfFilters'
+import GridCapacity from './GridCapacity.vue'
 import CatalogPagination from './CatalogPagination.vue'
 import {routePage, samePageSet} from './pagination'
 import {computed,nextTick,ref,watch} from 'vue'
@@ -24,8 +25,9 @@ const library=computed(()=>String(route.params.library || ''))
 const title=computed(()=>libraries.value.find(l=>l.id===library.value)?.name || (library.value ? '书库不可用' : '全部书库'))
 const shelf=computed(()=>library.value ? '/library/'+library.value+'/volumes' : '/library')
 const counts=ref('')
+const pageSize = ref(0)
 const page=computed(()=>routePage(route.query.page))
-const pages=computed(()=>Math.max(1,Math.ceil(total.value/24)))
+const pages=computed(()=>Math.max(1,Math.ceil(total.value/pageSize.value)))
 const query=computed(()=>String(route.query.q || ''))
 
 const randomSort = computed(() => typeof route.query.sort === 'string' && /^random-[0-9a-f]{8}$/i.test(route.query.sort))
@@ -56,6 +58,7 @@ const requestQuery = computed(() => {
   params.set('library', library.value)
   if(library.value) params.set('mixed','true')
   params.set('page', String(page.value))
+  params.set('pageSize', String(pageSize.value))
   params.set('q', query.value)
   if (sort.value) params.set('sort', sort.value)
   return params.toString()
@@ -68,6 +71,7 @@ const showHeading = computed(() => !error.value && (!loading.value ||
   (displayedPage.value?.userId === userId.value && samePageSet(displayedPage.value?.query, requestQuery.value))))
 
 watch([requestQuery,userId,retry,completedScan],async ([params,owner],_,cleanup)=>{
+  if (!pageSize.value) return
   const controller=new AbortController()
   cleanup(()=>controller.abort())
   const requestedPage = page.value
@@ -136,6 +140,7 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
   <div v-if="initial" class="active-filters">
     <button class="chip" @click="initial=''">首字母 {{initial}} ×</button>
   </div>
+  <GridCapacity v-model="pageSize" :page="page" :ready="!loading && filtersReady" :sort="sort"/>
   <p v-if="error" role="alert">{{error.message}} <button v-if="!(error instanceof ShelfFilterError)" @click="retrySeries">重试</button></p>
   <LoadingIndicator v-else-if="loading && !keepVisibleDuringRefresh" label="正在加载书架"/>
   <template v-else>

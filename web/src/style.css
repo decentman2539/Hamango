@@ -361,6 +361,8 @@ html:has(.catalog-pagination) {scroll-padding-top:calc(var(--header-h) + 72px)}
 }
 @media(min-width:701px) {
   .catalog-toolbar > .catalog-title:has(.catalog-pagination) {position:static; padding:0; margin:0}
+  /* Measure from the same top edge before and after the pager appears. */
+  .wrap:has(> .grid-measure):has(> .catalog-toolbar:first-child, > .shelf-header:first-child) {padding-top:8px}
 }
 @media(max-width:700px) {
   .catalog-toolbar:has(> .catalog-title > .catalog-pagination) {display:contents}
@@ -398,14 +400,14 @@ h2 {
 }
 
 /* Cards & Grid */
-.grid {
+.grid, .grid-probe {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
   gap: 22px 18px;
   margin-top: 20px;
 }
 
-.card {
+.card, .card-probe {
   display: grid;
   align-content: start;
   gap: 3px;
@@ -430,13 +432,13 @@ h2 {
 
 }
 .card-cover { position:relative; min-width:0; }
-.card img,
+.card img, .card-probe img,
 .cover {
   width: 100%;
   border-radius: var(--radius-sm);
 }
 
-.card img {
+.card img, .card-probe img {
   display: block;
   aspect-ratio: 2 / 3;
   object-fit: cover;
@@ -453,7 +455,7 @@ img.image-pending[src] {
 }
 @keyframes image-wait { to {background-position:0 0} }
 
-.card strong {
+.card strong, .card-probe strong {
   font-size: 13.5px;
   font-weight: 600;
   line-height: 1.25;
@@ -467,7 +469,7 @@ dt {
   color: var(--text-secondary);
 }
 
-.card small {
+.card small, .card-probe small {
   font-size: 12px;
   line-height: 1.2;
 }
@@ -1066,7 +1068,7 @@ main > .wrap, main > .detail-root {
   .wrap {
     padding: 16px 14px 36px;
   }
-  .grid {
+  .grid, .grid-probe {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
   }

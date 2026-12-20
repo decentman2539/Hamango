@@ -6,9 +6,10 @@ import SeriesFavorite from './SeriesFavorite.vue'
 import MixedSearch from './MixedSearch.vue'
 import BookTags from './BookTags.vue'
 import {filterValues, appendShelfFilters} from './shelfFilters'
+import GridCapacity from './GridCapacity.vue'
 import CatalogPagination from './CatalogPagination.vue'
 import CollectionEditor from './CollectionEditor.vue'
-import {collectionPageSize as pageSize, collectionCount, folderCover, folderName, type CollectionDraft, type FolderCollection} from './CollectionData'
+import {collectionCount, folderCover, folderName, type CollectionDraft, type FolderCollection} from './CollectionData'
 import LoadingIndicator from './LoadingIndicator.vue'
 import ReadBadge from './ReadBadge.vue'
 import {waitForLibraryWrites} from './bookEdits'
@@ -38,6 +39,7 @@ const tab = computed<Tab>(() => {
   return route.query.tab === 'manual' || route.query.tab === 'folders' ? route.query.tab : 'auto'
 })
 const allEditions = computed(() => tab.value === 'auto' && !!id.value && route.query.editions === 'all')
+const pageSize = ref(0)
 const page = computed(() => routePage(route.query.page))
 const query = computed(() => typeof route.query.q === 'string' ? route.query.q : '')
 const tags = computed(() => ({tag:filterValues(route.query,'tag'), excludeTag:filterValues(route.query,'excludeTag')}))
@@ -77,6 +79,7 @@ const endpoint = computed(() => {
   }
   const root = tab.value === 'manual' ? '/api/manual-series' : '/api/work-series'
   params.set('page',String(page.value))
+  params.set('pageSize',String(pageSize.value))
   if (allEditions.value) params.set('editions','all')
   return root + (id.value ? '/' + encodeURIComponent(id.value) : '') + '?' + params
 })
@@ -86,7 +89,7 @@ watch([endpoint, user, retry, completedScan, () => tab.value === 'auto' && workR
   cleanup(() => controller.abort())
   if (previous[1] !== owner || previous[2] !== retry.value || !samePageSet(previous[0], url)) result.value = undefined
   error.value = ''
-  if (!owner) return
+  if (!owner || (tab.value !== 'folders' && !pageSize.value)) return
   try {
     await waitForLibraryWrites()
     signal.throwIfAborted()
@@ -136,24 +139,24 @@ const view = computed<View | undefined>(() => {
       }))
     }
   }
-  const start = (page.value - 1) * pageSize
+  const start = (page.value - 1) * pageSize.value
   if (id.value) {
     const folder = data.rows[0]
     if (!folder) return
     return {
       name:folder.name, tags:folder.tags, total:folder.series.length, draft:folder,
-      cards:folder.series.slice(start, start + pageSize).map(member => ({to:seriesPath(member), title:folderName(member), cover:folderCover(member)}))
+      cards:folder.series.slice(start, start + pageSize.value).map(member => ({to:seriesPath(member), title:folderName(member), cover:folderCover(member)}))
     }
   }
   const rows = data.rows
   return {
     total:rows.length,
-    cards:rows.slice(start, start + pageSize).map(row => ({
+    cards:rows.slice(start, start + pageSize.value).map(row => ({
       to:detailLink(row.id), title:row.name, cover:folderCover(row.series[0]), meta:row.series.length + ' 个系列'
     }))
   }
 })
-const pages = computed(() => Math.max(1, Math.ceil((view.value?.total ?? 0) / pageSize)))
+const pages = computed(() => Math.max(1, Math.ceil((view.value?.total ?? 0) / pageSize.value)))
 const ready = computed(() => !!view.value && loadedEndpoint.value === endpoint.value)
 watch([view, error, () => route.fullPath], () => {
   if (!ready.value && !error.value) return
@@ -222,10 +225,11 @@ function retryLoad() {
         </div>
       </div>
     </div>
+    <BookTags v-if="view?.tags?.length" :tags="view.tags" path="/collections" :query="{tab:tab==='auto'?undefined:tab}"/>
+    <GridCapacity v-model="pageSize" :page="page" :ready="ready" :paused="!!draft"/>
     <p v-if="error" role="alert">{{ error }} <button v-if="error !== '找不到合集'" @click="retryLoad">重试</button></p>
     <LoadingIndicator v-else-if="!view || !ready" label="正在加载合集"/>
     <template v-else>
-      <BookTags v-if="view.tags?.length" :tags="view.tags" path="/collections" :query="{tab:tab==='auto'?undefined:tab}"/>
       <p v-if="!view.total" class="empty-state">{{ id ? (tab === 'folders' ? '暂无系列' : '暂无卷册') : filtered ? '没有匹配的合集' : '暂无合集' }}</p>
       <div v-else ref="grid" class="grid" :class="{directory:tab === 'folders'}">
         <div v-for="card in view.cards" :key="typeof card.to === 'string' ? card.to : card.to.path" class="card-entry">
@@ -260,7 +264,7 @@ function retryLoad() {
 .switcher .active {color:var(--accent-hover); background:var(--accent-soft)}
 .back {width:36px; height:36px; justify-content:center; background:var(--bg-surface); border-radius:var(--radius-sm)}
 .no-cover {display:grid; place-items:center; aspect-ratio:2/3; background:var(--bg-input); color:var(--text-muted); border-radius:var(--radius-sm)}
-small svg {vertical-align:text-bottom; margin-right:1px}
+small svg {vertical-align:top; margin-right:1px}
 @media (max-width:740px) {
   .catalog-title {flex:1 1 auto}
   .catalog-title:has(.catalog-pagination) .catalog-heading {flex-wrap:wrap}

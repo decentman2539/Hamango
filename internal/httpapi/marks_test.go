@@ -241,6 +241,10 @@ func TestPersonalMarks(t *testing.T) {
 	request(first, "PUT", "/api/books/"+book.ID+"/metadata", "{}", 403)
 	request(first, "GET", "/api/me/marks/unknown", "", 404)
 	request(first, "GET", later+"?page=0", "", 400)
+	for _, path := range []string{later, favorite, "/api/books", "/api/series", "/api/me/history"} {
+		request(first, "GET", path+"?pageSize=513", "", 400)
+		request(first, "GET", path+"?pageSize=512", "", 200)
+	}
 	request(first, "PUT", later, `{"books":[]}`, 400)
 	request(first, "PUT", later, `{"books":["missing"]}`, 404)
 	request(first, "PUT", later+"/"+hidden, "", 404)

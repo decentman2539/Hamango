@@ -5,6 +5,7 @@ const positions = historyPositions<Record<string, number>>()
 
 <script setup lang="ts">
 import LoadingIndicator from './LoadingIndicator.vue'
+import GridCapacity from './GridCapacity.vue'
 import CatalogPagination from './CatalogPagination.vue'
 import ReadBadge from './ReadBadge.vue'
 import {vNearbyCover} from './nearbyCover'
@@ -25,6 +26,7 @@ interface HistoryEntry {book:Card;page:number;readAt:number}
 const history=ref<HistoryEntry[]>([]), ongoing=ref<HistoryEntry[]>([])
 const newest=ref<Card[]>([]),series=ref<Card[]>([])
 const error=ref(''), loading=ref(true), retry=ref(0), hasNext=ref(false)
+const pageSize = ref(0)
 const page=computed(()=>routePage(route.query.page, 10_000_000))
 const historyPage = ref(0)
 // Only a completed history request tells us whether a later page exists.
@@ -49,7 +51,8 @@ function refresh(event: MouseEvent) {
   if (event.detail === 0) heading.value?.focus({preventScroll: true})
   retry.value++
 }
-watch([()=>props.historyOnly,page,()=>user.value?.id,retry,completedScan],async ([historyOnly,currentPage,owner],previous,cleanup)=>{
+watch([()=>props.historyOnly,page,()=>user.value?.id,retry,completedScan,pageSize],async ([historyOnly,currentPage,owner],previous,cleanup)=>{
+ if (historyOnly && !pageSize.value) return
  if (!historyOnly || previous[2] !== owner) historyPage.value = 0
  const nextEntry = positions.key(owner+':'+route.fullPath)
  const refreshing = entry === nextEntry && !loading.value && !error.value
@@ -62,7 +65,7 @@ watch([()=>props.historyOnly,page,()=>user.value?.id,retry,completedScan],async 
   history.value=[];ongoing.value=[];newest.value=[];series.value=[]
  }
  try{
-  const url=historyOnly?'/api/me/history?page='+currentPage:'/api/dashboard'
+  const url=historyOnly?'/api/me/history?page='+currentPage+'&pageSize='+pageSize.value:'/api/dashboard'
   await waitForLibraryWrites()
   if(controller.signal.aborted)return
   const response=await fetch(url,{signal:controller.signal})
@@ -116,6 +119,7 @@ const sections=computed(()=>[
       <h1>历史记录</h1>
       <CatalogPagination :page="page" :has-next="moreHistory" label="历史分页"/>
     </div>
+    <GridCapacity v-model="pageSize" :page="page" :ready="!loading && !error" history/>
     <LoadingIndicator v-if="loading" label="正在加载阅读记录"/>
     <p v-else-if="!error && !history.length" class="empty-state">暂无阅读记录</p>
     <template v-else-if="!error">

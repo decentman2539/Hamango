@@ -21,14 +21,12 @@ func registerManualSeries(mux routes, store *catalog.Collections, lib *catalog.L
 	read := func(w http.ResponseWriter, r *http.Request) {
 		started := time.Now()
 		q := r.URL.Query()
-		page, ok := catalogPage(q)
+		start, size, ok := gridPage(q, maxCatalogPage)
 		if !ok {
 			http.Error(w, "无效页码", 400)
 			return
 		}
 		u := currentUser(r)
-		const size = 24
-		start := (page - 1) * size
 		id := r.PathValue("id")
 		w.Header().Set("Cache-Control", "private, no-store")
 		if id == "" {

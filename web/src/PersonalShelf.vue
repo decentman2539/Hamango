@@ -3,6 +3,7 @@ import {computed, nextTick, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {Search} from '@lucide/vue'
 import LoadingIndicator from './LoadingIndicator.vue'
+import GridCapacity from './GridCapacity.vue'
 import CatalogPagination from './CatalogPagination.vue'
 import MixedSearch from './MixedSearch.vue'
 import SeriesFavorite from './SeriesFavorite.vue'
@@ -22,6 +23,7 @@ import {user} from './session'
 const props = defineProps<{kind:MarkKind}>()
 const route = useRoute(), router = useRouter()
 const mark = computed(() => marks[props.kind])
+const pageSize = ref(0)
 const page = computed(() => routePage(route.query.page))
 const query = computed(() => typeof route.query.q === 'string' ? route.query.q : '')
 const search = ref(query.value)
@@ -43,7 +45,7 @@ function seriesLink(item:SeriesCard) {
     from:'favorites',q:query.value || undefined,fromPage:route.query.page}}
 }
 const params = computed(() => {
-  const p = new URLSearchParams({q:query.value,page:String(page.value)})
+  const p = new URLSearchParams({q:query.value,page:String(page.value),pageSize:String(pageSize.value)})
   if (favorite.value) {
     if (only.value) p.set('type',only.value)
     appendShelfFilters(p,tags.value)
@@ -55,7 +57,7 @@ function updateMark(key:string, enabled:boolean) {
   if (enabled) removed.value.delete(key)
   else removed.value.add(key)
 }
-const pages = computed(() => Math.ceil((result.value?.total ?? 0)/24))
+const pages = computed(() => Math.ceil((result.value?.total ?? 0)/pageSize.value))
 const subtitles = computed(() => cardSubtitles(result.value?.items.filter((i):i is ShelfCard=>'title' in i) ?? [],cardSeries))
 const failed = ref(false), saveError = ref(''), revision = ref(0)
 watch(search, (value,_,cleanup) => {
@@ -65,6 +67,7 @@ watch(search, (value,_,cleanup) => {
 })
 watch([() => props.kind, () => user.value?.id, query, page, params, completedScan, revision, () => favorite.value && only.value!=='book' && workRevision.value],
   async ([kind,account,q,at,filters], old, cleanup) => {
+    if (!pageSize.value) return
     const changed = kind !== old[0] || account !== old[1] || filters !== old[4]
     if (changed) removed.value = new Set()
     // Keep the current page as an undo surface across background index refreshes.
@@ -83,7 +86,7 @@ watch([() => props.kind, () => user.value?.id, query, page, params, completedSca
       if (!response.ok) throw Error()
       const data = await response.json()
       if (signal.aborted || (!changed && removed.value.size)) return
-      const last = Math.max(1,Math.ceil(data.total/24))
+      const last = Math.max(1,Math.ceil(data.total/pageSize.value))
       if (at > last) {
         await router.replace({query:{...route.query,page:last>1 ? String(last) : undefined}})
         return
@@ -130,6 +133,7 @@ async function toggle(id:string) {
       <MixedSearch v-if="favorite" collections label="搜索我的收藏" placeholder="书名、系列或标签"/>
       <label v-else><Search :size="16" aria-hidden="true"/><input v-model="search" type="search" placeholder="搜索书名" :aria-label="'搜索'+mark.title"></label>
     </div>
+    <GridCapacity v-model="pageSize" :page="page" :ready="!!result && params === loadedParams && !failed" :paused="!!removed.size"/>
     <p v-if="saveError" role="alert">{{saveError}}</p>
     <p v-if="failed" role="alert">无法加载{{mark.title}} <button @click="revision++">重试</button></p>
     <LoadingIndicator v-else-if="!result || params !== loadedParams" :label="'正在加载'+mark.title"/>
