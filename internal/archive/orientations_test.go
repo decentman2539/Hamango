@@ -15,6 +15,10 @@ func TestPDFPageSizes(t *testing.T) {
 	if err != nil || !slices.Equal(got, []PageSize{{90, 120}, {120, 90}}) {
 		t.Fatal(got, err)
 	}
+	last, err := SamplePageSizes(context.Background(), "testdata/colors.pdf", 2, []int{2}, false)
+	if err != nil || !slices.Equal(last, got[1:]) {
+		t.Fatal(last, err)
+	}
 }
 
 func TestPageSizesUseDisplayedDimensions(t *testing.T) {

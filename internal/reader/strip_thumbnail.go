@@ -4,8 +4,6 @@ import (
 	"image"
 	"image/draw"
 	"math"
-
-	"github.com/disintegration/imaging"
 )
 
 // Bound both the decoded working image and the time spent choosing crops.
@@ -26,7 +24,8 @@ func stripThumbnail(src image.Image) image.Image {
 	// A single card keeps its aspect ratio across two, three or four crops.
 	const gap = 3
 	height := 9 * w / (4 * bands)
-	img := imaging.Clone(src)
+	rgba, ok := src.(*image.RGBA)
+	img := straightPixels(src, ok && rgba.Opaque())
 	detail, edges := stripRows(img)
 	out := image.NewNRGBA(image.Rect(0, 0, w, bands*height+(bands-1)*gap))
 	draw.Draw(out, out.Bounds(), image.Black, image.Point{}, draw.Src)
@@ -55,7 +54,7 @@ func stripThumbnail(src image.Image) image.Image {
 			}
 		}
 		dst := j * (height + gap)
-		draw.Draw(out, image.Rect(0, dst, w, dst+height), img, image.Pt(0, top), draw.Src)
+		draw.Draw(out, image.Rect(0, dst, w, dst+height), img, img.Rect.Min.Add(image.Pt(0, top)), draw.Src)
 		last = top
 	}
 	return out
@@ -67,19 +66,30 @@ func stripRows(img *image.NRGBA) ([]float64, []float64) {
 	w, h := img.Bounds().Dx(), img.Bounds().Dy()
 	detail, edges := make([]float64, h), make([]float64, h)
 	above := make([]float64, w)
+	weights := make([]float64, w)
+	for x := range weights {
+		weights[x] = 1 - .35*math.Abs(2*float64(x)/float64(w)-1)
+	}
 	for y := range h {
 		left := 0.0
+		row := img.Pix[y*img.Stride:][:w*4]
 		for x := range w {
-			p := img.Pix[y*img.Stride+4*x:]
-			r, g, b := float64(p[0]), float64(p[1]), float64(p[2])
-			luma := (3*r + 6*g + b) / 10
+			p := row[4*x:]
+			r, g, b := p[0], p[1], p[2]
+			luma := float64(3*int(r)+6*int(g)+int(b)) / 10
 			if x > 0 && x < w-1 && y > 0 {
 				edge := math.Abs(luma-left) + math.Abs(luma-above[x])
-				edges[y] += min(edge, 55) / 55
+				if edge > 55 {
+					edge = 55
+				}
+				edges[y] += edge / 55
+				if edge > 42 {
+					edge = 42
+				}
 				d := (luma - 128) / 128
 				chroma := max(r, g, b) - min(r, g, b)
-				value := 2.2*min(edge, 42)/42 + .32*(1-d*d*d*d) + .18*min(chroma/40, 1)
-				detail[y] += value * (1 - .35*math.Abs(2*float64(x)/float64(w)-1))
+				value := 2.2*edge/42 + .32*(1-d*d*d*d) + .18*(float64(min(chroma, 40))/40)
+				detail[y] += value * weights[x]
 			}
 			left, above[x] = luma, luma
 		}

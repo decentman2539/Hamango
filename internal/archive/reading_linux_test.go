@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -228,6 +229,66 @@ func TestReadingIndexEviction(t *testing.T) {
 				t.Fatal("idle index retained open file")
 			}
 		}
+	}
+}
+
+func TestReadingSizeBatches(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "strip.cbz")
+	data, err := os.ReadFile("../reader/testdata/jpeg-orientation.cbz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	v, err := OpenForReading(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	// Instrument just this fixture's index. Fail one page once, then cancel
+	// a later batch after it has opened its first stream.
+	canceled, cancel := context.WithCancel(ctx)
+	defer cancel()
+	opens := make([]int, len(v.Pages))
+	for i, page := range v.Pages {
+		v.Pages[i].memberSource = openFunc(func() (io.ReadCloser, error) {
+			opens[i]++
+			if i == 3 && opens[i] == 1 {
+				return nil, io.ErrUnexpectedEOF
+			}
+			if i == 5 && opens[i] == 1 {
+				cancel()
+			}
+			return page.Open()
+		})
+	}
+	sample := func(pages ...int) []PageSize {
+		t.Helper()
+		sizes, err := SamplePageSizes(ctx, path, 8, pages, false)
+		if err != nil || len(sizes) != len(pages) {
+			t.Fatal(sizes, err)
+		}
+		return sizes
+	}
+	sample(1, 5, 8)[0] = PageSize{}
+	if sizes := sample(1, 4, 5); !slices.Equal(sizes, []PageSize{{80, 40}, {}, {40, 80}}) {
+		t.Fatal(sizes)
+	}
+	if _, err := SamplePageSizes(canceled, path, 8, []int{6, 7}, false); !errors.Is(err, context.Canceled) {
+		t.Fatal(err)
+	}
+	if sizes := sample(4, 5, 6); !slices.Equal(sizes, []PageSize{{80, 40}, {40, 80}, {40, 80}}) {
+		t.Fatal(sizes)
+	}
+	all, err := PageSizes(ctx, path, 8)
+	if err != nil || len(all) != 8 || all[1].Width != 80 || all[6].Width != 40 {
+		t.Fatal(all, err)
+	}
+	all[7] = PageSize{}
+	if sample(8)[0].Height != 80 || !slices.Equal(opens, []int{1, 1, 1, 2, 1, 2, 1, 1}) {
+		t.Fatalf("header reads: %v", opens)
 	}
 }
 

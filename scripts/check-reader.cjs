@@ -4662,6 +4662,24 @@ with sqlite3.connect(sys.argv[1]) as db:
       await admin.waitForFunction(w=>Math.abs(document.querySelector('.strip-page').clientWidth-w)<1,zoomed)
       assert(Math.abs(await fraction()-anchor)<0.001)
       assert(await strip.locator('img').count()<=3)
+      if (!await progress.count()) await admin.keyboard.press('m')
+      await admin.waitForFunction(()=>document.querySelector('[aria-label="阅读进度"]')?.getAttribute('aria-valuetext')?.startsWith('约')===false)
+      const reopenSizes = []
+      admin.on('request', req=>{
+        if (req.url().startsWith(longAPI+'/page-sizes?')) reopenSizes.push(new URL(req.url()).searchParams.get('pages'))
+      })
+      const reopen = async () => {
+        await open('Strip Intro')
+        await strip.locator('[data-page="9"]').waitFor({state:'attached'})
+        await open('Long Strip')
+        await strip.locator('[data-page="299"]').waitFor({state:'attached'})
+        await first.locator('img').evaluate(e=>e.decode())
+      }
+      await reopen()
+      assert.deepEqual(reopenSizes, [], '同一会话重开已校准的长卷无需重复请求尺寸')
+      assert((await admin.request.put(longAPI+'/ad-pages',{data:{fileVersion,previous:[2],pages:[3]}})).ok())
+      await reopen()
+      assert.deepEqual(reopenSizes[0].split(',').slice(0,3), ['1','2','4'], '同页数但广告位置改变后应重新取尺寸')
       // More than Chrome's 33,554,432 CSS pixels. The final page must
       // still be reachable at 400%, even with unmeasured pages in between.
       await admin.route(longAPI+'/page-sizes?*',async route=>{

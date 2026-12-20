@@ -1,3 +1,11 @@
+import type {User} from './session'
+
+export type PageSize = {width:number; height:number}
+
+// One finished layout per login, in this tab only. Keep intrinsic sizes,
+// never a reading position or a zoom-dependent scroll offset.
+export const lastStrip = new WeakMap<User, {key:string; sizes:PageSize[]}>()
+
 // CSS scroll extents are finite (33,554,432px in Chromium). Keep the full
 // height in JS, but move distant pages out of the flow for very tall books.
 // Leave room for a single pinch going from 50% to 400% before remeasuring.

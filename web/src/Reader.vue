@@ -14,6 +14,7 @@ import BookLoadStatus from './BookLoadStatus.vue'
 import {pageOrder,useBookDetail} from './bookDetail'
 import {useReadingQuality} from './readingQuality'
 import {useReaderZoom} from './readerZoom'
+import {lastStrip, type PageSize} from './stripWindow'
 import {waitForProgress,writeProgress} from './readStatus'
 import {completedScan,message,refreshCover} from './library'
 import {user} from './session'
@@ -302,7 +303,6 @@ const vertical = computed(() => !isEpub.value && !continuous.value && readingDir
 const horizontalDirection = computed(() => readingDirection.value === 'rtl' ? 'rtl' : 'ltr')
 const doublePage = computed(() => !isEpub.value && ['cover', 'paired'].includes(readingLayout.value))
 const needsSizes = computed(() => doublePage.value || continuous.value)
-type PageSize = {width:number; height:number}
 const pageSizes = shallowRef<(PageSize | undefined)[]>()
 const webtoon = ref<InstanceType<typeof Webtoon>>()
 const zoom = useReaderZoom(stage,computed(()=>book.value?.id),stripBook,()=>webtoon.value?.zoomed())
@@ -341,6 +341,13 @@ watch([() => book.value?.id, () => book.value?.pages, fileVersion, sizeMode, () 
     if (!id || !count || !mode) return
     const visible = order.value
     const url = `/api/books/${id}/page-sizes?v=${version}`
+    const owner = mode==='window' && stripBook.value && version && count<=8192 ? user.value : undefined
+    const key = url+':'+count+':'+visible.key
+    const previous = owner && lastStrip.get(owner)
+    if (previous?.key===key) {
+      pageSizes.value = previous.sizes
+      return
+    }
     // Keep measured headers across canceled refinements. Publish a snapshot
     // only for a foreground window or once the whole timeline is ready.
     const sizes = Array<PageSize | undefined>(mode==='window' ? visible.count : 0)
@@ -400,7 +407,11 @@ watch([() => book.value?.id, () => book.value?.pages, fileVersion, sizeMode, () 
               block = []
             }
           }
-          pageSizes.value = sizes.slice()
+          const complete = sizes.slice()
+          pageSizes.value = complete
+          if (owner && complete.every((s):s is PageSize=>!!s && s.width>0 && s.height>0)) {
+            lastStrip.set(owner,{key,sizes:complete})
+          }
         } catch { /* Foreground windows retry missing dimensions on demand. */ }
       },1500)
       cancel(()=>{window.clearTimeout(timer);request.abort()})

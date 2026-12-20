@@ -20,6 +20,13 @@ func BenchmarkPreviewBatch(b *testing.B) {
 	})
 }
 
+func BenchmarkStripPreviewBatch(b *testing.B) {
+	benchmarkPageBatch(b, 24, func(c *Covers, ctx context.Context, path string, page int, version string) ([]byte, error) {
+		data, _, err := c.StripPreview(ctx, path, page, version, false)
+		return data, err
+	})
+}
+
 // Use an archive whose first 48 pages qualify for the saving mode.
 // An original-image fallback would otherwise make a regression look faster.
 func BenchmarkReadingBatch(b *testing.B) {

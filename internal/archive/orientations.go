@@ -8,14 +8,17 @@ import (
 	_ "image/jpeg"
 	_ "image/png"
 	"io"
+	"log/slog"
 	"slices"
 	"strconv"
 	"strings"
+
+	obs "hamango/internal/observability"
 )
 
 type pageDimensions struct {
 	busy  chan struct{}
-	pages []PageSize
+	pages []PageSize // Indexed by original page; zero means not yet confirmed.
 }
 
 // PageSize holds the displayed dimensions after applying page rotation.
@@ -43,27 +46,15 @@ func SamplePageSizes(ctx context.Context, path string, count int, pages []int, b
 		}
 		selected[i] = page - 1
 	}
-	sizes, err := pageSizes(ctx, path, count, selected, background)
-	if err != nil {
-		return nil, err
-	}
-	sample := make([]PageSize, len(selected))
-	for i, idx := range selected {
-		sample[i] = sizes[idx]
-	}
-	return sample, nil
+	return pageSizes(ctx, path, count, selected, background)
 }
 
 func pageSizes(ctx context.Context, path string, count int, selected []int, background bool) ([]PageSize, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	n := count
-	if selected != nil {
-		n = selected[len(selected)-1] + 1
-	}
 	if IsPDF(path) {
-		return pdfPageSizes(ctx, path, n)
+		return pdfPageSizes(ctx, path, count, selected)
 	}
 	var volume *Volume
 	var err error
@@ -80,7 +71,11 @@ func pageSizes(ctx context.Context, path string, count int, selected []int, back
 	if len(volume.Pages) != count {
 		return nil, errors.New("page count changed")
 	}
-	cache := volume.dimensions
+	return volume.sizes(ctx, path, selected)
+}
+
+func (v *Volume) sizes(ctx context.Context, path string, selected []int) ([]PageSize, error) {
+	cache := v.dimensions
 	if cache != nil {
 		select {
 		case cache.busy <- struct{}{}:
@@ -88,15 +83,63 @@ func pageSizes(ctx context.Context, path string, count int, selected []int, back
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
-		if cache.pages != nil {
-			return slices.Clone(cache.pages[:n]), nil
+	}
+	n := len(v.Pages)
+	if selected != nil {
+		n = len(selected)
+	}
+	page := func(j int) int {
+		if selected != nil {
+			return selected[j]
+		}
+		return j
+	}
+	sizes := make([]PageSize, n)
+	missing := selected
+	if cache != nil && cache.pages != nil {
+		// A non-nil empty slice means all requested pages were found.
+		missing = []int{}
+		for j := range sizes {
+			i := page(j)
+			sizes[j] = cache.pages[i]
+			if sizes[j].Width == 0 {
+				missing = append(missing, i)
+			}
+		}
+		obs.Note(ctx, slog.Int("sizes_reused", n-len(missing)))
+		if len(missing) == 0 {
+			return sizes, nil
 		}
 	}
+	complete := v.readSizes(ctx, path, selected, missing, sizes)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if cache != nil && complete {
+		if cache.pages == nil {
+			cache.pages = make([]PageSize, len(v.Pages))
+		}
+		for j, size := range sizes {
+			cache.pages[page(j)] = size
+		}
+	}
+	return sizes, nil
+}
+
+func (v *Volume) readSizes(ctx context.Context, path string, selected, missing []int, sizes []PageSize) bool {
+	// Streams (especially solid RARs) can arrive out of reading order.
+	// Keep the result compact even for a small window near the last page.
+	slot := func(i int) int {
+		if selected != nil {
+			j, _ := slices.BinarySearch(selected, i)
+			return j
+		}
+		return i
+	}
 	complete := true
-	sizes := make([]PageSize, n)
 	buffer := bufio.NewReader(nil)
 	var unknown []int
-	readAll := volume.visitSizePages(ctx, path, selected, func(i int, stream io.Reader) {
+	readAll := v.visitSizePages(ctx, path, missing, func(i int, stream io.Reader) {
 		buffer.Reset(stream)
 		size, format, orientation, _, err := ImageHeader(buffer)
 		if err != nil {
@@ -111,30 +154,25 @@ func pageSizes(ctx context.Context, path string, count int, selected []int, back
 				size.Width, size.Height = size.Height, size.Width
 			}
 		}
-		sizes[i] = PageSize{Width: float64(size.Width), Height: float64(size.Height)}
+		sizes[slot(i)] = PageSize{Width: float64(size.Width), Height: float64(size.Height)}
 	})
 	// Only unusually long or malformed JPEG headers can need another look.
 	// Group them to avoid restarting a solid dictionary for each one.
 	if len(unknown) > 0 && ctx.Err() == nil {
-		rechecked := volume.visitSizePages(ctx, path, unknown, func(i int, stream io.Reader) {
+		rechecked := v.visitSizePages(ctx, path, unknown, func(i int, stream io.Reader) {
 			buffer.Reset(stream)
 			orientation := JPEGOrientation(buffer)
 			if orientation == 0 {
 				complete = false
 			}
 			if orientation >= 5 {
-				sizes[i].Width, sizes[i].Height = sizes[i].Height, sizes[i].Width
+				j := slot(i)
+				sizes[j].Width, sizes[j].Height = sizes[j].Height, sizes[j].Width
 			}
 		})
 		complete = complete && rechecked
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if cache != nil && complete && readAll && (selected == nil || len(selected) == count) {
-		cache.pages = slices.Clone(sizes)
-	}
-	return sizes, nil
+	return complete && readAll
 }
 
 // A nil selection visits every page. Independent entries need no auxiliary
@@ -191,7 +229,10 @@ func (v *Volume) visitSizePages(ctx context.Context, path string, selected []int
 	return complete
 }
 
-func pdfPageSizes(ctx context.Context, path string, count int) ([]PageSize, error) {
+func pdfPageSizes(ctx context.Context, path string, count int, selected []int) ([]PageSize, error) {
+	if selected != nil {
+		count = selected[len(selected)-1] + 1
+	}
 	data, err := poppler(ctx, "pdfinfo", "-box", "-f", "1", "-l", strconv.Itoa(count), path)
 	if err != nil {
 		return nil, err
@@ -235,5 +276,12 @@ func pdfPageSizes(ctx context.Context, path string, count int) ([]PageSize, erro
 			return nil, errors.New("missing PDF page size")
 		}
 	}
-	return sizes, nil
+	if selected == nil {
+		return sizes, nil
+	}
+	sample := make([]PageSize, len(selected))
+	for j, i := range selected {
+		sample[j] = sizes[i]
+	}
+	return sample, nil
 }

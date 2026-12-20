@@ -1,10 +1,9 @@
 <script setup lang="ts">
 import {computed, nextTick, onMounted, onBeforeUnmount, reactive, ref, watch} from 'vue'
 import RenderedImage from './RenderedImage.vue'
-import {StripWindow} from './stripWindow'
+import {StripWindow, type PageSize as Size} from './stripWindow'
 import {vCancelImage} from './cancelImage'
 
-type Size = {width:number; height:number}
 const props = defineProps<{sizes: (Size | undefined)[]; webtoon:boolean; page:number; url:(page:number)=>string; pdf:boolean; limited:boolean; scale:'width'|'original'; gap:number; sidePadding:number}>()
 // Freeze the initial estimate. A short interlude discovered after a distant
 // jump must not resize thousands of unseen pages under the user's finger.

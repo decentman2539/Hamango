@@ -565,14 +565,7 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			img, ok := target.(*image.NRGBA)
-			if rgba, native := target.(*image.RGBA); native && opaque {
-				// Opaque RGBA is already straight alpha. Borrow the scaled
-				// decoder output without allocating another page of pixels.
-				img = &image.NRGBA{Pix: rgba.Pix, Stride: rgba.Stride, Rect: rgba.Rect}
-			} else if !ok {
-				img = imaging.Clone(target)
-			}
+			img := straightPixels(target, opaque)
 			stage = "encode_webp"
 			start := time.Now()
 			data, err = archive.EncodeWebP(img)
@@ -588,6 +581,20 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 	data, err = archive.EncodeJPEG(target, quality)
 	encode = time.Since(start)
 	return data, err
+}
+
+// Borrow straight-alpha pixels read-only. Premultiplied RGBA has the same
+// layout only when opaque; otherwise convert it before sampling or encoding.
+func straightPixels(src image.Image, opaque bool) *image.NRGBA {
+	switch img := src.(type) {
+	case *image.NRGBA:
+		return img
+	case *image.RGBA:
+		if opaque {
+			return &image.NRGBA{Pix: img.Pix, Stride: img.Stride, Rect: img.Rect}
+		}
+	}
+	return imaging.Clone(src)
 }
 
 func codecResult(ctx context.Context, started time.Time, err error, format, stage string, cfg image.Config, size uint64, output int, decode, encode time.Duration) {
