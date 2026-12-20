@@ -1,6 +1,6 @@
-// ITU T.81 Annex G. Share bounded Huffman lookups and bit reads between
-// initial AC scans and full-band AC refinement.
-// index_scans excludes restart markers and checks the progression first.
+// ITU T.81 Annexes F and G. Sequential restart rows and progressive
+// scans share bounded Huffman lookups and bit reads. For progressive
+// scans index_scans excludes restart markers and checks the progression.
 static const uint8_t zigzag[64] = {
      0, 1, 8,16, 9, 2, 3,10,17,24,32,25,18,11, 4, 5,
     12,19,26,33,40,48,41,34,27,20,13, 6, 7,14,21,28,
@@ -23,17 +23,10 @@ typedef struct {
     mask_prefixes *prefixes;
 } ac_scan;
 
-static ac_scan *prepare_ac(j_decompress_ptr d, JOCTET *p, JOCTET *end) {
-    int id = d->cur_comp_info[0]->ac_tbl_no;
-    if (id < 0 || id >= NUM_HUFF_TBLS || !d->ac_huff_tbl_ptrs[id])
-        jpeg_fail((j_common_ptr)d);
+static ac_scan *huffman_table(j_decompress_ptr d, const JHUFF_TBL *table) {
     ac_scan *r = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, sizeof(*r));
     memset(r, 0, sizeof(*r));
-    r->table = *d->ac_huff_tbl_ptrs[id];
-    r->start = d->Ss;
-    r->end = d->Se;
-    jpeg_component_info *c = d->cur_comp_info[0];
-    r->blocks = c->width_in_blocks * c->height_in_blocks;
+    r->table = *table;
     // Expand only short prefixes. Longer codes share the canonical ranges
     // defined by the DHT instead of requiring a full 16-bit table per scan.
     unsigned code = 0, symbol = 0;
@@ -55,6 +48,18 @@ static ac_scan *prepare_ac(j_decompress_ptr d, JOCTET *p, JOCTET *end) {
         symbol += count;
     }
 
+    return r;
+}
+
+static ac_scan *prepare_ac(j_decompress_ptr d, JOCTET *p, JOCTET *end) {
+    int id = d->cur_comp_info[0]->ac_tbl_no;
+    if (id < 0 || id >= NUM_HUFF_TBLS || !d->ac_huff_tbl_ptrs[id])
+        jpeg_fail((j_common_ptr)d);
+    ac_scan *r = huffman_table(d, d->ac_huff_tbl_ptrs[id]);
+    r->start = d->Ss;
+    r->end = d->Se;
+    jpeg_component_info *c = d->cur_comp_info[0];
+    r->blocks = c->width_in_blocks * c->height_in_blocks;
     r->data = p;
     r->limit = (end-p)*8;
     return r;
@@ -76,7 +81,7 @@ static void unstuff_ac(ac_scan *r) {
     r->limit = (out-r->data)*8;
 }
 
-static inline unsigned ac_code(const ac_scan *r, uint64_t bits) {
+static inline unsigned huffman_code(const ac_scan *r, uint64_t bits) {
     unsigned entry = r->codes[bits >> (64-lookup_bits)];
     if (entry) return entry;
     for (unsigned len = lookup_bits+1; len <= 16; ++len) {
@@ -101,16 +106,24 @@ static inline uint64_t peek_bits(const ac_scan *r, unsigned bit) {
 // Pack consecutive ordinary symbols as (coefficient positions, bits).
 // The last amplitude can extend beyond the prefix, but all codes must fit.
 // If another scan needs the positions, also record a 16-slot pattern.
-static void band_prefixes(const ac_scan *r, uint16_t *table, uint16_t *occupied) {
-    unsigned width = r->end - r->start + 1;
+// Sequential scans can also batch a terminating EOB (top bit) and
+// 16-zero runs. Never let a run cross the end of a block.
+static void band_prefixes(const ac_scan *r, uint16_t *table, uint16_t *occupied, int sequential) {
+    unsigned width = sequential ? 63 : r->end - r->start + 1;
     if (occupied && width > 16) width = 16;
     for (unsigned i = 0; i < band_entries; ++i) {
         uint64_t bits = (uint64_t)i << (64-band_bits);
         unsigned positions = 0, used = 0, mask = 0;
         while (used < band_bits) {
-            unsigned entry = ac_code(r, bits << used);
+            unsigned entry = huffman_code(r, bits << used);
             unsigned len = entry >> 8, size = entry & 15, count = 1 + ((entry >> 4) & 15);
-            if (!len || used + len > band_bits || !size || size > 10 || positions + count > width) break;
+            if (!len || used + len > band_bits || size > 10) break;
+            if (sequential && !size && count == 1) {
+                positions |= 128;
+                used += len;
+                break;
+            }
+            if ((!size && !(sequential && count == 16)) || positions + count > width) break;
             positions += count;
             if (occupied) mask |= 1u << (positions-1);
             used += len + size;
@@ -147,7 +160,7 @@ static inline int band_blocks(ac_scan *r, JBLOCKROW blocks,
                     continue;
                 }
             }
-            unsigned entry = ac_code(r, bits);
+            unsigned entry = huffman_code(r, bits);
             unsigned len = entry >> 8, size = entry & 15, n = (entry >> 4) & 15;
             if (!len || size > 10) return 0;
             bits <<= len;
@@ -184,7 +197,7 @@ static int validate_band(ac_scan *r, uintptr_t input) {
     unstuff_ac(r);
     unsigned blocks = r->blocks;
     uint16_t table[band_entries] = {0};
-    if (r->limit > band_table_min_bits) band_prefixes(r, table, NULL);
+    if (r->limit > band_table_min_bits) band_prefixes(r, table, NULL, 0);
     while (blocks) {
         unsigned count = blocks < 4096 ? blocks : 4096;
         if (!mgImageActive(input) || !band_blocks(r, NULL, count, table, NULL)) return 0;
@@ -198,7 +211,7 @@ static int validate_band(ac_scan *r, uintptr_t input) {
 static inline int refinement_symbol(const ac_scan *r, unsigned *bit, unsigned *run, int *sign) {
     if (*bit >= r->limit) return -1;
     uint64_t bits = peek_bits(r, *bit);
-    unsigned entry = ac_code(r, bits);
+    unsigned entry = huffman_code(r, bits);
     unsigned len = entry >> 8, size = entry & 15, n = (entry >> 4) & 15;
     if (!len || size > 1) return -1;
     bits <<= len;
