@@ -152,7 +152,7 @@ func run() int {
 				return
 			}
 			tags.RunWorkMatching(stopping, lib, func(b catalog.Book, stamp string) catalog.WorkPreviews {
-				return covers.IndexPreviews(b.ID, b.Path, b.FileVersion(), stamp)
+				return covers.IndexPreviews(b.ID, b.Path, b.CoverVersion(b.FileVersion()), stamp)
 			})
 		}()
 		tags.RunIndexes(stopping, lib, nil)

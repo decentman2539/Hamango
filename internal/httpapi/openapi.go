@@ -149,6 +149,7 @@ func pathParam(path, name string) parameter {
 }
 
 var queryDescriptions = map[string]string{
+	"reader":   "1 附加条漫尺寸识别结果 webtoon",
 	"pageSize": "每页条数，1–" + strconv.Itoa(maxGridSize) + "，默认 " + strconv.Itoa(defaultGridSize) + "。连续翻页时保持此值一致",
 	"keyId":    "本人的密钥编号，可查询已撤销的密钥，默认全部", "before": "上一页返回的 next，读取更早的记录",
 	"jobId": "扫描任务编号，省略时查询最新任务",

@@ -8,6 +8,7 @@ import {waitForBookEdits} from './bookEdits'
 import {markKinds, waitForMarks} from './bookMarks'
 
 interface Detail {
+  webtoon?: boolean
   favorite?: boolean
   later?: boolean
   recordedPage?: number
@@ -59,7 +60,7 @@ export function useBookDetail(overview = false) {
       await Promise.all([waitForBookEdits(String(id)), overview && waitForProgress(String(id)), overview && waitForMarks(undefined,String(id))])
       if (request.signal.aborted) return
       const prior = overview && detail.value ? {favorite:detail.value.favorite, later:detail.value.later} : undefined
-      const response = await fetch('/api/books/' + encodeURIComponent(String(id)) + (overview ? '?overview=1' : ''), {signal: request.signal})
+      const response = await fetch('/api/books/' + encodeURIComponent(String(id)) + (overview ? '?overview=1' : '?reader=1'), {signal: request.signal})
       if (!response.ok) {
         if (!request.signal.aborted) {
           if (response.status < 500) detail.value = undefined

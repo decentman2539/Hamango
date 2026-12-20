@@ -83,7 +83,7 @@ func (c *Covers) WarmBatch(ctx context.Context, ids map[string]struct{}) {
 		if ctx.Err() != nil || c.epoch.Load() != epoch {
 			return
 		}
-		path, version, pages, _ := c.current(id, 1)
+		path, version, pages, _, _ := c.current(id, 1, 0)
 		state.Checked++
 		if pages == 0 {
 			continue
@@ -154,7 +154,7 @@ func (c *Covers) skipReady(ctx context.Context, ids map[string]struct{}) error {
 		if _, ok := ids[id]; !ok {
 			continue
 		}
-		path, stamp, _, want := c.current(id, max(1, selected[id]))
+		path, stamp, _, want, _ := c.current(id, max(1, selected[id]), 0)
 		if want == page && version == coverVersion(path, stamp) {
 			delete(ids, id)
 		}

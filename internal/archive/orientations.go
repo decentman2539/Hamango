@@ -27,10 +27,52 @@ type PageSize struct {
 
 // PageSizes returns displayed dimensions in reading order.
 func PageSizes(ctx context.Context, path string, count int) ([]PageSize, error) {
-	if IsPDF(path) {
-		return pdfPageSizes(ctx, path, count)
+	return pageSizes(ctx, path, count, nil, false)
+}
+
+// SamplePageSizes reads only the requested headers (ascending, one-based).
+// Never publish a partial result as the full spread/scroll layout.
+func SamplePageSizes(ctx context.Context, path string, count int, pages []int, background bool) ([]PageSize, error) {
+	if len(pages) == 0 {
+		return nil, nil
 	}
-	volume, err := OpenForReading(ctx, path)
+	selected := make([]int, len(pages))
+	for i, page := range pages {
+		if page < 1 || page > count || (i > 0 && page <= pages[i-1]) {
+			return nil, errors.New("invalid page sample")
+		}
+		selected[i] = page - 1
+	}
+	sizes, err := pageSizes(ctx, path, count, selected, background)
+	if err != nil {
+		return nil, err
+	}
+	sample := make([]PageSize, len(selected))
+	for i, idx := range selected {
+		sample[i] = sizes[idx]
+	}
+	return sample, nil
+}
+
+func pageSizes(ctx context.Context, path string, count int, selected []int, background bool) ([]PageSize, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	n := count
+	if selected != nil {
+		n = selected[len(selected)-1] + 1
+	}
+	if IsPDF(path) {
+		return pdfPageSizes(ctx, path, n)
+	}
+	var volume *Volume
+	var err error
+	if background {
+		// Warming covers must not evict an active book's directory.
+		volume, err = Open(path)
+	} else {
+		volume, err = OpenForReading(ctx, path)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -47,14 +89,14 @@ func PageSizes(ctx context.Context, path string, count int) ([]PageSize, error) 
 			return nil, ctx.Err()
 		}
 		if cache.pages != nil {
-			return slices.Clone(cache.pages), nil
+			return slices.Clone(cache.pages[:n]), nil
 		}
 	}
 	complete := true
-	sizes := make([]PageSize, count)
+	sizes := make([]PageSize, n)
 	buffer := bufio.NewReader(nil)
 	var unknown []int
-	readAll := volume.visitSizePages(ctx, path, nil, func(i int, stream io.Reader) {
+	readAll := volume.visitSizePages(ctx, path, selected, func(i int, stream io.Reader) {
 		buffer.Reset(stream)
 		size, format, orientation, _, err := ImageHeader(buffer)
 		if err != nil {
@@ -89,7 +131,7 @@ func PageSizes(ctx context.Context, path string, count int) ([]PageSize, error) 
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if cache != nil && complete && readAll {
+	if cache != nil && complete && readAll && (selected == nil || len(selected) == count) {
 		cache.pages = slices.Clone(sizes)
 	}
 	return sizes, nil

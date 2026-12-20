@@ -13,8 +13,10 @@ import EpubContents from './EpubContents.vue'
 import BookLoadStatus from './BookLoadStatus.vue'
 import {pageOrder,useBookDetail} from './bookDetail'
 import {useReadingQuality} from './readingQuality'
+import {useReaderZoom} from './readerZoom'
 import {waitForProgress,writeProgress} from './readStatus'
 import {completedScan,message,refreshCover} from './library'
+import {user} from './session'
 const route=useRoute(), router=useRouter()
 const {book,detail,body,isEpub,fileVersion,imageURL:physicalURL,error,refresh}=useBookDetail()
 const showAds=ref(false)
@@ -201,26 +203,48 @@ const saving = ref(false)
 const preferenceSaveFailed = ref(false)
 const volumeDirection = ref<Direction>()
 const volumeLayout = ref<Layout>()
-watch(() => route.params.id, () => {
+const stripBook = computed(() => detail.value?.webtoon === true)
+const overrideKey = computed(() => stripBook.value && user.value
+  ? `reader.direction.${user.value.id}.${book.value?.id}.${fileVersion.value}` : '')
+watch([() => route.params.id, overrideKey], ([,key]) => {
   volumeDirection.value = undefined
   volumeLayout.value = undefined
-})
+  if (!key) return
+  try {
+    const direction = sessionStorage.getItem(key)
+    if (direction === 'webtoon') volumeLayout.value = direction
+    else if (direction === 'ltr' || direction === 'rtl' || direction === 'vertical') volumeDirection.value = direction
+  } catch { /* This visit still supports manual switching. */ }
+}, {immediate:true})
 const seriesDirection = computed(() => detail.value?.readingDirection)
 const readingDirection = computed(() => {
   const series = seriesDirection.value
   const direction = volumeDirection.value ?? (series && series !== 'webtoon' ? series : preferences.value.direction)
   return isEpub.value && direction === 'vertical' ? 'ltr' : direction
 })
-const readingLayout = computed(() => volumeLayout.value ??
-  (seriesDirection.value === 'webtoon' ? 'webtoon' : preferences.value.layout))
-function changeDirection(direction: Direction, leaveContinuous = false) {
+const autoStrip = computed(() => stripBook.value && !volumeDirection.value && !volumeLayout.value &&
+  !seriesDirection.value && preferences.value.layout !== 'webtoon')
+const readingLayout = computed(() => {
+  if (volumeLayout.value) return volumeLayout.value
+  if (volumeDirection.value) return preferences.value.pagedLayout
+  if (autoStrip.value || seriesDirection.value === 'webtoon') return 'webtoon'
+  return seriesDirection.value ? preferences.value.pagedLayout : preferences.value.layout
+})
+function changeDirection(direction: Direction | 'webtoon') {
   if (saving.value || preferencesState.value !== 'ready') return
-  if (seriesDirection.value) {
-    volumeDirection.value = direction
-    if (leaveContinuous) volumeLayout.value = preferences.value.pagedLayout
+  if (stripBook.value || seriesDirection.value) {
+    if (direction === 'webtoon') volumeLayout.value = 'webtoon'
+    else {
+      volumeDirection.value = direction
+      if (continuous.value) volumeLayout.value = preferences.value.pagedLayout
+    }
+    if (overrideKey.value) {
+      try { sessionStorage.setItem(overrideKey.value, direction) } catch { /* In-memory only. */ }
+    }
     return
   }
-  return savePreferences(leaveContinuous ? {direction, layout: preferences.value.pagedLayout} : {direction})
+  if (direction === 'webtoon') return savePreferences({layout:'webtoon'})
+  return savePreferences(continuous.value ? {direction, layout: preferences.value.pagedLayout} : {direction})
 }
 const preferencesState = ref<'loading' | 'ready' | 'failed'>('loading')
 const stage = ref<HTMLElement>()
@@ -284,6 +308,8 @@ const pageSizes = computed(()=>{
   return Array.from({length:order.value.count},(_,i)=>sizes[order.value.physical(i+1)-1]!)
 })
 const webtoon = ref<InstanceType<typeof Webtoon>>()
+const zoom = useReaderZoom(stage,computed(()=>book.value?.id),stripBook,()=>webtoon.value?.zoomed())
+const zoomable = computed(()=>canRender.value && !isEpub.value && !pageFailed.value)
 function goToPage(page:number) {
   if (continuous.value) webtoon.value?.jump(page)
   else n.value = page
@@ -309,6 +335,13 @@ watch([() => book.value?.id, () => book.value?.pages, fileVersion, needsSizes, o
   }, {immediate: true})
 
 const canRender = computed(() => ready.value && preferencesState.value !== 'loading' && (!needsSizes.value || pageSizes.value !== undefined))
+const stripNotice = ref(false)
+watch(() => canRender.value && autoStrip.value && preferencesState.value === 'ready' && book.value?.id, (id, _, cleanup) => {
+  stripNotice.value = !!id
+  if (!id) return
+  const timer = window.setTimeout(() => { stripNotice.value = false }, 2200)
+  cleanup(() => window.clearTimeout(timer))
+})
 interface Spread {first: number; last: number; blank?: 'before' | 'after'}
 const spreadByPage = computed(() => {
   const pages = pageSizes.value?.map(({width, height}) => width <= 0 || height <= 0 || width > height)
@@ -342,7 +375,7 @@ const scaleOptions = [
 
 async function changeLayout(layout: Layout) {
   if (saving.value || preferencesState.value !== 'ready' || layout === readingLayout.value) return
-  if (seriesDirection.value === 'webtoon') volumeLayout.value = layout
+  if (stripBook.value || seriesDirection.value === 'webtoon' || volumeLayout.value) volumeLayout.value = layout
   else await savePreferences({layout})
 }
 
@@ -351,12 +384,12 @@ async function changePreference(key: keyof Preferences, event: Event) {
   const value = input instanceof HTMLInputElement ? input.checked : input.value
   const hadFocus = document.activeElement === input
   if (key === 'alwaysFullscreen' && Boolean(value) !== !!document.fullscreenElement) void fullscreen()
-  if (key === 'direction') await changeDirection(value as Direction)
+  if (key === 'direction') await changeDirection(value as Direction | 'webtoon')
   else if (key === 'layout') await changeLayout(value as Layout)
   else if (key === 'pageGap' || key === 'sidePadding') await savePreferences({[key]: Number(value)})
   else await savePreferences({[key]: value})
   if (input instanceof HTMLInputElement) input.checked = Boolean(preferences.value[key])
-  else input.value = String(key === 'direction' ? readingDirection.value : key === 'layout' ? readingLayout.value : preferences.value[key])
+  else input.value = String(key === 'direction' ? (continuous.value ? 'webtoon' : readingDirection.value) : key === 'layout' ? readingLayout.value : preferences.value[key])
   await nextTick()
   if (hadFocus && input.isConnected && document.activeElement === document.body) {
     input.focus({preventScroll:true})
@@ -419,6 +452,7 @@ type SwipePoint = Pick<PointerEvent, 'clientX' | 'clientY'>
 type TouchOrigin = SwipePoint & {atStart:boolean; atEnd:boolean}
 let touchStart: TouchOrigin | undefined
 let dragStart: PointerEvent | undefined
+let pan: {x:number;y:number} | undefined
 let suppressClick = false
 function canSwipe() {
   return preferences.value.swipe && !continuous.value && !isEpub.value && canRender.value &&
@@ -445,22 +479,39 @@ function startDrag(event: PointerEvent) {
   suppressClick = false
   if (event.pointerType === 'touch' || !event.isPrimary || event.button !== 0) return
   const surface = event.currentTarget as HTMLElement
-  if (!canSwipe()) return
+  if ((event.target as Element).closest('button')) return
+  const scrollable = surface.scrollWidth > surface.clientWidth || surface.scrollHeight > surface.clientHeight
+  pan = zoomable.value && scrollable && (continuous.value || zoom.scale.value > 1 || !canSwipe())
+    ? {x:surface.scrollLeft,y:surface.scrollTop} : undefined
+  if (!pan && !canSwipe()) return
   // Keep the gesture on the reader instead of starting a native image drag.
   event.preventDefault()
   surface.setPointerCapture(event.pointerId)
   dragStart = event
+}
+function drag(event:PointerEvent) {
+  if (!pan || !dragStart || dragStart.pointerId !== event.pointerId) return
+  const dx = event.clientX-dragStart.clientX, dy = event.clientY-dragStart.clientY
+  if (!suppressClick && Math.hypot(dx,dy)<=6) return
+  suppressClick = true
+  stage.value?.scrollTo(pan.x-dx,pan.y-dy)
 }
 function finishDrag(event: PointerEvent) {
   const start = dragStart
   if (!start || start.pointerId !== event.pointerId) return
   dragStart = undefined
   // A pointerup can also synthesize a click in the opposite page-turn zone.
-  suppressClick = Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) > 6
-  if (suppressClick) turnBySwipe(start, event)
+  suppressClick ||= Math.hypot(event.clientX - start.clientX, event.clientY - start.clientY) > 6
+  if (suppressClick && !pan) turnBySwipe(start, event)
+  pan = undefined
 }
 function startSwipe(event: TouchEvent) {
   touchStart = undefined
+  if (zoomable.value && event.touches.length > 1) {
+    suppressClick = true
+    zoom.startPinch(event)
+    return
+  }
   if (event.touches.length !== 1 || !canSwipe()) return
   // A pan that reaches the edge must not also turn the page on release.
   const el = event.currentTarget as HTMLElement
@@ -470,7 +521,11 @@ function startSwipe(event: TouchEvent) {
   touchStart = {clientX,clientY,atStart:pos<=2,atEnd:pos>=max-2}
 }
 function trackSwipe(event: TouchEvent) {
-  if (event.touches.length !== 1) touchStart = undefined
+  if (event.touches.length !== 1) {
+    touchStart = undefined
+    zoom.movePinch(event)
+    return
+  }
   if (!touchStart) return
   const point=event.touches[0]
   if (swipeDistance(touchStart,point)) {
@@ -480,6 +535,7 @@ function trackSwipe(event: TouchEvent) {
   }
 }
 function finishSwipe(event: TouchEvent) {
+  zoom.endPinch()
   const start = touchStart
   touchStart = undefined
   if (!start || event.touches.length) return
@@ -493,6 +549,10 @@ function tap(event: MouseEvent) {
   const surface = event.currentTarget as HTMLElement
   const selection = window.getSelection()
   if (selection && !selection.isCollapsed && surface.contains(selection.anchorNode)) return
+  if (continuous.value) {
+    void toggleControls()
+    return
+  }
   const bounds = surface.getBoundingClientRect()
   const position = vertical.value ? (event.clientY - bounds.top) / bounds.height : (event.clientX - bounds.left) / bounds.width
   if (position < 0.3) turnSide(-1, false)
@@ -527,11 +587,13 @@ watch(() => route.params.id, () => { explorerOpen.value = false; showAds.value=f
 const shortcutHelp = ref<HTMLDialogElement>()
 const shortcuts = computed(() => [
   [vertical.value ? '↑ / ↓' : '← / →', '翻页'],
+  ...(!isEpub.value ? [['滚轮 / 双指', '缩放画面'], ['拖动', '平移放大的画面']] : []),
+  ...(continuous.value ? [['拖动 / Alt + 滚轮', '滚动卷轴']] : []),
   ...(continuous.value ? [['↑ / ↓', '滚动页面'], ['Space / PageUp / PageDown', '按屏滚动'], ['N', '切换页间距'], ['P', '切换两侧留白']] : []),
   ...(!continuous.value && !isEpub.value ? [['Space / PageDown / PageUp', '整页翻阅']] : []),
   ['Home / End', '首页 / 末页'],
   [isEpub.value ? 'L / R' : 'L / R / V', '切换阅读方向'],
-  ...(!isEpub.value && !continuous.value ? [['W', '进入连续滚动'], ['D', '切换翻页布局']] : []),
+  ...(!isEpub.value && !continuous.value ? [['W', '进入竖向滚动'], ['D', '切换翻页布局']] : []),
   ...(!isEpub.value ? [['T', '页面缩略图']] : []),
   ['C', '切换缩放'], ['F', '切换全屏'], ['M', '显示或隐藏工具栏'], ['S', '阅读设置']
 ])
@@ -599,13 +661,13 @@ function key(event: KeyboardEvent) {
       if (isEpub.value && pressed === 'v') return
       const direction = pressed === 'v' ? 'vertical' : pressed === 'r' ? 'rtl' : 'ltr'
       if (!event.repeat && (continuous.value || direction !== readingDirection.value)) {
-        void changeDirection(direction, continuous.value)
+        void changeDirection(direction)
       }
       break
     }
     case 'w':
       if (isEpub.value || continuous.value) return
-      if (!event.repeat) void changeLayout('webtoon')
+      if (!event.repeat) void changeDirection('webtoon')
       break
     case 'd': {
       const layout = readingLayout.value
@@ -732,9 +794,10 @@ onUnmounted(() => {
 </script>
 <template>
   <section v-if="book" ref="viewport" class="reader-view" tabindex="-1" :style="{'--toolbar-inset': chapterInset + 'px', '--footer-inset': bottomInset + 'px'}">
-    <div ref="stage" class="reader-stage" :data-background="preferences.background" :class="['scale-'+preferences.scale, {'with-controls':controls}]"
-      @pointerdown="startDrag" @pointerup="finishDrag" @lostpointercapture="dragStart=undefined"
-      @touchstart.passive="startSwipe" @touchmove="trackSwipe" @touchcancel="touchStart=undefined" @touchend="finishSwipe"
+    <div ref="stage" class="reader-stage" :data-background="preferences.background" :class="['scale-'+preferences.scale, {'with-controls':controls,zoomable, pannable:continuous || zoom.scale.value>1}]"
+      :style="{'--page-zoom':zoom.scale.value}" @wheel="zoomable && zoom.wheel($event)"
+      @pointerdown="startDrag" @pointermove="drag" @pointerup="finishDrag" @lostpointercapture="dragStart=undefined"
+      @touchstart="startSwipe" @touchmove="trackSwipe" @touchcancel="touchStart=undefined; zoom.endPinch()" @touchend="finishSwipe"
       @click="tap" @scrollend="recordScroll">
       <div v-if="resumeFailed" class="page-error" @click.stop>
         <p role="alert">无法读取阅读进度</p>
@@ -758,6 +821,7 @@ onUnmounted(() => {
         :prefetch="!doublePage && !isPDF && prefetch && visible && !explorerOpen && (!limited || !!qualityQuery(next))"
         @load="record()" @error="pageFailed=true"/>
     </div>
+    <p v-if="stripNotice" class="reader-toast" role="status">识别到条漫，已临时切换为竖向滚动</p>
     <p v-if="boundaryBook" class="reader-message boundary-prompt" role="status">{{boundaryBook === 'next' ? '再按一次阅读下一本' : '再按一次阅读上一本'}}</p>
     <dialog ref="shortcutHelp" class="page-explorer" aria-label="快捷键">
       <header>
@@ -798,9 +862,11 @@ onUnmounted(() => {
         <div v-if="settings" class="reader-options" role="group" aria-label="阅读设置" @keydown.esc.stop="dismissSettings">
           <p v-if="preferencesState === 'failed'" role="alert">无法读取阅读设置 <button @click="readPreferences">重新读取设置</button></p>
           <div class="options-title"><strong>阅读设置</strong><button aria-label="关闭阅读设置" title="关闭" @click="dismissSettings"><X :size="20"/></button></div>
-          <label v-if="!continuous">阅读方向
-            <select :value="readingDirection" :disabled="saving || preferencesState !== 'ready'" @change="changePreference('direction',$event)">
-              <option value="ltr">从左到右</option><option value="rtl">从右到左</option><option v-if="!isEpub" value="vertical">竖向翻页</option>
+          <label>阅读方向
+            <select :value="continuous ? 'webtoon' : readingDirection" :disabled="saving || preferencesState !== 'ready'" @change="changePreference('direction',$event)">
+              <option value="ltr">从左到右</option><option value="rtl">从右到左</option>
+              <option v-if="!isEpub" value="webtoon">竖向滚动</option>
+              <option v-if="!isEpub" value="vertical">竖向翻页</option>
             </select>
           </label>
           <label v-if="supportsQuality">阅读画质
@@ -808,12 +874,11 @@ onUnmounted(() => {
               <option value="auto">自动</option><option value="save">省流</option><option value="original">原图</option>
             </select>
           </label>
-          <label v-if="!isEpub">页面布局
+          <label v-if="!isEpub && !continuous">页面布局
             <select :value="readingLayout" :disabled="saving || preferencesState !== 'ready'" @change="changePreference('layout',$event)">
               <option value="single">单页</option>
               <option value="cover">双页（封面单独显示）</option>
               <option value="paired">双页（从首页配对）</option>
-              <option value="webtoon">连续滚动</option>
             </select>
           </label>
           <label>缩放
@@ -821,6 +886,10 @@ onUnmounted(() => {
               <option v-for="option in (continuous ? scaleOptions.filter(option=>option.value==='width'||option.value==='original') : scaleOptions)" :key="option.value" :value="option.value">{{option.label}}</option>
             </select>
           </label>
+          <div v-if="!isEpub && zoom.scale.value!==1" class="zoom-level">
+            <span>画面比例</span>
+            <button aria-label="重置缩放" @click="zoom.reset">{{zoom.percent.value}}% · 重置</button>
+          </div>
           <label v-if="continuous">两侧留白
             <select :value="preferences.sidePadding" :disabled="saving || preferencesState !== 'ready'" @change="changePreference('sidePadding',$event)">
               <option v-for="padding in sidePaddings" :key="padding" :value="padding">{{padding}}%</option>
@@ -874,6 +943,9 @@ onUnmounted(() => {
 .reader-view{position:fixed;inset:0;background:#080808;z-index:5}
 .reader-stage{height:100%;overflow:auto;text-align:center;overscroll-behavior:contain}
 .reader-stage{background:black;color:#eee}
+.reader-stage.zoomable{touch-action:pan-x pan-y;overflow-anchor:none}
+.reader-stage.pannable{cursor:grab}
+.reader-stage.pannable:active{cursor:grabbing}
 .reader-stage[data-background=gray]{background:#212121}
 .reader-stage[data-background=white]{background:white;color:#212121}
 .page-error p{color:inherit}
@@ -907,7 +979,8 @@ onUnmounted(() => {
   font-size:13.5px;border:1px solid var(--border-strong);
   border-radius:var(--radius-md);box-shadow:var(--shadow-lg)
 }
-.options-title,.reader-options label{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:34px}
+.options-title,.reader-options label,.zoom-level{display:flex;align-items:center;justify-content:space-between;gap:8px;min-height:34px}
+.zoom-level button{width:66%;min-height:34px;padding:3px;color:var(--accent);background:var(--accent-soft);border:0}
 .options-title{font-size:15px;margin-bottom:2px}
 .options-title button{background:transparent;border:0;padding:4px;width:32px;height:32px;min-height:0;color:var(--text-secondary)}
 .options-title button:hover{background:var(--bg-hover);color:var(--text-primary)}
@@ -921,6 +994,8 @@ onUnmounted(() => {
 @media(pointer:coarse){.reader-options label,.reader-options select{min-height:40px}}
 .reader-message{left:10px;max-width:calc(100% - 20px);overflow-wrap:anywhere;bottom:max(8px,var(--footer-inset));margin:0;padding:8px}
 .boundary-prompt{pointer-events:none}
+.reader-toast{position:absolute;top:max(16px,env(safe-area-inset-top));left:50%;transform:translateX(-50%);margin:0;padding:8px 14px;width:max-content;max-width:94%;border-radius:20px;background:#17191ded;color:#fff;font-size:14px;line-height:1.5;box-shadow:0 2px 12px #0003;pointer-events:none}
+.with-controls + .reader-toast{top:var(--toolbar-inset)}
 .show-controls{position:absolute;left:8px;top:8px;opacity:0;pointer-events:none}
 .show-controls:focus-visible{opacity:1;pointer-events:auto}
 @media (max-width:600px) {

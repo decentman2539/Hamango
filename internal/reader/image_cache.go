@@ -21,7 +21,7 @@ type Covers struct {
 	db, catalogReads                          *sql.DB
 	cache, reads                              *sql.DB
 	cachePath                                 string
-	current                                   func(string, int) (path, version string, total, page int)
+	current                                   coverSource
 	budget                                    *renderBudget
 	checks                                    previewChecks
 	reading, cards                            readingCache
@@ -102,7 +102,7 @@ func NewCoversWithReader(db, catalogReads *sql.DB) (*Covers, error) {
 		c.Close()
 		return nil, err
 	}
-	if err := reuseV5Covers(c.cache); err != nil {
+	if err := reusePortraitCovers(c.cache); err != nil {
 		c.Close()
 		return nil, err
 	}

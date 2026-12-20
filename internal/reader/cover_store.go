@@ -23,7 +23,7 @@ func (c *Covers) choice(ctx context.Context, id string) (page int, candidate int
 		page, err = 1, nil
 	}
 	if c.current != nil && err == nil && candidate == 0 {
-		_, _, _, page = c.current(id, page)
+		_, _, _, page, _ = c.current(id, page, 0)
 	}
 	return
 }
@@ -124,6 +124,14 @@ func (c *Covers) cover(ctx context.Context, id, path, version string, total int,
 		if err != nil {
 			return nil, false, err
 		}
+		if page == 1 && total > 1 && first != nil && len(first) == 0 && !portraitCover(image) {
+			if replacement := c.stripCover(ctx, id, path, total, priority, hooks); replacement != nil {
+				first, image = image, replacement
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, false, err
+			}
+		}
 		if priority == backfill && c.current == nil {
 			var present bool
 			if err := c.catalogReads.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM shelf WHERE id=?)", id).Scan(&present); err != nil || !present {
@@ -148,9 +156,11 @@ func (c *Covers) cover(ctx context.Context, id, path, version string, total int,
 	return small, nil
 }
 
+type coverSource func(id string, selected, sample int) (path, version string, total, page int, body []int)
+
 // BindCoverSource installs the immutable catalog lookup before serving requests.
 // Recheck it after decoding so a scan or removal cannot publish stale pixels.
-func (c *Covers) BindCoverSource(current func(string, int) (path, version string, total, page int)) {
+func (c *Covers) BindCoverSource(current coverSource) {
 	c.current = current
 }
 
@@ -185,7 +195,7 @@ func (c *Covers) publish(ctx context.Context, k coverKey, priority renderPriorit
 	}
 	defer tx.Rollback()
 	if c.current != nil {
-		path, version, _, page := c.current(k.id, k.page)
+		path, version, _, page, _ := c.current(k.id, k.page, 0)
 		if path == "" || page != k.page || coverVersion(path, version) != k.version {
 			return nil
 		}

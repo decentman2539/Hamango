@@ -123,7 +123,7 @@ func TestWarmBatchSkipsHitsAndRejectsStaleWrites(t *testing.T) {
 	c := testCovers(t)
 	ctx := context.Background()
 	const src = "testdata/jpeg-orientation.cbz"
-	c.BindCoverSource(func(id string, page int) (string, string, int, int) { return src, "v2", 8, page })
+	c.BindCoverSource(func(id string, page, limit int) (string, string, int, int, []int) { return src, "v2", 8, page, nil })
 	if err := c.Select("pick", 2, 8); err != nil {
 		t.Fatal(err)
 	}

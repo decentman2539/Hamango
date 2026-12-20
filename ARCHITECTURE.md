@@ -44,12 +44,14 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/reader/` | 页面与封面交付、缩略图缓存失效、按用户和书籍保存进度、按用户保存阅读设置 | 阅读接口调用，书籍身份取自 catalog，页面取自 archive |
 | `internal/reader/image_cache.go`、`cache_migrate.go` | 图片库生命周期、旧图迁移、统计、清理和回收 | cmd 创建 Covers。管理操作按主库 volume_identity 限定卷册。书库和离线卷册删除沿用原清理入口 |
 | `internal/reader/cover_store.go`、`cover_warm.go` | 核对 cover_state，按需读取 cover_images 中的封面、书卡或完整首页 | cmd 注入当前书目查询。前台请求与预热共用渲染预算和发布逻辑，发布前核对版本、选页及清理代次 |
+| `internal/reader/webtoon.go`、`internal/archive/orientations.go` | 按正文显示尺寸识别条漫，为不合适的自动首页检查竖版第二页 | 阅读详情 `reader=1` 和生成封面共用判定。catalog 的 BodyPages 与 CoverSource 提供正文页序，CoverVersion 计入广告标记。archive 只取样本头，不把局部尺寸当作全卷缓存。 |
 | `internal/reader/page_cache.go`、`preview_check.go`、`reading_image.go` | 内页预览和省流图按版本复用，按数量和总字节数淘汰 | httpapi 鉴权后用 WithCacheBook 标明卷册，reader 在缓存库内同步维护统计。原生解码器可将独立 AC 频带交给 reader 限量后台校验。待校验的预览仅供当前显示，校验通过后才写入缓存。 |
 | `web/src/ImageCacheDialog.vue`、`internal/httpapi/image_cache.go` | 书库管理中的图片统计、按库清理与预热 | Libraries 打开管理弹窗。管理员接口调用 Covers.CacheStats、ClearCache 和 catalog.QueueCoverWarm，预热与扫描共用队列 |
 | `web/src/ComicPage.vue` | 漫画与 PDF 分页解码、整组换帧、滑动动画和漫画单页预取 | Reader 提供版本化 URL、页组与方向，整组显示后记录进度。连续阅读和 EPUB 使用各自的视图 |
 | `web/src/renderedImage.ts`、`RenderedImage.vue` | 可取消的渲染图请求及临时图片地址 | ComicPage 与 RenderedImage 共用请求，各自负责释放地址。Webtoon 的 PDF 和 CoverPicker 使用 RenderedImage |
 | `web/src/main.ts`、`shelfScroll.ts` | 管理返回书架和详情的位置、键盘焦点及加载时的临时高度 | 路由在新开页面时对齐布局视口和缩放后的可视区域，返回时按历史条目恢复位置，页面成功或失败后释放占位。Dashboard、Search 与 BookPreviews 按历史记录保存局部滚动位置。 |
 | `web/src/readingQuality.ts` | 设备画质偏好、同源传输测速和预取策略 | Reader 按页选择原图或省流图，单页、双页和连续滚动共用同一 URL 规则 |
+| `web/src/readerZoom.ts`、`Webtoon.vue`、`ComicPage.vue` | 阅读画面的滚轮与双指锚点、条漫比例记忆、连续与分页布局 | Reader 按账号和卷册处理手动方向覆盖。readerZoom 控制画面比例；Webtoon 在缩放后更新阅读线，按可见区域挂载；ComicPage 保留整组换帧。 |
 | `internal/archive/jpeg_encode.go` | 缩放后的封面、预览和阅读图 JPEG 编码，原生构建复用 libjpeg-turbo | reader 选择输出尺寸、方向和画质，archive 校验像素布局并编码 |
 | `internal/archive/thumbnail_native.c`、`internal/archive/png/`、`deflate_native.go` | PNG 逐行还原与缩放，ZIP 条目流式解压 | Linux 原生构建由 scripts/native-go.sh 私有链接 libpng 与 zlib-ng，PNG 和 ZIP 共用解压库。libpng 在还原 8 位灰度行时选择专用 Sub、Average 和 Paeth，其他格式沿用上游分派。reader 仍掌管预算、取消和缓存。 |
 | `internal/archive/webp.go`、`webp_native.go`、`images_portable.go` | WebP 静图和动画首帧 | reader 生成封面、预览和兼容 PNG 时调用 DecodeWebP。archive 校验帧边界和画布，按构建选择 libwebp 或 Go 解码。原图流不经过此入口。 |

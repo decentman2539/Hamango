@@ -430,6 +430,19 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			obs.Fail(w, err, "无法读取卷册详情", 500)
 			return
 		}
+		type bookResponse struct {
+			catalog.BookDetail
+			Webtoon *bool `json:"webtoon,omitempty"`
+		}
+		result := bookResponse{BookDetail: detail}
+		if r.URL.Query().Get("reader") == "1" {
+			strip := false
+			if detail.Format != "epub" {
+				pages, _ := book.BodyPages(0, reader.StripSample)
+				strip = reader.InspectStrip(r.Context(), book.Path, book.Pages, pages)
+			}
+			result.Webtoon = &strip
+		}
 		if r.URL.Query().Get("overview") == "1" {
 			user := currentUser(r)
 			page, err := progress.RecordedPage(user.ID, book.ID)
@@ -443,14 +456,14 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 				return
 			}
 			writeJSON(w, r, struct {
-				catalog.BookDetail
+				bookResponse
 				catalog.BookMarks
 				RecordedPage int  `json:"recordedPage"`
 				Download     bool `json:"download"`
-			}{detail, marks, min(page, book.Pages), user.Download}, true)
+			}{result, marks, min(page, book.Pages), user.Download}, true)
 			return
 		}
-		writeJSON(w, r, detail, true)
+		writeJSON(w, r, result, true)
 	})
 	saveMetadata := func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
@@ -869,7 +882,7 @@ func pageThumbnail(ctx context.Context, covers *reader.Covers, book catalog.Book
 	ctx = reader.WithCacheBook(ctx, book.ID)
 	// Match the current file, even if it changed since the last catalog scan.
 	if page == 1 && stamp != "" {
-		data, err := covers.FirstPreview(ctx, book.ID, book.Path, catalog.StampedVersion(archive.AnalysisVersion(book.Path), stamp))
+		data, err := covers.FirstPreview(ctx, book.ID, book.Path, book.CoverVersion(catalog.StampedVersion(archive.AnalysisVersion(book.Path), stamp)))
 		if err != nil || data != nil {
 			return data, false, err
 		}

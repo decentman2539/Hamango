@@ -79,7 +79,8 @@ func TestJacketUpgradeRechecksUncroppedCoversOnly(t *testing.T) {
 	// Old wide covers reused the same JPEG for the card and first preview.
 	if _, err := store.cache.Exec(`INSERT INTO cover_state VALUES
  ('wide','cover-5:v',1,1,0,0), ('pending','cover-5:v',1,1,NULL,0),
- ('portrait','cover-5:v',1,1,1,0), ('spread','cover-5:v',1,1,0,1);
+ ('portrait','cover-5:v',1,1,1,0), ('spread','cover-5:v',1,1,0,1),
+ ('strip','cover-6:v',1,1,0,0), ('jacket','cover-6:v',1,1,0,1);
  INSERT INTO cover_images SELECT book_id,0,x'11' FROM cover_state;
  INSERT INTO cover_images VALUES('portrait',1,x'22'),('spread',2,x'33')`); err != nil {
 		t.Fatal(err)
@@ -96,16 +97,16 @@ func TestJacketUpgradeRechecksUncroppedCoversOnly(t *testing.T) {
 		Msg, Stage string
 		Covers     int
 	}
-	if err := json.Unmarshal(out.Bytes(), &event); err != nil || event.Msg != "cache.migrate" || event.Stage != "cover-6" || event.Covers != 2 {
-		t.Fatalf("expected one summary for the two reused covers: %s", out.String())
+	if err := json.Unmarshal(out.Bytes(), &event); err != nil || event.Msg != "cache.migrate" || event.Stage != "cover-7" || event.Covers != 3 {
+		t.Fatalf("expected one summary for the three reused covers: %s", out.String())
 	}
 	ctx := context.Background()
-	for _, id := range []string{"wide", "pending"} {
+	for _, id := range []string{"wide", "pending", "strip"} {
 		if _, err := again.Image(ctx, id, "missing.cbz", "v", 1); err == nil {
 			t.Errorf("%s: stale jacket accepted without checking the source", id)
 		}
 	}
-	for _, id := range []string{"portrait", "spread"} {
+	for _, id := range []string{"portrait", "spread", "jacket"} {
 		if hit, err := again.WarmCover(ctx, id, "missing.cbz", "v", 1); err != nil || !hit {
 			t.Errorf("%s: discarded a known portrait or spread: %v", id, err)
 		}

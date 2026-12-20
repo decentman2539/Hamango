@@ -816,11 +816,21 @@ async function verifyListNavigation(page, base) {
     await dispatch('touchMove', [{x:200,y:240,id:1}, {x:110,y:240,id:2}])
     await dispatch('touchEnd', [])
     await page.getByAltText('第 1 页', {exact:true}).evaluate(image => image.decode())
-    await touch.send('Emulation.setPageScaleFactor', {pageScaleFactor:1})
-    await dispatch('touchStart', [{x:240,y:240}])
-    await dispatch('touchMove', [{x:180,y:240}])
-    await dispatch('touchMove', [{x:80,y:240}])
-    await dispatch('touchEnd', [])
+    const swipeLeft = async () => {
+      await dispatch('touchStart', [{x:240,y:240}])
+      await dispatch('touchMove', [{x:180,y:240}])
+      await dispatch('touchMove', [{x:80,y:240}])
+      await dispatch('touchEnd', [])
+    }
+    const stage = page.locator('.reader-stage')
+    const left = await stage.evaluate(el=>el.scrollLeft)
+    await swipeLeft()
+    await page.waitForFunction(x=>document.querySelector('.reader-stage').scrollLeft>x,left,{timeout:2000})
+    assert(await page.getByAltText('第 1 页',{exact:true}).isVisible())
+    await settings.click()
+    await page.getByRole('button',{name:'重置缩放'}).click()
+    await page.keyboard.press('Escape')
+    await swipeLeft()
     await page.getByAltText('第 2 页', {exact:true}).evaluate(image => image.decode(), null, {timeout:2000})
   } finally {
     await touch.send('Emulation.setTouchEmulationEnabled', {enabled:false})
@@ -2184,7 +2194,8 @@ with ZipFile('.local/library/Mixed Spreads.cbz', 'w') as book:
 `], {cwd:temp})
     }
     const detailPreviews = process.argv.includes('--detail-previews')
-    if (process.argv.includes('--reader-webtoon') || detailPreviews) {
+    const stripZoom = process.argv.includes('--reader-zoom')
+    if (process.argv.includes('--reader-webtoon') || stripZoom || detailPreviews) {
       execFileSync('python3', ['-c', `
 from io import BytesIO
 from zipfile import ZipFile
@@ -2199,6 +2210,18 @@ with ZipFile('.local/library/Long Strip.cbz', 'w') as book:
             book.writestr(f'{page}.png', short_page.getvalue())
         else:
             book.writestr(f'{page}.png', image.getvalue())
+`], {cwd:temp})
+    }
+    if (stripZoom) {
+      execFileSync('python3', ['-c', `
+from io import BytesIO
+from zipfile import ZipFile
+from PIL import Image
+with ZipFile('.local/library/Strip Intro.cbz', 'w') as book:
+    for i, h in enumerate([160,240,700,640,800,640], 1):
+        image = BytesIO()
+        Image.new('RGB', (160,h), (20*i,60,110)).save(image,'PNG')
+        book.writestr(f'{i}.png', image.getvalue())
 `], {cwd:temp})
     }
     if (process.argv.includes('--personal-shelves')) {
@@ -2873,7 +2896,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       await src(1).waitFor()
       await src(3).waitFor()
       await admin.keyboard.press('s')
-      await admin.getByRole('combobox',{name:'页面布局'}).selectOption('webtoon')
+      await admin.getByRole('combobox',{name:'阅读方向'}).selectOption('webtoon')
       await admin.keyboard.press('Escape')
       await admin.locator('.webtoon .strip-page').first().waitFor()
       assert.equal(await admin.locator('.webtoon .strip-page').count(),3)
@@ -3452,7 +3475,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       await checkAuto(1, false)
       // Reading a detailed page can take longer than the sample lifetime.
       // Do not discard a prefetched reduced page and fetch the original.
-      await test.route(base+'/api/books/'+book.id, async route => {
+      await test.route(base+'/api/books/'+book.id+'?reader=1', async route => {
         const response = await route.fetch()
         const json = await response.json()
         json.book.bytes = json.book.pages * 8 * 1024 * 1024
@@ -3587,7 +3610,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       await oldSpread.evaluate(img => img.dispatchEvent(new Event('error')))
       assert.equal(await admin.locator('.page-error').count(), 0, '旧双页的错误覆盖新画质')
       await quality.selectOption('save')
-      await layout.selectOption('webtoon')
+      await admin.getByRole('combobox',{name:'阅读方向'}).selectOption('webtoon')
       const oldStrip = await admin.locator('.webtoon img[src*="quality=save"]').first().elementHandle()
       await quality.selectOption('original')
       await admin.locator('.webtoon img:not([src*="quality="])').first().evaluate(img => img.decode())
@@ -4482,7 +4505,7 @@ with sqlite3.connect(sys.argv[1]) as db:
         // Hold metadata: an independent resume must already be in flight.
         let allowDetail
         const held = new Promise(resolve => { allowDetail = resolve })
-        await admin.route(base+'/api/books/'+first.id, async route => {
+        await admin.route(base+'/api/books/'+first.id+'?reader=1', async route => {
           await held
           await route.continue()
         }, {times:1})
@@ -4501,6 +4524,131 @@ with sqlite3.connect(sys.argv[1]) as db:
       }
       return
     }
+    if (stripZoom) {
+      admin.setDefaultTimeout(4000)
+      const books = await fixtureBooks(admin,base)
+      const id = title => books.find(b => b.title === title).id
+      const open = title => admin.goto(base+'/#/book/'+id(title)+'/read?incognito=true')
+      const preferences = async () => (await admin.request.get(base+'/api/me/reader-preferences')).json()
+      const initial = await preferences()
+      const strip = admin.locator('.webtoon')
+      const page = admin.locator('.comic-frame img')
+      const first = strip.locator('[data-page="1"]')
+      const stage = admin.locator('.reader-stage')
+      const width = el => el.evaluate(e=>e.getBoundingClientRect().width)
+      await admin.setViewportSize({width:1280,height:800})
+      const api = base+'/api/books/'+id('Strip Intro')
+      const inspect = async () => (await admin.request.get(api+'?reader=1')).json()
+      const info = await inspect()
+      assert.equal(info.webtoon,true)
+      assert.equal((await (await admin.request.get(api)).json()).webtoon,undefined)
+      const size = async path => admin.evaluate(async url=>{
+        const response = await fetch(url)
+        const image = await createImageBitmap(await response.blob())
+        const dimensions = [image.width,image.height]
+        image.close()
+        return dimensions
+      },api+path)
+      const ads = async (previous,pages) => {
+        assert((await admin.request.put(api+'/ad-pages',{data:{fileVersion:info.fileVersion,previous,pages}})).ok())
+      }
+      assert.deepEqual(await size('/cover?size=card'),[160,240])
+      assert.deepEqual(await size('/pages/1?thumbnail=1'),[160,160])
+      await ads([],[2])
+      assert.deepEqual(await size('/cover'),[160,160])
+      await ads([2],[3,4,5])
+      assert.equal((await inspect()).webtoon,false)
+      await ads([3,4,5],[])
+      assert.deepEqual(await size('/cover'),[160,240])
+      await open('Strip Intro')
+      const notice = admin.getByText(/已临时切换为竖向滚动/)
+      await notice.waitFor()
+      await first.locator('img').evaluate(e=>e.decode())
+      assert.equal(await width(first),880)
+      await notice.waitFor({state:'hidden'})
+      await admin.keyboard.press('ArrowDown')
+      await admin.waitForFunction(()=>document.querySelector('.reader-stage').scrollTop===80)
+      await admin.mouse.move(640,400)
+      await admin.mouse.wheel(0,-100)
+      await admin.waitForFunction(()=>document.querySelector('.strip-page').clientWidth>880)
+      const zoomed = await width(first)
+      assert(Math.abs(await first.evaluate(e=> (400-e.getBoundingClientRect().top)/e.getBoundingClientRect().height)-480/880)<0.004)
+      await open('Long Strip')
+      await strip.getByAltText('第 1 页',{exact:true}).evaluate(e=>e.decode())
+      assert(Math.abs(await width(first)-zoomed)<1)
+      await admin.mouse.move(640,520)
+      await admin.mouse.down()
+      await admin.mouse.move(640,220,{steps:8})
+      await admin.mouse.up()
+      assert.equal(await stage.evaluate(e=>e.scrollTop),300)
+      assert.equal(await admin.locator('.reader-top').count(),0)
+      await admin.mouse.click(1190,400)
+      assert.equal(await stage.evaluate(e=>e.scrollTop),300,'点击卷轴边缘不能跳走')
+      await admin.getByRole('slider',{name:'页码'}).fill('250')
+      const far = strip.locator('[data-page="250"]')
+      await far.locator('img').evaluate(e=>e.decode())
+      const fraction = () => far.evaluate(e=>(400-e.getBoundingClientRect().top)/e.getBoundingClientRect().height)
+      const anchor = await fraction()
+      await admin.mouse.move(640,400)
+      await admin.mouse.wheel(0,-100)
+      await admin.waitForFunction(w=>document.querySelector('.strip-page').clientWidth>w+20,zoomed)
+      assert(Math.abs(await fraction()-anchor)<0.001)
+      await admin.mouse.wheel(0,100)
+      await admin.waitForFunction(w=>Math.abs(document.querySelector('.strip-page').clientWidth-w)<1,zoomed)
+      assert(Math.abs(await fraction()-anchor)<0.001)
+      assert(await strip.locator('img').count()<=3)
+      await admin.keyboard.press('Home')
+      await first.locator('img').evaluate(e=>e.decode())
+      await admin.keyboard.press('s')
+      const dir = admin.getByRole('combobox',{name:'阅读方向'})
+      assert.equal(await dir.inputValue(),'webtoon')
+      await dir.selectOption('rtl')
+      await page.evaluate(e=>e.decode())
+      await admin.keyboard.press('Escape')
+      await admin.keyboard.press('ArrowLeft')
+      await page.and(admin.getByAltText('第 2 页',{exact:true})).waitFor()
+      await admin.reload()
+      await page.evaluate(e=>e.decode())
+      assert.deepEqual(await preferences(),initial)
+      await open('Amber Coast')
+      await page.evaluate(e=>e.decode())
+      const before = await width(page)
+      await admin.mouse.wheel(0,-100)
+      await admin.waitForFunction(w=>document.querySelector('.comic-frame img').getBoundingClientRect().width>w,before)
+      for (let i=0;i<5;i++) await admin.mouse.wheel(0,-200)
+      await admin.waitForFunction(()=>document.querySelector('.reader-stage').scrollWidth>4000)
+      await admin.keyboard.press('ArrowRight')
+      await page.and(admin.getByAltText('第 2 页',{exact:true})).waitFor()
+      assert(await stage.evaluate(e=>Math.abs(e.scrollLeft*2-e.scrollWidth+e.clientWidth)<=1))
+      await open('Strip Intro')
+      await first.locator('img').evaluate(e=>e.decode())
+      assert(Math.abs(await width(first)-zoomed)<1)
+      await admin.setViewportSize({width:390,height:700})
+      const touch = await admin.context().newCDPSession(admin)
+      await touch.send('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:2})
+      const fingers = (type,d) => touch.send('Input.dispatchTouchEvent',{type,touchPoints:d ? [{x:195-d,y:330,id:1},{x:195+d,y:330,id:2}] : []})
+      const mobile = await width(first)
+      await fingers('touchStart',50)
+      await fingers('touchMove',75)
+      await fingers('touchEnd')
+      await admin.waitForFunction(w=>document.querySelector('.strip-page').clientWidth>w*1.4,mobile)
+      assert.equal(await admin.evaluate(()=>visualViewport.scale),1)
+      assert.equal(await stage.evaluate(e=>e.querySelector('.strip-page').getBoundingClientRect().top<=0),true)
+      await touch.detach()
+      await admin.reload()
+      await first.locator('img').evaluate(e=>e.decode())
+      assert(Math.abs(await width(first)-mobile*1.5)<2)
+      await admin.keyboard.press('s')
+      await admin.getByRole('button',{name:'重置缩放'}).click()
+      await admin.waitForFunction(()=>document.querySelector('.strip-page').clientWidth===document.querySelector('.reader-stage').clientWidth)
+      await admin.keyboard.press('Escape')
+      await open('Amber Coast')
+      await page.evaluate(e=>e.decode())
+      assert.equal(await width(page),await width(stage))
+      assert.deepEqual(await preferences(),initial)
+      console.log('条漫自动滚动、卷内覆盖、缩放锚点、跨卷记忆、双指与普通漫画隔离通过')
+      return
+    }
     if (process.argv.includes('--reader-webtoon')) {
       const books = await fixtureBooks(admin, base)
       const book = books.find(item => item.title === 'Amber Coast')
@@ -4508,15 +4656,15 @@ with sqlite3.connect(sys.argv[1]) as db:
       await admin.goto(base+'/#/book/'+book.id+'/read')
       await admin.getByAltText('第 1 页',{exact:true}).waitFor()
       await admin.keyboard.press('s')
-      const layout = admin.getByRole('combobox',{name:'页面布局'})
-      await layout.getByRole('option',{name:'连续滚动'}).waitFor({state:'attached',timeout:2500})
-      await layout.selectOption('webtoon')
+      const direction = admin.getByRole('combobox',{name:'阅读方向'})
+      await direction.selectOption({label:'竖向滚动'})
       await admin.keyboard.press('Escape')
       const strip = admin.locator('.webtoon')
       await strip.getByAltText('第 1 页',{exact:true}).evaluate(img => img.decode())
       assert.equal(await strip.getByAltText('第 6 页',{exact:true}).count(),0)
       await admin.keyboard.press('s')
-      assert.equal(await admin.getByRole('combobox', {name:'阅读方向'}).count(), 0)
+      assert.equal(await direction.inputValue(),'webtoon')
+      assert.equal(await admin.getByRole('combobox', {name:'页面布局'}).count(), 0)
       await admin.keyboard.press('Escape')
       const preferences = await admin.request.get(base + '/api/me/reader-preferences')
       assert.equal((await preferences.json()).direction, 'ltr')
@@ -4555,11 +4703,11 @@ with sqlite3.connect(sys.argv[1]) as db:
       await explorer.waitFor({state:'hidden'})
       assert((await saved).ok())
       await admin.keyboard.press('s')
-      await layout.selectOption('single')
+      await direction.selectOption('ltr')
       await strip.waitFor({state:'hidden'})
       await admin.getByAltText('第 4 页',{exact:true}).evaluate(img => img.decode())
       await admin.getByRole('button',{name:'关闭阅读设置',exact:true}).click()
-      await layout.waitFor({state:'hidden',timeout:3000})
+      await direction.waitFor({state:'hidden',timeout:3000})
       await admin.getByRole('slider',{name:'页码'}).focus()
       await admin.keyboard.press('w')
       await strip.locator('[data-page="4"]').getByAltText('第 4 页',{exact:true}).evaluate(img => img.decode())
@@ -4767,7 +4915,9 @@ with sqlite3.connect(sys.argv[1]) as db:
         for (let page = 251; page <= 260; page++) {
           const distance = await strip.locator(`[data-page="${page}"]`).evaluate(el =>
             Math.round(el.getBoundingClientRect().top - el.closest('.reader-stage').getBoundingClientRect().top))
+          await admin.keyboard.down('Alt')
           await admin.mouse.wheel(0, distance)
+          await admin.keyboard.up('Alt')
           await strip.getByAltText(`第 ${page} 页`, {exact:true}).evaluate(img => img.decode())
           await admin.waitForFunction(number => {
             const target = document.querySelector(`.webtoon [data-page="${number}"]`)
@@ -5777,7 +5927,7 @@ with ZipFile(sys.argv[1]) as series:
       await admin.goto(readerURL + '&list=' + listID)
       await admin.locator('.webtoon').waitFor()
       await admin.keyboard.press('s')
-      await admin.getByRole('combobox', {name:'页面布局'}).selectOption('single')
+      await admin.getByRole('combobox', {name:'阅读方向'}).selectOption('ltr')
       await admin.locator('.webtoon').waitFor({state:'hidden'})
       await admin.getByAltText('第 1 页', {exact:true}).evaluate(img => img.decode())
       await admin.keyboard.press('Escape')
@@ -7788,12 +7938,13 @@ with sqlite3.connect(sys.argv[1]) as db:
     await admin.keyboard.press('ArrowRight')
     const privatePage = admin.getByAltText('第 2 页', {exact:true})
     await privatePage.evaluate(img => img.decode())
-    await admin.route(detailEndpoint, route => route.fulfill({status:503}), {times:1})
+    const readerEndpoint = detailEndpoint+'?reader=1'
+    await admin.route(readerEndpoint, route => route.fulfill({status:503}), {times:1})
     releaseStatus()
     const readerRefreshError = admin.getByRole('alert').filter({hasText:'无法加载卷册'})
     await readerRefreshError.waitFor({timeout:3000})
     assert(await privatePage.isVisible())
-    const refreshed = admin.waitForResponse(response => response.url() === detailEndpoint && response.ok())
+    const refreshed = admin.waitForResponse(response => response.url() === readerEndpoint && response.ok())
     await readerRefreshError.getByRole('button', {name:'重试'}).click()
     await refreshed
     await readerRefreshError.waitFor({state:'hidden'})

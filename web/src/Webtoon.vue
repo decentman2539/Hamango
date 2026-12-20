@@ -6,7 +6,7 @@ import {vCancelImage} from './cancelImage'
 const props = defineProps<{sizes: {width:number; height:number}[]; page:number; url:(page:number)=>string; pdf:boolean; limited:boolean; scale:'width'|'original'; gap:number; sidePadding:number}>()
 const stripWidth = computed(() => {
   const fraction = (100 - 2 * props.sidePadding) / 100
-  return `min(${100 - 2 * props.sidePadding}%, ${880 * fraction}px)`
+  return `calc(min(${100 - 2 * props.sidePadding}%, ${880 * fraction}px) * var(--page-zoom))`
 })
 const emit = defineEmits<{position:[number]; viewed:[number]}>()
 const strip = ref<HTMLElement>()
@@ -69,6 +69,15 @@ function fitEndPadding() {
   const anchor = Math.min(inset, height / 2)
   strip.value.style.paddingBottom = `${Math.max(0, stage.clientHeight - height - inset + anchor)}px`
 }
+// The zoom gesture already restored its own anchor. Accept the new geometry
+// before ResizeObserver tries to restore the old reading line as well.
+function zoomed() {
+  if (!stage || !strip.value) return
+  width = strip.value.clientWidth
+  readingInset = Math.min(72, stage.clientHeight / 4)
+  fitEndPadding()
+  sample()
+}
 function ready(page:number) {
   loaded.add(page)
   sample()
@@ -109,6 +118,7 @@ onMounted(() => {
   width = strip.value.clientWidth
   readingInset = Math.min(72, stage.clientHeight / 4)
   fitEndPadding()
+  stage.scrollLeft = (stage.scrollWidth - stage.clientWidth)/2
   jump(props.page)
   observePages()
   resizeObserver = new ResizeObserver(() => {
@@ -131,20 +141,21 @@ onBeforeUnmount(() => {
   stage?.removeEventListener('scroll', scroll)
   cancelAnimationFrame(frame)
 })
-defineExpose({jump, sample})
+defineExpose({jump, sample, zoomed})
 </script>
 
 <template>
   <div ref="strip" class="webtoon" :style="{'--page-gap': `${gap}px`, width: stripWidth}">
     <div v-for="(size, i) in sizes" :key="i" :data-page="i+1" class="strip-page"
-      :style="{maxWidth: scale === 'original' && size.width > 0 ? `${size.width}px` : undefined, aspectRatio: size.width > 0 && size.height > 0 ? `${size.width} / ${size.height}` : '2 / 3'}">
+      :class="{current:i+1===page}"
+      :style="{maxWidth: scale === 'original' && size.width > 0 ? `calc(${size.width}px * var(--page-zoom))` : undefined, aspectRatio: size.width > 0 && size.height > 0 ? `${size.width} / ${size.height}` : '2 / 3'}">
       <template v-if="nearby.has(i+1)">
         <div v-if="failed.has(i+1)" class="strip-error" @click.stop>
           <p role="alert">无法读取第 {{i+1}} 页</p>
           <button @click="failed.delete(i+1)">重新加载本页</button>
         </div>
         <RenderedImage v-else-if="pdf" :src="url(i+1)" :alt="`第 ${i+1} 页`" @load="ready(i+1)" @error="failed.add(i+1)"/>
-        <img v-else v-cancel-image :key="url(i+1)" :src="url(i+1)" :fetchpriority="i+1 === page ? 'high' : 'auto'" :alt="`第 ${i+1} 页`" @load="stripImage($event,i+1)" @error="stripImage($event,i+1)">
+        <img v-else v-cancel-image draggable="false" :key="url(i+1)" :src="url(i+1)" :fetchpriority="i+1 === page ? 'high' : 'auto'" :alt="`第 ${i+1} 页`" @load="stripImage($event,i+1)" @error="stripImage($event,i+1)">
       </template>
     </div>
   </div>

@@ -79,11 +79,14 @@ function present(pictures: Picture[], page: number) {
   const delta = Math.sign(page - displayed)
   displayed = page
   const left = stage.scrollLeft, top = stage.scrollTop
-  stage.scrollTo(0,0)
-  if (!old || !delta || !props.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+  const enlarged = host.clientWidth > stage.clientWidth
+  if (!old || !delta || enlarged || !props.animate || matchMedia('(prefers-reduced-motion: reduce)').matches) {
     host.replaceChildren(frame)
+    // At high zoom a portrait's left letterbox can fill an entire screen.
+    stage.scrollTo(enlarged ? (stage.scrollWidth-stage.clientWidth)/2 : 0, 0)
     return
   }
+  stage.scrollTo(0,0)
   const x = props.direction === 'vertical' ? 0 : delta * host.clientWidth * (direction.value === 'rtl' ? -1 : 1)
   const y = props.direction === 'vertical' ? delta * host.clientHeight : 0
   const translate = (x:number, y:number) => 'translate3d('+x+'px,'+y+'px,0)'
@@ -172,14 +175,14 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.page-surface{height:100%;position:relative}
+.page-surface{height:calc(100% * var(--page-zoom));width:calc(100% * var(--page-zoom));margin-inline:auto;position:relative}
 .page-surface.turning{overflow:clip}
 .page-surface :deep([inert]){position:absolute;inset:0;pointer-events:none}
 .page-surface :deep(img){vertical-align:top;user-select:none}
 .page-surface :deep(.comic-frame){height:100%}
 .scale-screen .page-surface :deep(.comic-frame img){width:100%;height:100%;object-fit:contain}
 .scale-width .page-surface :deep(.comic-frame img){width:100%;height:auto}
-.scale-original .page-surface :deep(.comic-frame img){max-width:none}
+.scale-original .page-surface :deep(img){max-width:none;zoom:var(--page-zoom)}
 .scale-height .page-surface :deep(.comic-frame img){height:100%;width:auto;max-width:none}
 .page-surface :deep(.spread){display:flex;justify-content:center;min-height:100%}
 .page-surface :deep(.spread-slot){min-width:0;width:100%}

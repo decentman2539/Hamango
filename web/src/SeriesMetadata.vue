@@ -12,7 +12,7 @@ const props = defineProps<{library:string;series:string;revision:number}>()
 const endpoint = computed(() => '/api/series/metadata?' + new URLSearchParams({library:props.library, series:props.series}))
 interface SeriesLink {label:string;url:string}
 interface Metadata {genres:string[]|null;links:SeriesLink[]|null;alternateTitles:string[]|null;summary:string;publisher:string;language:string;status:string;ageRating:number|null;totalBookCount:number|null;readingDirection: keyof typeof readingDirections | ''}
-const readingDirections = {ltr:'从左到右', rtl:'从右到左', vertical:'竖向翻页', webtoon:'连续滚动'}
+const readingDirections = {ltr:'从左到右', rtl:'从右到左', webtoon:'竖向滚动', vertical:'竖向翻页'}
 const stored = ref<Metadata>()
 const draft = ref<Metadata>()
 const dialog = ref<HTMLDialogElement>()

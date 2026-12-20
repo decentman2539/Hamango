@@ -40,13 +40,13 @@ func (c *Covers) Select(id string, page, total int) error {
 	return err
 }
 
-const jacketCoverPrefix = "cover-6:"
+const automaticCoverPrefix = "cover-7:"
 
 func coverVersion(path, version string) string {
 	if strings.EqualFold(filepath.Ext(path), ".epub") {
 		return "epub-cover-2:" + version
 	}
-	return jacketCoverPrefix + version
+	return automaticCoverPrefix + version
 }
 
 // Series artwork is independent of any one volume. Cache it by content.

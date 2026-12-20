@@ -18,7 +18,13 @@ func TestPDFPageSizes(t *testing.T) {
 }
 
 func TestPageSizesUseDisplayedDimensions(t *testing.T) {
-	got, err := PageSizes(context.Background(), "../reader/testdata/jpeg-orientation.cbz", 8)
+	const path = "../reader/testdata/jpeg-orientation.cbz"
+	ctx := context.Background()
+	sample, err := SamplePageSizes(ctx, path, 8, []int{2, 5, 8}, false)
+	if err != nil || !slices.Equal(sample, []PageSize{{80, 40}, {40, 80}, {40, 80}}) {
+		t.Fatal(sample, err)
+	}
+	got, err := PageSizes(ctx, path, 8)
 	if err != nil {
 		t.Fatal(err)
 	}

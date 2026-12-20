@@ -19,10 +19,11 @@ import (
 )
 
 func bookCover(r *http.Request, covers *reader.Covers, book catalog.Book) ([]byte, error) {
+	version := book.CoverVersion(book.FileVersion())
 	if r.URL.Query().Get("size") == "card" {
-		return covers.BookCard(r.Context(), book.ID, book.Path, book.FileVersion(), book.Pages)
+		return covers.BookCard(r.Context(), book.ID, book.Path, version, book.Pages)
 	}
-	return covers.Image(r.Context(), book.ID, book.Path, book.FileVersion(), book.Pages)
+	return covers.Image(r.Context(), book.ID, book.Path, version, book.Pages)
 }
 
 func writeCover(w http.ResponseWriter, r *http.Request, data []byte) {
