@@ -42,6 +42,7 @@ RUN set -eu; \
 WORKDIR /app
 
 FROM runtime AS configured
+COPY LICENSE /usr/share/doc/hamango/LICENSE
 # Keep small codec allocations in two reusable arenas as Go moves work
 # between threads. Return large buffers to the OS between pages.
 ENV MALLOC_MMAP_THRESHOLD_=262144 MALLOC_ARENA_MAX=2
