@@ -148,6 +148,7 @@ nav {
 
 .menu-trigger {
   display: inline-grid;
+  flex: none;
   place-items: center;
   width: 38px;
   height: 38px;

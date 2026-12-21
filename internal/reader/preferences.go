@@ -6,24 +6,23 @@ import (
 )
 
 type Preferences struct {
-	Animate          bool   `json:"animate"`
-	AlwaysFullscreen bool   `json:"alwaysFullscreen"`
-	SidePadding      int    `json:"sidePadding"`
-	PageGap          int    `json:"pageGap"`
-	ContinuousScale  string `json:"continuousScale"`
-	PagedLayout      string `json:"pagedLayout"`
-	Layout           string `json:"layout"`
-	Background       string `json:"background"`
-	Swipe            bool   `json:"swipe"`
-	Direction        string `json:"direction"`
-	Scale            string `json:"scale"`
+	Animate         bool   `json:"animate"`
+	SidePadding     int    `json:"sidePadding"`
+	PageGap         int    `json:"pageGap"`
+	ContinuousScale string `json:"continuousScale"`
+	PagedLayout     string `json:"pagedLayout"`
+	Layout          string `json:"layout"`
+	Background      string `json:"background"`
+	Swipe           bool   `json:"swipe"`
+	Direction       string `json:"direction"`
+	Scale           string `json:"scale"`
 }
 
 var ErrPreferences = errors.New("无效的阅读设置")
 
 func (p *Progress) Preferences(user int64) (Preferences, error) {
 	var value Preferences
-	err := p.reads.QueryRow("SELECT direction,scale,swipe,background,layout,paged_layout,continuous_scale,page_gap,side_padding,animate,always_fullscreen FROM reader_preferences WHERE user_id=?", user).Scan(&value.Direction, &value.Scale, &value.Swipe, &value.Background, &value.Layout, &value.PagedLayout, &value.ContinuousScale, &value.PageGap, &value.SidePadding, &value.Animate, &value.AlwaysFullscreen)
+	err := p.reads.QueryRow("SELECT direction,scale,swipe,background,layout,paged_layout,continuous_scale,page_gap,side_padding,animate FROM reader_preferences WHERE user_id=?", user).Scan(&value.Direction, &value.Scale, &value.Swipe, &value.Background, &value.Layout, &value.PagedLayout, &value.ContinuousScale, &value.PageGap, &value.SidePadding, &value.Animate)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Preferences{Direction: "ltr", Scale: "screen", Background: "black", Layout: "single", PagedLayout: "single", ContinuousScale: "width"}, nil
 	}
@@ -78,7 +77,7 @@ func (p *Progress) SetPreferences(user int64, value Preferences) error {
 	if value.SidePadding < 0 || value.SidePadding > 40 || value.SidePadding%5 != 0 {
 		return ErrPreferences
 	}
-	_, err := p.db.Exec(`INSERT INTO reader_preferences(user_id,direction,scale,swipe,background,layout,paged_layout,continuous_scale,page_gap,side_padding,animate,always_fullscreen) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
- ON CONFLICT(user_id) DO UPDATE SET direction=excluded.direction,scale=excluded.scale,swipe=excluded.swipe,background=excluded.background,layout=excluded.layout,paged_layout=excluded.paged_layout,continuous_scale=excluded.continuous_scale,page_gap=excluded.page_gap,side_padding=excluded.side_padding,animate=excluded.animate,always_fullscreen=excluded.always_fullscreen`, user, value.Direction, value.Scale, value.Swipe, value.Background, value.Layout, value.PagedLayout, value.ContinuousScale, value.PageGap, value.SidePadding, value.Animate, value.AlwaysFullscreen)
+	_, err := p.db.Exec(`INSERT INTO reader_preferences(user_id,direction,scale,swipe,background,layout,paged_layout,continuous_scale,page_gap,side_padding,animate) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+ ON CONFLICT(user_id) DO UPDATE SET direction=excluded.direction,scale=excluded.scale,swipe=excluded.swipe,background=excluded.background,layout=excluded.layout,paged_layout=excluded.paged_layout,continuous_scale=excluded.continuous_scale,page_gap=excluded.page_gap,side_padding=excluded.side_padding,animate=excluded.animate`, user, value.Direction, value.Scale, value.Swipe, value.Background, value.Layout, value.PagedLayout, value.ContinuousScale, value.PageGap, value.SidePadding, value.Animate)
 	return err
 }

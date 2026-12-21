@@ -14,6 +14,7 @@ import BookLoadStatus from './BookLoadStatus.vue'
 import {pageOrder,useBookDetail} from './bookDetail'
 import {useReadingQuality} from './readingQuality'
 import {useReaderZoom} from './readerZoom'
+import {enterFullscreen, exitFullscreen, fullscreenMode} from './fullscreen'
 import {lastStrip, type PageSize} from './stripWindow'
 import {waitForProgress,writeProgress} from './readStatus'
 import {completedScan,message,refreshCover} from './library'
@@ -191,8 +192,8 @@ const pagedLayouts = ['single', 'cover', 'paired'] as const
 type Layout = typeof pagedLayouts[number] | 'webtoon'
 const sidePaddings = [0, 5, 10, 15, 20, 25, 30, 35, 40]
 const pageGaps = [0, 5, 10, 15]
-interface Preferences { animate:boolean; alwaysFullscreen:boolean; pageGap: number; sidePadding: number; layout: Layout; pagedLayout: typeof pagedLayouts[number]; background:'black'|'gray'|'white'; direction: Direction; scale: Scale; continuousScale: 'width' | 'original'; swipe: boolean }
-const preferences = ref<Preferences>({ animate:false, alwaysFullscreen:false, layout: 'single', pagedLayout: 'single', direction: 'ltr', scale: 'screen', continuousScale: 'width', pageGap: 0, sidePadding: 0, swipe: false, background:'black' })
+interface Preferences { animate:boolean; pageGap: number; sidePadding: number; layout: Layout; pagedLayout: typeof pagedLayouts[number]; background:'black'|'gray'|'white'; direction: Direction; scale: Scale; continuousScale: 'width' | 'original'; swipe: boolean }
+const preferences = ref<Preferences>({ animate:false, layout: 'single', pagedLayout: 'single', direction: 'ltr', scale: 'screen', continuousScale: 'width', pageGap: 0, sidePadding: 0, swipe: false, background:'black' })
 const settings = ref(false)
 const settingsButton = ref<HTMLButtonElement>()
 
@@ -280,7 +281,6 @@ async function readPreferences() {
     if (!response.ok) throw Error()
     preferences.value = await response.json()
     preferencesState.value = 'ready'
-    if (preferences.value.alwaysFullscreen && viewport.value && !document.fullscreenElement && navigator.userActivation.isActive) void fullscreen()
   } catch {
     preferencesState.value = 'failed'
   }
@@ -468,7 +468,6 @@ async function changePreference(key: keyof Preferences, event: Event) {
   const input = event.target as HTMLInputElement | HTMLSelectElement
   const value = input instanceof HTMLInputElement ? input.checked : input.value
   const hadFocus = document.activeElement === input
-  if (key === 'alwaysFullscreen' && Boolean(value) !== !!document.fullscreenElement) void fullscreen()
   if (key === 'direction') await changeDirection(value as Direction | 'webtoon')
   else if (key === 'layout') await changeLayout(value as Layout)
   else if (key === 'pageGap' || key === 'sidePadding') await savePreferences({[key]: Number(value)})
@@ -819,20 +818,15 @@ function key(event: KeyboardEvent) {
   }
   event.preventDefault()
 }
-function enterPreferredFullscreen() {
-  if (preferencesState.value !== 'ready') return
-  window.removeEventListener('pointerup', enterPreferredFullscreen)
-  if (preferences.value.alwaysFullscreen && !document.fullscreenElement) void fullscreen()
+function fullscreen() {
+  if (fullscreenMode.value) exitFullscreen()
+  else void enterFullscreen('reader')
 }
-const isFullscreen = ref(false)
-function updateFullscreen() {
-  isFullscreen.value = !!viewport.value && document.fullscreenElement === viewport.value
-}
-async function fullscreen() {
-  try {
-    if (document.fullscreenElement) await document.exitFullscreen()
-    else await viewport.value?.requestFullscreen()
-  } catch { message.value = '当前浏览器无法切换全屏' }
+async function changeSessionFullscreen(event: Event) {
+  const input = event.target as HTMLInputElement
+  if (input.checked) await enterFullscreen('session')
+  else exitFullscreen()
+  input.checked = fullscreenMode.value === 'session'
 }
 
 const previousPageButton = ref<HTMLButtonElement>()
@@ -862,18 +856,15 @@ function saveWhenHidden() {
 }
 onMounted(() => {
   readPreferences()
-  window.addEventListener('pointerup', enterPreferredFullscreen)
   window.addEventListener('keydown', key)
   window.addEventListener('pagehide', flushScroll)
   document.addEventListener('visibilitychange', saveWhenHidden)
-  document.addEventListener('fullscreenchange', updateFullscreen)
 })
 onUnmounted(() => {
-  window.removeEventListener('pointerup', enterPreferredFullscreen)
+  if (fullscreenMode.value === 'reader') exitFullscreen()
   window.removeEventListener('keydown', key)
   window.removeEventListener('pagehide', flushScroll)
   document.removeEventListener('visibilitychange', saveWhenHidden)
-  document.removeEventListener('fullscreenchange', updateFullscreen)
 })
 </script>
 <template>
@@ -939,7 +930,7 @@ onUnmounted(() => {
           <EpubContents v-if="ready && isEpub" :key="book.id" :src="'/api/books/'+book.id+'/contents?v='+fileVersion" :page="n" :fragment="anchorTarget?.fragment" @jump="jumpToEntry"/>
           <button v-if="canRender && !isEpub" aria-keyshortcuts="T" title="页面缩略图 (T)" @click="toggleExplorer" aria-label="缩略图"><Images :size="18"/></button>
           <button aria-keyshortcuts="H" title="快捷键 (H)" @click="shortcutHelp?.showModal()" aria-label="快捷键"><Keyboard :size="18"/></button>
-          <button aria-keyshortcuts="F" :title="isFullscreen ? '退出全屏 (F)' : '全屏 (F)'" @click="fullscreen" :aria-label="isFullscreen ? '退出全屏' : '全屏'"><component :is="isFullscreen ? Minimize : Maximize" :size="18"/></button>
+          <button aria-keyshortcuts="F" :title="fullscreenMode ? '退出全屏 (F)' : '全屏 (F)'" @click="fullscreen" :aria-label="fullscreenMode ? '退出全屏' : '全屏'"><component :is="fullscreenMode ? Minimize : Maximize" :size="18"/></button>
           <button ref="settingsButton" :aria-expanded="settings" aria-keyshortcuts="S" title="阅读设置 (S)" @click="toggleSettings" aria-label="阅读设置"><Settings2 :size="18"/></button>
           <button ref="controlsButton" aria-keyshortcuts="M" @click="toggleControls" aria-label="隐藏工具栏" title="隐藏工具栏 (M)"><EyeOff :size="18"/></button>
         </div>
@@ -992,7 +983,7 @@ onUnmounted(() => {
           <div class="option-switches">
             <label v-if="!continuous && !isEpub">翻页动画<input type="checkbox" :checked="preferences.animate" :disabled="saving" @change="changePreference('animate',$event)"></label>
             <label v-if="!continuous && !isEpub">滑动翻页 <input type="checkbox" :checked="preferences.swipe" :disabled="saving" @change="changePreference('swipe',$event)"></label>
-            <label>始终全屏<input type="checkbox" :checked="preferences.alwaysFullscreen" :disabled="saving" @change="changePreference('alwaysFullscreen',$event)"></label>
+            <label title="本次浏览保持全屏，切换应用或标签页后关闭">始终全屏<input type="checkbox" :checked="fullscreenMode === 'session'" @change="changeSessionFullscreen"></label>
           </div>
         </div>
       </nav>

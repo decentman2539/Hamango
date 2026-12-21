@@ -102,14 +102,19 @@ func NewWithReader(db, reads *sql.DB) (*Progress, error) {
 	if err == nil && !present {
 		_, err = db.Exec("ALTER TABLE reader_preferences ADD COLUMN side_padding INTEGER NOT NULL DEFAULT 0")
 	}
-	for _, column := range []string{"animate", "always_fullscreen"} {
-		if err != nil {
-			return nil, err
-		}
-		err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('reader_preferences') WHERE name=?)", column).Scan(&present)
-		if err == nil && !present {
-			_, err = db.Exec("ALTER TABLE reader_preferences ADD COLUMN " + column + " INTEGER NOT NULL DEFAULT 0")
-		}
+	if err != nil {
+		return nil, err
+	}
+	err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('reader_preferences') WHERE name='animate')").Scan(&present)
+	if err == nil && !present {
+		_, err = db.Exec("ALTER TABLE reader_preferences ADD COLUMN animate INTEGER NOT NULL DEFAULT 0")
+	}
+	if err != nil {
+		return nil, err
+	}
+	err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('reader_preferences') WHERE name='always_fullscreen')").Scan(&present)
+	if err == nil && present {
+		_, err = db.Exec("ALTER TABLE reader_preferences DROP COLUMN always_fullscreen")
 	}
 	return &Progress{db: db, reads: reads}, err
 }

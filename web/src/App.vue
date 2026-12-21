@@ -2,7 +2,8 @@
 import ThemeSwitch from './ThemeSwitch.vue'
 import SidebarResize, {sidebarPreference} from './SidebarResize.vue'
 import LoadingIndicator from './LoadingIndicator.vue'
-import {Heart, Bookmark, LayoutDashboard, ListOrdered} from '@lucide/vue'
+import {Heart, Bookmark, LayoutDashboard, ListOrdered, Minimize} from '@lucide/vue'
+import {exitFullscreen, fullscreenMode, useFullscreenSession} from './fullscreen'
 import {nextTick, onMounted, onUnmounted, ref, watch} from 'vue'
 import MixedSearch from './MixedSearch.vue'
 import {useRouter, useRoute} from 'vue-router'
@@ -14,6 +15,7 @@ import {canOpenShelf, checkCatalogVersion, completedScan, initializeLibraries, l
 const router = useRouter()
 const route = useRoute()
 const startup = ref<'loading' | 'ready' | 'failed'>('loading')
+useFullscreenSession()
 
 // Persistent sidebar state: open by default on desktop (>= 900px), closed on mobile
 const desktop = window.matchMedia('(min-width: 900px)')
@@ -86,6 +88,7 @@ async function logout() {
   }
 }
 async function signedOut(notice = '') {
+  exitFullscreen()
   libraries.value = []
   user.value = undefined
   message.value = notice
@@ -317,6 +320,8 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
           <span class="brand-text">Hamango</span>
         </RouterLink>
         <MixedSearch v-if="user" :key="user.id"/>
+        <button v-if="fullscreenMode === 'session' && route.name !== 'reader'" type="button" class="menu-trigger"
+          title="退出全屏" aria-label="退出全屏" @click="exitFullscreen"><Minimize :size="18"/></button>
         <ThemeSwitch v-if="user && !sidebarOpen"/>
       </header>
 

@@ -101,8 +101,10 @@ func describePersonal(paths *apiPaths) {
 	g.add("GET me/series-favorites/item", member, "检查系列或合集收藏", target, nil, 200, "favorite 为布尔值。指定合集 id，或改用 libraryId 和 series").example(object{"favorite": true})
 	g.add("PUT me/series-favorites/item", member, "收藏系列或合集", target, nil, 204, "指定合集 id，或改用 libraryId 和 series")
 	g.add("DELETE me/series-favorites/item", member, "取消系列或合集收藏", target, nil, 204, "指定合集 id，或改用 libraryId 和 series")
-	g.add("GET me/reader-preferences", member, "读取阅读偏好", "", nil, 200, "阅读方向、布局、缩放、间距、背景及翻页设置")
-	g.add("PUT me/reader-preferences", member, "保存阅读偏好", "", object{"direction": "rtl", "scale": "screen", "background": "black", "layout": "single", "swipe": true, "animate": true}, 204, "已替换完整偏好")
+	preferences := object{"direction": "rtl", "scale": "screen", "background": "black", "layout": "single", "pagedLayout": "single",
+		"continuousScale": "width", "pageGap": 0, "sidePadding": 0, "swipe": true, "animate": true}
+	g.add("GET me/reader-preferences", member, "读取阅读偏好", "", nil, 200, "阅读方向、布局、缩放、间距、背景及翻页设置。全屏仅在当前网页生效，不随账号同步。").example(preferences)
+	g.add("PUT me/reader-preferences", member, "保存阅读偏好", "", preferences, 204, "已替换账号的阅读偏好，不保存全屏状态")
 	g.add("POST me/diagnostics", member, "上报慢加载或失败样本", "", object{"kind": "cover", "failed": true}, 204, "已接收诊断数据")
 	g = apiGroup{paths, "账号与密钥"}
 	g.add("GET docs", public, "浏览 API 文档", "", nil, 200, "text/html | 可搜索的独立文档页面")

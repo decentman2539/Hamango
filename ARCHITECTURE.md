@@ -77,6 +77,7 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/catalog/recommendation*.go` | 根据有效标题、创作者和分类标签维护内存倒排索引，按可读范围排序、合并版本，批量读取当前账号的完成状态 | cmd 在恢复在线书目后运行 Tags.RunIndexes，和启动复扫并行。首次推荐请求等候正在运行的标签预热，复用修订号一致的标签快照。按可用 CPU 并行准备独立卷特征，按原书目顺序发布。图片匹配等待复扫结束。书目发布和元数据、标签编辑唤醒后台刷新。Detail 通过 `GET /api/books/{id}/recommendations` 调用 Tags.Recommendations，与后台共用构建入口。 |
 | `internal/catalog/ad_pages.go`、`internal/httpapi/ad_pages.go`、`web/src/bookDetail.ts` | 保存每本书确认的原始页号和文件版本，按已有采样给出其他书的广告建议 | HTTP 调用 Library 和 Tags。索引按正文窗口取原页，封面预热与交付共用 Library.CoverSource。详情、预览、封面选页和阅读器共用 pageOrder，保存书签前转换回原页。 |
 | `web/src/PageExplorer.vue`、`PageThumbnail.vue`、`previewWindow.ts` | 选页弹窗滚动定位当前页、长按多选和广告标记。详情和弹窗按可见行及上下各一行加载 | BookPreviews 和 PageExplorer 共用 previewWindow 与 PageThumbnail。每张图独立管理重试和取消 |
+| `web/src/fullscreen.ts` | 在当前文档内区分阅读器全屏和本次浏览全屏 | App 监听退出、失焦和页面隐藏，Reader 仅在离开正文时结束普通全屏。全屏状态不写入账号偏好。 |
 | `web/src/Reader.vue`、`PageSlider.vue` | Reader 管理手势与页序，PageSlider 管理拖动期间的目标页、缩略图和取消 | 使用 Reader 的逻辑页到原页映射。释放后才调用 goToPage，浏览缩略图不写进度。 |
 | `web/src/Tasks.vue`、`library.ts` | 后台任务历史和自动续读 | taskHistory 读取最新一批，Tasks 观察列表末端，用末条任务编号读取更早的记录。定时检查、扫描进度和空库页用 taskStatus 请求单条状态，任务编号或状态变化后再读历史。 |
 | `web/src/ShelfSort.vue`、`CatalogPagination.vue`、`GridCapacity.vue`、`pagination.ts` | 系列与卷册排序、翻页、跳页和键盘导航 | 排序值由页面写入路由。GridCapacity 共用网格样式和 SortNote 测量整行容量，书卡列表传 pageSize 给 httpapi.gridPage，目录合集用同一容量本地切片。 书架、收藏、合集、重复卷册和书单只在标题旁显示一组分页，支持原位输入跳页，保留查询参数与焦点。只切换页码时保留工具栏，列表按本次请求显示；阅读历史用 hasNext。固定位置与窄屏布局由 style.css 统一处理，ShelfFilters 等筛选项就绪后通知页面恢复位置。 |

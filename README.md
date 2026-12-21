@@ -11,6 +11,7 @@
 - **跨库整理系列**：在「系列合集 → 自动」里打开一部作品。漫仓根据书名和作者整理各卷，再比对内页画面，折叠同一卷的不同译本和扫描版。点「全部版本」即可展开挑选。
 - **组合筛选**：找没读过的科幻短篇时，在书架点「筛选」，选中「科幻」「短篇」两个标签，再勾选「未读」。点标签旁的减号还能排除不想看的题材。
 - **双页与条漫**：读单行本时，在「阅读设置 → 页面布局」选「双页（封面单独显示）」。条漫会自动切到竖向滚动，按住进度条上移，再左右拖动，就能精确定位到长图中间。换设备后用同一账号从首页「继续阅读」接着看。
+- **全屏选书**：按 `F` 只让当前阅读器全屏。勾选「阅读设置 → 始终全屏」，回书架、看详情、换书时也保持全屏。退出全屏、切换标签页或应用、刷新网页后自动关闭。
 - **跳过卷末广告**：管理员在阅读器里按 `T` 打开缩略图，长按第一张广告页，点「选至末页 → 标记广告」。所有读者都会跳过这些页，原文件保持不变。
 - **用 API 自动入库**：管理员在「我的账户 → API 密钥」创建密钥。下载完成后，让脚本调用 `POST /api/library/scan`，传入书库 ID（`library`）和相对目录（`directory`），只扫描有新漫画的文件夹。在 `/api/docs` 可复制 cURL 示例。
 
@@ -34,22 +35,62 @@
 
 </details>
 
-## Docker 部署
+## 使用 Docker Hub 镜像
 
-[Docker Hub](https://hub.docker.com/r/decentman123/hamango) 提供 Linux amd64 和 arm64 镜像。将 `/path/to/comics` 换成漫画目录的绝对路径：
+[官方镜像](https://hub.docker.com/r/decentman123/hamango/tags) 支持 Linux amd64 和 arm64，Docker 会自动选择架构。以下示例固定使用 `1.0.0`，也可用 `latest` 拉取最新正式版。将 `/path/to/comics` 换成漫画目录的绝对路径。
 
 ```sh
-docker run -d --name hamango -p 127.0.0.1:18082:8080 \
+docker pull decentman123/hamango:1.0.0
+docker run -d --name hamango --restart unless-stopped \
+  -p 127.0.0.1:18082:8080 \
   -v "/path/to/comics:/books:ro" -v hamango-data:/data \
-  decentman123/hamango:0.1.2
+  decentman123/hamango:1.0.0
 ```
 
 打开[本地书架](http://127.0.0.1:18082)创建管理员账号。局域网访问时，将命令和地址中的 `127.0.0.1` 换成服务器的局域网 IP。
 
-容器以 UID 65532 只读访问漫画目录。书目、账号和进度保存在 `hamango-data` 卷中。
+容器以 UID 65532 只读访问 `/books`。书目、账号和进度保存在 `hamango-data` 卷中。升级时先拉取新版本，再执行 `docker stop hamango` 和 `docker rm hamango`，用新标签和原挂载重新运行上面的 `docker run`。
 
 <details>
-<summary>Docker 构建</summary>
+<summary>使用 Docker Compose</summary>
+
+将以下内容保存为 `compose.yaml`，修改漫画路径。首次在该目录运行 `docker volume create hamango-data`（同名卷会复用），再执行 `docker compose up -d`。
+
+```yaml
+services:
+  hamango:
+    image: decentman123/hamango:1.0.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18082:8080"
+    volumes:
+      - /path/to/comics:/books:ro
+      - hamango-data:/data
+volumes:
+  hamango-data:
+    external: true
+```
+
+升级时修改 `image` 标签，依次执行 `docker compose pull` 和 `docker compose up -d`。
+
+</details>
+
+<details>
+<summary>基于官方镜像构建自定义镜像</summary>
+
+例如，要默认监听漫画目录的文件变化，在空目录新建 `Dockerfile`：
+
+```dockerfile
+FROM decentman123/hamango:1.0.0
+CMD ["-listen", ":8080", "-library", "/books", "-database", "/data/catalog.sqlite", "-watch-library"]
+```
+
+在该目录执行 `docker build -t hamango:watch .`，再将上方 `docker run` 最后一行换成 `hamango:watch`。
+
+</details>
+
+<details>
+<summary>从源码构建 Docker 镜像</summary>
 
 在装有 Git 和 Docker 的机器上，拉取源码并构建本地镜像：
 
