@@ -2,9 +2,12 @@
 
 版本号以 [VERSION](VERSION) 为准。修复、性能优化和小改进递增补丁号，新增大功能递增次版本并将补丁号归零。主版本仅由项目维护者明确指定。
 
-## 未发布（目标 0.1.2）
+## [0.1.2](https://github.com/decentman2539/Hamango/releases/tag/v0.1.2) · 2026-12-21
 
-- GitHub Actions 在主线推送和手动运行时构建并启动测试 amd64、arm64 镜像。发布正式 Release 时核对标签与 `VERSION`，两个架构通过检查后才推送到 Docker Hub。
+漫仓首个公开版本。支持跨书库整理系列、折叠同卷版本、条漫阅读和跨设备续读。管理员可以标记广告页，也可以通过 API 触发指定目录的扫描。
+
+- [Docker Hub](https://hub.docker.com/r/decentman123/hamango) 提供 Linux amd64 和 arm64 镜像，两个架构共用标签 `0.1.2`。
+- GitHub Actions 在发布时核对标签与 `VERSION`，两个架构都通过启动、健康和版本检查后才推送镜像。
 
 ### 0.1.1 开发记录
 

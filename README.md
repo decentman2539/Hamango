@@ -34,7 +34,22 @@
 
 </details>
 
-## Docker 构建
+## Docker 部署
+
+[Docker Hub](https://hub.docker.com/r/decentman123/hamango) 提供 Linux amd64 和 arm64 镜像。将 `/path/to/comics` 换成漫画目录的绝对路径：
+
+```sh
+docker run -d --name hamango -p 127.0.0.1:18082:8080 \
+  -v "/path/to/comics:/books:ro" -v hamango-data:/data \
+  decentman123/hamango:0.1.2
+```
+
+打开[本地书架](http://127.0.0.1:18082)创建管理员账号。局域网访问时，将命令和地址中的 `127.0.0.1` 换成服务器的局域网 IP。
+
+容器以 UID 65532 只读访问漫画目录。书目、账号和进度保存在 `hamango-data` 卷中。
+
+<details>
+<summary>Docker 构建</summary>
 
 在装有 Git 和 Docker 的机器上，拉取源码并构建本地镜像：
 
@@ -46,14 +61,9 @@ docker build -t hamango:local \
   --build-arg REVISION="$(git rev-parse HEAD)" .
 ```
 
-在本机试读时，把 `/path/to/comics` 换成漫画目录的绝对路径，再启动容器：
+将上方 `docker run` 命令中的镜像名换成 `hamango:local` 即可运行本地构建。
 
-```sh
-docker run -d --name hamango -p 127.0.0.1:18082:8080 \
-  -v "/path/to/comics:/books:ro" -v hamango-data:/data hamango:local
-```
-
-打开[本地书架](http://127.0.0.1:18082)创建管理员账号。容器以 UID 65532 只读访问漫画目录，书目、账号和阅读进度保存在 `hamango-data` 卷中。
+</details>
 
 <details>
 <summary>从源码运行</summary>
