@@ -35,7 +35,8 @@ dist/
 .vite/
 *.tsbuildinfo
 
-# Local project notes and operator records; publish documentation explicitly.
+# Local deployment templates, project notes and operator records.
+/deploy/unraid/
 /AGENTS.md
 /doc/*
 !/doc/logging.md
