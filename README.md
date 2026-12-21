@@ -22,6 +22,19 @@ go test ./...
 
 书库索引、账号、标签和个人阅读进度保存在 `.local/catalog.sqlite`，可用 `-database` 指定数据库。详情页可编辑标签，书架“筛选”支持多个标签取交集。
 
+## 容器部署
+
+在仓库根目录构建镜像。可使用上面生成的样书，也可以在构建前将漫画放入该目录。下面的示例将 `.local/library` 以只读方式挂载到 `/books`，使用独立数据卷保存书库状态。
+
+```sh
+mkdir -p .local/library
+docker build --build-arg VERSION="$(cat VERSION)-dev.local+g$(git rev-parse --short=12 HEAD)" --build-arg REVISION="$(git rev-parse HEAD)" -t hamango:latest .
+docker run -d --name Hamango -p 127.0.0.1:18082:8080 \
+  -v "$PWD/.local/library:/books:ro" -v hamango-data:/data hamango:latest
+```
+
+首次打开[本地书架](http://127.0.0.1:18082)创建管理员。镜像以 UID/GID 65532 运行。使用 [Unraid 模板](deploy/unraid/my-Hamango.xml)时，选择可写的数据目录和只读的漫画目录，按需设置主机端口。已有实例应沿用原来的挂载和启动参数。
+
 ## 数据与备份
 
 Hamango 自行管理图片缓存，无需额外服务。Docker 默认将业务数据放在 `/data/catalog.sqlite`，自动封面、书卡、预览和省流图放在 `/data/cache/images.sqlite`。自定义主库文件名时，图片库放在 `<主库文件名>.cache/images.sqlite`。管理员可在「管理书库 → 图片缓存」中查看占用、按库清理和预热封面。
