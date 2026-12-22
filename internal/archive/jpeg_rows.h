@@ -295,7 +295,7 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
             // fixed 1 MiB workspace above. Deferred scans never own one.
             if (masks_only && !child->Ah && r->limit > band_table_min_bits) {
                 r->prefixes = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, sizeof(*r->prefixes));
-                band_prefixes(r, r->prefixes->batch, r->prefixes->occupied);
+                band_prefixes(r, r->prefixes->batch, r->prefixes->occupied, 0);
             }
             s->ac[i] = r;
         }
