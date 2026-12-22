@@ -192,8 +192,8 @@ const pagedLayouts = ['single', 'cover', 'paired'] as const
 type Layout = typeof pagedLayouts[number] | 'webtoon'
 const sidePaddings = [0, 5, 10, 15, 20, 25, 30, 35, 40]
 const pageGaps = [0, 5, 10, 15]
-interface Preferences { animate:boolean; pageGap: number; sidePadding: number; layout: Layout; pagedLayout: typeof pagedLayouts[number]; background:'black'|'gray'|'white'; direction: Direction; scale: Scale; continuousScale: 'width' | 'original'; swipe: boolean }
-const preferences = ref<Preferences>({ animate:false, layout: 'single', pagedLayout: 'single', direction: 'ltr', scale: 'screen', continuousScale: 'width', pageGap: 0, sidePadding: 0, swipe: false, background:'black' })
+interface Preferences { animate:boolean; pageGap: number; sidePadding: number; layout: Layout; pagedLayout: typeof pagedLayouts[number]; background:'auto'|'black'|'gray'|'white'; direction: Direction; scale: Scale; continuousScale: 'width' | 'original'; swipe: boolean }
+const preferences = ref<Preferences>({ animate:false, layout: 'single', pagedLayout: 'single', direction: 'ltr', scale: 'screen', continuousScale: 'width', pageGap: 0, sidePadding: 0, swipe: false, background:'auto' })
 const settings = ref(false)
 const settingsButton = ref<HTMLButtonElement>()
 
@@ -288,8 +288,7 @@ async function readPreferences() {
 
 const isPDF = computed(() => detail.value?.format === 'pdf')
 const continuous = computed(() => !isEpub.value && readingLayout.value === 'webtoon')
-const largeBook = computed(() => !!book.value?.pages && book.value.bytes >= book.value.pages * 4 * 1024 * 1024)
-const {quality, current, next, limited, prefetch} = useReadingQuality(pageURL, largeBook)
+const {quality, current, next, limited, prefetch} = useReadingQuality(pageURL)
 const isZip = computed(() => detail.value?.format === 'zip')
 const originalScale = computed(() => (continuous.value ? preferences.value.continuousScale : preferences.value.scale) === 'original')
 function qualityQuery(mode:typeof current.value) {
@@ -945,8 +944,10 @@ onUnmounted(() => {
             </select>
           </label>
           <label v-if="isZip">阅读画质
-            <select v-model="quality" :disabled="originalScale">
-              <option value="auto">自动</option><option value="save">省流</option><option value="original">原图</option>
+            <select v-if="originalScale" disabled><option>原图（原始尺寸）</option></select>
+            <select v-else v-model="quality">
+              <option value="auto">自动 · {{current === 'original' ? '原图' : '省流'}}</option>
+              <option value="save">省流</option><option value="original">原图</option>
             </select>
           </label>
           <label v-if="!isEpub && !continuous">页面布局
@@ -977,6 +978,7 @@ onUnmounted(() => {
           </label>
           <label>背景颜色
             <select :value="preferences.background" :disabled="saving || preferencesState !== 'ready'" @change="changePreference('background',$event)">
+              <option value="auto">跟随主题</option>
               <option value="white">白色</option><option value="gray">深灰色</option><option value="black">黑色</option>
             </select>
           </label>
@@ -1016,16 +1018,16 @@ onUnmounted(() => {
   <BookLoadStatus v-else :error="error" @retry="refresh"/>
 </template>
 <style scoped>
-.reader-view{position:fixed;inset:0;background:#080808;z-index:5}
-.reader-stage{height:100%;overflow:auto;text-align:center;overscroll-behavior:contain}
-.reader-stage{background:black;color:#eee}
+.reader-view{position:fixed;inset:0;background:var(--bg-canvas);color:var(--text-primary);z-index:5}
+.reader-stage{height:100%;overflow:auto;text-align:center;overscroll-behavior:contain;background:var(--bg-canvas)}
 .reader-stage.zoomable{touch-action:pan-x pan-y;overflow-anchor:none}
 .reader-stage.pannable{cursor:grab}
 .reader-stage.pannable:active{cursor:grabbing}
-.reader-stage[data-background=gray]{background:#212121}
+.reader-stage[data-background=black]{background:black;color:#eee}
+.reader-stage[data-background=gray]{background:#212121;color:#eee}
 .reader-stage[data-background=white]{background:white;color:#212121}
 .page-error p{color:inherit}
-.page-explorer{width:min(38rem,calc(100% - 2rem));max-height:calc(100% - 2rem);padding:1rem;border:0;border-radius:12px;color:#f5f5f5;background:#212121}
+.page-explorer{width:min(38rem,calc(100% - 2rem));max-height:calc(100% - 2rem);padding:1rem;border:0;border-radius:12px;color:var(--text-primary);background:var(--bg-surface)}
 .page-explorer::backdrop{background:#0009}
 .page-explorer header,.page-explorer footer{display:flex;justify-content:space-between;align-items:center;gap:.5rem;padding:0}
 .page-explorer header{position:sticky;top:0;height:auto;background:inherit;padding-bottom:.5rem}
@@ -1066,6 +1068,7 @@ onUnmounted(() => {
 .option-switches input{appearance:none;margin:0;padding:3px;width:34px;height:20px;border:0;border-radius:12px;background:#505664;cursor:pointer}
 .option-switches input:before{display:block;content:"";background:white;width:14px;height:14px;border-radius:50%;transition:transform .14s var(--ease-out)}
 .option-switches input:checked{background:var(--accent)}
+.option-switches input:checked:before{background:light-dark(white,#171a22)}
 .option-switches input:checked:before{transform:translateX(14px)}
 @media(pointer:coarse){.reader-options label,.reader-options select{min-height:40px}}
 .reader-message{left:10px;max-width:calc(100% - 20px);overflow-wrap:anywhere;bottom:max(8px,var(--footer-inset));margin:0;padding:8px}

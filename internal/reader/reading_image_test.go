@@ -4,8 +4,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"image"
 	"image/jpeg"
 	"image/png"
@@ -29,6 +31,56 @@ func TestSmallReadingPageSkipsBusyRenderer(t *testing.T) {
 	defer cancel()
 	if data, err := readTestImage(c, ctx, "testdata/jpeg-orientation.cbz", 1, "small"); err != nil || data != nil {
 		t.Fatalf("expected immediate original fallback while renderer is full, got %d bytes and %v", len(data), err)
+	}
+}
+
+func TestReadingPNGWithLongMetadata(t *testing.T) {
+	img := image.NewGray(image.Rect(0, 0, 1600, 2000))
+	rand.New(rand.NewSource(77)).Read(img.Pix)
+	var src bytes.Buffer
+	if err := png.Encode(&src, img); err != nil {
+		t.Fatal(err)
+	}
+	chunk := func(kind string, payload []byte) []byte {
+		buf := binary.BigEndian.AppendUint32(nil, uint32(len(payload)))
+		buf = append(buf, kind...)
+		buf = append(buf, payload...)
+		return binary.BigEndian.AppendUint32(buf, crc32.ChecksumIEEE(buf[4:]))
+	}
+	text := func(n int) []byte {
+		return chunk("iTXt", append([]byte("Description\x00\x00\x00\x00\x00"), bytes.Repeat([]byte("a"), n)...))
+	}
+	path := filepath.Join(t.TempDir(), "scan.cbz")
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	z := zip.NewWriter(f)
+	for i, extra := range [][]byte{nil, chunk("acTL", []byte{0, 0, 0, 2, 0, 0, 0, 0}), chunk("tRNS", []byte{0, 0}), text(65536)} {
+		w, err := z.CreateHeader(&zip.FileHeader{Name: fmt.Sprintf("%d.png", i+1), Method: zip.Store})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write(bytes.Join([][]byte{src.Bytes()[:33], text(4600), extra, src.Bytes()[33:]}, nil)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := errors.Join(z.Close(), f.Close()); err != nil {
+		t.Fatal(err)
+	}
+	c := testCovers(t)
+	for n := 1; n <= 4; n++ {
+		data, err := readTestImage(c, context.Background(), path, n, "")
+		if err != nil || n != 1 && data != nil {
+			t.Fatalf("page %d: %d bytes, %v", n, len(data), err)
+		}
+		if n == 1 {
+			cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+			if err != nil || cfg.Width != 1200 || cfg.Height != 1500 || len(data) >= src.Len()*4/5 {
+				t.Fatalf("static PNG %d -> %d bytes: %+v, %v", src.Len(), len(data), cfg, err)
+			}
+			t.Logf("static PNG %d -> %d bytes", src.Len()+len(text(4600)), len(data))
+		}
 	}
 }
 

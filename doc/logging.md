@@ -45,6 +45,8 @@ journalctl --user -u hamango.service --since '1 hour ago' -o cat |
 
 `page.summary` 把已识别图片按 `variant` 分为 thumbnail、warm、original、png 和 save，属于路由流量的子集，不能与 `http.summary` 相加。慢请求先看 `file_check_ms`、`file_check_shared` 和 `file_version_unavailable`，再核对 `preview_read_ms`、`archive_ms`、`codec_ms`、`preview_write_ms`。同一请求中多页预热和复查的缓存耗时累加，同步写入与后台 `image.verify` 分开。
 
+`variant=save` 表示走了省流路径，不能据此判定实际传输了压缩图。对照 `http.request` 的 `original_fallback`、`bytes` 和 `result`：回退时仍可能传原图，取消时字节数不是整页大小。`large_only=true` 表示由大图优化策略选中。PNG 在前 64 KiB 内不能确认静态图时保留原图；转换异常另查 `page.fallback`。浏览器的手动画质偏好仅存于本机，日志无法区分手动和自动选择。
+
 已识别的页面图片或页面尺寸请求取消且总耗时达到 500 ms 时，默认按 INFO 记录 `http.request`，结果仍为 `canceled`。同一路由的取消每分钟最多 10 条明细，超出部分看 `log.suppressed`，汇总仍计全部请求。更快的取消只在 debug 有明细。看板「慢请求 6（均已取消） 取消 12」表示 12 次取消中有 6 次达到阈值。跨旧数据时仅把已分类的慢取消当作下限。
 
 查等待先看 `queue_ms`（渲染名额或正在生成的同图），再看 `archive_ms`（ZIP 文件与目录获取，含等待目录、失败和取消）。其中 `archive_open_ms` 是尝试打开并核对文件的耗时，不能与外层耗时相加。`archive_hit` 表示命中目录索引，`archive_reused=true` 表示本次请求至少借用过一次同版本的活动文件。请求总耗时从服务端接收开始计算，无法据此判断客户端何时断开。

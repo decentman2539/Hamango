@@ -123,7 +123,12 @@ watch(message, (val) => {
   }
 })
 
-watch(() => route.fullPath, () => {
+const returning = ref(false)
+let previous = router.options.history.state
+watch(() => route.fullPath, path => {
+  const entry = router.options.history.state
+  returning.value = Number(entry.position) < Number(previous.position) || previous.back === path
+  previous = entry
   closeSidebarOnMobile()
   closeLibMenu()
 }, {immediate: true})
@@ -182,7 +187,7 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
     <aside v-if="user" class="sidebar" :aria-hidden="!sidebarOpen" :inert="!sidebarOpen" @keydown.esc="dismissSidebar">
       <div class="sidebar-brand">
         <RouterLink to="/" class="brand" @click="closeSidebarOnMobile">
-          <img src="/logo.png" alt="Hamango" class="brand-logo">
+          <img src="/logo.svg" alt="Hamango" class="brand-logo">
           <span class="brand-text">Hamango</span>
         </RouterLink>
         <ThemeSwitch v-if="sidebarOpen"/>
@@ -316,7 +321,7 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
         </button>
         <RouterLink v-if="!user || !sidebarOpen" to="/" class="brand topbar-brand">
-          <img src="/logo.png" alt="Hamango" class="brand-logo">
+          <img src="/logo.svg" alt="Hamango" class="brand-logo">
           <span class="brand-text">Hamango</span>
         </RouterLink>
         <MixedSearch v-if="user" :key="user.id"/>
@@ -337,7 +342,7 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
         <ThemeSwitch class="login-theme"/>
         <AccountForm @done="init"/>
       </template>
-      <main v-else-if="startup === 'ready'">
+      <main v-else-if="startup === 'ready'" :class="{returning}">
         <p v-if="!canOpenShelf(route.params.library)" class="wrap" role="alert">书库不可用</p>
         <p v-else-if="!route.matched.length" class="wrap" role="alert">页面不存在</p>
         <RouterView v-else :key="route.meta.keepMountedDuringLibraryRefresh ? 0 : completedScan" v-slot="{Component}">

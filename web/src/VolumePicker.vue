@@ -96,13 +96,13 @@ watch([opened, page, attempt, completedScan], async ([visible, currentPage], _, 
 
 <style scoped>
 button[popovertarget] { anchor-name: --volume-trigger; }
-#volume-picker { position: fixed; inset: 122px 12px auto auto; margin: 0; padding: 6px; width: min(250px, 90vw); max-height: 65dvh; overflow: auto; color: white; background: #303030; border: 1px solid #535353; border-radius: 4px; }
+#volume-picker { position: fixed; inset: 122px 12px auto auto; margin: 0; padding: 6px; width: min(250px, 90vw); max-height: 65dvh; overflow: auto; color:var(--text-primary); background:var(--bg-surface); border:1px solid var(--border-strong); border-radius:var(--radius-md); box-shadow:var(--shadow-lg); }
 @supports (position-anchor: --volume-trigger) {
   #volume-picker { position-anchor: --volume-trigger; inset: anchor(bottom) anchor(right) auto auto; }
 }
 ul { list-style: none; padding: 0; margin: 0; }
 a { display: block; padding: 9px 12px; overflow-wrap: anywhere; }
-a[aria-current=page] { color: #ffc15c; background: #404040; }
+a[aria-current=page] { color:var(--accent); background:var(--accent-soft); }
 .paging select {min-width:0;max-width:44%;padding:6px}
 .paging button {padding:7px}
 .paging { display: flex; align-items: center; justify-content: space-between; padding: 4px; }

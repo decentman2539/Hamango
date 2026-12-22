@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 116 116" width="116" height="116" fill="#f8a51c" stroke="#141824" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+  <title>漫仓</title>
+  <defs>
+    <g id="ear">
+      <circle cx="29" cy="24" r="9"/>
+      <circle cx="29" cy="24" r="4" fill="#141824" stroke="none"/>
+    </g>
+    <g id="eye">
+      <circle cx="42" cy="40" r="9" fill="white"/>
+      <ellipse cx="44" cy="42" rx="3.2" ry="3.8" fill="#141824" stroke="none"/>
+    </g>
+    <g id="page" fill="white">
+      <path d="M58 72Q47 60 14 58L8 65L58 78Z"/>
+      <path d="M58 75Q40 64 7 63L14 104Q40 106 58 114Z"/>
+      <path d="M14 69L30 71L32 85L16 83ZM34 72Q44 74 52 78V91Q44 88 36 87ZM17 87Q35 88 52 95V106Q35 101 19 100Z"/>
+    </g>
+    <g id="paw">
+      <path d="M19 63C16 51 33 53 33 62C33 68 30 66 29 66Q26 68 24 66Q20 67 19 63Z"/>
+      <path d="M24 66L23 63M29 66L28 63" stroke-width="1.3"/>
+    </g>
+  </defs>
+  <use href="#ear"/><use href="#ear" transform="translate(116) scale(-1 1)"/>
+  <path d="M24 61Q23 44 29 32C38 8 78 8 87 32Q93 44 92 61L58 82Z"/>
+  <use href="#eye"/><use href="#eye" transform="translate(116) scale(-1 1)"/>
+  <path d="M54 53L55 60H61L62 53Z" fill="white"/>
+  <path d="M58 54V59M49 51C50 56 57 55 58 51C59 55 66 56 67 51M58 51V48" fill="none"/>
+  <path d="M54 47C54 44 62 44 62 47L58 50Z" fill="#141824"/>
+  <use href="#page"/><use href="#page" transform="translate(116) scale(-1 1)"/>
+  <path d="M63 72L69 69V98L66 95L63 98Z"/>
+  <use href="#paw"/><use href="#paw" transform="translate(116) scale(-1 1)"/>
+</svg>

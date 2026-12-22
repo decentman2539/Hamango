@@ -44,8 +44,8 @@ onUnmounted(()=>pending?.abort())
   </section>
 </template>
 <style scoped>
-section{margin:0;inset:var(--toolbar-inset) auto auto 8px;box-sizing:border-box;max-height:min(65dvh,calc(100dvh - var(--toolbar-inset) - 8px));width:min(320px,92vw);overflow:auto;color:#eee;background:#272727;border:1px solid #555;border-radius:4px}
+section{margin:0;inset:var(--toolbar-inset) auto auto 8px;box-sizing:border-box;max-height:min(65dvh,calc(100dvh - var(--toolbar-inset) - 8px));width:min(320px,92vw);overflow:auto;color:var(--text-primary);background:var(--bg-surface);border:1px solid var(--border-strong);border-radius:var(--radius-md);box-shadow:var(--shadow-lg)}
 ol{list-style:none;margin:0;padding:4px}
 li button{width:100%;text-align:start;background:transparent;overflow-wrap:anywhere}
-button[aria-current]{color:#ffc15c;background:#404040}
+button[aria-current]{color:var(--accent);background:var(--accent-soft)}
 </style>

@@ -47,6 +47,6 @@ onBeforeUnmount(() => window.clearTimeout(timer))
 </template>
 
 <style scoped>
-img,.retry,.waiting{width:100%;display:block;height:auto;aspect-ratio:auto 2/3;object-fit:contain;background:#090a0d;border-radius:4px}
-.retry,.waiting{display:grid;place-items:center;align-content:center;gap:6px;color:#adb4c1}
+img,.retry,.waiting{width:100%;display:block;height:auto;aspect-ratio:auto 2/3;object-fit:contain;background:var(--bg-input);border-radius:4px}
+.retry,.waiting{display:grid;place-items:center;align-content:center;gap:6px;color:var(--text-secondary)}
 </style>

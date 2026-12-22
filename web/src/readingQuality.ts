@@ -1,7 +1,7 @@
 import {computed, onUnmounted, ref, watch, type Ref} from 'vue'
 
 type Quality = 'auto' | 'original' | 'save'
-type Variant = 'original' | 'large' | 'save'
+type Variant = Exclude<Quality,'auto'>
 interface Connection extends EventTarget {
   type?: string
   effectiveType?: string
@@ -36,12 +36,11 @@ function resetNetwork() {
 }
 window.addEventListener('online', resetNetwork)
 connection?.addEventListener('change', () => {
-  saveData.value = !!connection.saveData
   const speed = connection.downlink
   const changed = speed && downlink
     ? speed >= 2 * downlink || downlink >= 2 * speed
     : effectiveType !== connection.effectiveType || speed !== downlink
-  if (changed || medium !== connection.type) resetNetwork()
+  if (changed || medium !== connection.type || saveData.value !== !!connection.saveData) resetNetwork()
 })
 
 function validTransfer(e: PerformanceResourceTiming) {
@@ -63,105 +62,70 @@ function mbps(t:Transfer) {
   return t.bytes * 8 / ((t.end - t.start) * 1000)
 }
 
-// Keep a 10% margin around each boundary once a decision is established.
-function variant(speed:number, previous?:Variant):Variant {
-  const save = previous === 'save' ? 3.3 : previous ? 2.7 : 3
-  const large = previous === 'original' ? 28.8 : previous ? 35.2 : 32
-  return speed <= save ? 'save' : speed <= large ? 'large' : 'original'
-}
-
-type Decision = {quality:Variant; pending?:Variant}
-function decide(speed:number, previous?:Decision):Decision {
-  const quality = variant(speed, previous?.quality)
-  if (!previous || quality === previous.quality || quality === previous.pending) return {quality}
-  // Two independent downloads can agree on leaving an extreme without
-  // agreeing on the other extreme. Only take the step both support.
-  if (previous.pending && previous.quality !== 'large') {
-    return quality === 'large' ? {quality} : {quality:'large', pending:quality}
-  }
-  return {quality:previous.quality, pending:quality}
-}
-
-export function useReadingQuality(pageURL: Ref<string>, largeBook: Ref<boolean>) {
+export function useReadingQuality(pageURL: Ref<string>) {
   const quality = ref<Quality>(savedQuality())
   watch(quality, value => {
     try { localStorage.setItem('reader.quality', value) } catch { /* Session only. */ }
   })
-  const measured = ref<Variant>()
+  // Start with a reduced page. Only two independent, fast page transfers
+  // qualify for originals. Neither scripts nor connection hints count.
+  const fast = ref(0)
+  const slow = ref(false)
   let group: Transfer | undefined
-  let before: Decision | undefined
-  let decision: Decision | undefined
-  let script: Transfer | undefined
-
-  function expire(now:number) {
-    if (script && now - script.end > sampleLifetime) script = undefined
-    if (!group || now - group.end <= sampleLifetime) return
-    // Don't abandon a large book's prefetch just because the reader
-    // paused. A single fresh transfer can now correct either variant.
-    if (!largeBook.value) measured.value = undefined
-    group = before = decision = undefined
+  let before = 0
+  function reset() {
+    group = undefined
+    fast.value = before = 0
+    slow.value = false
   }
-  function observe(entries:PerformanceEntry[], initial=false) {
+  function expire(now:number) {
+    if (group && now - group.end > sampleLifetime) reset()
+  }
+  function observe(entries:PerformanceEntry[]) {
     const now = performance.now()
     expire(now)
     const resources = entries as PerformanceResourceTiming[]
     for (const e of resources.sort((a,b) => a.responseEnd - b.responseEnd)) {
-      if (e.startTime < networkStart.value || e.responseEnd < now - sampleLifetime ||
-          e.encodedBodySize < 12 * 1024 || !validTransfer(e)) continue
-      const asset = initial && e.name.startsWith(location.origin + '/assets/')
-      if (!asset && !pageTransfer(e)) continue
-      const transfer = {start:e.responseStart, end:e.responseEnd, bytes:e.encodedBodySize}
-      if (transfer.bytes < 65536) {
-        if (asset && e.initiatorType === 'script') script = transfer
-        continue
-      }
-      // Parallel pages share bandwidth. Recompute one decision over the
-      // combined bytes and time, even across separate observer callbacks.
-      if (group && transfer.start < group.end) {
-        group.start = Math.min(group.start, transfer.start)
-        group.end = Math.max(group.end, transfer.end)
-        group.bytes += transfer.bytes
+      if (saveData.value || e.startTime < networkStart.value || e.responseEnd < now - sampleLifetime ||
+          e.encodedBodySize < 65536 || !validTransfer(e) || !pageTransfer(e)) continue
+      // Parallel downloads share the link. Re-evaluate the same sample
+      // when a second page completes, even in another observer callback.
+      if (group && e.responseStart < group.end) {
+        group.start = Math.min(group.start, e.responseStart)
+        group.end = Math.max(group.end, e.responseEnd)
+        group.bytes += e.encodedBodySize
       } else {
-        before = decision
-        group = transfer
+        before = fast.value
+        group = {start:e.responseStart, end:e.responseEnd, bytes:e.encodedBodySize}
       }
-      decision = decide(mbps(group), before)
-      measured.value = decision.quality
+      const speed = mbps(group)
+      // Allow 10% jitter once promoted, but one slow page is enough to
+      // drop back. Never count time waiting for the first byte as bandwidth.
+      slow.value = speed < 28.8 || group.end - group.start >= 3000
+      const qualifies = !slow.value && (speed >= 32 || before === 2)
+      fast.value = qualifies ? Math.min(2,before+1) : 0
     }
   }
-  observe(performance.getEntriesByType('resource'), true)
+  observe(performance.getEntriesByType('resource'))
   const observer = typeof PerformanceObserver === 'undefined' ? undefined :
     new PerformanceObserver(list => observe(list.getEntries()))
   observer?.observe({entryTypes: ['resource']})
   onUnmounted(() => observer?.disconnect())
-
-  // A small script is a weak hint only. Its body time excludes latency,
-  // but short downloads can be noisy, so avoid the 32 Mbps boundary.
-  function estimate():Variant {
-    const speed = script && mbps(script)
-    if (speed && speed > 32) return 'original'
-    if (['slow-2g','2g','3g'].includes(connection?.effectiveType ?? '') ||
-        (connection?.downlink || Infinity) <= 3) return 'save'
-    if (largeBook.value && (speed ? speed < 16 : (connection?.downlink || Infinity) <= 6)) return 'large'
-    return 'original'
-  }
-  const hint = ref(estimate())
-  watch(networkStart, () => {
-    group = before = decision = script = undefined
-    measured.value = undefined
-    hint.value = estimate()
-  }, {flush:'sync'})
-  const network = computed(() => saveData.value ? 'save' : measured.value ?? hint.value)
+  watch(networkStart, reset, {flush:'sync'})
+  const network = computed(() => !saveData.value && fast.value === 2 ? 'original' : 'save')
   const next = computed(() => quality.value === 'auto' ? network.value : quality.value)
   // Keep the displayed URL stable as samples arrive. Preload the same
   // variant that the next turn will use.
   const current = ref<Variant>(next.value)
   watch([pageURL, quality], () => {
     expire(performance.now())
-    if (!measured.value) hint.value = estimate()
     current.value = next.value
   }, {flush:'sync'})
-  const limited = computed(() => network.value !== 'original' || quality.value === 'save')
+  // Do not stall strip layout calibration just because the first pages
+  // were too small to measure. Hints may limit background work only.
+  const limited = computed(() => saveData.value || quality.value === 'save' || slow.value ||
+    (fast.value === 0 && (['slow-2g','2g','3g'].includes(connection?.effectiveType ?? '') ||
+      (connection?.downlink || Infinity) <= 3)))
   const prefetch = computed(() => !saveData.value && quality.value !== 'save')
   return {quality, current, next, limited, prefetch}
 }

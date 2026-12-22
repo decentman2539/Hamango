@@ -5,6 +5,7 @@ import {pageOrder} from './bookDetail'
 import {updateAdPages} from './bookEdits'
 import {user} from './session'
 import PageThumbnail from './PageThumbnail.vue'
+import PreviewRail from './PreviewRail.vue'
 import {previewWindow} from './previewWindow'
 const props=defineProps<{
   page:number; order:ReturnType<typeof pageOrder>; url:(page:number)=>string
@@ -202,20 +203,24 @@ onMounted(async()=>{
       <span v-if="error" role="alert">{{error}}</span>
     </div>
   </header>
-  <div ref="grid" class="preview-grid" tabindex="0" @scroll.passive="scroll">
-    <div class="preview-rows" :style="{
-      height:fullHeight+'px',paddingTop:windowRows.renderRow*pitch+'px',gap:gap+'px',
-      gridTemplateColumns:'repeat('+columns+',minmax(0,1fr))',gridAutoRows:(pitch-gap)+'px'
-    }">
-    <PageThumbnail v-for="{n,physical} in pages" :key="url(physical)" :src="url(physical)" :page="n"
-      :aria-current="physical===current?'page':undefined"
-      :aria-pressed="selecting?selected.has(physical):undefined" :class="{selected:selected.has(physical)}"
-      @pointerdown="press($event,physical)" @pointermove="moved" @pointerup="cancelHold" @pointercancel="cancelHold"
-      @pointerleave="cancelHold" @contextmenu="canEdit && $event.preventDefault()" @select="choose(physical)">
-      <span v-if="reveal && hidden.has(physical)" class="ad-label">广告</span>
-      <span v-if="selecting" class="check"><Check v-if="selected.has(physical)" :size="16"/></span>
-    </PageThumbnail>
+  <div class="preview-viewport">
+    <div ref="grid" class="preview-grid" tabindex="0" @scroll.passive="scroll">
+      <div class="preview-rows" :style="{
+        height:fullHeight+'px',paddingTop:windowRows.renderRow*pitch+'px',gap:gap+'px',
+        gridTemplateColumns:'repeat('+columns+',minmax(0,1fr))',gridAutoRows:(pitch-gap)+'px'
+      }">
+      <PageThumbnail v-for="{n,physical} in pages" :key="url(physical)" :src="url(physical)" :page="n"
+        :aria-current="physical===current?'page':undefined"
+        :aria-pressed="selecting?selected.has(physical):undefined" :class="{selected:selected.has(physical)}"
+        @pointerdown="press($event,physical)" @pointermove="moved" @pointerup="cancelHold" @pointercancel="cancelHold"
+        @pointerleave="cancelHold" @contextmenu="canEdit && $event.preventDefault()" @select="choose(physical)">
+        <span v-if="reveal && hidden.has(physical)" class="ad-label">广告</span>
+        <span v-if="selecting" class="check"><Check v-if="selected.has(physical)" :size="16"/></span>
+      </PageThumbnail>
+      </div>
     </div>
+    <PreviewRail :target="grid" :top="top" :viewport="height" :content="fullHeight"
+      label="滚动页面缩略图" :range="windowRows.start+'–'+windowRows.end+' / '+count"/>
   </div>
 </dialog>
 </template>
@@ -226,14 +231,15 @@ header{display:block}
 .bar,.ad-actions{display:flex;align-items:center;gap:8px}
 .ad-actions{flex-wrap:wrap;padding-top:4px;font-size:13px}
 .ad-actions button{display:inline-flex;width:auto;height:32px;padding:0 10px;border:1px solid var(--border-subtle)}
-.ad-actions .commit{background:var(--accent);color:#161820;border:0}
-.ad-actions [role=alert]{color:#ffad9c;white-space:normal}
+.ad-actions .commit{background:var(--brand);color:var(--accent-text);border:0}
+.ad-actions [role=alert]{color:var(--error);white-space:normal}
 header{position:static;background:inherit;padding:8px 16px;gap:10px;height:auto;white-space:nowrap}
-header span{font-variant-numeric:tabular-nums;color:#adb4c1;font-size:14px}
+header span{font-variant-numeric:tabular-nums;color:var(--text-secondary);font-size:14px}
 header input{margin-left:auto;width:72px;text-align:center;min-width:0}
 button{background:transparent;border:0;display:grid;place-items:center;padding:0;width:40px;height:40px}
 button:hover,button[aria-current]{color:var(--accent);background:var(--accent-soft)}
-.preview-grid{overflow:auto;scrollbar-gutter:stable;overflow-anchor:none;padding:8px;overscroll-behavior:contain;background:#101217}
+.preview-viewport{background:var(--bg-canvas)}
+.preview-grid{overflow:auto;padding:8px;overscroll-behavior:contain}
 .preview-rows{display:grid;align-content:start;box-sizing:border-box}
 .preview-grid button{position:relative;touch-action:pan-y;user-select:none;-webkit-touch-callout:none;width:100%;height:100%;min-width:0;min-height:0;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) 18px;gap:4px;padding:4px;font-size:13px;font-variant-numeric:tabular-nums}
 .preview-grid :deep(:is(img,.retry,.waiting)){height:100%;min-height:0;aspect-ratio:auto}
@@ -241,7 +247,7 @@ button:hover,button[aria-current]{color:var(--accent);background:var(--accent-so
 .preview-grid button.selected{outline:2px solid var(--accent);background:var(--accent-soft)}
 .check,.ad-label{position:absolute;top:10px;background:#101217cc;color:#fff;border-radius:5px}
 .check{right:10px;width:22px;height:22px;display:grid;place-items:center;border:1.5px solid #fffe}
-.selected .check{background:var(--accent);color:#161820;border-color:transparent}
+.selected .check{background:var(--brand);color:var(--accent-text);border-color:transparent}
 .ad-label{left:10px;padding:2px 6px}
 @media(max-width:600px){
 dialog[open]{height:100dvh;max-height:100dvh;width:100vw;border:0;border-radius:0}

@@ -24,7 +24,7 @@ func (p *Progress) Preferences(user int64) (Preferences, error) {
 	var value Preferences
 	err := p.reads.QueryRow("SELECT direction,scale,swipe,background,layout,paged_layout,continuous_scale,page_gap,side_padding,animate FROM reader_preferences WHERE user_id=?", user).Scan(&value.Direction, &value.Scale, &value.Swipe, &value.Background, &value.Layout, &value.PagedLayout, &value.ContinuousScale, &value.PageGap, &value.SidePadding, &value.Animate)
 	if errors.Is(err, sql.ErrNoRows) {
-		return Preferences{Direction: "ltr", Scale: "screen", Background: "black", Layout: "single", PagedLayout: "single", ContinuousScale: "width"}, nil
+		return Preferences{Direction: "ltr", Scale: "screen", Background: "auto", Layout: "single", PagedLayout: "single", ContinuousScale: "width"}, nil
 	}
 	if value.Layout != "webtoon" {
 		value.PagedLayout = value.Layout
@@ -42,7 +42,7 @@ func (p *Progress) SetPreferences(user int64, value Preferences) error {
 		return ErrPreferences
 	}
 	switch value.Background {
-	case "black", "gray", "white":
+	case "auto", "black", "gray", "white":
 	default:
 		return ErrPreferences
 	}

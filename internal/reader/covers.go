@@ -412,9 +412,16 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 		stream.Close()
 		return nil, err
 	}
-	if reading && format != "jpeg" && (format != "png" || reopen || !supportedStillPNG(buffered)) {
-		stream.Close()
-		return nil, nil
+	if reading && format != "jpeg" {
+		if format != "png" || reopen {
+			stream.Close()
+			return nil, nil
+		}
+		if buffered = stillPNG(buffered); buffered == nil {
+			stage = "png_original"
+			stream.Close()
+			return nil, nil
+		}
 	}
 	limit := archive.MaxThumbnailPixels
 	if scaledLimit > archive.MaxThumbnailPixels {

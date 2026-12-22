@@ -31,9 +31,8 @@ defineProps<{label:string; inline?:boolean; immediate?:boolean}>()
   position:relative;
   width:64px;
   aspect-ratio:1;
-  border-radius:24%;
-  box-shadow:var(--logo-shadow);
-  background:url('/logo.png') center / contain no-repeat;
+  filter:drop-shadow(var(--logo-shadow));
+  background:url('/logo.svg') center / contain no-repeat;
   animation:appear .12s .15s backwards;
 }
 .inline .mascot {width:1.5em}

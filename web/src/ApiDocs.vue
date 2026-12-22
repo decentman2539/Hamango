@@ -110,7 +110,7 @@ function curl(op:Endpoint) {
   <section class="api-docs" :class="{standalone}">
     <div class="doc-heading">
       <template v-if="standalone">
-        <img class="brand-logo" src="/logo.png" alt=""><h1>Hamango API 文档</h1>
+        <img class="brand-logo" src="/logo.svg" alt=""><h1>Hamango API 文档</h1>
       </template>
       <template v-else><BookOpen :size="20"/><h2>API 文档</h2></template>
       <span v-if="endpoints.length" aria-live="polite">{{results.length}} 个接口</span>

@@ -60,14 +60,7 @@ func NewWithReader(db, reads *sql.DB) (*Progress, error) {
 	if err != nil {
 		return nil, err
 	}
-	err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('reader_preferences') WHERE name='background')").Scan(&present)
-	if err != nil {
-		return nil, err
-	}
-	if !present {
-		_, err = db.Exec("ALTER TABLE reader_preferences ADD COLUMN background TEXT NOT NULL DEFAULT 'black'")
-	}
-	if err != nil {
+	if err := upgradeBackground(db); err != nil {
 		return nil, err
 	}
 	err = db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('reader_preferences') WHERE name='layout')").Scan(&present)
@@ -118,6 +111,34 @@ func NewWithReader(db, reads *sql.DB) (*Progress, error) {
 	}
 	return &Progress{db: db, reads: reads}, err
 }
+
+func upgradeBackground(db *sql.DB) error {
+	const add = "ALTER TABLE reader_preferences ADD COLUMN background TEXT NOT NULL DEFAULT 'auto'"
+	var def sql.NullString
+	err := db.QueryRow("SELECT dflt_value FROM pragma_table_info('reader_preferences') WHERE name='background'").Scan(&def)
+	if err == sql.ErrNoRows {
+		_, err = db.Exec(add)
+		return err
+	}
+	if err != nil || def.String != "'black'" {
+		return err
+	}
+	// Older clients saved black even when only the layout changed. Changing
+	// the column default marks the migration so a later choice of black sticks.
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec(`ALTER TABLE reader_preferences RENAME COLUMN background TO old_background;
+		` + add + `;
+		UPDATE reader_preferences SET background=old_background WHERE old_background!='black';
+		ALTER TABLE reader_preferences DROP COLUMN old_background`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (p *Progress) Page(user int64, book string) (int, error) {
 	page, err := p.RecordedPage(user, book)
 	return max(1, page), err

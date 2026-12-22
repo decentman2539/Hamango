@@ -130,7 +130,7 @@ input {width:100%;min-width:0;height:36px;accent-color:var(--accent);padding:0;m
   left:clamp(var(--inset),calc(8px + (100% - 16px)*var(--fraction)),100% - var(--inset));
   background:var(--bg-surface);color:var(--text-primary);border:1px solid var(--border-subtle);border-radius:8px;
   padding:5px;box-shadow:0 3px 18px #0008;text-align:center;font-size:13px;font-variant-numeric:tabular-nums;white-space:nowrap}
-.image {width:var(--size);height:min(220px,40dvh);margin-bottom:4px;background:#090a0d;border-radius:4px;overflow:hidden}
+.image {width:var(--size);height:min(220px,40dvh);margin-bottom:4px;background:var(--bg-input);border-radius:4px;overflow:hidden}
 .webtoon {--size:min(168px,40vw,21dvh)}
 .webtoon .image {height:calc(var(--size)*2.3)}
 small {display:block;color:var(--text-secondary);margin-top:2px}

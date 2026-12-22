@@ -57,7 +57,7 @@ function choose(next: Mode) {
   const current = transition = document.startViewTransition(apply)
   current.ready.then(() => {
     root.animate({clipPath:[0,radius].map(r => 'circle('+r+'px at '+x+'px '+y+'px)')},{
-      duration:410,easing:'cubic-bezier(.25,.7,.3,1)',pseudoElement:'::view-transition-new(root)'
+      duration:260,easing:'cubic-bezier(.25,.7,.3,1)',pseudoElement:'::view-transition-new(root)'
     })
   }).catch(() => { /* Replaced by another transition. */ })
   current.finished.then(() => { if (transition === current) transition = undefined })
@@ -106,8 +106,8 @@ function choose(next: Mode) {
   .switch svg {transition:transform .25s}
   .switch:hover svg {transform:rotate(-12deg)}
   .switch:active svg {transform:scale(.82)}
-  .disc,.rays,.cut,.star {transition:transform .44s cubic-bezier(.2,.95,.35,1.3),opacity .23s}
-  .night .cut,.night .star,.rays {transition-delay:90ms}
+  .disc,.rays,.cut,.star {transition:transform .22s var(--ease-out),opacity .16s}
+  .night .cut,.night .star,.rays {transition-delay:40ms}
   .night .rays {transition-delay:0s}
 }
 @media (pointer:coarse) {

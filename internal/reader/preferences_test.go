@@ -37,6 +37,37 @@ func TestUpgradeRemovesOnlyStoredFullscreen(t *testing.T) {
 	}
 }
 
+func TestBackgroundUpgrade(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	_, err = db.Exec(`CREATE TABLE reader_preferences(user_id INTEGER PRIMARY KEY,direction TEXT NOT NULL,scale TEXT NOT NULL,background TEXT NOT NULL DEFAULT 'black');
+		INSERT INTO reader_preferences VALUES(1,'rtl','screen','black'),(2,'ltr','height','white'),(3,'rtl','width','gray')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, first := range []string{"auto", "black"} {
+		p, err := New(db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for i, want := range []string{first, "white", "gray", "auto"} {
+			got, err := p.Preferences(int64(i + 1))
+			if err != nil || got.Background != want {
+				t.Fatalf("reader %d: want %s, got %+v: %v", i+1, want, got, err)
+			}
+			if i == 0 {
+				got.Background = "black"
+			}
+			if err := p.SetPreferences(int64(i+1), got); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
+
 func TestPreferencesBelongToReader(t *testing.T) {
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
@@ -72,7 +103,7 @@ func TestPreferencesBelongToReader(t *testing.T) {
 		t.Fatal(actual, err)
 	}
 	other, err := p.Preferences(2)
-	if err != nil || other.Direction != "ltr" || other.Scale != "screen" || other.Swipe || other.Background != "black" || other.Layout != "single" || other.ContinuousScale != "width" {
+	if err != nil || other.Direction != "ltr" || other.Scale != "screen" || other.Swipe || other.Background != "auto" || other.Layout != "single" || other.ContinuousScale != "width" {
 		t.Fatal(other, err)
 	}
 }

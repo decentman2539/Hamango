@@ -6,6 +6,7 @@ const positions = historyPositions<{page:number; fraction:number}>()
 import {computed, nextTick, onBeforeUnmount, onMounted, ref} from 'vue'
 import {useRoute} from 'vue-router'
 import PageThumbnail from './PageThumbnail.vue'
+import PreviewRail from './PreviewRail.vue'
 import {previewWindow} from './previewWindow'
 
 const props = defineProps<{count:number; webtoon?:boolean; url:(page:number) => string}>()
@@ -61,14 +62,18 @@ onBeforeUnmount(() => {
       <h2>内页预览</h2>
       <span v-if="width">{{windowRows.start}}<template v-if="windowRows.start !== windowRows.end">–{{windowRows.end}}</template> / {{count}}</span>
     </div>
-    <div ref="strip" class="preview-strip" :tabindex="lastTopRow ? 0 : undefined"
-      :style="{height:width ? gridHeight(Math.min(rows, visibleRows))+'px' : undefined}" @scroll.passive="scroll">
-      <div v-if="width" class="preview-rows" :style="{
-        height:gridHeight(rows)+'px', paddingTop:windowRows.renderRow * pitch+'px',
-        gridTemplateColumns:`repeat(${columns}, minmax(0, 1fr))`, gridAutoRows:rowHeight+'px', gap:gap+'px'
-      }">
-        <PageThumbnail nearby v-for="page in windowRows.pages" :key="url(page)" :src="url(page)" :page="page" @select="emit('select',page)"/>
+    <div class="preview-viewport">
+      <div ref="strip" class="preview-strip" :tabindex="lastTopRow ? 0 : undefined"
+        :style="{height:width ? gridHeight(Math.min(rows, visibleRows))+'px' : undefined}" @scroll.passive="scroll">
+        <div v-if="width" class="preview-rows" :style="{
+          height:gridHeight(rows)+'px', paddingTop:windowRows.renderRow * pitch+'px',
+          gridTemplateColumns:`repeat(${columns}, minmax(0, 1fr))`, gridAutoRows:rowHeight+'px', gap:gap+'px'
+        }">
+          <PageThumbnail nearby v-for="page in windowRows.pages" :key="url(page)" :src="url(page)" :page="page" @select="emit('select',page)"/>
+        </div>
       </div>
+      <PreviewRail v-if="width" :target="strip" :top="scrollTop" :viewport="gridHeight(visibleRows)" :content="gridHeight(rows)"
+        label="滚动内页预览" :range="windowRows.start+'–'+windowRows.end+' / '+count"/>
     </div>
   </section>
 </template>
@@ -76,7 +81,7 @@ onBeforeUnmount(() => {
 <style scoped>
 .preview-header {display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
 .preview-header span {font-size:13px;font-variant-numeric:tabular-nums;color:var(--text-secondary)}
-.preview-strip {overflow-y:auto;scrollbar-gutter:stable;overflow-anchor:none}
+.preview-strip {overflow-y:auto}
 .preview-rows {display:grid;align-content:start;box-sizing:border-box}
 .preview-strip button {
   display:block;
@@ -86,7 +91,7 @@ onBeforeUnmount(() => {
   padding:0;
   overflow:hidden;
   min-height:0;
-  background:#090a0d;
+  background:var(--bg-input);
   border-radius:var(--radius-md);
 }
 .preview-strip button:hover {border-color:var(--accent)}

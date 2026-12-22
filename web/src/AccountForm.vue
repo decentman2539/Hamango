@@ -41,7 +41,7 @@ async function submit() {
   <div class="auth-stage">
     <form class="auth-card" @submit.prevent="submit">
       <div class="auth-header">
-        <img src="/logo.png" alt="Hamango" class="auth-logo">
+        <img src="/logo.svg" alt="Hamango" class="auth-logo">
         <h1 class="auth-title">{{ createReader ? '添加读者' : claim ? '欢迎使用 Hamango' : 'Hamango' }}</h1>
       </div>
 
@@ -104,7 +104,7 @@ async function submit() {
   box-shadow: var(--shadow-lg);
   display: grid;
   gap: 22px;
-  animation: fadeInUp 0.28s var(--ease-out);
+  animation: fadeInUp .18s var(--ease-out);
 }
 
 .auth-header {
@@ -118,8 +118,7 @@ async function submit() {
 .auth-logo {
   width: 58px;
   height: 58px;
-  border-radius: 14px;
-  box-shadow: var(--logo-shadow);
+  filter: drop-shadow(var(--logo-shadow));
   margin-bottom: 4px;
 }
 

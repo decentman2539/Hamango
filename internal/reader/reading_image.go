@@ -163,27 +163,36 @@ func readingSize(w, h int) (int, int) {
 	return width, height
 }
 
-// A valid animated PNG must declare acTL before IDAT. Be conservative if
-// ancillary chunks exceed the header already buffered by ImageHeader.
-func supportedStillPNG(r *bufio.Reader) bool {
-	header, _ := r.Peek(r.Buffered())
-	if len(header) < 33 || (!archive.CanEncodeWebP && (header[25] == 4 || header[25] == 6)) {
-		return false
+// A valid APNG must declare acTL before IDAT. Scanners often insert more
+// than 4 KiB of text first. Grow only for those headers and replay the
+// buffered bytes to the decoder without opening the archive again.
+func stillPNG(r *bufio.Reader) *bufio.Reader {
+	const limit = 64 << 10
+	header, err := r.Peek(33)
+	if err != nil || (!archive.CanEncodeWebP && (header[25] == 4 || header[25] == 6)) {
+		return nil
 	}
-	for chunks := header[33:]; len(chunks) >= 8; {
-		switch string(chunks[4:8]) {
+	for offset := 33; offset <= limit-8; {
+		if offset+8 > r.Size() {
+			r = bufio.NewReaderSize(r, limit)
+		}
+		header, err = r.Peek(offset + 8)
+		if err != nil {
+			return nil
+		}
+		switch string(header[offset+4:]) {
 		case "IDAT":
-			return true
+			return r
 		case "acTL", "tRNS":
-			return false
+			return nil
 		}
-		n := uint64(binary.BigEndian.Uint32(chunks)) + 12
-		if n > uint64(len(chunks)) {
-			return false
+		n := binary.BigEndian.Uint32(header[offset:])
+		if n > limit {
+			return nil
 		}
-		chunks = chunks[n:]
+		offset += int(n) + 12
 	}
-	return false
+	return nil
 }
 
 type readingEntry struct {

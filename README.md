@@ -1,4 +1,4 @@
-<img src="web/public/logo.png" alt="漫仓" width="88" align="right">
+<img src="web/public/logo.svg" alt="漫仓" width="88" align="right">
 
 # Hamango · 漫仓
 
@@ -17,7 +17,7 @@
 
 ## 性能实测
 
-在「阅读设置 → 阅读画质」中切换到「省流」，可以减少 ZIP 和 CBZ 漫画的传输量。实测一卷 200 页的 JPEG 漫画，原图共 348.2 MiB，省流图共 73.7 MiB，**少传了 79%**。
+「阅读设置 → 阅读画质」默认先用省流图。连续两次测得正文下载速度达到 32 Mbps 后，下一页切换为原图。也可以手动固定为「原图」或「省流」。省流适用于 ZIP 和 CBZ 中的静态 JPEG、PNG。实测一卷 200 页的 JPEG 漫画，原图共 348.2 MiB，省流图共 73.7 MiB，**少传了 79%**。
 
 | 操作 | 耗时 | 进程峰值内存 |
 | --- | ---: | ---: |

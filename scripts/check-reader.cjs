@@ -930,6 +930,21 @@ async function verifyFinishFromDashboard(page, base) {
   assert.equal(await ongoing.count(), 0)
 }
 
+async function checkTextContrast(locator, surface) {
+  const ratios = await locator.evaluateAll((nodes, selector) => {
+    function luminance(rgb) {
+      const [r,g,b] = rgb.match(/\d+/g).map(n => n/255).map(c => c<=.04045 ? c/12.92 : ((c+.055)/1.055)**2.4)
+      return .2126*r+.7152*g+.0722*b
+    }
+    return nodes.map(el => {
+      const bg = luminance(getComputedStyle(el.closest(selector)).backgroundColor)
+      const fg = luminance(getComputedStyle(el).color)
+      return (Math.max(bg,fg)+.05)/(Math.min(bg,fg)+.05)
+    })
+  }, surface)
+  assert(ratios.length && ratios.every(n => n>=4.5), surface+' 对比度 '+ratios)
+}
+
 async function verifySessionFullscreen(page, base, book) {
   const read = page.getByRole('link', {name:'无痕阅读', exact:true})
   const always = page.getByRole('checkbox', {name:'始终全屏'})
@@ -2436,6 +2451,14 @@ with ZipFile(sys.argv[1], 'a') as book:
       await admin.locator('.sort-note').first().waitFor()
       assert((await admin.locator('.sort-note').allTextContents()).every(text => /^入库 \d{4}-/.test(text)))
       await shot('light')
+      const logo = side.locator('.brand-logo')
+      assert(await logo.evaluate(async img => {
+        await img.decode()
+        const ctx = document.createElement('canvas').getContext('2d')
+        ctx.drawImage(img,0,0,100,100)
+        const alpha = (x,y) => ctx.getImageData(x,y,1,1).data[3]
+        return !alpha(50,4) && !alpha(6,38) && alpha(50,45) === 255
+      }), '标识应为透明底')
       const light = await scheme()
       const rect = await split.boundingBox()
       await admin.mouse.move(rect.x + rect.width/2,250)
@@ -3294,7 +3317,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       assert.deepEqual(await coverFrame.boundingBox(),pendingSize,'封面返回后不应引起布局变化')
       const saved = await admin.evaluate(() => history.state.back)
       assert.equal(saved,shelf)
-      await delayed('**/api/books/'+book.id, () => admin.locator('.book-cover-frame').click(), async () => {
+      await delayed('**/api/books/'+book.id+'?reader=1', () => admin.locator('.book-cover-frame').click(), async () => {
         assert(!await admin.locator('.topbar').isVisible(), '等待正文时不应闪现网站导航')
         const loader = admin.getByRole('status', {name:'正在加载卷册'})
         await loader.waitFor()
@@ -3390,6 +3413,17 @@ with sqlite3.connect(sys.argv[1]) as db:
       assert.equal(await recommended.locator('strong').innerText(), sequel.title)
       assert((await recommended.getAttribute('href')).includes('/book/'+sequel.id+'?shelf='))
       assert((await preview.boundingBox()).y < (await admin.locator('.recommendations-section').boundingBox()).y)
+      const rail = preview.getByRole('slider',{name:'滚动内页预览'})
+      const rect = await rail.boundingBox()
+      const beforeDrag = await admin.evaluate(()=>scrollY)
+      await admin.mouse.move(rect.x+rect.width/2, rect.y+12)
+      await admin.mouse.down()
+      await admin.mouse.move(rect.x+rect.width/2, rect.y+rect.height-1)
+      await admin.mouse.up()
+      await preview.getByRole('button',{name:'第 3000 页',exact:true}).waitFor()
+      assert.equal(await admin.evaluate(()=>scrollY),beforeDrag)
+      await rail.press('Home')
+      await preview.getByRole('button',{name:'第 1 页',exact:true}).waitFor()
       await strip.evaluate(el => {
         const buttons = el.querySelectorAll('button')
         const columns = 5
@@ -3442,6 +3476,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       await admin.setViewportSize({width:1327,height:1292})
       await admin.goto(base+'/#/book/'+books.find(b => b.source === 'Amber Coast.cbz').id)
       await preview.getByRole('button', {name:'第 6 页'}).waitFor()
+      assert.equal(await rail.count(),0)
       assert.deepEqual(await visiblePages(), [1,2,3,4,5,6])
       assert(await strip.evaluate(el => el.scrollHeight === el.clientHeight &&
         el.clientHeight === el.querySelector('button').offsetHeight))
@@ -3474,16 +3509,7 @@ with sqlite3.connect(sys.argv[1]) as db:
         })
         let now = 50000
         performance.now = () => now
-        performance.getEntriesByType = () => scenario ? scenario.entries : sessionStorage.getItem('bundle') === 'small' ? [{
-          name:location.origin+'/assets/reader.js', initiatorType:'script', startTime:49000, requestStart:49001,
-          responseStart:49002, responseEnd:49003, encodedBodySize:15000, transferSize:15300
-        }] : sessionStorage.getItem('bundle') ? [{
-          name:location.origin+'/assets/main.js', startTime:49000, requestStart:49001,
-          responseStart:49071, responseEnd:49121, encodedBodySize:100000, transferSize:100300
-        }] : [{
-          name:location.origin+'/api/me', startTime:49000, requestStart:49001,
-          responseStart:49006, responseEnd:49020, encodedBodySize:1000, transferSize:1300
-        }]
+        performance.getEntriesByType = () => scenario?.entries ?? []
         window.PerformanceObserver = class {
           constructor(callback) {
             window.sample = (speed, suffix='', interval=1500, fields={}) => {
@@ -3505,72 +3531,22 @@ with sqlite3.connect(sys.argv[1]) as db:
       const checkAuto = async (n, save, key) => {
         if (key) await test.keyboard.press(key)
         const src = await test.locator('.comic-frame img[alt="第 '+n+' 页"]').first().getAttribute('src')
-        assert.equal(new URL(src, base).searchParams.has('quality'), save, '自动画质 '+n)
+        assert.equal(new URL(src, base).searchParams.get('quality'), save ? 'save' : null, '自动画质 '+n)
       }
-      await checkAuto(1, true) // A short API response cannot establish bandwidth.
-      await test.evaluate(() => { sample(80); sample(80) })
-      await checkAuto(2, false, 'ArrowRight')
-      await test.evaluate(() => { sample(2, '&thumbnail=1'); sample(2, '&thumbnail=1') })
+      await checkAuto(1, true)
+      await test.evaluate(() => sample(80))
+      await checkAuto(2, true, 'ArrowRight')
+      await test.evaluate(() => sample(80))
+      await checkAuto(2, true) // Never reload the page already on screen.
       await checkAuto(3, false, 'ArrowRight')
-      await test.evaluate(() => { sample(2); sample(2, '', 50) })
+      await test.evaluate(() => { sample(2, '&thumbnail=1'); sample(2, '&warm=1') })
       await checkAuto(4, false, 'ArrowRight')
-      await test.evaluate(() => sample(2))
+      await test.evaluate(() => sample(5))
       await checkAuto(3, true, 'ArrowLeft')
       await test.evaluate(() => { sample(80); sample(80) })
       await checkAuto(2, false, 'ArrowLeft')
       await test.evaluate(() => sample(0))
       await checkAuto(1, true, 'ArrowLeft')
-      await test.evaluate(() => sessionStorage.setItem('bundle','1'))
-      await test.reload()
-      await test.locator('.comic-frame img[src*="quality=large"]').waitFor()
-      // A single fast transfer must not flip an established decision.
-      await test.evaluate(() => sample(80))
-      await checkAuto(2, true, 'ArrowRight')
-      await test.evaluate(() => sample(80))
-      await checkAuto(3, false, 'ArrowRight')
-      // Low first-byte latency does not guarantee a fast body. The 3–5 Mbps
-      // range must also protect a large page when the bundle was cached.
-      await test.evaluate(() => {
-        sessionStorage.removeItem('bundle')
-        navigator.connection.downlink = 10
-        navigator.connection.dispatchEvent(new Event('change'))
-        sample(4.8)
-      })
-      await checkAuto(2, true, 'ArrowLeft')
-      await test.locator('.comic-frame img[src*="quality=large"]').waitFor()
-      await test.evaluate(() => {
-        navigator.connection.downlink = 9
-        navigator.connection.dispatchEvent(new Event('change'))
-      })
-      await checkAuto(1, true, 'ArrowLeft')
-      await test.evaluate(() => { sample(80); sample(80) })
-      await checkAuto(2, false, 'ArrowRight')
-      await test.evaluate(() => { sample(6); sample(6) })
-      await checkAuto(3, true, 'ArrowRight')
-      await test.locator('.comic-frame img[src*="quality=large"]').waitFor()
-      await test.evaluate(() => sessionStorage.setItem('bundle','small'))
-      await test.reload()
-      await checkAuto(1, false)
-      // Reading a detailed page can take longer than the sample lifetime.
-      // Do not discard a prefetched reduced page and fetch the original.
-      await test.route(base+'/api/books/'+book.id+'?reader=1', async route => {
-        const response = await route.fetch()
-        const json = await response.json()
-        json.book.bytes = json.book.pages * 8 * 1024 * 1024
-        await route.fulfill({response, json})
-      })
-      await test.evaluate(() => sessionStorage.setItem('bundle','1'))
-      await test.reload()
-      await checkAuto(1, true)
-      await test.evaluate(() => {
-        navigator.connection.downlink = 10
-        navigator.connection.dispatchEvent(new Event('change'))
-        sample(4.8)
-        sample(0)
-      })
-      await checkAuto(2, true, 'ArrowRight')
-      await test.evaluate(() => sample(80))
-      await checkAuto(3, false, 'ArrowRight')
       // Drive the production reader through network transitions and check
       // the actual displayed URL. Timing inputs never touch a user's library.
       const mismatches = []
@@ -3587,61 +3563,54 @@ with sqlite3.connect(sys.argv[1]) as db:
         const actual = new URL(src, base).searchParams.get('quality') || 'original'
         if (actual !== expected) mismatches.push({name, expected, actual})
       }
-      const script = {name:base+'/assets/reader.js', initiatorType:'script', startTime:49000,
-        requestStart:49001, responseStart:49006, responseEnd:49037, encodedBodySize:15272, transferSize:15572}
-      const delayed = startTime => ({name:base+'/api/session', initiatorType:'fetch', startTime,
-        requestStart:startTime+1, responseStart:startTime+101, responseEnd:startTime+103,
-        encodedBodySize:200, transferSize:500, serverTiming:[{name:'hamango',duration:1}]})
-      await networkCase('慢网低延迟', 'large', null, 4.3, [script])
-      await networkCase('快网高延迟', 'original', null, 10, [
-        delayed(48000), delayed(48500), {...script, responseStart:49101, responseEnd:49106}])
-      await networkCase('非完整响应和本地缓存', 'original', () => {
+      const bundle = {name:base+'/assets/main.js',initiatorType:'script',startTime:49000,
+        responseStart:49010,responseEnd:49020,encodedBodySize:150000,transferSize:150300}
+      await networkCase('高速脚本和网络提示不能代替正文', 'save', null, 100, [bundle,bundle])
+      await networkCase('一次高速不足，慢下载打断连续测速', 'save', () => {sample(80);sample(6);sample(80)})
+      await networkCase('大原图耗时过长，不等第二次慢下载', 'save', () => {
+        sample(80); sample(80)
+        sample(5,'',11000,{startTime:53010,responseStart:53100,responseEnd:64000,encodedBodySize:7400000,transferSize:7400300})
+      })
+      await networkCase('非完整响应和本地缓存不升级', 'save', () => {
         for (const fields of [{responseStatus:206}, {responseStatus:503}, {responseStatus:0}, {transferSize:0},
           {workerStart:1}, {transferSize:300}, {responseStart:0}]) {
-          sample(2,'',1500,fields)
-          sample(2,'',1500,fields)
+          sample(80,'',1500,fields)
+          sample(80,'',1500,fields)
         }
       })
-      await networkCase('两组双页各分到 24 Mbps', 'original', () => {
-        sample(80)
+      await networkCase('同一组双页不能升级', 'save', () => { sample(50); sample(50,'',3) })
+      await networkCase('双页合并后两次带宽充足', 'original', () => {
         for (let i=0;i<2;i++) { sample(24); sample(24,'',3) }
       })
-      await networkCase('3 Mbps 附近小幅波动', 'large', () => { sample(5); sample(2.9); sample(2.9) })
-      await networkCase('32 Mbps 附近小幅波动', 'original', () => { sample(60); sample(31); sample(31) })
-      await networkCase('浏览器估算跨过 3 Mbps', 'original', () => {
-        sample(80)
+      await networkCase('32 Mbps 附近小幅波动', 'original', () => { sample(60); sample(60); sample(31); sample(31) })
+      await networkCase('浏览器小幅调整估算', 'original', () => {
+        sample(80); sample(80)
         navigator.connection.downlink = 2.9
         navigator.connection.dispatchEvent(new Event('change'))
       }, 3.1)
-      await networkCase('同为 4g 的大幅变化', 'large', () => {
-        sample(80)
+      await networkCase('同为 4g 的大幅变化', 'save', () => {
+        sample(80); sample(80)
         navigator.connection.downlink = 4
         navigator.connection.dispatchEvent(new Event('change'))
-        sample(5)
       }, 10)
-      await networkCase('切换接入方式但估算下行不变', 'large', () => {
-        sample(80)
+      await networkCase('切换接入方式但估算下行不变', 'save', () => {
+        sample(80); sample(80)
         navigator.connection.type = 'cellular'
         navigator.connection.dispatchEvent(new Event('change'))
-        sample(5)
       })
-      await networkCase('重连后旧请求才完成', 'original', () => {
-        sample(2)
-        window.dispatchEvent(new Event('online'))
-        sample(2,'',100)
-      })
-      await networkCase('快网阅读大卷停留后保留预取的原图', 'original', () => {
+      await networkCase('重连后旧请求才完成', 'save', () => {
         sample(80)
-        sample(0)
-      }, 1.75)
-      await networkCase('小脚本缓存不覆盖正文实测', 'original', () => sample(80), 1.75,
-        [{...script, transferSize:0}])
-      await networkCase('同一批并发完成的首组双页', 'original', null, 2, [0,1].map(i => ({
-        name:base+'/api/books/test/pages/'+(i+1), initiatorType:'img', startTime:49000+i,
-        responseStart:49100+i, responseEnd:49133-i, encodedBodySize:100000, transferSize:100300
-      })))
-      await networkCase('首字节很慢也不覆盖实际快速下载', 'original', () => {
+        window.dispatchEvent(new Event('online'))
+        sample(80,'',100); sample(80)
+      })
+      await networkCase('系统省流优先', 'save', () => {
+        sample(80); sample(80)
+        navigator.connection.saveData = true
+        navigator.connection.dispatchEvent(new Event('change'))
+      })
+      await networkCase('首字节延迟不计入带宽', 'original', () => {
         sample(80,'',1500,{requestStart:48500, startTime:48499})
+        sample(80)
       }, 2)
       assert.deepEqual(mismatches, [])
       await test.close()
@@ -3662,9 +3631,9 @@ with sqlite3.connect(sys.argv[1]) as db:
       }
       await connection('3g', 1.5)
       await turn(2, 'save')
-      assert(!requests.some(u => u.pathname.endsWith('/pages/1') && u.searchParams.has('quality')))
+      assert(!requests.some(u => u.pathname.endsWith('/pages/1') && !u.searchParams.has('thumbnail') && u.searchParams.get('quality')!=='save'))
       await connection('4g', 16)
-      await turn(3, null)
+      await turn(3, 'save')
       await connection('4g', 16, true)
       await turn(4, 'save')
       await admin.keyboard.press('s')
@@ -3804,6 +3773,29 @@ with sqlite3.connect(sys.argv[1]) as db:
       const finger = (type,x,y)=>touch.send('Input.dispatchTouchEvent',{type,touchPoints:x===undefined?[]:[{x,y}]})
       await touch.send('Emulation.setTouchEmulationEnabled',{enabled:true})
       try {
+        await open('ltr',true,'height')
+        await admin.emulateMedia({colorScheme:'light',reducedMotion:'reduce'})
+        const canvas = () => surface.evaluate(el=>getComputedStyle(el).backgroundColor)
+        assert.equal(await canvas(),await admin.evaluate(()=>getComputedStyle(document.body).backgroundColor))
+        await finger('touchStart',180,340)
+        await finger('touchEnd')
+        await admin.locator('.reader-top').waitFor()
+        assert(await admin.evaluate(()=>!document.fullscreenElement),'点击画面不应触发全屏')
+        await admin.getByRole('button',{name:'阅读设置'}).click()
+        const settings = admin.locator('.reader-options')
+        await settings.waitFor()
+        await checkTextContrast(settings.locator('label,strong'),'.reader-options')
+        await checkTextContrast(admin.locator('.reader-top > a'),'.reader-top')
+        assert.equal(await settings.evaluate(el=>el.getAnimations().length),0)
+        const background = settings.getByRole('combobox',{name:'背景颜色'})
+        assert.equal(await background.inputValue(),'auto')
+        await admin.emulateMedia({colorScheme:'dark'})
+        await checkTextContrast(settings.locator('label,strong'),'.reader-options')
+        assert.equal(await canvas(),await admin.evaluate(()=>getComputedStyle(document.body).backgroundColor))
+        await background.selectOption('white')
+        await admin.locator('.reader-stage[data-background=white]').waitFor()
+        assert.equal(await canvas(),'rgb(255, 255, 255)')
+        await admin.emulateMedia({colorScheme:'light',reducedMotion:'no-preference'})
         await open('ltr',true,'height')
         await finger('touchStart',270,340)
         await finger('touchMove',120,340)
@@ -5009,7 +5001,17 @@ with sqlite3.connect(sys.argv[1]) as db:
       assert.equal(await preview.count(),0)
       await explorer.getByRole('button',{name:'第 1 页',exact:true}).click()
       await explorer.getByText('已选 2 页').waitFor()
-      await explorer.locator('.preview-grid').evaluate(el=>el.scrollTop=el.scrollHeight)
+      const rail = explorer.getByRole('slider',{name:'滚动页面缩略图'})
+      const bar = await rail.boundingBox()
+      const railTouch = await admin.context().newCDPSession(admin)
+      await railTouch.send('Emulation.setTouchEmulationEnabled',{enabled:true})
+      const point = y => [{x:bar.x+bar.width/2,y:bar.y+y}]
+      await railTouch.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:point(12)})
+      await railTouch.send('Input.dispatchTouchEvent',{type:'touchMove',touchPoints:point(bar.height-1)})
+      await railTouch.send('Input.dispatchTouchEvent',{type:'touchEnd',touchPoints:[]})
+      await railTouch.send('Emulation.setTouchEmulationEnabled',{enabled:false})
+      await railTouch.detach()
+      await checkTextContrast(explorer.locator('header .range'),'dialog')
       await explorer.getByRole("button", {name:'第 '+longBook.pages+' 页', exact:true}).waitFor()
       assert(await explorer.locator('.preview-grid button').count()<50)
       await admin.keyboard.press("Escape")

@@ -37,7 +37,7 @@
   box-sizing: border-box;
 }
 
-html[data-theme=dark], .app-shell.reading {color-scheme:dark}
+html[data-theme=dark] {color-scheme:dark}
 html[data-theme=light] {color-scheme:light}
 
 html {
@@ -211,7 +211,8 @@ button:hover:not(:disabled) {
 }
 button:active:not(:disabled),
 .primary:active {
-  transform: scale(0.97);
+  transform: scale(0.975);
+  transition-duration: 65ms;
 }
 button.primary,
 a.primary,
@@ -627,7 +628,7 @@ fieldset input {
   display: grid;
   gap: 18px;
   box-shadow: var(--shadow-lg);
-  animation: fadeInUp 0.3s var(--ease-out);
+  animation: fadeInUp .18s var(--ease-out);
 }
 .account h1 {
   font-size: 24px;
@@ -798,10 +799,9 @@ fieldset input {
 .brand-logo {
   width: 32px;
   height: 32px;
-  border-radius: 8px;
-  object-fit: cover;
+  object-fit: contain;
   flex-shrink: 0;
-  box-shadow: var(--logo-shadow);
+  filter: drop-shadow(var(--logo-shadow));
 }
 
 .sidebar-nav {
@@ -992,7 +992,6 @@ button.nav-item {
   opacity: 0.85;
 }
 
-.app-shell.reading {background:black}
 .app-shell.reading .sidebar,
 .app-shell.reading .topbar,
 .app-shell.reading .notice,
@@ -1026,19 +1025,37 @@ button.nav-item {
   }
 }
 
-/* Mount immediately so navigation and cover requests start together. */
-main > .wrap, main > .detail-root {
-  animation: reveal-content 110ms var(--ease-out);
+/* Leave sticky navigation, fixed overlays and the reading surface in place.
+   Animate the incoming content as soon as it's mounted, even on a slow load. */
+@media (prefers-reduced-motion:no-preference) {
+  main.returning {--entry-offset:-5px}
+  main > .wrap > :is(.grid,.home-section) {
+    animation: enter-content .16s var(--ease-out);
+  }
+  .book-hero-grid, main > .wrap:not(:has(> .grid, > .home-section, > .grid-measure)) {
+    animation: reveal-content .14s var(--ease-out);
+  }
+  .card:active, .nav-item:active, a.hero-icon-btn:active, a[data-page-step]:active {
+    scale:.985;
+    transition-duration:65ms;
+  }
+  .card, .nav-item, a.hero-icon-btn, a[data-page-step] {
+    transition-property:transform,background-color,border-color,color,box-shadow,scale;
+  }
+  .reader-top,.reader-options,[popover]:popover-open {animation:slideDownFade .14s var(--ease-out)}
+  .reader-bottom {animation:bar-rise .14s var(--ease-out)}
+  .sidebar-backdrop,.modal-backdrop,dialog[open]::backdrop {animation:veil .14s ease-out}
+  dialog[open],.modal-dialog {animation:bar-rise .16s var(--ease-out)}
 }
-@keyframes reveal-content {
-  from { opacity: .86 }
-  to { opacity: 1 }
-}
+@keyframes enter-content {from {opacity:.72;translate:var(--entry-offset,5px) 0}}
+@keyframes reveal-content {from {opacity:.76}}
+@keyframes veil {from {opacity:0}}
+@keyframes bar-rise {from {opacity:0;translate:0 5px}}
 
 @keyframes fadeInUp {
   from {
     opacity: 0;
-    transform: translateY(10px);
+    transform: translateY(6px);
   }
   to {
     opacity: 1;
@@ -1049,7 +1066,7 @@ main > .wrap, main > .detail-root {
 @keyframes slideDownFade {
   from {
     opacity: 0;
-    transform: translateY(-8px);
+    transform: translateY(-4px);
   }
   to {
     opacity: 1;
