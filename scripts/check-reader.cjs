@@ -3457,7 +3457,8 @@ with sqlite3.connect(sys.argv[1]) as db:
       assert.deepEqual(writes, [page])
       assert.equal(new URLSearchParams(new URL(admin.url()).hash.split('?')[1]).get('shelf'), shelf)
       const next = saved(page+1)
-      await admin.keyboard.press('ArrowRight')
+      // In continuous mode an arrow scrolls only a small step within the image.
+      await admin.locator(`.webtoon [data-page="${page+1}"]`).evaluate(el => el.scrollIntoView({block:'start'}))
       assert((await next).ok())
       await admin.goBack()
       await strip.waitFor()
@@ -3465,7 +3466,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       await admin.goForward()
       await admin.getByAltText('第 '+(page+1)+' 页', {exact:true}).waitFor()
       await admin.reload()
-      await admin.getByAltText('第 '+(page+1)+' 页', {exact:true}).waitFor()
+      await admin.locator('.webtoon .strip-page.current').getByAltText('第 '+(page+1)+' 页', {exact:true}).waitFor()
       await admin.goto(base+'/#/book/'+books.find(b => b.source.endsWith('.epub')).id)
       await admin.locator('.book-hero').waitFor()
       assert.equal(await preview.count(), 0)
