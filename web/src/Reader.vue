@@ -668,11 +668,14 @@ watch(() => route.params.id, () => { explorerOpen.value = false; showAds.value=f
 
 const shortcutHelp = ref<HTMLDialogElement>()
 const shortcuts = computed(() => [
-  [vertical.value ? '↑ / ↓' : '← / →', '翻页'],
+  ...(continuous.value ? [['↑ / ←', '向上滚动'], ['↓ / →', '向下滚动']]
+    : isEpub.value ? [['← / →', '翻页']]
+    : [[readingDirection.value === 'rtl' ? '↑ / →' : '↑ / ←', '上一页'],
+       [readingDirection.value === 'rtl' ? '↓ / ←' : '↓ / →', '下一页']]),
   ...(!isEpub.value ? [['Ctrl + 滚轮 / 双指', '缩放画面'], ['拖动', '平移放大的画面']] : []),
   ...(continuous.value ? [['拖动 / 滚轮', '滚动卷轴']] : []),
   ...(continuous.value && stripBook.value ? [['按住进度条上移', '左右拖动细调']] : []),
-  ...(continuous.value ? [['↑ / ↓', '滚动页面'], ['Space / PageUp / PageDown', '按屏滚动'], ['N', '切换页间距'], ['P', '切换两侧留白']] : []),
+  ...(continuous.value ? [['Space / PageUp / PageDown', '按屏滚动'], ['N', '切换页间距'], ['P', '切换两侧留白']] : []),
   ...(!continuous.value && !isEpub.value ? [['Space / PageDown / PageUp', '整页翻阅']] : []),
   ['Home / End', '首页 / 末页'],
   [isEpub.value ? 'L / R' : 'L / R / V', '切换阅读方向'],
@@ -796,16 +799,18 @@ function key(event: KeyboardEvent) {
       else return
       break
     }
+    case 'ArrowLeft':
+    case 'ArrowRight':
     case 'ArrowDown':
     case 'ArrowUp': {
-      const step = pressed === 'ArrowDown' ? 1 : -1
-      if (vertical.value) move(step, event.repeat)
-      else if (continuous.value) scrollContinuous(step < 0, event.repeat, 80)
+      const horizontal = pressed === 'ArrowLeft' || pressed === 'ArrowRight'
+      const backward = pressed === 'ArrowUp' || pressed === 'ArrowLeft'
+      if (continuous.value) scrollContinuous(backward, event.repeat, 80)
+      else if (horizontal) turnSide(backward ? -1 : 1, event.repeat)
+      else if (!isEpub.value) move(backward ? -1 : 1, event.repeat)
       else return
       break
     }
-    case 'ArrowRight': if (vertical.value) return; turnSide(1, event.repeat); break
-    case 'ArrowLeft': if (vertical.value) return; turnSide(-1, event.repeat); break
     case 'Home': goToPage(1); break
     case 'End': if (book.value) goToPage(order.value.count); break
     case 'Escape':
@@ -946,7 +951,7 @@ onUnmounted(() => {
           <label v-if="isZip">阅读画质
             <select v-if="originalScale" disabled><option>原图（原始尺寸）</option></select>
             <select v-else v-model="quality">
-              <option value="auto">自动 · {{current === 'original' ? '原图' : '省流'}}</option>
+              <option value="auto">自动</option>
               <option value="save">省流</option><option value="original">原图</option>
             </select>
           </label>

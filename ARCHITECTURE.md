@@ -6,6 +6,8 @@ Go 服务通过 HTTP 提供书库 API 和构建后的 Vue 前端，SQLite 保存
 
 `version.go` 在编译时嵌入根目录的 `VERSION`，服务启动日志和 `GET /version` 直接使用该版本。各构建入口只单独注入提交号 `revision`，镜像版本标签与 `VERSION` 保持一致。
 
+GitHub 主线由 `.github/workflows/docker.yml` 构建并验证两种架构。它在构建前和串行发布前调用只读的 `scripts/release.py`，检查主线提交、既有正式版和 `CHANGELOG.md` 中唯一的 `## X.Y.Z` 章节。只有新的主线版本发布已测镜像、附注标签和 GitHub Release；手工运行只验证构建。
+
 单库浏览由 `web/src/SeriesBrowser.vue` 经 `/api/series?mixed=true` 调用 `catalog.FilteredSeriesPage`。catalog 在写入书架索引时按相对路径维护 `shelf.loose`。纯系列库在同一读事务中用 shelf_by_kind 判断是否有散本，复用普通系列分组并返回混排总数。纯散本库默认和书名排序复用卷册分页。混合库按目录和根文件分组，series_members 供目录详情、封面、导航与 reader 批量进度共用。页面根据 bookId 决定跳转。Shelf 与 SeriesBrowser 共用 ShelfFilters、ShelfMode、ShelfScan。Users、Libraries 和 CollectionEditor 共用 AdminDialog。Collections 统一展示自动合集、手动合集和目录合集。ReadLists 管理面向外部设备的共享书单。
 
 catalog 在书架事务内用触发器更新 `shelf_totals`，首次创建时用 `shelf_by_kind` 回填。仅限定可读书库的卷册分页直接汇总各库本数，附加筛选仍共用列表条件计数。扫描和 Komga 导入用 `bookIndexWriter` 分批更新卷册，在提交前写入最后一批。

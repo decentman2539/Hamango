@@ -4605,6 +4605,12 @@ with sqlite3.connect(sys.argv[1]) as db:
     }
     if (stripZoom) {
       admin.setDefaultTimeout(4000)
+      // This case waits for idle calibration, which is deferred on slow links.
+      await admin.addInitScript(() => Object.defineProperty(navigator, 'connection', {
+        value: Object.assign(new EventTarget(), {effectiveType:'4g', downlink:20})
+      }))
+      await admin.reload()
+      await admin.locator('.shelf-ready .card').first().waitFor()
       const books = await fixtureBooks(admin,base)
       const id = title => books.find(b => b.title === title).id
       const open = title => admin.goto(base+'/#/book/'+id(title)+'/read?incognito=true')
@@ -4655,6 +4661,10 @@ with sqlite3.connect(sys.argv[1]) as db:
       await admin.mouse.wheel(0,80)
       await admin.waitForFunction(()=>document.querySelector('.reader-stage').scrollTop===80,null,{timeout:2500})
       assert.equal(await width(first),880,'普通滚轮只能滚动')
+      for (const [key, top] of [['ArrowRight',160], ['ArrowDown',240], ['ArrowLeft',160], ['ArrowUp',80]]) {
+        await admin.keyboard.press(key)
+        assert.equal(await stage.evaluate(e=>e.scrollTop),top,key+' 应小步滚动，不能跳到下一张图片')
+      }
       await admin.keyboard.press('m')
       const progress = admin.getByRole('slider',{name:'阅读进度'})
       const track = await progress.boundingBox()
@@ -4845,6 +4855,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       const help = admin.getByRole('dialog', {name:'快捷键'})
       await help.waitFor({timeout:3000})
       await help.getByText('页面缩略图', {exact:true}).waitFor()
+      assert.equal(await help.getByText('翻页', {exact:true}).count(), 0)
       assert.equal(await help.getByText('切换翻页布局', {exact:true}).count(), 0)
       await admin.keyboard.press('Escape')
       await help.waitFor({state:'hidden'})
@@ -5281,6 +5292,11 @@ with sqlite3.connect(sys.argv[1]) as db:
         }
       }
       const coverGroups = [[1], [2,3], [4], [5,6], [7], [8]]
+      await expectSpread([1])
+      await admin.keyboard.press('ArrowDown')
+      await expectSpread([2,3])
+      await admin.keyboard.press('ArrowUp')
+      await expectSpread([1])
       await walk(coverGroups, 'ArrowLeft')
       await walk([...coverGroups].reverse(), 'ArrowRight')
       await admin.keyboard.press('s')
@@ -5368,6 +5384,10 @@ replacement.replace(source)
         await admin.keyboard.press('End')
         await lastPage.evaluate(img => img.decode())
         await admin.evaluate(() => document.activeElement.blur())
+        await admin.keyboard.press(direction==='vertical' ? 'ArrowLeft' : 'ArrowUp')
+        await admin.getByAltText('第 2 页',{exact:true}).waitFor({timeout:2500})
+        await admin.keyboard.press(direction==='vertical' ? 'ArrowRight' : 'ArrowDown')
+        await lastPage.evaluate(img=>img.decode())
         await admin.keyboard.down(forward)
         const nextPrompt = admin.getByText('再按一次阅读下一本', {exact:true})
         await nextPrompt.waitFor({timeout:3000})

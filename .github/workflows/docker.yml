@@ -4,15 +4,28 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
-  release:
-    types: [published]
 
 permissions:
   contents: read
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      publish: ${{ steps.version.outputs.publish }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - run: python3 scripts/test_release.py
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release.py
+
   build:
-    if: github.event_name != 'release' || !github.event.release.prerelease
+    needs: plan
     strategy:
       fail-fast: false
       matrix:
@@ -25,7 +38,7 @@ jobs:
     timeout-minutes: 40
     env:
       ARCH: ${{ matrix.arch }}
-      RELEASE_TAG: ${{ github.event.release.tag_name }}
+      IMAGE_VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -34,16 +47,10 @@ jobs:
       - name: Build image
         run: |
           set -euo pipefail
-          version=$(cat VERSION)
-          [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo 'Invalid VERSION'; exit 1; }
-          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
-            [[ "$RELEASE_TAG" == "v$version" ]] || { echo "Expected release tag v$version"; exit 1; }
-          fi
           docker build --tag "hamango:$ARCH" \
-            --build-arg "VERSION=$version" --build-arg "REVISION=$GITHUB_SHA" \
+            --build-arg "VERSION=$IMAGE_VERSION" --build-arg "REVISION=$GITHUB_SHA" \
             --label "org.opencontainers.image.source=$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" \
             --label "org.opencontainers.image.licenses=AGPL-3.0-only" .
-          echo "IMAGE_VERSION=$version" >> "$GITHUB_ENV"
 
       - name: Verify architecture, health and version
         run: |
@@ -66,11 +73,11 @@ jobs:
           exit 1
 
       - name: Save tested image
-        if: github.event_name == 'release'
+        if: needs.plan.outputs.publish == 'true'
         run: docker save -o "$RUNNER_TEMP/hamango-$ARCH.tar" "hamango:$ARCH"
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'release'
+        if: needs.plan.outputs.publish == 'true'
         with:
           name: hamango-${{ matrix.arch }}
           path: ${{ runner.temp }}/hamango-${{ matrix.arch }}.tar
@@ -79,39 +86,66 @@ jobs:
           compression-level: 1
 
   publish:
-    needs: build
-    if: github.event_name == 'release' && !github.event.release.prerelease
+    needs: [plan, build]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.plan.outputs.publish == 'true'
+    permissions:
+      contents: write
+    concurrency: hamango-release
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+      - name: Recheck main and published releases
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/release.py
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.check.outputs.publish == 'true'
         with:
           pattern: hamango-*
           merge-multiple: true
-      - name: Publish tested images to Docker Hub
+      - name: Publish checked images and GitHub release
+        if: steps.check.outputs.publish == 'true'
         env:
           DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
+          VERSION: ${{ steps.check.outputs.version }}
         run: |
           set -euo pipefail
           : "${DOCKERHUB_USERNAME:?Set the DOCKERHUB_USERNAME variable}"
           : "${DOCKERHUB_TOKEN:?Set the DOCKERHUB_TOKEN secret}"
           image="$DOCKERHUB_USERNAME/hamango"
-          version="${RELEASE_TAG#v}"
+          version="$VERSION"
+          tag="v$version"
+          existing=false
+          if git show-ref --verify --quiet "refs/tags/$tag"; then
+            existing=true
+            [[ "$(git rev-parse "refs/tags/$tag^{commit}")" == "$GITHUB_SHA" ]] || {
+              echo "::error::$tag belongs to another commit"; exit 1
+            }
+          fi
           for arch in amd64 arm64; do
             docker load -i "hamango-$arch.tar"
+            test "$(docker image inspect --format '{{.Architecture}}' "hamango:$arch")" = "$arch"
+            test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "hamango:$arch")" = "$GITHUB_SHA"
+            test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "hamango:$arch")" = "$version"
             docker tag "hamango:$arch" "$image:$version-$arch"
           done
           printf '%s' "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
           trap 'docker logout >/dev/null' EXIT
           docker push "$image:$version-amd64"
           docker push "$image:$version-arm64"
-          tags=(-t "$image:$version")
-          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
-          if [[ "$latest" == "$RELEASE_TAG" ]]; then
-            tags+=(-t "$image:latest")
+          if [[ "$existing" == false ]]; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              tag -a "$tag" "$GITHUB_SHA" -m "Hamango $tag"
+            git push origin "refs/tags/$tag"
           fi
-          docker buildx imagetools create "${tags[@]}" "$image:$version-amd64" "$image:$version-arm64"
+          docker buildx imagetools create -t "$image:$version" -t "$image:latest" \
+            "$image:$version-amd64" "$image:$version-arm64"
           docker buildx imagetools inspect "$image:$version"
+          # A public release is the completion marker. Failed attempts can retry the same tag.
+          gh release create "$tag" --verify-tag --latest --title "Hamango $tag" --notes-file "$RUNNER_TEMP/release.md"
