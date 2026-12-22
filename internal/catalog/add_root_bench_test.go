@@ -14,7 +14,7 @@ func BenchmarkCommitAddedLibrary50k(b *testing.B) {
 	for i := 0; i < b.N; i++ {
 		name := fmt.Sprint(i)
 		source := Source{ID: fmt.Sprintf("A%07d", i+2), Name: name, Path: "/benchmark/" + name}
-		if err := lib.recordDiscoveries(nil, lib.byID, &source, "test"); err != nil {
+		if err := lib.recordDiscoveries(nil, lib.byID, &source, "test", ""); err != nil {
 			b.Fatal(err)
 		}
 	}

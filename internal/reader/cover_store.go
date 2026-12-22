@@ -11,6 +11,17 @@ import (
 	obs "hamango/internal/observability"
 )
 
+// Automatic covers have always used cache key 1. Reserve zero for a
+// pinned first page so old cropped covers cannot satisfy a manual choice.
+const pinnedFirstPage = 0
+
+func manualCoverKey(page int) int {
+	if page == 1 {
+		return pinnedFirstPage
+	}
+	return page
+}
+
 type coverKey struct {
 	id, version string
 	page        int // Saved choice (1 = automatic), before resolving hidden pages.
@@ -21,6 +32,8 @@ func (c *Covers) choice(ctx context.Context, id string) (page int, candidate int
 	err = c.catalogReads.QueryRowContext(ctx, "SELECT page,coalesce(candidate_id,0) FROM cover_choices WHERE book_id=?", id).Scan(&page, &candidate)
 	if errors.Is(err, sql.ErrNoRows) {
 		page, err = 1, nil
+	} else if err == nil && candidate == 0 {
+		page = manualCoverKey(page)
 	}
 	return
 }
@@ -111,14 +124,15 @@ func (c *Covers) cover(ctx context.Context, id, path, version string, total int,
 		}
 		// An automatic cover starting on visible page 2 must stay distinct
 		// from a user explicitly choosing that same page.
+		page = max(1, k.page)
 		if c.current != nil {
-			_, _, _, page, _ = c.current(id, k.page, 0)
+			_, _, _, page, _ = c.current(id, page, 0)
 		} else if page > total {
 			page = 1
 		}
 		var first []byte
 		var preview *[]byte
-		if page == 1 {
+		if k.page == 1 && page == 1 {
 			preview = &first
 		}
 		image, err := c.budget.thumbnail(ctx, path, page, priority, thumbnailOptions{firstPreview: preview}, nil, hooks)

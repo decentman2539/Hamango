@@ -80,24 +80,32 @@ func (a *Accounts) Unclaimed() (bool, error) {
 func validPassword(password string) bool { return len(password) >= 8 && len(password) <= 72 }
 
 func (a *Accounts) Create(email, password string, claim bool) error {
+	_, err := a.CreateWithID(email, password, claim)
+	return err
+}
+
+func (a *Accounts) CreateWithID(email, password string, claim bool) (int64, error) {
 	email = strings.ToLower(strings.TrimSpace(email))
 	addr, err := mail.ParseAddress(email)
 	if err != nil || addr.Address != email || !validPassword(password) {
-		return errors.New("邮箱或密码格式无效")
+		return 0, errors.New("邮箱或密码格式无效")
 	}
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	result, err := a.db.Exec("INSERT INTO users(email,password,admin) SELECT ?,?,? WHERE NOT ? OR NOT EXISTS(SELECT 1 FROM users)", email, hash, claim, claim)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	n, err := result.RowsAffected()
-	if n != 1 {
-		return errors.New("管理员已创建")
+	if err != nil {
+		return 0, err
 	}
-	return err
+	if n != 1 {
+		return 0, errors.New("管理员已创建")
+	}
+	return result.LastInsertId()
 }
 
 const SessionLifetime = 30 * 24 * time.Hour

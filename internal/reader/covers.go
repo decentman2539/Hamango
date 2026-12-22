@@ -28,12 +28,17 @@ import (
 )
 
 func (c *Covers) Select(id string, page, total int) error {
-	if page < 1 || page > total {
-		return errors.New("封面页码超出范围")
-	}
-	if page == 1 {
+	if page == 1 && total > 0 {
 		_, err := c.db.Exec("DELETE FROM cover_choices WHERE book_id=?", id)
 		return err
+	}
+	return c.SelectPage(id, page, total)
+}
+
+// SelectPage always pins the physical page, including the first one.
+func (c *Covers) SelectPage(id string, page, total int) error {
+	if page < 1 || page > total {
+		return errors.New("封面页码超出范围")
 	}
 	_, err := c.db.Exec(`INSERT INTO cover_choices(book_id,page) VALUES(?,?) ON CONFLICT(book_id)
  DO UPDATE SET page=excluded.page,candidate_id=NULL`, id, page)

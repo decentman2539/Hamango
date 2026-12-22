@@ -3,7 +3,7 @@ import LoadingIndicator from './LoadingIndicator.vue'
 import PageExplorer from './PageExplorer.vue'
 import PageSlider from './PageSlider.vue'
 import ComicPage from './ComicPage.vue'
-import {X, ChevronLeft, ChevronRight, SkipBack, SkipForward, Images, Keyboard, Maximize, Minimize, Settings2, EyeOff} from '@lucide/vue'
+import {X, ChevronLeft, ChevronRight, SkipBack, SkipForward, Images, BookImage, Keyboard, Maximize, Minimize, Settings2, EyeOff} from '@lucide/vue'
 import {computed,nextTick,ref,shallowRef,watch,onMounted,onUnmounted} from 'vue'
 import {onBeforeRouteLeave,onBeforeRouteUpdate,useRoute,useRouter,type RouteLocationRaw} from 'vue-router'
 import {useShelfReturn} from './shelfScroll'
@@ -19,6 +19,7 @@ import {lastStrip, type PageSize} from './stripWindow'
 import {waitForProgress,writeProgress} from './readStatus'
 import {completedScan,message,refreshCover} from './library'
 import {user} from './session'
+import {setBookCover} from './bookEdits'
 const route=useRoute(), router=useRouter()
 const {book,detail,body,isEpub,fileVersion,imageURL:physicalURL,previewURL,error,refresh}=useBookDetail()
 const showAds=ref(false)
@@ -453,6 +454,40 @@ const displayedPages = computed(() => {
   if (group.blank === 'after') return [group.first, 0]
   return [group.first]
 })
+const coverMenu = ref<HTMLElement>()
+const coverSaving = ref(false)
+const coverNotice = ref('')
+let coverTimer: number | undefined
+const coverPages = computed(() => {
+  const pages = displayedPages.value.filter(page => page > 0 && !detail.value?.adPages?.includes(order.value.physical(page)))
+  return horizontalDirection.value === 'rtl' ? pages.reverse() : pages
+})
+const canSetCover = computed(() => !coverSaving.value && !pageFailed.value && !orientationFailed.value &&
+  coverPages.value.length > 0 && displayedPage.value === imageURL(activeSpread.value?.last ?? n.value))
+function clearCoverNotice() {
+  window.clearTimeout(coverTimer)
+  coverNotice.value = ''
+}
+watch(() => book.value?.id, clearCoverNotice)
+onUnmounted(clearCoverNotice)
+async function useCover(page: number) {
+  const current = book.value
+  if (!current || !canSetCover.value || !coverPages.value.includes(page)) return
+  coverMenu.value?.hidePopover()
+  clearCoverNotice()
+  coverSaving.value = true
+  try {
+    await setBookCover(current, order.value.physical(page), detail.value?.fileVersion)
+    if (!viewport.value || current.id !== book.value?.id) return
+    coverNotice.value = '已将第 ' + page + ' 页设为封面'
+    coverTimer = window.setTimeout(clearCoverNotice, 2200)
+  } catch (e) {
+    if (viewport.value && current.id === book.value?.id)
+      message.value = e instanceof Error && !(e instanceof TypeError) ? e.message : '封面保存失败，请重试'
+  } finally {
+    coverSaving.value = false
+  }
+}
 const scaleOptions = [
   {value:'screen', label:'适应屏幕'}, {value:'width', label:'适应宽度'}, {value:'height', label:'适应高度'}, {value:'original', label:'原始尺寸'}
 ] as const
@@ -900,7 +935,8 @@ onUnmounted(() => {
         :prefetch="!doublePage && !isPDF && prefetch && visible && !explorerOpen && (!limited || !!qualityQuery(next))"
         @load="record()" @error="pageFailed=true"/>
     </div>
-    <p v-if="stripNotice" class="reader-toast" role="status">识别到条漫，已临时切换为竖向滚动</p>
+    <p v-if="coverNotice" class="reader-toast" role="status">{{coverNotice}}</p>
+    <p v-else-if="stripNotice" class="reader-toast" role="status">识别到条漫，已临时切换为竖向滚动</p>
     <p v-if="boundaryBook" class="reader-message boundary-prompt" role="status">{{boundaryBook === 'next' ? '再按一次阅读下一本' : '再按一次阅读上一本'}}</p>
     <dialog ref="shortcutHelp" class="page-explorer" aria-label="快捷键">
       <header>
@@ -933,6 +969,19 @@ onUnmounted(() => {
         <div class="actions">
           <EpubContents v-if="ready && isEpub" :key="book.id" :src="'/api/books/'+book.id+'/contents?v='+fileVersion" :page="n" :fragment="anchorTarget?.fragment" @jump="jumpToEntry"/>
           <button v-if="canRender && !isEpub" aria-keyshortcuts="T" title="页面缩略图 (T)" @click="toggleExplorer" aria-label="缩略图"><Images :size="18"/></button>
+          <template v-if="user?.admin && canRender && !isEpub">
+            <button aria-label="设为封面" :disabled="!canSetCover" :aria-busy="coverSaving"
+              :title="coverPages.length ? '设为封面' : '广告页不能设为封面'"
+              :popovertarget="coverPages.length > 1 ? 'cover-pages' : undefined"
+              @click="coverPages.length === 1 && useCover(coverPages[0]!)">
+              <BookImage :size="18"/>
+            </button>
+            <div v-if="coverPages.length > 1" ref="coverMenu" id="cover-pages" popover aria-label="选择封面页" @keydown.stop>
+              <button v-for="(page, index) in coverPages" :key="page" :disabled="!canSetCover" @click="useCover(page)">
+                {{index ? '右页' : '左页'}} · 第 {{page}} 页
+              </button>
+            </div>
+          </template>
           <button aria-keyshortcuts="H" title="快捷键 (H)" @click="shortcutHelp?.showModal()" aria-label="快捷键"><Keyboard :size="18"/></button>
           <button aria-keyshortcuts="F" :title="fullscreenMode ? '退出全屏 (F)' : '全屏 (F)'" @click="fullscreen" :aria-label="fullscreenMode ? '退出全屏' : '全屏'"><component :is="fullscreenMode ? Minimize : Maximize" :size="18"/></button>
           <button ref="settingsButton" :aria-expanded="settings" aria-keyshortcuts="S" title="阅读设置 (S)" @click="toggleSettings" aria-label="阅读设置"><Settings2 :size="18"/></button>
@@ -1043,6 +1092,10 @@ onUnmounted(() => {
 .reader-top,.reader-bottom,.reader-options,.reader-message{position:absolute;background:var(--bg-surface)}
 .reader-top{inset:0 0 auto;gap:8px}
 .reader-top .actions {gap:4px}
+#cover-pages {position:fixed;inset:var(--toolbar-inset) 10px auto auto;margin:0;padding:5px;color:var(--text-primary);background:var(--bg-surface);border:1px solid var(--border-strong);border-radius:var(--radius-md);box-shadow:var(--shadow-lg)}
+#cover-pages:popover-open {display:flex;gap:4px}
+#cover-pages button {min-height:40px}
+.reader-top .actions > button[aria-busy=true] {color:var(--accent)}
 .reader-top .actions > button {padding:0;width:40px;height:40px;background:transparent;border-color:transparent}
 .reader-top .actions > button:is(:hover,[aria-expanded=true]) {color:var(--accent);background:var(--accent-soft)}
 .reader-bottom {justify-content:center;padding:8px;border-top:1px solid var(--border-subtle)}

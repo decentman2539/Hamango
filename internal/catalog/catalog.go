@@ -123,7 +123,9 @@ func OpenWithReader(root string, db, reads *sql.DB) (*Library, error) {
 	if err := initializeShelf(db); err != nil {
 		return nil, err
 	}
-	_, err = db.Exec(analysisSchema + "CREATE TABLE IF NOT EXISTS discovery(book_id TEXT PRIMARY KEY, added INTEGER NOT NULL) WITHOUT ROWID; " +
+	_, err = db.Exec(analysisSchema +
+		"CREATE TABLE IF NOT EXISTS removed_books(book_id TEXT PRIMARY KEY) WITHOUT ROWID; " +
+		"CREATE TABLE IF NOT EXISTS discovery(book_id TEXT PRIMARY KEY, added INTEGER NOT NULL) WITHOUT ROWID; " +
 		"CREATE INDEX IF NOT EXISTS discovery_recent ON discovery(added DESC); " +
 		"CREATE TABLE IF NOT EXISTS metadata_edits(book_id TEXT PRIMARY KEY,fields TEXT NOT NULL) WITHOUT ROWID")
 	if err != nil {
@@ -263,15 +265,34 @@ func inScanDirectories(path string, directories []string) bool {
 	return false
 }
 
-func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource *Source, scoped bool, validate func([]Book) error, update func(scan.Progress), directories ...string) (report scan.Report, resultErr error) {
+type scanTarget struct {
+	restoreID string
+	validate  func([]Book) error
+}
+
+func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource *Source, scoped bool, target *scanTarget, update func(scan.Progress), directories ...string) (report scan.Report, resultErr error) {
 	started := time.Now()
 	report = scan.Report{RunID: strconv.FormatInt(started.UnixNano(), 36), Errors: []string{}, OpenReasons: make(map[string]int)}
 	defer func() {
 		obs.Event(context.Background(), "scan.catalog", started, resultErr, slog.String("run_id", report.RunID), slog.Int("libraries", len(sources)), slog.Int("books", report.Books), slog.Int("opened", report.Opened), slog.Int("warnings", len(report.Errors)))
 	}()
 	var edits map[string]MetadataEdit
+	var excluded map[volumePath]string
+	var restoreID string
+	if target != nil {
+		restoreID = target.restoreID
+	}
 	if newSource == nil {
-		var err error
+		removed, err := lib.RemovedBooks(context.Background(), "")
+		if err != nil {
+			return report, err
+		}
+		if len(removed) > 0 {
+			excluded = make(map[volumePath]string, len(removed))
+			for _, item := range removed {
+				excluded[volumePath{item.LibraryID, item.Source}] = item.ID
+			}
+		}
 		edits, err = lib.readEdits()
 		if err != nil {
 			return report, err
@@ -381,9 +402,15 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 			continue
 		}
 		readableSource = true
+		if len(excluded) > 0 {
+			files = slices.DeleteFunc(files, func(f scan.File) bool {
+				id := excluded[volumePath{source.ID, f.Relative}]
+				return id != "" && id != restoreID
+			})
+		}
 		// A complete scan of one root can reuse the published snapshot.
 		// Imports still need validation, even when the file list matches.
-		if !force && newSource == nil && validate == nil && len(directories) == 0 && len(sources) == 1 &&
+		if !force && newSource == nil && target == nil && len(directories) == 0 && len(sources) == 1 &&
 			lib.documents != nil && lib.restoredIndex == nil && len(lib.invalidZIP) == len(invalidZIP) &&
 			len(files) == previousCounts[source.ID] && (scoped || len(files) == len(lib.books)) && lib.matchesScan(source, files, edits) {
 			report.Books = len(files)
@@ -436,6 +463,9 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 				book = lib.books[index]
 			}
 			id := book.ID
+			if restoreID != "" && excluded[volumePath{source.ID, file.Relative}] == restoreID {
+				id = restoreID
+			}
 			path := filepath.Join(source.Path, file.Relative)
 			file.Modified = file.Modified.UTC()
 			previous, wasInvalid := lib.invalidZIP[path]
@@ -585,12 +615,12 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 	for i, b := range books {
 		byID[b.ID] = i + offset
 	}
-	if validate != nil {
-		if err := validate(books); err != nil {
+	if target != nil {
+		if err := target.validate(books); err != nil {
 			return report, err
 		}
 	}
-	if err := lib.recordDiscoveries(books, byID, newSource, report.RunID); err != nil {
+	if err := lib.recordDiscoveries(books, byID, newSource, report.RunID, restoreID); err != nil {
 		return report, err
 	}
 	if newSource != nil {
@@ -624,7 +654,7 @@ func (lib *Library) publishInitialCheckpoint(books []Book, edits map[string]Meta
 	for i := range books {
 		byID[books[i].ID] = i
 	}
-	if err := lib.recordDiscoveries(added, byID, nil, runID); err != nil {
+	if err := lib.recordDiscoveries(added, byID, nil, runID, ""); err != nil {
 		return err
 	}
 	// Only the unpublished suffix is ever written by this scan.
@@ -860,7 +890,7 @@ func (w *scanWrite) exec(tx *sql.Tx, args ...any) (sql.Result, error) {
 	return w.stmt.Exec(args...)
 }
 
-func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSource *Source, runID string) (resultErr error) {
+func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSource *Source, runID, restoreID string) (resultErr error) {
 	started := time.Now()
 	indexed, removed := 0, 0
 	defer func() {
@@ -874,6 +904,11 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 	// First-scan checkpoints contain only the new suffix, with fresh IDs.
 	if len(books) == len(byID) {
 		if err := restoreAds(tx, books, byID); err != nil {
+			return err
+		}
+	}
+	if restoreID != "" {
+		if _, err := tx.Exec("DELETE FROM removed_books WHERE book_id=?", restoreID); err != nil {
 			return err
 		}
 	}
@@ -891,10 +926,7 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 	for id := range previousIDs {
 		if _, exists := byID[id]; !exists {
 			removed++
-			if _, err := tx.Exec("DELETE FROM shelf WHERE id=?", id); err != nil {
-				return err
-			}
-			if _, err := tx.Exec("DELETE FROM archive_analysis WHERE book_id=?", id); err != nil {
+			if err := removeOnlineBook(tx, id); err != nil {
 				return err
 			}
 		}

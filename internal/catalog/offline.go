@@ -101,7 +101,7 @@ func offlineVolumeIDs(ctx context.Context, db offlineQuery, library string) ([]s
 		return nil, ErrOfflineLibrary
 	}
 	rows, err := db.QueryContext(ctx, `SELECT id,source FROM volume_identity v WHERE library_id=?
- AND NOT EXISTS(SELECT 1 FROM shelf WHERE id=v.id) ORDER BY v.id`, library)
+ AND NOT EXISTS(SELECT 1 FROM shelf WHERE id=v.id) AND NOT EXISTS(SELECT 1 FROM removed_books WHERE book_id=v.id) ORDER BY v.id`, library)
 	if err != nil {
 		return nil, err
 	}

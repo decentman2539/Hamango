@@ -168,7 +168,8 @@ func (lib *Library) assignIdentities(books []Book, edits map[string]MetadataEdit
 func (lib *Library) matchVolumeIdentities(books []Book, edits map[string]MetadataEdit, source *Source, firstChanged int) error {
 	query := "SELECT id,library_id,source,digest FROM volume_identity"
 	var args []any
-	var filters []string
+	// A duplicate elsewhere must not borrow a deliberately removed identity.
+	filters := []string{"id NOT IN (SELECT book_id FROM removed_books)"}
 	// A small change only needs history for its candidate contents. For a
 	// bulk import use one scan instead of building an unbounded IN clause.
 	const maxDigests = 64
@@ -190,9 +191,7 @@ func (lib *Library) matchVolumeIdentities(books []Book, edits map[string]Metadat
 		filters = append(filters, "library_id=?")
 		args = append(args, source.ID)
 	}
-	if len(filters) > 0 {
-		query += " WHERE " + strings.Join(filters, " AND ")
-	}
+	query += " WHERE " + strings.Join(filters, " AND ")
 	rows, err := lib.db.Query(query, args...)
 	if err != nil {
 		return err
@@ -226,7 +225,9 @@ func (lib *Library) matchVolumeIdentities(books []Book, edits map[string]Metadat
 	newContent := map[volumeContent][]int{}
 	for i := range books {
 		b := &books[i]
-		if old, exists := lib.byID[b.ID]; exists && lib.books[old].digest == b.digest {
+		// New discoveries have no ID. A reserved ID is supplied only when
+		// restoring the original path, even if the file was replaced in place.
+		if old, exists := lib.byID[b.ID]; b.ID != "" && (!exists || lib.books[old].digest == b.digest) {
 			assign(i, b.ID)
 			continue
 		}

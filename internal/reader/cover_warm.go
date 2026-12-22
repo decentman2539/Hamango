@@ -165,7 +165,10 @@ func (c *Covers) skipReady(ctx context.Context, ids map[string]struct{}) error {
 		if _, ok := ids[id]; !ok {
 			continue
 		}
-		want := max(1, selected[id])
+		want := 1
+		if manual, ok := selected[id]; ok {
+			want = manualCoverKey(manual)
+		}
 		path, stamp, _, physical, _ := c.current(id, want, 0)
 		if want == page && version == coverVersion(path, stamp) && (first || !needsFirstPreview(page, physical, version)) {
 			delete(ids, id)

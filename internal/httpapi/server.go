@@ -37,6 +37,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 }
 
 func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts, progress *reader.Progress, lists *catalog.ReadLists, collections *catalog.Collections, jobs *scan.Jobs, covers *reader.Covers) {
+	registerManagement(mux, lib, accounts)
 	registerBookNavigation(mux, lib, tags)
 	registerShelf(mux, lib, tags)
 	registerMihonBrowserLinks(mux)
@@ -491,7 +492,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			book, err = lib.SetMetadata(id, edit)
 		}
 		if err != nil {
-			http.Error(w, "无法保存元数据，请检查书名", 400)
+			http.Error(w, "无法保存元数据，请检查字段和日期", 400)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")

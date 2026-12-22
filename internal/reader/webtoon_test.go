@@ -141,6 +141,16 @@ func TestStripCoverAndPreview(t *testing.T) {
 				if tc.want != tc.heights[0] && !InspectStrip(ctx, path, len(pages), pages) {
 					t.Fatal("cover and reader disagree on strip classification")
 				}
+				if err := c.SelectPage("book", 1, len(pages)); err != nil {
+					t.Fatal(err)
+				}
+				data, err = c.Image(ctx, "book", path, "v", len(pages))
+				check(data, err, tc.heights[0])
+				if err := c.Select("book", 1, len(pages)); err != nil {
+					t.Fatal(err)
+				}
+				data, err = c.Image(ctx, "book", path, "v", len(pages))
+				check(data, err, tc.want)
 				if err := c.Select("book", 3, len(tc.heights)); err != nil {
 					t.Fatal(err)
 				}

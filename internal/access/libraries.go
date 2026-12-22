@@ -30,8 +30,19 @@ func readPermissions(db *sql.DB, user int64) (map[string]bool, error) {
 	return permissions, rows.Err()
 }
 
+const readerQuery = "SELECT id,email,download,disabled FROM users WHERE admin=0"
+
+func (a *Accounts) Reader(id int64) (User, error) {
+	var u User
+	err := a.db.QueryRow(readerQuery+" AND id=?", id).Scan(&u.ID, &u.Email, &u.Download, &u.Disabled)
+	if err == nil {
+		u.Permissions, err = a.permissions(id)
+	}
+	return u, err
+}
+
 func (a *Accounts) Readers() ([]User, error) {
-	rows, err := a.db.Query("SELECT id,email,download,disabled FROM users WHERE admin=0 ORDER BY email")
+	rows, err := a.db.Query(readerQuery + " ORDER BY email")
 	if err != nil {
 		return nil, err
 	}

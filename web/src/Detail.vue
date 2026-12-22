@@ -266,7 +266,7 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
               <BookMetadata ref="metadataEditor" :book="book" @saved="afterEdit"/>
               <BookTagEditor ref="tagEditor" :book="book" @saved="afterEdit"/>
               <div class="actions cover-actions">
-                <CoverPicker :book="book" :order="body"/>
+                <CoverPicker :book="book" :order="body" :version="detail?.fileVersion"/>
                 <SeriesCoverButton v-if="!isStandalone(book)" :library="book.libraryId" :series="book.series" :book-id="book.id"/>
               </div>
             </div>

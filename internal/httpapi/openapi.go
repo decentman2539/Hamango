@@ -25,7 +25,7 @@ var nativeSpec = sync.OnceValue(func() specContent {
 	describeAdministration(paths)
 	doc := object{
 		"openapi": "3.0.3",
-		"info":    object{"title": "Hamango API", "version": "1.0.1", "description": "原生接口。分页从 1 开始，书卡列表默认每页 24 条，支持 pageSize 的接口可按需调整；正文列表每页 24 条。读取范围由当前账号决定。多值筛选重复传参。"},
+		"info":    object{"title": "Hamango API", "version": "1.2.0", "description": "原生接口。分页从 1 开始，书卡列表默认每页 24 条，支持 pageSize 的接口可按需调整；正文列表每页 24 条。读取范围由当前账号决定。多值筛选重复传参。"},
 		"components": object{"securitySchemes": object{
 			"apiKey":  object{"type": "apiKey", "in": "header", "name": "X-API-Key"},
 			"session": object{"type": "apiKey", "in": "cookie", "name": sessionCookieName},
@@ -77,7 +77,11 @@ type apiPaths struct {
 }
 
 func (op object) example(value any) {
-	response := op["responses"].(object)["200"].(object)
+	op.responseExample("200", value)
+}
+
+func (op object) responseExample(status string, value any) {
+	response := op["responses"].(object)[status].(object)
 	response["content"] = object{"application/json": object{"example": value, "schema": exampleSchema(value)}}
 }
 
@@ -149,11 +153,13 @@ func pathParam(path, name string) parameter {
 }
 
 var queryDescriptions = map[string]string{
-	"pages":    "用逗号分隔 1～64 个严格递增的原文件页码，从 1 开始，不可重复或越界。省略则返回全卷",
-	"other":    "另一本可读卷册的 ID，须与路径中的卷册不同",
-	"reader":   "1 附加条漫尺寸识别结果 webtoon",
-	"pageSize": "每页条数，1–" + strconv.Itoa(maxGridSize) + "，默认 " + strconv.Itoa(defaultGridSize) + "。连续翻页时保持此值一致",
-	"keyId":    "本人的密钥编号，可查询已撤销的密钥，默认全部", "before": "上一页返回的 next，读取更早的记录",
+	"exact":       "true 固定原页，选第 1 页时不裁切、不自动顺延。默认 false",
+	"fileVersion": "可传卷册详情返回的文件版本，已变化则返回 409",
+	"pages":       "用逗号分隔 1～64 个严格递增的原文件页码，从 1 开始，不可重复或越界。省略则返回全卷",
+	"other":       "另一本可读卷册的 ID，须与路径中的卷册不同",
+	"reader":      "1 附加条漫尺寸识别结果 webtoon",
+	"pageSize":    "每页条数，1–" + strconv.Itoa(maxGridSize) + "，默认 " + strconv.Itoa(defaultGridSize) + "。连续翻页时保持此值一致",
+	"keyId":       "本人的密钥编号，可查询已撤销的密钥，默认全部", "before": "上一页返回的 next，读取更早的记录",
 	"jobId": "扫描任务编号，省略时查询最新任务",
 	"from":  "起始 Unix 毫秒，含该时刻。须与 until 一起使用，最多 25 小时", "until": "结束 Unix 毫秒，不含该时刻。须与 from 一起使用",
 	"window":    "30m 最近 30 个自然分钟，24h 最近 24 个自然小时，含当前时段。默认 30m，与 from、until 互斥",
@@ -181,7 +187,7 @@ func queryParam(token string) parameter {
 		schema = object{"type": "integer", "minimum": 1, "maximum": maxGridSize, "default": defaultGridSize}
 	case "page", "limit", "revision", "readList", "collection", "excludeList":
 		schema = object{"type": "integer", "minimum": 1}
-	case "location", "recorded", "mixed", "available", "complete", "retryFailed":
+	case "exact", "location", "recorded", "mixed", "available", "complete", "retryFailed":
 		schema = object{"type": "boolean"}
 	}
 	if repeated {
@@ -255,7 +261,7 @@ func (g apiGroup) add(route, access, title, query string, body any, status int, 
 	if strings.Contains(path, "{") {
 		responses["404"] = object{"description": "资源不存在或不可见"}
 	}
-	if method == "GET" && (path == "/api/tasks" || path == "/api/admin/dashboard" || path == "/api/openapi.json") {
+	if method == "GET" && (path == "/api/tasks" || path == "/api/admin/dashboard" || path == "/api/openapi.json" || path == "/api/libraries/{id}/removed") {
 		responses["406"] = object{"description": "不接受 gzip 或 identity 编码"}
 	}
 	if method == "GET" && (path == "/api/books" || path == "/api/series" || strings.HasSuffix(path, "/pages/{page}")) {
@@ -263,7 +269,7 @@ func (g apiGroup) add(route, access, title, query string, body any, status int, 
 	}
 	responses["500"] = object{"description": "服务处理失败，可用 X-Request-ID 排查"}
 	response := object{"description": result}
-	if status != 204 && path != "/api/users" {
+	if status != 204 {
 		media := "application/json"
 		schema := object{}
 		if kind, description, ok := strings.Cut(result, " | "); ok {

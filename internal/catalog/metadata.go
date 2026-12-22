@@ -39,6 +39,10 @@ func (book *Book) apply(edit MetadataEdit) {
 		book.SourceMetadata.Fields.overlay(&info)
 	}
 	edit.overlay(&info)
+	if strings.TrimSpace(info.Title) == "" {
+		name := filepath.Base(book.Source)
+		info.Title = strings.TrimSuffix(name, filepath.Ext(name))
+	}
 	book.ComicInfo = info
 	book.Edits = edit
 }
@@ -128,8 +132,9 @@ func (lib *Library) updateMetadata(id string, change func(MetadataEdit) (Metadat
 	if err != nil {
 		return Book{}, err
 	}
-	if edit.Title != nil && strings.TrimSpace(*edit.Title) == "" {
-		return Book{}, errors.New("书名不能为空")
+	if edit.Title != nil {
+		title := strings.TrimSpace(*edit.Title)
+		edit.Title = &title
 	}
 	if edit.ReleaseDate != nil && *edit.ReleaseDate != "" {
 		if date, err := time.Parse(time.DateOnly, *edit.ReleaseDate); err != nil || date.Year() < 1 {
@@ -163,6 +168,9 @@ func (lib *Library) updateMetadata(id string, change func(MetadataEdit) (Metadat
 	lib.mu.Lock()
 	defer lib.mu.Unlock()
 	old := &lib.books[lib.byID[id]]
+	if old.Title != book.Title {
+		lib.version = strconv.FormatInt(time.Now().UnixNano(), 36)
+	}
 	changed := recommendationFields(old) != recommendationFields(&book)
 	lib.bookPayloadBytes += book.Edits.payloadBytes() - old.Edits.payloadBytes()
 	*old = book
@@ -277,7 +285,7 @@ func (lib *Library) refreshIndexedBooks(id string, analyze bool) (scan.Report, e
 			report.Errors = append(report.Errors, fmt.Sprintf("%s: %v", book.Source, err))
 		}
 	}
-	if err := lib.recordDiscoveries(books, lib.byID, nil, report.RunID); err != nil {
+	if err := lib.recordDiscoveries(books, lib.byID, nil, report.RunID, ""); err != nil {
 		return report, err
 	}
 	lib.publishBooks(books, lib.byID, false)

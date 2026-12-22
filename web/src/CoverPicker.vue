@@ -4,9 +4,10 @@ import RenderedImage from './RenderedImage.vue'
 import {computed, nextTick, ref, watch} from 'vue'
 import {coverURL,refreshCover,type Book} from './library'
 
+import {setBookCover} from './bookEdits'
 import type {pageOrder} from './bookDetail'
 
-const props = defineProps<{book:Book;order:ReturnType<typeof pageOrder>}>()
+const props = defineProps<{book:Book;version?:string;order:ReturnType<typeof pageOrder>}>()
 const editing = ref(false)
 const chooseButton = ref<HTMLButtonElement>()
 const pageInput = ref<HTMLInputElement>()
@@ -67,34 +68,25 @@ async function closeEditor() {
 
 async function save() {
   if (saving.value || !preview.value || previewState.value !== 'ready') return
-  await writeCover('PUT', JSON.stringify(props.order.physical(page.value)))
+  await writeCover(props.order.physical(page.value))
 }
 
 function upload(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (file) void writeCover('POST', file)
+  if (file) void writeCover(file)
 }
 
-async function writeCover(method: 'PUT' | 'POST', body: string | File) {
+async function writeCover(selection: number | File | 'auto') {
   if (saving.value) return
   saving.value = true
   error.value = ''
   try {
-    const response = await fetch('/api/books/'+props.book.id+'/cover', {
-      method,
-      headers: {'Content-Type': method === 'PUT' ? 'application/json' : 'application/octet-stream'},
-      body,
-    })
-    if (!response.ok) {
-      error.value = response.status < 500 ? (await response.text()).trim() : '封面保存失败，请重试'
-      return
-    }
-    refreshCover(props.book)
+    await setBookCover(props.book, selection, props.version)
     await closeEditor()
-  } catch {
-    error.value = '封面保存失败，请重试'
+  } catch (e) {
+    error.value = e instanceof Error && !(e instanceof TypeError) ? e.message : '封面保存失败，请重试'
   } finally {
     saving.value = false
   }
@@ -111,7 +103,7 @@ async function writeCover(method: 'PUT' | 'POST', body: string | File) {
     <label>上传封面 <input class="cover-upload" type="file" accept="image/jpeg,image/png,image/webp,image/gif" :disabled="saving" @change="upload"></label>
     <CoverCandidateList :candidates="candidates" :busy="saving" :image-url="id => candidateURL+'/'+id"
       image-label="上传封面" @change="changeCandidate"/>
-    <button type="button" :disabled="saving" @click="writeCover('PUT', '1')">恢复默认封面</button>
+    <button type="button" :disabled="saving" @click="writeCover('auto')">恢复默认封面</button>
     <p v-if="error" role="alert">{{error}}</p>
   </form>
 </template>

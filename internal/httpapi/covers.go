@@ -169,16 +169,32 @@ func registerCovers(mux routes, lib *catalog.Library, covers *reader.Covers, che
 			return
 		}
 		var page int
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 256)).Decode(&page) != nil || page < 1 || page > book.Pages {
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 256))
+		q := r.URL.Query()
+		exact := q.Get("exact") == "true"
+		if len(q["exact"]) > 1 || len(q["fileVersion"]) > 1 || (q.Has("exact") && !exact && q.Get("exact") != "false") {
+			http.Error(w, "无效的封面参数", 400)
+			return
+		}
+		if decoder.Decode(&page) != nil || decoder.Decode(new(any)) != io.EOF || page < 1 || page > book.Pages {
 			http.Error(w, "无效页码", 400)
 			return
 		}
-		// 1 clears the manual choice. The default resolves to the first body page.
-		if page != 1 && book.IsAd(page) {
+		if q.Has("fileVersion") && q.Get("fileVersion") != book.FileVersion() {
+			http.Error(w, "文件已更新，请刷新后重新选页", 409)
+			return
+		}
+		// Without exact, page 1 restores the automatic choice for existing clients.
+		if (exact || page != 1) && book.IsAd(page) {
 			http.Error(w, "广告页不能用作封面，请重新选择", 400)
 			return
 		}
-		if err := covers.Select(book.ID, page, book.Pages); err != nil {
+		selectCover := covers.Select
+		if exact {
+			selectCover = covers.SelectPage
+		}
+		obs.Note(r.Context(), slog.String("book_id", book.ID), slog.Int("page", page), slog.Bool("exact", exact))
+		if err := selectCover(book.ID, page, book.Pages); err != nil {
 			obs.Fail(w, err, "无法保存封面", 500)
 			return
 		}

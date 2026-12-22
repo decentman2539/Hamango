@@ -92,10 +92,11 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/httpapi/book_navigation.go`、`shelf.go` | 正文页、同卷版本、书架与阅读历史的分页输出 | 调用 catalog 的 BodyPages、Editions、Shelf 和 ReadingCards。版本和推荐复用可读范围内的聚簇，元数据展开仅批量查当页标签。按路径查询由 shelfSelection 从 volume_identity 的库号和路径索引查在线书架，标签仅筛选命中卷册。HTTP 逐卷核对查询时的路径与 Library.Lookup。 |
 | `web/src/Users.vue`、`ReaderLibrarySelect.vue`、`internal/access/libraries.go` | 读者书库权限与可搜索的多选下拉框 | Users 计算授权差量，经 httpapi 的 PATCH 一次提交。access 在单次事务中验证读者和每个库号并写入。管理员固定拥有全部权限。 |
 | `internal/access/` | 用户身份、停用状态和可访问的书库范围 | 鉴权入口统一检查会话和密钥。Users 通过 httpapi 的管理员路由停用、恢复或删除读者；DeleteReader 负责事务，reader 和 catalog 分别清除个人进度与标记。 |
+| `internal/httpapi/management.go`、`internal/catalog/remove_book.go` | 单条书库与读者查询、卷册移出与恢复 | httpapi 校验权限，查询 access 和 catalog。catalog 用 removed_books 保留原 ID，按 volume_identity 的库和路径跳过扫描。恢复复用导入校验，在写入书架的事务中解除移出标记。 |
 | `internal/httpapi/`、`cmd/<命令>/` | HTTP 参数、响应与错误映射，程序装配和命令行参数 | 把请求交给业务包。基准命令直接调用被测查询，另测 HTTP 开销 |
 | `web/` | 书架、筛选 URL、浏览器列表缓存与滚动恢复 | 页面共享筛选状态和 API 调用入口，按用户和书库隔离缓存 |
 | `web/src/MixedSearch.vue`、`shelfFilters.ts` | 顶栏和合集搜索共用输入草稿、键盘操作与标签联想。路由保存已提交的文本、包含和排除项 | ShelfFilters 与顶栏共用标签范围、选中规则和候选请求。Shelf、SeriesBrowser 和 Search 共用筛选参数，catalog 在分页前取交集。 |
-| `web/src/bookEdits.ts` | 发送卷册标签、元数据和广告页修改，等待书目写入完成 | 详情按卷等待。首页和书单成员通过同一入口等待书目与阅读进度，进度写入由 readStatus.ts 管理 |
+| `web/src/bookEdits.ts` | 发送卷册标签、元数据、封面和广告页修改，等待书目写入完成 | BookMetadata 提交 title，catalog 在 metadata.go 统一解析漫画名和文件名。Reader 与 CoverPicker 通过 setBookCover 提交原页码，reader 区分手选首页与自动封面。详情按卷等待，首页和书单同时等待 readStatus.ts 的进度写入。 |
 | `web/src/nearbyCover.ts`、`internal/reader/covers.go`、`cover_layout.go` | 邻近书卡的封面加载、按显示尺寸选图 | 书架、推荐、搜索、历史及书单共用。reader 在方向校正后的缩小图上裁切双开首页或识别展开书衣的折口和书脊，内页缩略图保留完整画面。HTTP 鉴权后通过 writeCover 交付系列和卷册封面，Covers.BookCard 读取持久化小图，独立上传的系列图按内容在内存缓存。第一页和选页共用 pageThumbnail，按实时文件版本查 FirstPreview，再回退到滚动缓存。 |
 | `web/src/LoadingIndicator.vue` | 页面和局部等待的 Logo 动画、减少动态效果和无障碍状态 | 书架、详情、阅读器、管理及选择器按各自加载状态调用。单张图片由 nearbyCover 的 vImagePlaceholder 提供占位，完成或失败后移除 |
 

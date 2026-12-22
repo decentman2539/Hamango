@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -152,6 +153,49 @@ func TestLibraryPaths(t *testing.T) {
 		}
 		return page.Items
 	}
+	t.Run("management", func(t *testing.T) {
+		call(t, 0, "POST", "/api/users", "{}", 401)
+		call(t, 2, "POST", "/api/users", "{}", 403)
+		var created struct{ ID int64 }
+		resp := call(t, 1, "POST", "/api/users", `{"email":"added@example.test","password":"test-password"}`, 201)
+		if err := json.Unmarshal(resp, &created); err != nil || created.ID < 3 {
+			t.Fatalf("created: %s %v", resp, err)
+		}
+		userURL := "/api/readers/" + strconv.FormatInt(created.ID, 10)
+		call(t, 2, "GET", userURL, "", 403)
+		call(t, 1, "GET", "/api/readers/1", "", 404)
+		call(t, 1, "PUT", userURL+"/disabled", "true", 204)
+		var user access.User
+		if err := json.Unmarshal(call(t, 1, "GET", userURL, "", 200), &user); err != nil || !user.Disabled || user.Email != "added@example.test" || !user.CanRead(library) {
+			t.Fatal("reader detail", user, err)
+		}
+		call(t, 1, "DELETE", userURL, "", 204)
+		call(t, 1, "GET", userURL, "", 404)
+		libraryURL := "/api/libraries/" + other.ID
+		call(t, 2, "GET", libraryURL, "", 404)
+		call(t, 1, "GET", libraryURL, "", 200)
+		var id string
+		for _, b := range lib.List() {
+			if b.LibraryID == other.ID {
+				id = b.ID
+			}
+		}
+		bookURL := "/api/books/" + id
+		call(t, 2, "DELETE", bookURL, "", 403)
+		call(t, 1, "PUT", bookURL+"/progress", "4", 204)
+		call(t, 1, "DELETE", bookURL, "", 204)
+		call(t, 1, "GET", bookURL, "", 404)
+		call(t, 2, "GET", libraryURL+"/removed", "", 403)
+		if !bytes.Contains(call(t, 1, "GET", libraryURL+"/removed", "", 200), []byte(id)) {
+			t.Fatal("missing removed book")
+		}
+		call(t, 2, "POST", bookURL+"/restore", "", 403)
+		call(t, 1, "POST", bookURL+"/restore", "", 200)
+		if got := strings.TrimSpace(string(call(t, 1, "GET", bookURL+"/progress", "", 200))); got != "4" {
+			t.Fatal("lost progress", got)
+		}
+		call(t, 1, "POST", bookURL+"/restore", "", 404)
+	})
 	t.Run("exact", func(t *testing.T) {
 		var id string
 		for _, book := range lib.List() {

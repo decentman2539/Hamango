@@ -99,7 +99,11 @@ func registerAccountRoutes(mux routes, app http.Handler, accounts *access.Accoun
 		mux.HandleFunc("POST /api/"+action, func(w http.ResponseWriter, r *http.Request) {
 			if action == "users" {
 				u, err := requestUser(accounts, r)
-				if err != nil || !u.Admin {
+				if err != nil {
+					http.Error(w, "请登录", 401)
+					return
+				}
+				if !u.Admin {
 					http.Error(w, "需要管理员权限", 403)
 					return
 				}
@@ -120,12 +124,15 @@ func registerAccountRoutes(mux routes, app http.Handler, accounts *access.Accoun
 				return
 			}
 			if action != "login" {
-				if err := accounts.Create(credentials.Email, credentials.Password, action == "claim"); err != nil {
+				id, err := accounts.CreateWithID(credentials.Email, credentials.Password, action == "claim")
+				if err != nil {
 					http.Error(w, "邮箱或密码无效，或账号已存在", 400)
 					return
 				}
 				if action == "users" {
+					w.Header().Set("Content-Type", "application/json")
 					w.WriteHeader(201)
+					encodeJSON(w, map[string]int64{"id": id})
 					return
 				}
 			}
