@@ -22,7 +22,7 @@ steps:
       - go test -tags nodynamic ./internal/archive ./internal/reader
       - sh scripts/native-go.sh vet ./...
       - mkdir -p .local
-      - CGO_ENABLED=1 sh scripts/native-go.sh build -trimpath -ldflags "-X main.version=$(cat VERSION)-dev.$CI_PIPELINE_NUMBER -X main.revision=$CI_COMMIT_SHA" -o .local/check-server ./cmd/hamango
+      - CGO_ENABLED=1 sh scripts/native-go.sh build -trimpath -ldflags "-X main.revision=$CI_COMMIT_SHA" -o .local/check-server ./cmd/hamango
       - nm .local/check-server | grep ' T hamango_png_filters$'
 
   - name: frontend
@@ -116,6 +116,6 @@ steps:
         docker build --label "io.hamango.pipeline=$CI_PIPELINE_NUMBER" --target checked-application
         --build-arg RUNTIME_IMAGE=docker.m.daocloud.io/library/debian:trixie-slim
         --build-arg RUNTIME_APT_MIRROR=http://mirrors.ustc.edu.cn
-        --build-arg "VERSION=$(cat VERSION)-dev.$CI_PIPELINE_NUMBER" --build-arg "REVISION=$CI_COMMIT_SHA"
+        --build-arg "VERSION=$(cat VERSION)" --build-arg "REVISION=$CI_COMMIT_SHA"
         -t "hamango:sha-$CI_COMMIT_SHA" .
       - sh scripts/promote-local.sh

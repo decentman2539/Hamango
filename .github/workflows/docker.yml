@@ -38,8 +38,6 @@ jobs:
           [[ "$version" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || { echo 'Invalid VERSION'; exit 1; }
           if [[ "$GITHUB_EVENT_NAME" == release ]]; then
             [[ "$RELEASE_TAG" == "v$version" ]] || { echo "Expected release tag v$version"; exit 1; }
-          else
-            version="$version-dev.$GITHUB_RUN_NUMBER+g${GITHUB_SHA:0:12}"
           fi
           docker build --tag "hamango:$ARCH" \
             --build-arg "VERSION=$version" --build-arg "REVISION=$GITHUB_SHA" \
@@ -51,6 +49,7 @@ jobs:
         run: |
           set -euo pipefail
           test "$(docker image inspect --format '{{.Architecture}}' "hamango:$ARCH")" = "$ARCH"
+          test "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "hamango:$ARCH")" = "$IMAGE_VERSION"
           cid=$(docker run -d --network none "hamango:$ARCH")
           trap 'docker rm -f "$cid" >/dev/null' EXIT
           for attempt in {1..30}; do
@@ -58,6 +57,7 @@ jobs:
               docker exec "$cid" curl -fsS http://127.0.0.1:8080/version |
                 jq -e --arg sha "$GITHUB_SHA" --arg v "$IMAGE_VERSION" '.revision == $sha and .version == $v'
               docker exec "$cid" curl -fsS http://127.0.0.1:8080/ >/dev/null
+              docker exec "$cid" curl -fsS http://127.0.0.1:8080/logo.svg | grep -q '<svg'
               exit 0
             fi
             sleep 1

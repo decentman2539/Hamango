@@ -2,12 +2,6 @@
 set -eu
 cd "$(dirname "$0")/.."
 revision=$(git rev-parse HEAD)
-short=$(git rev-parse --short=12 HEAD)
-version="$(cat VERSION)-dev.local+g$short"
-changes=$(git status --porcelain)
-if [ -n "$changes" ]; then
-  version="$version.dirty"
-fi
 mkdir -p .local
 set -- go build
 if command -v pkg-config >/dev/null && pkg-config --atleast-version=1.2 libavif &&
@@ -20,4 +14,4 @@ if command -v pkg-config >/dev/null && pkg-config --atleast-version=1.2 libavif 
     set -- go build -tags nativeimages
   fi
 fi
-"$@" -ldflags "-X main.version=$version -X main.revision=$revision" -o .local/hamango ./cmd/hamango
+"$@" -ldflags "-X main.revision=$revision" -o .local/hamango ./cmd/hamango

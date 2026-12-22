@@ -3566,6 +3566,14 @@ with sqlite3.connect(sys.argv[1]) as db:
       const bundle = {name:base+'/assets/main.js',initiatorType:'script',startTime:49000,
         responseStart:49010,responseEnd:49020,encodedBodySize:150000,transferSize:150300}
       await networkCase('高速脚本和网络提示不能代替正文', 'save', null, 100, [bundle,bundle])
+      await networkCase('预取完成后升档，直接复用已下载的下一页', 'save', () => {
+        const url = new URL(document.querySelector('.comic-frame img').src)
+        sample(80,'',1500,{name:url.href})
+        url.pathname = url.pathname.replace(/\/1$/, '/2')
+        sample(80,'',1500,{name:url.href})
+      })
+      await test.keyboard.press('ArrowRight')
+      await test.locator('.comic-frame img[alt="第 3 页"]:not([src*="quality="])').waitFor()
       await networkCase('一次高速不足，慢下载打断连续测速', 'save', () => {sample(80);sample(6);sample(80)})
       await networkCase('大原图耗时过长，不等第二次慢下载', 'save', () => {
         sample(80); sample(80)

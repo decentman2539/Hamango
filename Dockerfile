@@ -17,9 +17,10 @@ ARG GOPROXY
 RUN go mod download
 COPY internal ./internal
 COPY cmd ./cmd
+COPY VERSION version.go ./
 ARG VERSION
 ARG REVISION
-RUN test -n "$VERSION" && test -n "$REVISION" && CGO_ENABLED=1 sh scripts/native-go.sh build -trimpath -ldflags "-X main.version=$VERSION -X main.revision=$REVISION" -o /out/hamango ./cmd/hamango
+RUN test "$VERSION" = "$(cat VERSION)" && test -n "$REVISION" && CGO_ENABLED=1 sh scripts/native-go.sh build -trimpath -ldflags "-X main.revision=$REVISION" -o /out/hamango ./cmd/hamango
 
 FROM ${RUNTIME_IMAGE} AS runtime
 ARG RUNTIME_APT_MIRROR

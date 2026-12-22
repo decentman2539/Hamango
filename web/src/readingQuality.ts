@@ -51,10 +51,13 @@ function validTransfer(e: PerformanceResourceTiming) {
 }
 
 function pageTransfer(e: PerformanceResourceTiming) {
-  if (e.initiatorType !== 'img' || !e.name.startsWith(location.origin + '/api/books/')) return false
+  if (e.initiatorType !== 'img' || !e.name.startsWith(location.origin + '/api/books/')) return
   const url = new URL(e.name)
-  return /^\/api\/books\/[^/]+\/pages\/\d+$/.test(url.pathname) &&
-    !url.searchParams.has('thumbnail') && !url.searchParams.has('warm')
+  if (!/^\/api\/books\/[^/]+\/pages\/\d+$/.test(url.pathname) ||
+      url.searchParams.has('thumbnail') || url.searchParams.has('warm')) return
+  const variant = url.searchParams.get('quality') === 'save' ? 'save' : 'original'
+  url.searchParams.delete('quality')
+  return {path:url.pathname + url.search, variant} as const
 }
 
 type Transfer = {start:number; end:number; bytes:number}
@@ -72,9 +75,11 @@ export function useReadingQuality(pageURL: Ref<string>) {
   const fast = ref(0)
   const slow = ref(false)
   let group: Transfer | undefined
+  let downloaded: ReturnType<typeof pageTransfer>
   let before = 0
   function reset() {
     group = undefined
+    downloaded = undefined
     fast.value = before = 0
     slow.value = false
   }
@@ -87,7 +92,10 @@ export function useReadingQuality(pageURL: Ref<string>) {
     const resources = entries as PerformanceResourceTiming[]
     for (const e of resources.sort((a,b) => a.responseEnd - b.responseEnd)) {
       if (saveData.value || e.startTime < networkStart.value || e.responseEnd < now - sampleLifetime ||
-          e.encodedBodySize < 65536 || !validTransfer(e) || !pageTransfer(e)) continue
+          e.encodedBodySize < 65536 || !validTransfer(e)) continue
+      const page = pageTransfer(e)
+      if (!page) continue
+      downloaded = page
       // Parallel downloads share the link. Re-evaluate the same sample
       // when a second page completes, even in another observer callback.
       if (group && e.responseStart < group.end) {
@@ -107,6 +115,7 @@ export function useReadingQuality(pageURL: Ref<string>) {
     }
   }
   observe(performance.getEntriesByType('resource'))
+  downloaded = undefined
   const observer = typeof PerformanceObserver === 'undefined' ? undefined :
     new PerformanceObserver(list => observe(list.getEntries()))
   observer?.observe({entryTypes: ['resource']})
@@ -117,9 +126,13 @@ export function useReadingQuality(pageURL: Ref<string>) {
   // Keep the displayed URL stable as samples arrive. Preload the same
   // variant that the next turn will use.
   const current = ref<Variant>(next.value)
-  watch([pageURL, quality], () => {
+  watch([pageURL, quality], ([url, mode], [, previousMode]) => {
     expire(performance.now())
-    current.value = next.value
+    // The prefetch itself can change the estimate. Keep its exact URL
+    // for this turn, then use the new decision for the following page.
+    current.value = mode === 'auto' && mode === previousMode && downloaded?.path === url
+      ? downloaded.variant : next.value
+    downloaded = undefined
   }, {flush:'sync'})
   // Do not stall strip layout calibration just because the first pages
   // were too small to measure. Hints may limit background work only.

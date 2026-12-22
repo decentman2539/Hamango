@@ -17,7 +17,7 @@
 
 ## 性能实测
 
-「阅读设置 → 阅读画质」默认先用省流图。连续两次测得正文下载速度达到 32 Mbps 后，下一页切换为原图。也可以手动固定为「原图」或「省流」。省流适用于 ZIP 和 CBZ 中的静态 JPEG、PNG。实测一卷 200 页的 JPEG 漫画，原图共 348.2 MiB，省流图共 73.7 MiB，**少传了 79%**。
+「阅读设置 → 阅读画质」默认先用省流图。连续两次测得正文下载速度达到 32 Mbps 后，新请求改用原图，已预取的页面不重复下载。也可以手动固定为「原图」或「省流」。省流适用于 ZIP 和 CBZ 中的静态 JPEG、PNG。实测一卷 200 页的 JPEG 漫画，原图共 348.2 MiB，省流图共 73.7 MiB，**少传了 79%**。
 
 | 操作 | 耗时 | 进程峰值内存 |
 | --- | ---: | ---: |
@@ -98,7 +98,7 @@ CMD ["-listen", ":8080", "-library", "/books", "-database", "/data/catalog.sqlit
 git clone https://github.com/decentman2539/Hamango.git
 cd Hamango
 docker build -t hamango:local \
-  --build-arg VERSION="$(cat VERSION)-dev.local+g$(git rev-parse --short=12 HEAD)" \
+  --build-arg VERSION="$(cat VERSION)" \
   --build-arg REVISION="$(git rev-parse HEAD)" .
 ```
 

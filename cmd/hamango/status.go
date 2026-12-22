@@ -7,10 +7,11 @@ import (
 	"net/http"
 	"time"
 
+	"hamango"
 	obs "hamango/internal/observability"
 )
 
-var version = "dev"
+var version = hamango.Version()
 var revision = "unknown"
 
 func withStatus(app http.Handler, db *sql.DB) http.Handler {

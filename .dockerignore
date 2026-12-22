@@ -1,5 +1,7 @@
 **
 !LICENSE
+!VERSION
+!version.go
 !go.mod
 !go.sum
 !cmd/
@@ -12,7 +14,7 @@
 !web/index.html
 !web/docs.html
 !web/public/
-!web/public/logo.png
+!web/public/logo.svg
 !web/package*.json
 !web/tsconfig*.json
 !web/vite.config.*

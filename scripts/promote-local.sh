@@ -18,7 +18,8 @@ for attempt in $(seq 1 48); do
   state=$(docker inspect --format '{{.Image}} {{.State.Health.Status}}' Hamango 2>/dev/null || true)
   if [ "$state" = "$expected healthy" ]; then
     version=$(docker exec Hamango curl -fsS http://localhost:8080/version)
-    if echo "$version" | grep -Fq "\"revision\":\"$CI_COMMIT_SHA\""; then
+    if echo "$version" | grep -Fq "\"revision\":\"$CI_COMMIT_SHA\"" &&
+       echo "$version" | grep -Fq "\"version\":\"$(cat VERSION)\""; then
       echo "Hamango healthy at $CI_COMMIT_SHA"
       exit 0
     fi
