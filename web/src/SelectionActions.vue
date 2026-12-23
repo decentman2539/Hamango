@@ -127,11 +127,9 @@ async function mark(completed:boolean) {
 .selection-bar button:hover:not(:disabled) {background:var(--bg-hover)}
 .selection-bar .select-all {font-size:13px;padding:7px 9px;background:var(--bg-input)}
 .commands {padding-left:10px;border-left:1px solid var(--border-strong)}
+.commands :deep(.remove-books) {padding:0;border:1px solid transparent}
 .commands :deep(.remove-books:not(.armed)) {background:color-mix(in srgb,var(--error) 10%, transparent)}
 .commands :deep(.remove-books.armed) {background:#c73042;color:white}
-@container (min-width:791px) {
-  .commands :deep(.remove-books) {min-width:76px}
-}
 .selection-bar .cancel {color:var(--text-secondary);padding:8px}
 @container (max-width:790px) {
   .selection-bar {display:grid;grid-template-columns:1fr auto;padding:6px 10px 8px;gap:4px 8px;width:min(100%,470px)}
@@ -139,14 +137,14 @@ async function mark(completed:boolean) {
   .selected-count {font-size:13px}
   .commands {grid-area:2/1/3/-1;border:0;border-top:1px solid var(--border-subtle);padding:6px 0 0;gap:2px}
   .commands :deep(button) {flex:1;flex-direction:column;gap:4px;font-size:12px;padding:6px 0}
-  .commands :deep(.remove-books.armed) {flex:1;min-width:max-content;font-size:12px;padding:5px 2px;align-self:stretch}
+  .commands :deep(.remove-books) {flex:1;width:auto;min-width:calc(4em + 6px);height:48px;font-size:12px;padding:0}
 }
 @container (max-width:365px) {
   .selected-count svg {display:none}
   .selected-count,.selection-bar .select-all {font-size:12px}
   .selection-bar {padding-inline:6px;column-gap:0}
   .selection-bar .select-all {padding:7px 5px}
-  .commands :deep(button),.commands :deep(.remove-books.armed) {font-size:11px}
+  .commands :deep(button),.commands :deep(.remove-books) {font-size:11px}
 }
 @media(prefers-reduced-motion:no-preference) {
   .selection-bar {animation:appear .16s var(--ease-out)}

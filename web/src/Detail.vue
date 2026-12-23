@@ -153,7 +153,7 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
             <button v-if="user?.admin" type="button" class="hero-icon-btn" :class="{active: showManage}" aria-label="编辑元数据与封面" title="编辑元数据与封面" @click="showManage = true">
               <Pencil :size="18" aria-hidden="true"/>
             </button>
-            <RemoveBooks :key="book.id" label="删除漫画" icon-only :books="[book]" @removed="afterRemoval"/>
+            <RemoveBooks :key="book.id" label="删除漫画" :books="[book]" @removed="afterRemoval"/>
             <RouterLink v-if="cardSeries(book)" class="series-name" :to="seriesPath(book)">{{book.series}}</RouterLink>
             <template v-else-if="book.writer">
               <RouterLink v-for="name in [...new Set(book.writer.split(',').map(v=>v.trim()).filter(Boolean))]" :key="name"
@@ -352,7 +352,6 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
   gap: 8px;
 }
 
-.hero-toolbar-left :deep(.remove-books),
 .hero-icon-btn {
   display: inline-grid;
   place-items: center;
@@ -366,8 +365,8 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
   backdrop-filter: blur(10px);
   transition: background-color 0.18s var(--ease-out), border-color 0.18s var(--ease-out);
 }
-.hero-toolbar-left :deep(.remove-books:not(.armed)) {color:var(--error)}
-.hero-toolbar-left :deep(.remove-books.armed) {width:auto;border-radius:var(--radius-sm);padding-inline:8px}
+.hero-toolbar-left :deep(.remove-books) {height:34px}
+.hero-toolbar-left :deep(.remove-books:not(.armed)) {background:var(--border-subtle)}
 .hero-icon-btn:hover,
 .hero-icon-btn.active {
   background: rgba(255, 255, 255, 0.18);

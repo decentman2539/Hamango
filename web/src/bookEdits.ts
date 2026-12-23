@@ -11,7 +11,7 @@ async function removalRequest(url:string, body?:Selection & {revision?:string}, 
     method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body), signal
   } : {method:'DELETE'}).catch(()=>{throw Error('无法连接服务器，请重试')})
   if (response.status===404) throw Error('部分漫画已不在书库中，请刷新后重选')
-  if (response.status===409) throw Error('所选漫画已变化，请重新点击删除核对卷数')
+  if (response.status===409) throw Error('所选漫画已变化，请重新确认删除')
   if (!response.ok) throw Error(response.status===403 ? '需要管理员权限' : '无法处理所选漫画，请重试')
   return response
 }

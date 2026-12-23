@@ -35,6 +35,7 @@ watch([armed,()=>props.pending], ([value,pending], _, cleanup) => {
 <template>
   <button ref="button" type="button" :disabled="disabled" :class="{armed}" :aria-disabled="pending || undefined"
     @click="activate" @blur="reset" @keydown.esc.stop="reset" @keydown.enter="preventRepeat">
+    <slot name="icon"/>
     <template v-if="armed">{{ confirm }}</template>
     <slot v-else/>
   </button>

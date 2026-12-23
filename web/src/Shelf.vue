@@ -179,8 +179,7 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
 
 <style scoped>
 .series-cover { display:block; width:100px; aspect-ratio:2/3; object-fit:cover; border-radius:var(--radius-sm); box-shadow:var(--shadow-sm); }
-.wrap :deep(.shelf-tools .remove-books) {width:76px;height:40px;padding:0}
-.wrap :deep(.shelf-tools .remove-books.armed) {white-space:pre-line;font-size:13px;line-height:1.25}
+.wrap :deep(.shelf-tools .remove-books) {height:40px}
 .edit-series { padding:8px; color:var(--text-secondary); flex:none; }
 .card-meta { display:flex; align-items:baseline; gap:4px; min-width:0; }
 .series-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

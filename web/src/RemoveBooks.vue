@@ -13,7 +13,6 @@ const props = defineProps<{
   series?:FolderRef[]
   label:string
   disabled?:boolean
-  iconOnly?:boolean
 }>()
 const emit = defineEmits<{removed:[count:number]; confirming:[open:boolean]; saving:[busy:boolean]}>()
 const route = useRoute()
@@ -25,11 +24,7 @@ const selection = computed(()=>({
   series:props.series?.map(({libraryId,series})=>({libraryId,series})) ?? []
 }))
 const pending = computed(()=>armed.value && !preview.value)
-const confirmText = computed(()=>{
-  if (!preview.value) return '核对中…'
-  if (!selection.value.series.length) return '确认删除'
-  return '确认删除\n'+preview.value.count+' 卷'
-})
+const confirmText = computed(()=>pending.value ? '核对中…' : '确认删除')
 
 // Never transfer confirmation to a different selection after a refresh.
 watch(()=>JSON.stringify([route.fullPath,user.value?.id,selection.value]),()=>{armed.value=false})
@@ -68,7 +63,7 @@ async function confirm() {
   try {
     await removeBooks(selection.value,revision)
     if (owner !== user.value) return
-    message.value = '已从书库移出 '+count+' 卷'
+    message.value = '已从书库移出'
     if (mounted && path===route.fullPath) emit('removed',count)
   } catch (cause) {
     if (owner===user.value) message.value = cause instanceof Error ? cause.message : '删除失败，请重试'
@@ -82,17 +77,21 @@ async function confirm() {
 <template>
   <ConfirmButton v-if="user?.admin" v-model:armed="armed" class="remove-books"
     :disabled="busy || disabled" :pending="pending" :confirm="confirmText" @confirm="confirm"
-    :aria-label="armed ? confirmText.replace('\n',' ') : label" :title="armed ? confirmText : label" aria-live="polite">
-    <Trash2 :size="17" aria-hidden="true"/><span v-if="!iconOnly">{{busy?'删除中…':'删除'}}</span>
+    :aria-label="armed ? confirmText : label" :title="armed ? confirmText : label" aria-live="polite">
+    <template #icon><Trash2 :size="17" aria-hidden="true"/></template>
+    <span>{{busy?'删除中…':'删除'}}</span>
   </ConfirmButton>
 </template>
 
 <style scoped>
-button.remove-books {color:var(--error)}
+button.remove-books {
+  box-sizing:border-box;flex:none;width:92px;height:36px;padding:0;
+  font-size:14px;line-height:1.3;white-space:nowrap;color:var(--error);
+}
+button.remove-books:active:not(:disabled) {transform:none}
 button.remove-books:not(.armed):hover:not(:disabled) {background:color-mix(in srgb,var(--error) 12%,var(--bg-surface));color:var(--error)}
 button.remove-books.armed,button.remove-books.armed:hover:not(:disabled) {
-  color:white;background:#c73042;border-color:transparent;white-space:nowrap;
-  font-size:14px;line-height:1.3;padding-inline:10px;flex:none;
+  color:white;background:#c73042;border-color:transparent;
 }
 button.remove-books.armed:hover:not(:disabled) {background:#ab2535}
 </style>
