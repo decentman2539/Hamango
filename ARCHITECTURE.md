@@ -37,7 +37,7 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/observability/` | 结构化日志、请求号、静态路由、响应计量、错误分类与栈、限流、分钟汇总、接口与密钥历史和进程采样 | cmd 启停日志和进程采样并包住 HTTP 服务。httpapi、scan、catalog、archive、reader 在已有处理入口报告结果和计时。该包不调用业务模块。cmd 注入 SQLite 连接，activity.go 管理自有的 api_traffic、api_traffic_latency 和 api_key_calls 表。latency.go 统一日志和看板的分位估计。TrackProcess 读取主库连接池 Stats 与进程计数，不查业务表 |
 | `web/src/GettingStarted.vue`、`guideSteps.ts`、`internal/httpapi/account.go` | 侧栏和首次进入各页的分区引导 | App 读取登录快照的 guide，按 main.ts 路由 meta 和实际可见区域定位，跳过和关闭只标记本段。Reader 在引导时显示工具栏。个人会话通过 PUT /api/me/guide 标记或重置，access 管理主库 guide_steps，随账号一起删除。 |
 | `web/src/AccountMenu.vue`、`UserAvatar.vue`、`internal/httpapi/avatar.go` | 侧栏底部账户菜单与个人头像 | AccountMenu 居中裁成 128 像素正方形。httpapi 校验会话、尺寸、格式并重新编码，access 管理 user_avatars，随账号删除。只有登录快照和读者管理查询加载头像，Users 和侧栏复用 UserAvatar；未上传时按账号 ID 为仓鼠标识分配固定颜色。 |
-| `web/src/ConfirmButton.vue` | 两次点击确认并自动撤销待确认状态 | 退出及各处扫描全部复用；确认后仍由 App 或 library.ts 发送原请求。 |
+| `web/src/ConfirmButton.vue` | 两次点击确认并自动撤销待确认状态 | 退出登录、扫描全部及 RemoveBooks 复用。移出时等待预览完成才允许第二次点击，取消时中止核对。 |
 | `web/src/LibraryCover.vue`、`shelfPages.ts` | 管理页展示本库随机系列和散本，按可见性与动态效果偏好轮换 | Libraries 传入单库 ID，复用 SeriesBrowser 的随机种子、系列混排和既有封面路由。 |
 | `web/src/ConcurrencyPanel.vue`、`internal/reader/concurrency.go` | 服务器并发设置、容器限额、动态调整 | Libraries.vue 在工具栏下方展开面板，管理员经 httpapi/image_cache.go 读写主库 concurrency_limits。reader 复用 renderBudget 调度缩略图、正文转码和 HTTP 预览。cmd 将 Covers.ScanLimit 注入 catalog.Library.Scanner；scan.Walker 在文件属性批次边界读取，scan.MaxWorkers 为硬上限。 |
 | `web/src/ThemeSwitch.vue`、`SidebarResize.vue`、`App.vue` | 日月按钮与系统外观、主导航宽度 | Vite 在两个 HTML 入口首绘前设置系统外观并监听切换，手动偏好优先；style.css 定义两套配色。main.ts 仅在缺少原生弹出菜单时加载 popover-polyfill，App 调用按钮与分隔条。正文背景沿用阅读偏好。 |
@@ -104,7 +104,7 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/httpapi/`、`cmd/<命令>/` | HTTP 参数、响应与错误映射，程序装配和命令行参数 | 把请求交给业务包。基准命令直接调用被测查询，另测 HTTP 开销 |
 | `web/` | 书架、筛选 URL、浏览器列表缓存与滚动恢复 | 页面共享筛选状态和 API 调用入口，按用户和书库隔离缓存 |
 | `web/src/MixedSearch.vue`、`shelfFilters.ts` | 顶栏和合集搜索共用输入草稿、键盘操作与标签联想。路由保存已提交的文本、包含和排除项 | ShelfFilters 与顶栏共用标签范围、选中规则和候选请求。Shelf、SeriesBrowser 和 Search 共用筛选参数，catalog 在分页前取交集。 |
-| `web/src/SelectionActions.vue`、`RemoveBooks.vue`、`RemovedBooks.vue` | 卷册、系列的选择操作与管理员移出、恢复 | Shelf、SeriesBrowser、Search 共用选择栏，通过 library.useShelfRevision 暂缓操作中的列表刷新。SelectionActions、Detail 和 Shelf 共用 RemoveBooks，调用 bookEdits 预览并二次确认。Libraries 在单选书库时经 RemovedBooks 查询和逐卷恢复。 |
+| `web/src/SelectionActions.vue`、`RemoveBooks.vue`、`RemovedBooks.vue` | 卷册、系列的选择操作与管理员移出、恢复 | Shelf、SeriesBrowser、Search 共用选择栏，通过 library.useShelfRevision 暂缓操作中的列表刷新。SelectionActions、Detail 和 Shelf 共用 RemoveBooks，调用 bookEdits 预览并在原按钮二次点击确认。Libraries 在单选书库时经 RemovedBooks 查询和逐卷恢复。 |
 | `web/src/bookEdits.ts` | 发送卷册标签、元数据、封面、广告页修改及移出请求，等待书目写入完成 | BookMetadata 提交 title，catalog 在 metadata.go 统一解析漫画名和文件名。Reader 与 CoverPicker 通过 setBookCover 提交原页码，reader 区分手选首页与自动封面。详情按卷等待，首页和书单同时等待 readStatus.ts 的进度写入。 |
 | `web/src/nearbyCover.ts`、`internal/reader/covers.go`、`cover_layout.go` | 邻近书卡的封面加载、按显示尺寸选图 | 书架、推荐、搜索、历史及书单共用。reader 在方向校正后的缩小图上裁切双开首页或识别展开书衣的折口和书脊，内页缩略图保留完整画面。HTTP 鉴权后通过 writeCover 交付系列和卷册封面，Covers.BookCard 读取持久化小图，独立上传的系列图按内容在内存缓存。第一页和选页共用 pageThumbnail，按实时文件版本查 FirstPreview，再回退到滚动缓存。 |
 | `web/src/LoadingIndicator.vue` | 页面和局部等待的 Logo 动画、减少动态效果和无障碍状态 | 书架、详情、阅读器、管理及选择器按各自加载状态调用。单张图片由 nearbyCover 的 vImagePlaceholder 提供占位，完成或失败后移除 |

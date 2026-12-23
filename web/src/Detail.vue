@@ -366,7 +366,8 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
   backdrop-filter: blur(10px);
   transition: background-color 0.18s var(--ease-out), border-color 0.18s var(--ease-out);
 }
-.hero-toolbar-left :deep(.remove-books) {color:var(--error)}
+.hero-toolbar-left :deep(.remove-books:not(.armed)) {color:var(--error)}
+.hero-toolbar-left :deep(.remove-books.armed) {width:auto;border-radius:var(--radius-sm);padding-inline:8px}
 .hero-icon-btn:hover,
 .hero-icon-btn.active {
   background: rgba(255, 255, 255, 0.18);

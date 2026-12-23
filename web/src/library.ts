@@ -98,7 +98,7 @@ export const loading=ref(true)
 export const libraryLoadFailed = ref(false)
 export const scanning=ref(false)
 export const completedScan = ref(0)
-// Keep the current selection and its confirmation dialog mounted until the action ends.
+// Keep the current selection mounted until the action ends.
 export function useShelfRevision(busy:Ref<boolean>) {
  const revision = ref(completedScan.value)
  watch([completedScan,busy], ([next,paused]) => {

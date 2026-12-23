@@ -147,7 +147,8 @@ watch(workRevision, async (_, __, cleanup) => {
   if (!request.aborted && element) element.scrollLeft = left
 })
 const refresh = ref(0)
-const scanRevision = useShelfRevision(saving)
+const confirming = ref(false)
+const scanRevision = useShelfRevision(computed(()=>saving.value || confirming.value))
 watch([()=>route.fullPath, scanRevision, refresh],async ([path], [previousPath], cleanup)=>{
   const refreshing = path === previousPath
   if (refreshing) remember()
@@ -183,7 +184,7 @@ watch([()=>route.fullPath, scanRevision, refresh],async ([path], [previousPath],
     <LoadingIndicator v-else-if="awaitingFirstPage" label="正在搜索"/>
     <p v-else-if="rows.every(row=>!row.loading && !row.failed && !row.cards.length)">没有找到匹配结果</p>
     <SelectionActions v-if="ready" search :key="route.fullPath" v-model="selected" v-model:saving="saving"
-      :books="books" :series="folders" @changed="refresh++" @removed="completedScan++"/>
+      :books="books" :series="folders" @confirming="confirming=$event" @changed="refresh++" @removed="completedScan++"/>
     <template v-for="row in rows" :key="row.endpoint">
       <section v-if="row.cards.length || row.failed" :aria-label="row.name" class="home-section">
         <h2>{{row.name}}</h2>

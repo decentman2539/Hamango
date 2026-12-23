@@ -152,7 +152,7 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
     <SeriesFavorite v-if="series && library" :target="{folder:{libraryId:library,series}}"/>
     <button v-if="series && user?.admin" class="edit-series" :disabled="!seriesMetadata?.ready"
       aria-label="编辑系列资料" title="编辑系列资料" @click="seriesMetadata?.edit()"><Pencil :size="17" aria-hidden="true"/></button>
-    <RemoveBooks v-if="series && library && user?.admin" :disabled="!total || !!selectedBooks.length || loading" :key="route.path" label="删除系列" icon-only
+    <RemoveBooks v-if="series && library && user?.admin" :disabled="!total || !!selectedBooks.length || loading" :key="route.path" label="删除系列"
       :series="[{libraryId:library,series}]" @removed="router.replace(seriesView.path)"/>
     <ShelfMode v-if="!series" :to="seriesView" volumes/>
     <ShelfSort ref="sortSelect" v-model="sort"/>
@@ -179,7 +179,8 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
 
 <style scoped>
 .series-cover { display:block; width:100px; aspect-ratio:2/3; object-fit:cover; border-radius:var(--radius-sm); box-shadow:var(--shadow-sm); }
-.wrap :deep(.shelf-tools .remove-books) {padding:8px;width:36px;height:40px}
+.wrap :deep(.shelf-tools .remove-books) {width:76px;height:40px;padding:0}
+.wrap :deep(.shelf-tools .remove-books.armed) {white-space:pre-line;font-size:13px;line-height:1.25}
 .edit-series { padding:8px; color:var(--text-secondary); flex:none; }
 .card-meta { display:flex; align-items:baseline; gap:4px; min-width:0; }
 .series-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }

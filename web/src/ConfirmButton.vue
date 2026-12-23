@@ -1,23 +1,24 @@
 <script setup lang="ts">
 import {ref, watch} from 'vue'
 
-const props = defineProps<{confirm:string; disabled?:boolean}>()
+const props = defineProps<{confirm:string; disabled?:boolean; pending?:boolean}>()
 const emit = defineEmits<{confirm:[]}>()
 const button = ref<HTMLButtonElement>()
-const armed = ref(false)
+const armed = defineModel<boolean>('armed',{default:false})
 function reset() { armed.value = false }
 function preventRepeat(event:KeyboardEvent) {
   if (event.repeat) event.preventDefault()
 }
 function activate() {
+  if (props.pending) return
   if (!armed.value) { armed.value = true; return }
-  reset()
   emit('confirm')
+  reset()
 }
 watch(() => props.disabled, reset)
-watch(armed, (value, _, cleanup) => {
+watch([armed,()=>props.pending], ([value,pending], _, cleanup) => {
   if (!value) return
-  const timer = setTimeout(reset, 5000)
+  const timer = pending ? undefined : setTimeout(reset, 5000)
   function outside(event:PointerEvent) {
     if (!button.value?.contains(event.target as Node)) reset()
   }
@@ -32,7 +33,7 @@ watch(armed, (value, _, cleanup) => {
 </script>
 
 <template>
-  <button ref="button" type="button" :disabled="disabled" :class="{armed}"
+  <button ref="button" type="button" :disabled="disabled" :class="{armed}" :aria-disabled="pending || undefined"
     @click="activate" @blur="reset" @keydown.esc.stop="reset" @keydown.enter="preventRepeat">
     <template v-if="armed">{{ confirm }}</template>
     <slot v-else/>

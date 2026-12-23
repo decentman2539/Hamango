@@ -17,7 +17,7 @@ const props = defineProps<{
 }>()
 const selected = defineModel<string[]>({required:true})
 const saving = defineModel<boolean>('saving', {required:true})
-const emit = defineEmits<{changed:[]; removed:[count:number]}>()
+const emit = defineEmits<{changed:[]; removed:[count:number]; confirming:[open:boolean]}>()
 const keys = computed(()=>new Set(selected.value))
 const books = computed(()=>props.books.filter(book=>keys.value.has(book.id)))
 const series = computed(()=>props.series?.filter(s=>keys.value.has(seriesPath(s))) ?? [])
@@ -97,7 +97,8 @@ async function mark(completed:boolean) {
           <component :is="marks[kind].icon" :size="17" aria-hidden="true"/><span>{{marks[kind].action}}</span>
         </button>
         <button v-if="!series.length" :disabled="saving" aria-label="加入书单" @click="choosingList=true"><BookPlus :size="17"/><span>书单</span></button>
-        <RemoveBooks label="删除" :books="books" :series="series" :disabled="saving" @confirming="saving=$event" @removed="removed"/>
+        <RemoveBooks label="删除" :books="books" :series="series" :disabled="saving"
+          @confirming="emit('confirming',$event)" @saving="saving=$event" @removed="removed"/>
       </div>
       <button class="cancel" aria-label="取消选择" title="取消选择 (Esc)" :disabled="saving" @click="selected=[]"><X :size="18"/></button>
     </div>
@@ -126,8 +127,11 @@ async function mark(completed:boolean) {
 .selection-bar button:hover:not(:disabled) {background:var(--bg-hover)}
 .selection-bar .select-all {font-size:13px;padding:7px 9px;background:var(--bg-input)}
 .commands {padding-left:10px;border-left:1px solid var(--border-strong)}
-.commands :deep(.remove-books) {background:color-mix(in srgb,var(--error) 10%, transparent)}
-.commands :deep(.remove-books):hover:not(:disabled) {background:color-mix(in srgb,var(--error) 18%, transparent)}
+.commands :deep(.remove-books:not(.armed)) {background:color-mix(in srgb,var(--error) 10%, transparent)}
+.commands :deep(.remove-books.armed) {background:#c73042;color:white}
+@container (min-width:791px) {
+  .commands :deep(.remove-books) {min-width:76px}
+}
 .selection-bar .cancel {color:var(--text-secondary);padding:8px}
 @container (max-width:790px) {
   .selection-bar {display:grid;grid-template-columns:1fr auto;padding:6px 10px 8px;gap:4px 8px;width:min(100%,470px)}
@@ -135,13 +139,14 @@ async function mark(completed:boolean) {
   .selected-count {font-size:13px}
   .commands {grid-area:2/1/3/-1;border:0;border-top:1px solid var(--border-subtle);padding:6px 0 0;gap:2px}
   .commands :deep(button) {flex:1;flex-direction:column;gap:4px;font-size:12px;padding:6px 0}
+  .commands :deep(.remove-books.armed) {flex:1;min-width:max-content;font-size:12px;padding:5px 2px;align-self:stretch}
 }
 @container (max-width:365px) {
   .selected-count svg {display:none}
   .selected-count,.selection-bar .select-all {font-size:12px}
   .selection-bar {padding-inline:6px;column-gap:0}
   .selection-bar .select-all {padding:7px 5px}
-  .commands :deep(button) {font-size:11px}
+  .commands :deep(button),.commands :deep(.remove-books.armed) {font-size:11px}
 }
 @media(prefers-reduced-motion:no-preference) {
   .selection-bar {animation:appear .16s var(--ease-out)}
