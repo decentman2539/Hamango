@@ -2,9 +2,9 @@
 import ConfirmButton from './ConfirmButton.vue'
 import LoadingIndicator from './LoadingIndicator.vue'
 import AdminDialog from './AdminDialog.vue'
-import ConcurrencyDialog from './ConcurrencyDialog.vue'
+import ConcurrencyPanel from './ConcurrencyPanel.vue'
 import LibraryCover from './LibraryCover.vue'
-import {Plus, Folder, SlidersHorizontal, Pencil, RefreshCw} from '@lucide/vue'
+import {Plus, Folder, SlidersHorizontal, Pencil, Check, X, RefreshCw} from '@lucide/vue'
 import {computed, nextTick, ref, watch} from 'vue'
 import {useRouter} from 'vue-router'
 import {useVolumeImport} from './volumeImport'
@@ -13,6 +13,12 @@ import {completedScan, libraries, scan, scanning, type LibrarySource} from './li
 
 const router = useRouter()
 const showConcurrency = ref(false)
+const concurrencyTrigger = ref<HTMLButtonElement>()
+const concurrencyPanel = ref<InstanceType<typeof ConcurrencyPanel>>()
+function collapseConcurrency() {
+  showConcurrency.value = false
+  concurrencyTrigger.value?.focus()
+}
 
 // Multi-select state for contextual top action bar
 const selectedIds = ref<string[]>([])
@@ -141,7 +147,8 @@ const nameInputs = ref<HTMLInputElement[]>([])
 let renameTrigger: HTMLButtonElement | undefined
 function closeRename() {
   editing.value = undefined
-  renameTrigger?.focus()
+  const trigger = renameTrigger
+  nextTick(() => trigger?.focus())
   renameTrigger = undefined
 }
 
@@ -152,6 +159,7 @@ async function editName(library: LibrarySource, event: Event) {
   draft.value = library.name
   renameError.value = ''
   await nextTick()
+  nameInputs.value[0]?.focus()
   nameInputs.value[0]?.select()
 }
 
@@ -309,7 +317,10 @@ async function addLibrary() {
           <button v-if="singleSelected && !singleSelected.primary" type="button" class="btn-xs btn-danger" @click="removing = singleSelected; removeError = ''">移除</button>
         </div>
         <div v-else class="libs-toolbar-actions">
-          <button type="button" @click="showConcurrency = true"><SlidersHorizontal :size="15" aria-hidden="true"/>并发管理</button>
+          <button ref="concurrencyTrigger" type="button" class="concurrency-toggle" :aria-expanded="showConcurrency"
+            aria-controls="concurrency-panel" :disabled="concurrencyPanel?.busy" @click="showConcurrency = !showConcurrency">
+            <SlidersHorizontal :size="15" aria-hidden="true"/>并发管理
+          </button>
           <ConfirmButton class="primary" confirm="确认扫描" :disabled="scanning" @confirm="scan()">
             <RefreshCw :size="15" aria-hidden="true"/>{{ scanning ? '扫描中…' : '扫描全部' }}
           </ConfirmButton>
@@ -320,7 +331,8 @@ async function addLibrary() {
         </div>
       </div>
 
-      <!-- Clean, Minimal Selectable Library Cards -->
+      <ConcurrencyPanel v-if="showConcurrency" id="concurrency-panel" ref="concurrencyPanel" @dismiss="collapseConcurrency"/>
+
       <div class="lib-grid">
         <article
           v-for="lib in libraries"
@@ -337,8 +349,19 @@ async function addLibrary() {
             <LibraryCover :library="lib"/>
             <div class="lib-title-text">
               <div class="lib-title-row" @click.stop>
-                <RouterLink :to="'/library/' + lib.id" class="lib-name">{{ lib.name }}</RouterLink>
-                <button type="button" class="icon-btn" title="重命名" aria-label="重命名书库" @click="editName(lib, $event)">
+                <form v-if="editing === lib.id" class="rename" @submit.prevent="saveName(lib.id)"
+                  @keydown.esc.stop.prevent="!renaming && closeRename()">
+                  <input ref="nameInputs" v-model="draft" required aria-label="书库名称" :disabled="renaming"
+                    :aria-invalid="!!renameError" @input="renameError=''">
+                  <button type="submit" class="icon-btn primary" title="保存" aria-label="保存" :disabled="renaming || !draft.trim()">
+                    <Check :size="17" aria-hidden="true"/>
+                  </button>
+                  <button type="button" class="icon-btn" title="取消" aria-label="取消" :disabled="renaming" @click="closeRename">
+                    <X :size="17" aria-hidden="true"/>
+                  </button>
+                </form>
+                <RouterLink v-else :to="'/library/' + lib.id" class="lib-name">{{ lib.name }}</RouterLink>
+                <button v-show="editing !== lib.id" type="button" class="icon-btn" title="重命名" aria-label="重命名书库" @click="editName(lib, $event)">
                   <Pencil :size="15" aria-hidden="true"/>
                 </button>
               </div>
@@ -358,13 +381,7 @@ async function addLibrary() {
           <span v-if="scheduleErrors[lib.id]" role="alert" class="sub-error">{{ scheduleErrors[lib.id] }}</span>
           <span v-if="collectionErrors[lib.id]" role="alert" class="sub-error">{{ collectionErrors[lib.id] }}</span>
 
-          <!-- Inline rename form -->
-          <form v-if="editing === lib.id" class="inline-subform" @click.stop @keydown.esc.stop="!renaming && closeRename()" @submit.prevent="saveName(lib.id)">
-            <input ref="nameInputs" v-model="draft" required aria-label="书库名称" placeholder="书库名称">
-            <button type="submit" class="primary btn-xs" :disabled="renaming">保存</button>
-            <button type="button" class="btn-xs" :disabled="renaming" @click="closeRename">取消</button>
-            <span v-if="renameError" role="alert" class="sub-error">{{ renameError }}</span>
-          </form>
+          <span v-if="editing === lib.id && renameError" role="alert" class="sub-error">{{ renameError }}</span>
 
           <!-- Offline check status -->
           <div v-if="offline?.id === lib.id" class="lib-status-bar" @click.stop>
@@ -382,9 +399,6 @@ async function addLibrary() {
           </div>
         </article>
       </div>
-      <Teleport to="body">
-        <ConcurrencyDialog v-if="showConcurrency" @dismiss="showConcurrency = false"/>
-      </Teleport>
     </template>
 
     <!-- Add Library Modal with Directory Path Autocomplete -->
@@ -551,7 +565,7 @@ async function addLibrary() {
   color: var(--accent-hover);
 }
 
-.lib-title-row { padding-right:20px; display:flex; align-items:center; gap:4px; min-width:0; }
+.lib-title-row { padding-right:24px; display:flex; align-items:center; gap:4px; min-width:0; }
 .lib-title-row button { flex:none; }
 .lib-schedule, .lib-title-text .collection-switch {
   display:flex; align-items:center; justify-content:flex-start; align-self:flex-start;
@@ -599,21 +613,13 @@ button.collection-switch {
   border-color: var(--border-strong);
 }
 
-.inline-subform {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border-radius: var(--radius-sm);
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--border-subtle);
-}
-.inline-subform input {
-  flex: 1 1 140px;
-  width: auto;
-  padding: 5px 10px;
-  font-size: 13px;
+.rename {display:flex; flex:1; align-items:center; gap:4px; min-width:0}
+.rename input {flex:1; min-width:0; width:0; height:28px; padding:0 6px; font-size:15px; font-weight:600}
+.rename button.primary {box-shadow:none}
+.concurrency-toggle[aria-expanded=true] {
+  background:var(--accent-soft);
+  border-color:var(--brand);
+  color:var(--accent-hover);
 }
 
 .sub-error {
