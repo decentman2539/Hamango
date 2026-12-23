@@ -67,6 +67,8 @@ ZIP/CBZ 检出 RAR 签名时在线读取标 `archive_format=rar`，结合 `scan.
 
 单卷移出与恢复成功时查 `book.remove`、`book.restore` 和 `book_id`。失败按对应 HTTP 路由、状态码和请求号查，恢复返回 409 时核对原路径文件及 `scan.catalog`。封面页写入查 `PUT /api/books/{id}/cover` 的原页码 `page` 和 `exact`，409 表示文件版本变化。无需记录路径、漫画名、邮箱或密钥。
 
+批量移出成功查 `book.remove_batch` 的 `books`（去重卷数）、`series_count`（提交的系列数）和耗时。预览与失败查 `POST /api/books/removal-preview` 和 `POST /api/books/remove` 的请求记录。404 表示目标已不在书架，409 表示确认范围已变。取消确认只产生预览，不逐卷记录。
+
 排查设备调用时，用当前账号登录密钥页，刷新查看各密钥最近 20 次认证成功后的请求，包括被权限检查拒绝的请求。进入「调用记录」可按日期、密钥翻查本人 90 天内的调用，包括已撤销编号。SQLite 只保存账号和密钥的内部编号、完成时间、路由模板、响应状态和处理结果。此处按请求区分 HEAD 和 GET。请求日志不增加密钥、账号、查询或逐图事件。查授权保存失败可筛选 `PATCH /api/readers/{user}/libraries` 的状态码、耗时和请求号。
 
 统计缺失时查 `activity.flush` 和 `activity.prune` 的失败、慢操作与 `stage.summary`。两类记录在同一事务中每 5 秒批量提交，累计 256 次密钥调用、读取记录或正常关机时也会提交。失败后先重试原批次。持续失败且待写队列满时查 `activity.overflow`，关机提交失败查 `activity.shutdown`。异常中断可能丢失尚未提交的尾批。排查峰值时对照同一时段的 `http.summary`，日志按服务启动时间分段，和看板的自然分钟边界可能不同。

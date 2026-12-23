@@ -518,43 +518,64 @@ dt {
   align-self: start;
 }
 
-/* Selection checkbox on volume cards */
+/* Leave the last row and keyboard focus clear of the floating toolbar. */
+main > .wrap:has(.selection-dock) {padding-bottom:calc(154px + env(safe-area-inset-bottom))}
+html:has(.selection-dock) {scroll-padding-bottom:148px}
+.selectable-card {position:relative;min-width:0}
+.selectable-card > .card {height:100%}
 .cover-select {
-  position: absolute;
-  z-index: 2;
-  inset: 12px auto auto 12px;
-  width: 34px;
-  height: 34px;
-  padding: 5px;
-  border-radius: 8px;
-  background: rgba(15, 17, 23, 0.72);
-  backdrop-filter: blur(6px);
-  border: 1px solid var(--border-strong);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  opacity: 0.72;
-  transition: opacity 0.18s var(--ease-out), background-color 0.18s var(--ease-out), transform 0.18s var(--ease-out);
-}
-@media (hover: hover) {
-  .cover-select {
-    opacity: 0;
-  }
-}
-.volume-card:hover .cover-select,
-.cover-select:has(input:checked),
-.cover-select:focus-within {
-  opacity: 1;
-  background: rgba(15, 17, 23, 0.88);
+  position:absolute;
+  z-index:2;
+  inset:7px auto auto 7px;
+  width:40px;
+  height:40px;
+  display:grid;
+  place-items:center;
+  cursor:pointer;
+  transition:opacity .15s var(--ease-out);
 }
 .cover-select input {
-  width: 18px;
-  height: 18px;
-  margin: 0;
-  cursor: inherit;
-  accent-color: var(--accent);
+  appearance:none;
+  margin:0;
+  width:25px;
+  height:25px;
+  display:grid;
+  place-content:center;
+  background:rgb(17 20 28 / 60%);
+  border:2px solid #fff;
+  box-shadow:0 1px 5px #0007;
+  border-radius:8px;
+  cursor:inherit;
 }
+.cover-select input:checked {
+  background:var(--brand);
+  border-color:var(--brand);
+}
+.cover-select input:checked::after {
+  content:"";
+  width:11px;
+  height:6px;
+  border:solid var(--accent-text);
+  border-width:0 0 3px 3px;
+  transform:translateY(-1px) rotate(-45deg);
+}
+@media(hover:hover) and (pointer:fine) {
+  .cover-select {opacity:0}
+  .selectable-card:is(:hover,:focus-within) .cover-select,
+  .wrap:has(.selection-dock) .cover-select {opacity:1}
+}
+.selectable-card:has(.cover-select input:checked) > .card,
+.card.selectable-card:has(.cover-select input:checked) {
+  background:color-mix(in srgb,var(--brand) 14%,var(--bg-surface));
+  border-color:var(--brand);
+  box-shadow:0 0 0 2px var(--brand);
+  transform:none;
+}
+.selectable-card:has(.cover-select input:checked) .card-cover::after {
+  content:"";position:absolute;inset:0;pointer-events:none;border-radius:var(--radius-sm);
+  background:rgb(15 17 23 / 22%);
+}
+.selectable-card:has(.cover-select input:checked) .card-title {color:var(--accent-hover)}
 
 /* Detail & Metadata */
 .detail {

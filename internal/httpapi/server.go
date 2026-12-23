@@ -198,7 +198,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			return
 		}
 		var err error
-		var preview catalog.OfflinePreview
+		var preview catalog.VolumePreview
 		if r.Method == http.MethodPost {
 			var expected string
 			if json.NewDecoder(http.MaxBytesReader(w, r.Body, 128)).Decode(&expected) != nil || len(expected) != 64 {

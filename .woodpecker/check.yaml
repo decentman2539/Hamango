@@ -76,6 +76,7 @@ steps:
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-import
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --cbl-import
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --personal-lists
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --catalog-removal
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --offline-cleanup
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-move-reuse
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --volume-missing-reuse

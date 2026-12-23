@@ -1,7 +1,7 @@
 export type Tip = [selector:string, title:string, text:string]
 
 const search:Tip = ['.topbar-search','搜索书库','输入书名或作者，或者从建议里选多个标签，找到同时符合条件的漫画。']
-const browse:Tip = ['.shelf-tools','浏览书库','按系列或卷册浏览，用排序和筛选缩小范围。点封面查看详情，勾选卷册可以批量收藏或标记已读。']
+const browse:Tip = ['.shelf-tools','浏览书库','点封面查看详情，勾选左上角可批量收藏系列或卷册。只选卷册时，还能标记已读、稍后阅读或加入书单。']
 const guides:Record<string,Tip[]> = {
   navigation:[
     ['[data-guide="reading"]','阅读区','主页可以接着上次读。选「全部书库」浏览所有漫画，或点下方的库名只看一个书库。'],
@@ -16,7 +16,7 @@ const guides:Record<string,Tip[]> = {
   libraries:[
     ['.libs-toolbar-actions','管理书库','添加服务器上的漫画目录后会自动扫描。目录更新可以手动扫描；磁盘忙时可在并发管理中调低并发。'],
     ['.lib-card-head','书库设置','点库名进入书架，点铅笔直接改名。定时扫描周期选好即保存。开启「整理合集」才会自动匹配相关作品。'],
-    ['.select-all-toggle','批量维护','点卡片空白处选中书库，或在这里全选，再扫描、分析或刷新元数据。单选还可以导入漫画。'],
+    ['.select-all-toggle','批量维护','点卡片空白处选中书库，或在这里全选，再扫描、分析或刷新元数据。单选时还可以导入漫画，或从「已移出」恢复漫画。'],
   ],
   shelf:[browse],
   volumes:[browse],

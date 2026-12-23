@@ -196,6 +196,48 @@ func TestLibraryPaths(t *testing.T) {
 		}
 		call(t, 1, "POST", bookURL+"/restore", "", 404)
 	})
+	t.Run("batch removal", func(t *testing.T) {
+		const preview, remove = "/api/books/removal-preview", "/api/books/remove"
+		item := books(t, query+source, 1, 1)[0]
+		selection := map[string]any{
+			"books":  []string{item.ID, item.ID},
+			"series": []catalog.SeriesRef{{LibraryID: library, Series: "作者 A"}, {LibraryID: library, Series: "B"}},
+		}
+		body, _ := json.Marshal(selection)
+		for _, route := range []string{preview, remove} {
+			call(t, 0, "POST", route, string(body), 401)
+			call(t, 2, "POST", route, string(body), 403)
+			call(t, 1, "POST", route, "{}", 400)
+		}
+		call(t, 1, "POST", preview, `{"books":["missing"]}`, 404)
+		call(t, 1, "POST", remove, string(body), 400)
+		var result struct {
+			Count    int
+			Revision string
+		}
+		if err := json.Unmarshal(call(t, 1, "POST", preview, string(body), 200), &result); err != nil || result.Count != 2 || result.Revision == "" {
+			t.Fatal("preview", result, err)
+		}
+		selection["revision"] = result.Revision
+		body, _ = json.Marshal(selection)
+		changed, _ := json.Marshal(map[string]any{"books": []string{item.ID}, "revision": result.Revision})
+		call(t, 1, "POST", remove, string(changed), 409)
+		books(t, query, 3, 3)
+		call(t, 1, "POST", remove, string(body), 204)
+		books(t, query, 1, 1)
+		books(t, query+source, 0, 0)
+		if len(lib.List()) != 2 {
+			t.Fatal("unrelated library affected")
+		}
+		var removed []catalog.RemovedBook
+		if err := json.Unmarshal(call(t, 1, "GET", "/api/libraries/"+library+"/removed", "", 200), &removed); err != nil || len(removed) != 2 {
+			t.Fatal("removed", removed, err)
+		}
+		for _, book := range removed {
+			call(t, 1, "POST", "/api/books/"+book.ID+"/restore", "", 200)
+		}
+		books(t, query, 3, 3)
+	})
 	t.Run("exact", func(t *testing.T) {
 		var id string
 		for _, book := range lib.List() {

@@ -2,6 +2,7 @@
 import ConfirmButton from './ConfirmButton.vue'
 import LoadingIndicator from './LoadingIndicator.vue'
 import AdminDialog from './AdminDialog.vue'
+import RemovedBooks from './RemovedBooks.vue'
 import ConcurrencyPanel from './ConcurrencyPanel.vue'
 import LibraryCover from './LibraryCover.vue'
 import {Plus, Folder, SlidersHorizontal, Pencil, Check, X, RefreshCw} from '@lucide/vue'
@@ -22,6 +23,7 @@ function collapseConcurrency() {
 
 // Multi-select state for contextual top action bar
 const selectedIds = ref<string[]>([])
+const viewingRemoved = ref(false)
 const selectedLibraries = computed(() =>
   libraries.value.filter(l => selectedIds.value.includes(l.id))
 )
@@ -310,6 +312,7 @@ async function addLibrary() {
           <button type="button" class="btn-xs" :disabled="scanning" @click="runBatchScan('metadata')">刷新元数据</button>
           <button type="button" class="btn-xs" :disabled="scanning" @click="runBatchScan('analysis')">分析书库</button>
           <button v-if="singleSelected" type="button" class="btn-xs" @click="checkOffline(singleSelected.id)">检查离线</button>
+          <button v-if="singleSelected" type="button" class="btn-xs" @click="viewingRemoved=true">已移出</button>
           <label v-if="singleSelected" class="btn-xs upload-btn">
             导入卷册
             <input type="file" multiple accept=".cbz,.zip,.pdf,.epub" :disabled="!!importing" @change="importVolume(singleSelected.id, $event)" hidden>
@@ -446,6 +449,7 @@ async function addLibrary() {
 
     <!-- Remove Confirmation Modal -->
     <Teleport to="body">
+      <RemovedBooks v-if="viewingRemoved && singleSelected" :library="singleSelected" @dismiss="viewingRemoved=false"/>
       <AdminDialog v-if="removing" title="移除书库" :busy="deleting" @dismiss="removing = undefined">
         <div>
           <div class="modal-body">

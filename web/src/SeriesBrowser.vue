@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import LoadingIndicator from './LoadingIndicator.vue'
+import SelectionActions from './SelectionActions.vue'
 import ReadBadge from './ReadBadge.vue'
 import SortNote from './SortNote.vue'
 import ShelfSort from './ShelfSort.vue'
@@ -14,7 +15,7 @@ import CatalogPagination from './CatalogPagination.vue'
 import {routePage, samePageSet} from './pagination'
 import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {completedScan,coverURL,seriesCoverURL,libraries,seriesPath} from './library'
+import {useShelfRevision,completedScan,coverURL,seriesCoverURL,libraries,seriesPath} from './library'
 import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
 import {vNearbyCover} from './nearbyCover'
 import {user} from './session'
@@ -26,6 +27,11 @@ const title=computed(()=>libraries.value.find(l=>l.id===library.value)?.name || 
 const shelf=computed(()=>library.value ? '/library/'+library.value+'/volumes' : '/library')
 const counts=ref('')
 const pageSize = ref(0)
+const selected = ref<string[]>([])
+const saving = ref(false)
+const volumes = computed(()=>items.value.flatMap(s=>s.bookId ? [{id:s.bookId,title:s.title || s.series,pages:s.pages!}] : []))
+const folders = computed(()=>items.value.filter(s=>!s.bookId))
+function key(s:SeriesCard) {return s.bookId || seriesPath(s)}
 const page=computed(()=>routePage(route.query.page))
 const pages=computed(()=>Math.max(1,Math.ceil(total.value/pageSize.value)))
 const query=computed(()=>String(route.query.q || ''))
@@ -69,7 +75,12 @@ const keepVisibleDuringRefresh = computed(() => items.value.length > 0 &&
 const showHeading = computed(() => !error.value && (!loading.value ||
   (displayedPage.value?.userId === userId.value && samePageSet(displayedPage.value?.query, requestQuery.value))))
 
-watch([requestQuery,userId,retry,completedScan],async ([params,owner],_,cleanup)=>{
+watch([requestQuery,userId],()=>{
+  selected.value=[]
+  saving.value=false
+})
+const scanRevision = useShelfRevision(saving)
+watch([requestQuery,userId,retry,scanRevision],async ([params,owner],_,cleanup)=>{
   if (!pageSize.value) return
   const controller=new AbortController()
   cleanup(()=>controller.abort())
@@ -81,6 +92,8 @@ watch([requestQuery,userId,retry,completedScan],async ([params,owner],_,cleanup)
     const data=await loadSeriesPage(owner,params,controller.signal)
     if(controller.signal.aborted)return
     items.value=data.items
+    const visible = new Set(data.items.map(key))
+    selected.value = selected.value.filter(id=>visible.has(id))
     displayedPage.value = {query: params, userId: owner}
     total.value=data.total
     counts.value = [data.seriesTotal ?? data.total, data.bookTotal].map((n,i) =>
@@ -113,7 +126,7 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
 </script>
 <template>
 <div class="wrap">
-  <ShelfFilters v-model:ready="filtersReady" :revision="completedScan">
+  <ShelfFilters v-model:ready="filtersReady" :revision="scanRevision">
     <template #heading>
       <h1 :title="title">{{title}}</h1>
       <span v-if="showHeading" class="shelf-count">{{counts}}</span>
@@ -139,17 +152,23 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
   <div v-if="initial" class="active-filters">
     <button class="chip" @click="initial=''">首字母 {{initial}} ×</button>
   </div>
-  <GridCapacity v-model="pageSize" :page="page" :ready="!loading && filtersReady" :sort="sort"/>
+  <GridCapacity v-model="pageSize" :page="page" :ready="!loading && filtersReady" :paused="!!selected.length || saving" :sort="sort"/>
+  <SelectionActions :key="requestQuery" v-model="selected" v-model:saving="saving" :books="volumes" :series="folders" @changed="retry++" @removed="completedScan++"/>
   <p v-if="error" role="alert">{{error.message}} <button v-if="!(error instanceof ShelfFilterError)" @click="retrySeries">重试</button></p>
   <LoadingIndicator v-else-if="loading && !keepVisibleDuringRefresh" label="正在加载书架"/>
   <template v-else>
     <EmptyShelfStatus v-if="!total" :active="!!user?.admin && !library && !query && !filterParams && page === 1" fallback="没有找到系列"/>
-    <div ref="seriesGrid" class="grid" :class="{'shelf-ready': filtersReady && !loading}"><RouterLink class="card" v-for="s in items" :key="s.bookId || seriesPath(s)" @click.capture="rememberKeyboardLink" :to="s.bookId ? {path:'/book/'+s.bookId,query:{list:route.query.readList,shelf:route.fullPath}} : {path:seriesPath(s), query:{...filters,q:query || undefined,filters:route.query.filters,tagSearch:route.query.tagSearch}}">
+    <div ref="seriesGrid" class="grid" :class="{'shelf-ready': filtersReady && !loading}">
+    <div class="selectable-card" v-for="s in items" :key="key(s)">
+      <label class="cover-select"><input type="checkbox" v-model="selected" :value="key(s)"
+        :aria-label="'选择 '+(s.title || s.series)" :disabled="saving"></label>
+      <RouterLink class="card" @click.capture="rememberKeyboardLink" :to="s.bookId ? {path:'/book/'+s.bookId,query:{list:route.query.readList,shelf:route.fullPath}} : {path:seriesPath(s), query:{...filters,q:query || undefined,filters:route.query.filters,tagSearch:route.query.tagSearch}}">
       <div class="card-cover"><img v-nearby-cover="s.bookId ? coverURL({id:s.bookId,modified:s.modified}) : seriesCoverURL(s.libraryId,s.series)" alt=""><ReadBadge v-if="s.completed"/></div>
       <strong class="card-title" :title="s.title || s.series">{{s.title || s.series}}</strong>
       <small><template v-if="s.bookId">{{s.pages}} 页</template><template v-else><Layers :size="14" aria-hidden="true"/> {{s.volumes}} 卷</template> <template v-if="!library">· {{libraries.find(l=>l.id===s.libraryId)?.name}}</template></small>
       <SortNote :sort="sort" :item="s"/>
-    </RouterLink></div>
+      </RouterLink>
+    </div></div>
   </template>
 </div>
 </template>

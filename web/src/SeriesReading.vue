@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import {onBeforeUnmount,onMounted,ref} from 'vue'
+import {computed,onBeforeUnmount,onMounted,ref} from 'vue'
 import {BookOpen, CheckCheck, Ellipsis, Undo2} from '@lucide/vue'
 import {setSeriesReadStatus,waitForLibraryProgress} from './readStatus'
 
@@ -50,7 +50,7 @@ function closeMenu() {
 function onBlur(event:FocusEvent) {
   if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node)) expanded.value=false
 }
-defineExpose({refresh: load})
+defineExpose({refresh:load, total:computed(()=>reading.value?.total)})
 onBeforeUnmount(() => request?.abort())
 onMounted(load)
 </script>

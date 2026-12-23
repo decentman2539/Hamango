@@ -12,12 +12,13 @@ import { Pencil} from '@lucide/vue'
 import ShelfMode from './ShelfMode.vue'
 import ShelfScan from './ShelfScan.vue'
 import SeriesMetadata from "./SeriesMetadata.vue"
-import VolumeActions from "./VolumeActions.vue"
+import SelectionActions from './SelectionActions.vue'
+import RemoveBooks from './RemoveBooks.vue'
 import SeriesFavorite from './SeriesFavorite.vue'
 import SeriesReading from "./SeriesReading.vue"
 import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
-import {completedScan,libraries,cardSeries,seriesVolumeTitle,cardSubtitles,coverURL,seriesCoverURL} from './library'
+import {useShelfRevision,completedScan,libraries,cardSeries,seriesVolumeTitle,cardSubtitles,coverURL,seriesCoverURL,refreshSeriesCover} from './library'
 import {loadShelfPage,ShelfFilterError,type ShelfCard} from './shelfPages'
 import EmptyShelfStatus from './EmptyShelfStatus.vue'
 import ShelfFilters from './ShelfFilters.vue'
@@ -67,6 +68,14 @@ const query=computed(()=>{
 const selectedBooks = ref<string[]>([])
 const savingSelection = ref(false)
 const seriesReading = ref<InstanceType<typeof SeriesReading>>()
+function afterRemoval(count:number) {
+  if (series.value) {
+    // The shelf count may only include filtered volumes.
+    if (seriesReading.value?.total === count) return router.replace(seriesView.value.path)
+    refreshSeriesCover()
+  }
+  completedScan.value++
+}
 function afterVolumeProgressChange() {
   retry.value++
   seriesReading.value?.refresh()
@@ -79,10 +88,7 @@ watch(query, () => {
   selectedBooks.value = []
   savingSelection.value = false
 })
-const scanRevision = ref(completedScan.value)
-watch([completedScan, savingSelection], ([revision, saving]) => {
-  if (!saving) scanRevision.value = revision
-})
+const scanRevision = useShelfRevision(savingSelection)
 watch([query,retry,scanRevision],async ([params],_,onCleanup)=>{
  if (!pageSize.value) return
  const controller=new AbortController()
@@ -146,6 +152,8 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
     <SeriesFavorite v-if="series && library" :target="{folder:{libraryId:library,series}}"/>
     <button v-if="series && user?.admin" class="edit-series" :disabled="!seriesMetadata?.ready"
       aria-label="编辑系列资料" title="编辑系列资料" @click="seriesMetadata?.edit()"><Pencil :size="17" aria-hidden="true"/></button>
+    <RemoveBooks v-if="series && library && user?.admin" :disabled="!total || !!selectedBooks.length || loading" :key="route.path" label="删除系列" icon-only
+      :series="[{libraryId:library,series}]" @removed="router.replace(seriesView.path)"/>
     <ShelfMode v-if="!series" :to="seriesView" volumes/>
     <ShelfSort ref="sortSelect" v-model="sort"/>
   </template>
@@ -157,11 +165,11 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
   <template #after><ShelfScan/></template>
 </ShelfFilters>
 <GridCapacity v-model="pageSize" :page="page" :ready="layoutReady" :paused="!!selectedBooks.length || savingSelection" :sort="sort"/>
-<VolumeActions select-all-label="全选本页" :key="query" v-model="selectedBooks" v-model:saving="savingSelection" :books="results" @changed="afterVolumeProgressChange"/>
+<SelectionActions :key="query" v-model="selectedBooks" v-model:saving="savingSelection" :books="results" @changed="afterVolumeProgressChange" @removed="afterRemoval"/>
 <p v-if="error" role="alert">{{error.message}} <button v-if="!(error instanceof ShelfFilterError)" @click="retryShelf">重试</button></p>
 <LoadingIndicator v-else-if="loading && !keepVisibleDuringRefresh" label="正在加载书架"/>
 <template v-else>
-<div ref="shelfGrid" class="grid" :class="{'shelf-ready':layoutReady}"><div class="volume-card" v-for="b in results" :key="b.id">
+<div ref="shelfGrid" class="grid" :class="{'shelf-ready':layoutReady}"><div class="volume-card selectable-card" v-for="b in results" :key="b.id">
 <label class="cover-select"><input type="checkbox" v-model="selectedBooks" :value="b.id" :aria-label="'选择 '+b.title" :disabled="savingSelection"></label>
 <RouterLink class="card" @click.capture="rememberKeyboardLink" :to="{path:'/book/'+b.id, query:{list:route.query.readList, shelf:route.fullPath}}"><div class="card-cover"><img v-nearby-cover="coverURL(b)" alt=""><ReadBadge v-if="b.completed"/></div><strong class="card-title" :title="b.title">{{series ? seriesVolumeTitle(b) : b.title}}</strong><small class="card-meta"><span v-if="subtitles.get(b)" class="series-name" :title="subtitles.get(b)">{{subtitles.get(b)}}</span><span>{{subtitles.get(b) ? '· ' : ''}}{{b.pages}} 页</span></small><SortNote :sort="sort" :item="b"/></RouterLink></div></div>
 <template v-if="!total">
@@ -171,11 +179,11 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
 
 <style scoped>
 .series-cover { display:block; width:100px; aspect-ratio:2/3; object-fit:cover; border-radius:var(--radius-sm); box-shadow:var(--shadow-sm); }
+.wrap :deep(.shelf-tools .remove-books) {padding:8px;width:36px;height:40px}
 .edit-series { padding:8px; color:var(--text-secondary); flex:none; }
 .card-meta { display:flex; align-items:baseline; gap:4px; min-width:0; }
 .series-name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .card-meta > :last-child { flex:none; }
-.volume-card { position:relative; min-width:0 }
 @media (max-width:600px) {
   .series-cover { width:clamp(72px,22vw,96px); }
 }

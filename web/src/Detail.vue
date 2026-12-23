@@ -9,6 +9,7 @@ import ReadBadge from './ReadBadge.vue'
 import {restoreShelfScroll, useShelfReturn} from './shelfScroll'
 import SeriesCoverButton from "./SeriesCoverButton.vue"
 import CoverPicker from './CoverPicker.vue'
+import RemoveBooks from './RemoveBooks.vue'
 import BookMetadata from './BookMetadata.vue'
 import {useRoute, useRouter} from 'vue-router'
 import {computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch} from 'vue'
@@ -32,6 +33,15 @@ const backTarget = computed(() => {
   if (book.value) return isStandalone(book.value) ? libraryPath(book.value.libraryId) : seriesPath(book.value)
   return '/library'
 })
+function afterRemoval() {
+  const target = router.resolve(backTarget.value)
+  const current = detail.value
+  if (current && !current.previous && !current.next && target.params.series===current.book.series &&
+      target.params.library===current.book.libraryId) {
+    return router.replace(libraryPath(current.book.libraryId))
+  }
+  return router.replace(backTarget.value)
+}
 const readTarget = computed(() => ({
   path: '/book/' + book.value?.id + '/read',
   query: {list: route.query.list, shelf: returnShelf.value},
@@ -143,6 +153,7 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
             <button v-if="user?.admin" type="button" class="hero-icon-btn" :class="{active: showManage}" aria-label="编辑元数据与封面" title="编辑元数据与封面" @click="showManage = true">
               <Pencil :size="18" aria-hidden="true"/>
             </button>
+            <RemoveBooks :key="book.id" label="删除漫画" icon-only :books="[book]" @removed="afterRemoval"/>
             <RouterLink v-if="cardSeries(book)" class="series-name" :to="seriesPath(book)">{{book.series}}</RouterLink>
             <template v-else-if="book.writer">
               <RouterLink v-for="name in [...new Set(book.writer.split(',').map(v=>v.trim()).filter(Boolean))]" :key="name"
@@ -341,6 +352,7 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
   gap: 8px;
 }
 
+.hero-toolbar-left :deep(.remove-books),
 .hero-icon-btn {
   display: inline-grid;
   place-items: center;
@@ -354,6 +366,7 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
   backdrop-filter: blur(10px);
   transition: background-color 0.18s var(--ease-out), border-color 0.18s var(--ease-out);
 }
+.hero-toolbar-left :deep(.remove-books) {color:var(--error)}
 .hero-icon-btn:hover,
 .hero-icon-btn.active {
   background: rgba(255, 255, 255, 0.18);

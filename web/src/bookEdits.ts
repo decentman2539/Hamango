@@ -1,7 +1,33 @@
 import {refreshCover, type Book, type VolumeMetadata} from './library'
 import {waitForLibraryProgress} from './readStatus'
+import type {FolderRef} from './CollectionData'
 
 const pendingEdits = new Map<string, Set<Promise<Response>>>()
+
+type Selection = {books:string[]; series:FolderRef[]}
+export class RemovalChanged extends Error {}
+
+async function removalRequest(url:string, body?:Selection & {revision?:string}, signal?:AbortSignal) {
+  const response = await fetch(url, body ? {
+    method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body), signal
+  } : {method:'DELETE'}).catch(()=>{throw Error('无法连接服务器，请重试')})
+  if (response.status===404) throw new RemovalChanged('部分漫画已不在书库中，请刷新后重选')
+  if (response.status===409) throw new RemovalChanged('所选漫画已变化，请重新核对')
+  if (!response.ok) throw Error(response.status===403 ? '需要管理员权限' : '无法处理所选漫画，请重试')
+  return response
+}
+
+export async function previewRemoval(selection:Selection, signal:AbortSignal):Promise<{count:number; revision:string}> {
+  return (await removalRequest('/api/books/removal-preview', selection, signal)).json()
+}
+
+export function removeBooks(selection:Selection, revision?:string) {
+  const [id] = selection.books
+  if (id && selection.books.length===1 && !selection.series.length) {
+    return trackEdit(id, removalRequest('/api/books/'+encodeURIComponent(id)))
+  }
+  return trackEdit('', removalRequest('/api/books/remove', {...selection,revision}))
+}
 
 function saveEdit(id: string, field: 'tags' | 'metadata' | 'ad-pages', body: unknown) {
   return trackEdit(id, fetch('/api/books/' + encodeURIComponent(id) + '/' + field, {

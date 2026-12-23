@@ -8,7 +8,7 @@ const positions = historyPositions<Record<string, SearchPosition>>()
 import LoadingIndicator from './LoadingIndicator.vue'
 import {computed, nextTick, ref, watch} from 'vue'
 import {onBeforeRouteLeave, onBeforeRouteUpdate, useRoute} from 'vue-router'
-import {completedScan, workRevision, cardSeries,seriesCoverURL,coverURL, cardSubtitles, seriesPath} from './library'
+import {useShelfRevision,completedScan, workRevision, cardSeries,seriesCoverURL,coverURL, cardSubtitles, seriesPath} from './library'
 
 import {collectionCount} from './CollectionData'
 import {appendShelfFilters, filterValues} from './shelfFilters'
@@ -17,9 +17,10 @@ import {user} from './session'
 import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
 import {vNearbyCover} from "./nearbyCover"
 import ReadBadge from './ReadBadge.vue'
-import VolumeActions from './VolumeActions.vue'
+import SelectionActions from './SelectionActions.vue'
+import type {FolderRef} from './CollectionData'
 
-interface Card {source?:string; libraryId?:string; book?:{id:string;pages:number;completed?:boolean}; title:string; path:string; image?:string; subtitle?:string}
+interface Card {source?:string; libraryId?:string; folder?:FolderRef; book?:{id:string;title:string;pages:number;completed?:boolean}; title:string; path:string; image?:string; subtitle?:string}
 const workEndpoint = '/api/work-series'
 const bookGroups=[
   {name:'系列',endpoint:'/api/series'},
@@ -68,6 +69,8 @@ onBeforeRouteUpdate(remember)
 
 const selected=ref<string[]>([])
 const saving=ref(false)
+const books=computed(()=>rows.value.flatMap(row=>row.cards.flatMap(card=>card.book ? [card.book] : [])))
+const folders=computed(()=>rows.value.flatMap(row=>row.cards.flatMap(card=>card.folder ? [card.folder] : [])))
 async function load(row:Row, request = signal) {
   if(row.loading)return
   row.loading=true
@@ -80,7 +83,7 @@ async function load(row:Row, request = signal) {
       const data = await loadSeriesPage(user.value.id, params.toString(), request)
       if (request.aborted) return
       for (const item of data.items) {
-        row.cards.push({title:item.series,libraryId:item.libraryId,path:seriesPath(item),subtitle:item.volumes+' 卷',image:seriesCoverURL(item.libraryId,item.series)})
+        row.cards.push({folder:item,title:item.series,libraryId:item.libraryId,path:seriesPath(item),subtitle:item.volumes+' 卷',image:seriesCoverURL(item.libraryId,item.series)})
       }
       row.more = row.page * 24 < data.total
     } else if (row.endpoint === '/api/books') {
@@ -119,10 +122,6 @@ async function loadResults(row: Row) {
   if (request.aborted) return
   const element = carousel(row.endpoint)
   if (element) element.scrollLeft = saved.left
-  if (row.endpoint === '/api/books') {
-    const visible = new Set(row.cards.map(card => card.book?.id))
-    selected.value = selected.value.filter(id => visible.has(id))
-  }
   row.restore = undefined
 }
 // Replace just this row once its previously visible pages are ready. Keep
@@ -148,10 +147,7 @@ watch(workRevision, async (_, __, cleanup) => {
   if (!request.aborted && element) element.scrollLeft = left
 })
 const refresh = ref(0)
-const scanRevision = ref(completedScan.value)
-watch([completedScan, saving], ([revision, busy]) => {
-  if (!busy) scanRevision.value = revision
-})
+const scanRevision = useShelfRevision(saving)
 watch([()=>route.fullPath, scanRevision, refresh],async ([path], [previousPath], cleanup)=>{
   const refreshing = path === previousPath
   if (refreshing) remember()
@@ -169,6 +165,8 @@ watch([()=>route.fullPath, scanRevision, refresh],async ([path], [previousPath],
     return loadResults(row)
   }))
   if(controller.signal.aborted) return
+  const visible = new Set([...books.value.map(b=>b.id), ...folders.value.map(seriesPath)])
+  selected.value=selected.value.filter(id=>visible.has(id))
   ready.value=true
   await nextTick()
   if (!controller.signal.aborted) {
@@ -184,14 +182,14 @@ watch([()=>route.fullPath, scanRevision, refresh],async ([path], [previousPath],
     <p v-if="!hasQuery">请输入搜索词</p>
     <LoadingIndicator v-else-if="awaitingFirstPage" label="正在搜索"/>
     <p v-else-if="rows.every(row=>!row.loading && !row.failed && !row.cards.length)">没有找到匹配结果</p>
+    <SelectionActions v-if="ready" search :key="route.fullPath" v-model="selected" v-model:saving="saving"
+      :books="books" :series="folders" @changed="refresh++" @removed="completedScan++"/>
     <template v-for="row in rows" :key="row.endpoint">
       <section v-if="row.cards.length || row.failed" :aria-label="row.name" class="home-section">
         <h2>{{row.name}}</h2>
-        <VolumeActions select-all-label="全选已加载卷册" v-if="row.endpoint==='/api/books' && !row.restore" :key="route.fullPath" v-model="selected" v-model:saving="saving"
-          :books="row.cards.flatMap(card=>card.book ? [card.book] : [])"/>
         <div v-if="row.cards.length" class="carousel" :data-results="row.endpoint">
-          <div v-for="card in row.cards" :key="card.path" class="card search-card">
-            <label v-if="card.book" class="cover-select"><input type="checkbox" v-model="selected" :value="card.book.id"
+          <div v-for="card in row.cards" :key="card.path" class="card search-card selectable-card">
+            <label v-if="card.book || card.folder" class="cover-select"><input type="checkbox" v-model="selected" :value="card.book?.id || card.path"
               :disabled="saving" :aria-label="'选择 '+card.title"></label>
             <RouterLink :to="{path: card.path, query: row.endpoint === '/api/series' ? {...tags,q: query || undefined} : card.book ? {shelf: route.fullPath} : undefined}" @click.capture="rememberKeyboardLink">
             <div v-if="card.image" class="card-cover"><img v-nearby-cover="card.image" alt=""><ReadBadge v-if="card.book?.completed"/></div>
@@ -209,6 +207,5 @@ watch([()=>route.fullPath, scanRevision, refresh],async ([path], [previousPath],
 
 <style scoped>
 h1 { overflow-wrap: anywhere; }
-.search-card { position:relative }
 .search-card a { display:grid; gap:6px }
 </style>

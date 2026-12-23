@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -57,6 +59,8 @@ func registerManagement(mux routes, lib *catalog.Library, accounts *access.Accou
 		writeJSON(w, r, removed, true)
 	})
 	// Writes under the protected library router already require an administrator.
+	mux.HandleFunc("POST /api/books/removal-preview", removalHandler(lib, true))
+	mux.HandleFunc("POST /api/books/remove", removalHandler(lib, false))
 	mux.HandleFunc("DELETE /api/books/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		start := time.Now()
@@ -86,6 +90,43 @@ func registerManagement(mux routes, lib *catalog.Library, accounts *access.Accou
 			writeJSON(w, r, book, false)
 		}
 	})
+}
+
+func removalHandler(lib *catalog.Library, preview bool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		var input struct {
+			catalog.RemovalSelection
+			Revision string `json:"revision"`
+		}
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF ||
+			len(input.Books)+len(input.Series) == 0 || (!preview && input.Revision == "") {
+			http.Error(w, "请指定漫画并在移出前核对选择", 400)
+			return
+		}
+		var result catalog.VolumePreview
+		var err error
+		if preview {
+			result, err = lib.PreviewRemoval(input.RemovalSelection)
+		} else {
+			result.Count, err = lib.RemoveBooks(r.Context(), input.RemovalSelection, input.Revision)
+		}
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			http.NotFound(w, r)
+		case errors.Is(err, catalog.ErrRemovalChanged):
+			http.Error(w, catalog.ErrRemovalChanged.Error(), 409)
+		case err != nil:
+			obs.Fail(w, err, "无法处理选中的漫画", 500)
+		case preview:
+			writeJSON(w, r, result, false)
+		default:
+			obs.Event(r.Context(), "book.remove_batch", start, nil, slog.Int("books", result.Count), slog.Int("series_count", len(input.Series)))
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}
 }
 
 func visibleSource(w http.ResponseWriter, r *http.Request, lib *catalog.Library) (catalog.Source, bool) {

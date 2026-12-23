@@ -14,23 +14,23 @@ import (
 
 var ErrOfflineLibrary = errors.New("书库目录不可访问")
 
-type OfflinePreview struct {
+type VolumePreview struct {
 	Count    int    `json:"count"`
 	Revision string `json:"revision,omitempty"`
 }
 
-func (lib *Library) PreviewOfflineVolumes(ctx context.Context, library string) (OfflinePreview, error) {
+func (lib *Library) PreviewOfflineVolumes(ctx context.Context, library string) (VolumePreview, error) {
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
 	ids, err := offlineVolumeIDs(ctx, lib.db, library)
 	if err != nil {
-		return OfflinePreview{}, err
+		return VolumePreview{}, err
 	}
 	scope, err := json.Marshal(ids)
-	return OfflinePreview{Count: len(ids), Revision: offlineRevision(scope)}, err
+	return VolumePreview{Count: len(ids), Revision: volumeRevision(scope)}, err
 }
 
-func offlineRevision(scope []byte) string {
+func volumeRevision(scope []byte) string {
 	hash := sha256.Sum256(scope)
 	return hex.EncodeToString(hash[:])
 }
@@ -53,7 +53,7 @@ func (lib *Library) ClearOfflineVolumes(ctx context.Context, library string, exp
 	if err != nil {
 		return 0, err
 	}
-	if offlineRevision(scope) != expected {
+	if volumeRevision(scope) != expected {
 		return 0, ErrOfflineCandidatesChanged
 	}
 	if len(ids) == 0 {

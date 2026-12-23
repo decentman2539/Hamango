@@ -1,4 +1,4 @@
-import {ref, watch} from 'vue'
+import {ref, watch, type Ref} from 'vue'
 import {user} from './session'
 export const creatorFields = [
   {key: 'penciller', label: '铅笔稿'}, {key: 'inker', label: '描线'},
@@ -98,6 +98,14 @@ export const loading=ref(true)
 export const libraryLoadFailed = ref(false)
 export const scanning=ref(false)
 export const completedScan = ref(0)
+// Keep the current selection and its confirmation dialog mounted until the action ends.
+export function useShelfRevision(busy:Ref<boolean>) {
+ const revision = ref(completedScan.value)
+ watch([completedScan,busy], ([next,paused]) => {
+  if (!paused) revision.value = next
+ })
+ return revision
+}
 const coverScanRevision = ref(0)
 const coverRevisions = ref<Record<string, number>>({})
 const seriesCoverRevision = ref(0)

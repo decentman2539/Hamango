@@ -69,6 +69,14 @@ func describeCatalog(paths *apiPaths) {
 	importBook["requestBody"].(object)["content"].(object)["application/octet-stream"] = object{"schema": object{"type": "string", "format": "binary"}}
 	importBook.conflict()
 	g.add("DELETE books/{id}", adminOnly, "从书库移出漫画", "", nil, 204, "保留文件、元数据、封面和阅读进度。后续扫描跳过原书库中的该相对路径，可用原 ID 恢复")
+	targets := []object{{"libraryId": "A0000001", "series": "星海"}}
+	preview := g.add("POST books/removal-preview", adminOnly, "预览批量移出的卷册和系列", "", object{"books": []string{"BOOK_ID"}, "series": targets}, 200, "books 为卷册 ID，series 为书库和系列名，至少选一项。按整系列在线成员计算，不受筛选或分页限制。同名目录优先于根目录散本。返回去重卷数 count 和待确认的 revision。请求体最大 4 MiB，不写书目")
+	preview.example(object{"count": 3, "revision": "REMOVAL_REVISION"})
+	remove := g.add("POST books/remove", adminOnly, "批量移出卷册和系列", "", object{"books": []string{"BOOK_ID"}, "series": targets, "revision": "REMOVAL_REVISION"}, 204, "提交与预览相同的选择及必填 revision，最大 4 MiB。整批移出或全部不变。保留原文件、元数据、封面和阅读进度，复扫跳过原路径，可逐卷恢复。成员变化时重新预览")
+	remove.conflict()
+	for _, op := range []object{preview, remove} {
+		op["responses"].(object)["404"] = object{"description": "至少一个卷册或系列不存在或已离线"}
+	}
 	g.add("GET libraries/{id}/removed", adminOnly, "列出已移出的漫画", "", nil, 200, "按相对路径排序，包含卷册 ID、书库 ID 和原文件路径").example([]object{{"id": "BOOK_ID", "libraryId": "A0000001", "source": "星海/01.cbz"}})
 	g.add("POST books/{id}/restore", adminOnly, "恢复已移出的漫画", "", nil, 200, "使用移出列表中的卷册 ID。复扫原目录，返回恢复的卷册，原文件缺失或无法读取时返回 409，仍保持移出状态").conflict()
 	const metadataHelp = "title 是漫画名，留空字符串显示不含扩展名的文件名，null 恢复导入或归档标题，缺失时也显示文件名。不会重命名文件。releaseDate 接受有效的 YYYY-MM-DD 日期，空字符串隐藏日期，null 清除覆盖并恢复来源值。"

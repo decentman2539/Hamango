@@ -2,10 +2,70 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestRemovalPreviewIncludesWholeDirectoryOnly(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"Moon.cbz", "Moon/01.cbz", "Moon/02.cbz", "Other.cbz"} {
+		fixture(t, root, name)
+	}
+	db, err := OpenDatabase(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	selection := RemovalSelection{Series: []SeriesRef{{lib.primaryID, "Moon"}}}
+	preview, err := lib.PreviewRemoval(selection)
+	if err != nil || preview.Count != 2 {
+		t.Fatal(preview, err)
+	}
+	fixture(t, root, "Moon/03.cbz")
+	if _, err = lib.DeepScanLibrary(lib.primaryID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = lib.RemoveBooks(ctx, selection, preview.Revision); !errors.Is(err, ErrRemovalChanged) || len(lib.List()) != 5 {
+		t.Fatal("stale preview", err)
+	}
+	preview, err = lib.PreviewRemoval(selection)
+	if err != nil || preview.Count != 3 {
+		t.Fatal(preview, err)
+	}
+	if _, err = db.Exec("CREATE TRIGGER refuse BEFORE DELETE ON shelf BEGIN SELECT RAISE(ABORT, 'rollback'); END"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = lib.RemoveBooks(ctx, selection, preview.Revision); err == nil {
+		t.Fatal("expected failure")
+	}
+	if removed, err := lib.RemovedBooks(ctx, lib.primaryID); err != nil || len(removed) != 0 || len(lib.List()) != 5 {
+		t.Fatal("partial removal", removed, err)
+	}
+	if _, err = db.Exec("DROP TRIGGER refuse"); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := lib.RemoveBooks(ctx, selection, preview.Revision); err != nil || n != 3 {
+		t.Fatal(n, err)
+	}
+	if _, err = lib.DeepScanLibrary(lib.primaryID); err != nil {
+		t.Fatal(err)
+	}
+	if len(lib.List()) != 2 {
+		t.Fatal("rescan reinstated removed volumes")
+	}
+	for _, book := range lib.List() {
+		if !book.isLoose() {
+			t.Fatal("wrong target", book.Source)
+		}
+	}
+}
 
 func TestRemovedVolumeIsReservedUntilRestored(t *testing.T) {
 	root := t.TempDir()
