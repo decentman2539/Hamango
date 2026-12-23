@@ -43,6 +43,14 @@ func (m member) PreviewBytes() (size uint64, window int64) {
 	return m.ImageBytes(), 0
 }
 
+func openRAR(path string, order pageOrder) (*Volume, error) {
+	v := new(Volume)
+	if err := v.loadRAR(path); err != nil {
+		return nil, err
+	}
+	return v.ordered(order)
+}
+
 func (v *Volume) loadRAR(path string) error {
 	dictionary := rardecode.MaxDictionarySize(rarDictionary)
 	files, err := rardecode.List(path, dictionary)

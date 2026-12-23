@@ -55,6 +55,10 @@ func registerSeriesCover(mux routes, lib *catalog.Library, store *catalog.Tags, 
 			}
 			return
 		}
+		if err := covers.AcquirePreview(r.Context()); err != nil {
+			return
+		}
+		defer covers.ReleasePreview()
 		thumbnail, err := store.SeriesArtwork(r.Context(), ref)
 		if err != nil {
 			obs.Fail(w, err, "无法读取封面", 500)

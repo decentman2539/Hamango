@@ -3,8 +3,8 @@ package scan
 
 import (
 	"fmt"
-	"io/fs"
 	"hamango/internal/archive"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -24,8 +24,18 @@ func Files(root string, previousCount int) ([]File, int, error) {
 	return FilesInDirectory(root, ".", previousCount)
 }
 
-// FilesInDirectory discovers a subtree and returns paths relative to the library.
+// MaxWorkers bounds concurrent filesystem metadata calls on large batches.
+const MaxWorkers = 16
+
+// Walker reads the current concurrency cap at each metadata batch.
+type Walker struct{ Limit func() int }
+
 func FilesInDirectory(root, directory string, previousCount int) ([]File, int, error) {
+	return Walker{}.FilesInDirectory(root, directory, previousCount)
+}
+
+// FilesInDirectory discovers a subtree and returns paths relative to the library.
+func (w Walker) FilesInDirectory(root, directory string, previousCount int) ([]File, int, error) {
 	relative := filepath.FromSlash(directory)
 	if !fs.ValidPath(directory) || !filepath.IsLocal(relative) || filepath.ToSlash(relative) != directory {
 		return nil, 0, fmt.Errorf("无效的扫描目录: %q", directory)
@@ -98,12 +108,12 @@ func FilesInDirectory(root, directory string, previousCount int) ([]File, int, e
 		n++
 		if n == len(pending) {
 			n = 0
-			return statBatch(files[len(files)-len(pending):], pending[:])
+			return w.statBatch(files[len(files)-len(pending):], pending[:])
 		}
 		return nil
 	})
 	if err == nil && n > 0 {
-		err = statBatch(files[len(files)-n:], pending[:n])
+		err = w.statBatch(files[len(files)-n:], pending[:n])
 	}
 	if err != nil {
 		return nil, directories, err
@@ -112,16 +122,18 @@ func FilesInDirectory(root, directory string, previousCount int) ([]File, int, e
 }
 
 // Keep WalkDir order and bound both pending entries and concurrent metadata I/O.
-func statBatch(files []File, entries []fs.DirEntry) error {
+func (w Walker) statBatch(files []File, entries []fs.DirEntry) error {
 	// On a 32-thread Unraid share, 16 workers matched the latency of 32
 	// with less CPU. Small batches avoid spawning a worker per entry.
-	const maxWorkers = 16
-	workers := min(maxWorkers, runtime.GOMAXPROCS(0), max(1, len(entries)/16))
+	workers := min(MaxWorkers, runtime.GOMAXPROCS(0), max(1, len(entries)/16))
+	if w.Limit != nil {
+		workers = min(workers, max(1, w.Limit()))
+	}
 	if workers == 1 {
 		return statFiles(files, entries)
 	}
 	var wg sync.WaitGroup
-	var errs [maxWorkers]error
+	var errs [MaxWorkers]error
 	for i := 1; i < workers; i++ {
 		wg.Add(1)
 		go func() {

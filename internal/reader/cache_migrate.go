@@ -21,14 +21,14 @@ type coverMigration struct {
 func reusePortraitCovers(cache *sql.DB) error {
 	start := time.Now()
 	result, err := cache.Exec(`UPDATE cover_state SET version=? || substr(version,length('cover-5:')+1)
- WHERE version GLOB 'cover-[5678]:*'
+ WHERE version GLOB 'cover-[56789]:*'
  AND ((page<>1 AND version NOT LIKE '%:body:%') OR (page=1 AND first_preview=0 AND card>0))`, automaticCoverPrefix)
 	var reused int64
 	if err == nil {
 		reused, err = result.RowsAffected()
 	}
 	if err != nil || reused > 0 {
-		obs.Event(context.Background(), "cache.migrate", start, err, slog.String("stage", "cover-9"), slog.Int64("covers", reused))
+		obs.Event(context.Background(), "cache.migrate", start, err, slog.String("stage", "cover-10"), slog.Int64("covers", reused))
 	}
 	return err
 }

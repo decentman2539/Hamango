@@ -63,7 +63,7 @@ func registerOPDSSearch(mux routes, lib *catalog.Library, store *catalog.Tags, l
 		for _, category := range []struct {
 			title, path string
 			search      func(context.Context, string, []string, bool, int) ([]catalog.NamedList, error)
-		}{{"系列合集", "/opds/v2/collections/", collections.SearchNames}, {"阅读列表", "/opds/v2/readlists/", lists.SearchNames}} {
+		}{{"系列合集", "/opds/v2/collections/", collections.SearchNames}, {"阅读列表", "/opds/v2/readlists/", lists.ForUser(user.ID).SearchNames}} {
 			matches, err := category.search(r.Context(), term, scope, false, offset)
 			if err != nil {
 				obs.Fail(w, err, "无法搜索"+category.title, 500)

@@ -206,7 +206,7 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 	if shelf.Items[0].LibraryID != primary {
 		slices.Reverse(shelf.Items)
 	}
-	list := catalog.ReadList{Name: "Weekend", Books: []string{shelf.Items[1].ID, shelf.Items[0].ID}}
+	list := catalog.ReadList{Public: true, Name: "Weekend", Books: []string{shelf.Items[1].ID, shelf.Items[0].ID}}
 	if err := lists.Save(&list); err != nil {
 		t.Fatal(err)
 	}
@@ -467,7 +467,7 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 		}
 	}
 
-	newer := catalog.ReadList{Name: "Alphabetical (first)", Books: []string{shelf.Items[0].ID}}
+	newer := catalog.ReadList{Public: true, Name: "Alphabetical (first)", Books: []string{shelf.Items[0].ID}}
 	if err := lists.Save(&newer); err != nil {
 		t.Fatal(err)
 	}
@@ -476,7 +476,7 @@ func TestMihonSeriesSearchForReader(t *testing.T) {
 		{"lastModifiedDate,desc", "Weekend"},
 	} {
 		if tc.sort == "lastModifiedDate,desc" {
-			if err := lists.Rename(list.ID, list.Revision, list.Name); err != nil {
+			if err := lists.Settings(list.ID, list.Revision, &list.Name, nil); err != nil {
 				t.Fatal(err)
 			}
 		}

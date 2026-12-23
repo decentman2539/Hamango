@@ -396,3 +396,68 @@ func TestAVIFWorkerLimit(t *testing.T) {
 		}
 	}
 }
+
+func TestLiveConcurrency(t *testing.T) {
+	c := testCovers(t)
+	c.budget = newRenderBudget(4)
+	ctx := context.Background()
+	l := Limits{Scan: 1, Thumbnails: 1, Transcodes: 1, Previews: 1}
+	if err := c.SetLimits(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	if c.ScanLimit() != 1 {
+		t.Fatal("scan cap")
+	}
+	if err := c.AcquirePreview(ctx); err != nil {
+		t.Fatal(err)
+	}
+	defer c.ReleasePreview()
+	held, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
+	defer cancel()
+	if err := c.AcquirePreview(held); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal(err)
+	}
+	for _, p := range []renderPriority{foreground, readingPage} {
+		_, err := c.budget.run(ctx, "first", p, func() ([]byte, error) {
+			waiting, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
+			defer cancel()
+			return c.budget.run(waiting, "other", p, func() ([]byte, error) { return nil, nil })
+		})
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal(p, err)
+		}
+	}
+	l.Previews = 2
+	done := make(chan error, 1)
+	go func() { done <- c.AcquirePreview(ctx) }()
+	if err := c.SetLimits(ctx, l); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.ReleasePreview()
+	case <-time.After(time.Second):
+		t.Fatal("new limit did not wake waiter")
+	}
+	bad := l
+	bad.Thumbnails = 5
+	if err := c.SetLimits(ctx, bad); !errors.Is(err, ErrLimits) {
+		t.Fatal(err)
+	}
+	again, err := NewCovers(c.db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer again.Close()
+	// Reopening uses the host's real quota, not the four simulated cores.
+	got := again.Concurrency()
+	if got.Threads == 1 {
+		l.Previews = 1
+	}
+	if got.Limits != l {
+		t.Fatal(got)
+	}
+}

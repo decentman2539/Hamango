@@ -2,7 +2,7 @@
 import {localMinute} from './activityTime'
 import {vImagePlaceholder, vNearbyCover} from './nearbyCover'
 import {libraryPath, workRevision, creatorFields, cardSeries, isStandalone, coverURL, seriesPath, formatBytes} from './library'
-import {ArrowLeft, BookOpen, ChevronLeft, ChevronRight, Download, EyeOff, Pencil, Play, X} from '@lucide/vue'
+import {ArrowLeft, BookOpen, BookPlus, ChevronLeft, ChevronRight, Download, EyeOff, Pencil, Play, X} from '@lucide/vue'
 import BookTagEditor from './BookTagEditor.vue'
 import type {ShelfCard} from './shelfPages'
 import ReadBadge from './ReadBadge.vue'
@@ -11,7 +11,7 @@ import SeriesCoverButton from "./SeriesCoverButton.vue"
 import CoverPicker from './CoverPicker.vue'
 import BookMetadata from './BookMetadata.vue'
 import {useRoute, useRouter} from 'vue-router'
-import {computed, nextTick, onMounted, onUnmounted, ref, watch} from 'vue'
+import {computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch} from 'vue'
 import {useDownloadPermission, user} from "./session"
 import BookTags from './BookTags.vue'
 import BookPreviews from './BookPreviews.vue'
@@ -27,14 +27,7 @@ const volumeQuery = computed(() => ({
   shelf: returnShelf.value,
   list: returnShelf.value ? route.query.list : undefined,
 }))
-const duplicates = computed(() => {
-  const target = route.query.duplicates
-  if (typeof target !== 'string' || !target.startsWith('/manage/duplicates')) return undefined
-  const resolved = router.resolve(target)
-  return resolved.path === '/manage/duplicates' ? {path: resolved.path, query: resolved.query} : undefined
-})
 const backTarget = computed(() => {
-  if (duplicates.value) return duplicates.value
   if (returnShelf.value) return returnShelf.value
   if (book.value) return isStandalone(book.value) ? libraryPath(book.value.libraryId) : seriesPath(book.value)
   return '/library'
@@ -76,6 +69,9 @@ const inProgress = computed(() => !!book.value && progress.value > 0 && progress
 type Recommendation = ShelfCard & {collectionId?:string}
 const recommendations = ref<Recommendation[]>([])
 const seriesLink = computed(() => recommendations.value.find(item=>item.collectionId)?.collectionId)
+const ReadListDialog = defineAsyncComponent(()=>import('./ReadListDialog.vue'))
+const choosingList = ref(false)
+const joined = ref('')
 const markError = ref('')
 async function toggleMark(kind:MarkKind) {
   const current = detail.value
@@ -104,6 +100,8 @@ watch(error, failure => {
 watch([book, workRevision], ([current], [previous], cleanup) => {
   if (current?.id !== previous?.id) {
     showManage.value = false
+    choosingList.value = false
+    joined.value = ''
     recommendations.value = []
     markError.value = ''
   }
@@ -205,12 +203,17 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
                 <component :is="marks[kind].icon" :size="17" :fill="detail?.[kind] ? 'currentColor' : 'none'" aria-hidden="true"/>
                 <span>{{detail?.[kind] ? marks[kind].active : marks[kind].action}}</span>
               </button>
+              <button class="secondary-btn action-btn mark-btn" aria-label="加入书单" title="加入书单" @click="choosingList=true">
+                <BookPlus :size="17" aria-hidden="true"/><span>加入书单</span>
+              </button>
+              <ReadListDialog v-if="choosingList" :key="book.id" :books="[book.id]" @joined="text=>{choosingList=false;joined=text}" @dismiss="choosingList=false"/>
               <a v-if="user?.download" class="secondary-btn action-btn" :href="'/api/books/'+book.id+'/file'" download>
                 <Download :size="18" aria-hidden="true"/>
                 下载
               </a>
             </div>
 
+            <p v-if="joined" role="status">{{joined}}</p>
             <p v-if="markError" role="alert">{{markError}}</p>
             <p v-if="book.summary" class="book-summary">{{book.summary}}</p>
 
@@ -302,14 +305,13 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
 
 .backdrop-img {
   object-fit: cover;
-  filter: blur(13px) saturate(1.45) brightness(0.42);
-  transform: scale(4.8);
-  transform-origin: center;
-  position:absolute;
-  inset:37.5%;
-  width:25%;
-  height:25%;
-  opacity: 0.78;
+  object-position: center 32%;
+  filter: blur(12px) saturate(1.28);
+  position: absolute;
+  inset: -28px;
+  width: calc(100% + 56px);
+  height: calc(100% + 56px);
+  max-width: none;
 }
 
 .backdrop-scrim {
@@ -317,8 +319,8 @@ watch([book, workRevision], ([current], [previous], cleanup) => {
   inset: 0;
   background: linear-gradient(
     to bottom,
-    light-dark(#f5f6f9df,rgba(15, 17, 23, 0.32)) 0%,
-    light-dark(#f5f6f9ed,rgba(15, 17, 23, 0.72)) 68%,
+    var(--cover-start) 0%,
+    var(--cover-middle) 55%,
     var(--bg-canvas) 100%
   );
 }

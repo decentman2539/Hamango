@@ -39,3 +39,8 @@ function pageLoader<T>(endpoint:string) {
 
 export const loadShelfPage = pageLoader<ShelfCard>('/api/books')
 export const loadSeriesPage = pageLoader<SeriesCard>('/api/series')
+
+export function randomSeriesSort() {
+  const [seed] = crypto.getRandomValues(new Uint32Array(1))
+  return 'random-' + seed.toString(16).padStart(8, '0')
+}

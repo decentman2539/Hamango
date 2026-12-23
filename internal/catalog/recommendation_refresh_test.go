@@ -35,6 +35,10 @@ func recommendationFixture(t *testing.T) (*Tags, *Library, string, string, strin
 	if err != nil {
 		t.Fatal(err)
 	}
+	enabled := true
+	if _, err := lib.UpdateLibrary(lib.primaryID, LibraryPatch{AutoCollections: &enabled}); err != nil {
+		t.Fatal(err)
+	}
 	books := lib.List()
 	return store, lib, root, books[0].ID, books[1].ID
 }

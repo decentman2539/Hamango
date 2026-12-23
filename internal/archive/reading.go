@@ -1,7 +1,6 @@
 package archive
 
 import (
-	"archive/zip"
 	"context"
 	"log/slog"
 	"os"
@@ -76,7 +75,12 @@ func OpenForReading(ctx context.Context, path string) (*Volume, error) {
 	}
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".zip", ".cbz":
-		return reading.open(ctx, path)
+		v, err := reading.open(ctx, path)
+		if err == errRenamedRAR && ctx.Err() == nil {
+			obs.Note(ctx, slog.String("archive_format", "rar"))
+			return openRAR(path, renamedRAROrder)
+		}
+		return v, err
 	default:
 		return Open(path)
 	}
@@ -179,7 +183,7 @@ func (c *readingCache) borrow(ctx context.Context, key string, e *readingIndex, 
 }
 
 func (e *readingIndex) build(size int64) error {
-	z, err := zip.NewReader(e, size)
+	z, err := zipDirectory(e, size)
 	if err != nil {
 		return err
 	}
@@ -187,7 +191,7 @@ func (e *readingIndex) build(size int64) error {
 	if len(e.volume.Pages) == 0 {
 		return noZIPPages(z, e)
 	}
-	if _, err = e.volume.ordered(); err != nil {
+	if _, err = e.volume.ordered(standardOrder); err != nil {
 		return err
 	}
 	e.volume.dimensions = &pageDimensions{busy: make(chan struct{}, 1)}

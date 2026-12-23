@@ -1,58 +1,39 @@
 <script setup lang="ts">
 import LoadingIndicator from './LoadingIndicator.vue'
 import CatalogPagination from './CatalogPagination.vue'
-import {ChevronLeft as PageBack, ChevronRight as PageNext} from '@lucide/vue'
 import {vNearbyCover} from './nearbyCover'
 import {routePage} from './pagination'
-import {computed, nextTick, ref, watch} from 'vue'
-import {List, Plus, Upload} from '@lucide/vue'
+import {waitForLibraryWrites} from './bookEdits'
+import {computed, onBeforeUnmount, ref, watch} from 'vue'
+import {ArrowLeft, ArrowUp, ArrowDown, BookOpen, BookPlus, ChevronRight, Download, Library, ListOrdered, LockKeyhole, Plus, Settings2, Trash2, Upload, UsersRound} from '@lucide/vue'
 import {useRoute, useRouter} from 'vue-router'
 import {completedScan,cardSeries,cardSubtitles,message,coverURL,type Book} from './library'
-import {user} from './session'
 import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
-import {waitForBookEdits, waitForLibraryWrites} from './bookEdits'
 import ReadListImport from './ReadListImport.vue'
-import {getSummaries,saveReadList,type ListSummary} from './readlists'
+import AdminDialog from './AdminDialog.vue'
+import CollectionEditor from './CollectionEditor.vue'
+import ReadListDialog from './ReadListDialog.vue'
+import {getSummaries,type ListSummary} from './readlists'
 
 const route = useRoute()
 const router = useRouter()
 const lists = ref<ListSummary[]>([])
 const loadState = ref<'loading' | 'ready' | 'error'>('loading')
 const busy = ref(false)
-const newName = ref('')
-const panel = ref<'create' | 'import'>()
-const panelBody = ref<HTMLElement>()
-const createButton = ref<HTMLButtonElement>()
-const importButton = ref<HTMLButtonElement>()
+const panel = ref<'create'|'import'|'pick'|'edit'>()
 const importer = ref<InstanceType<typeof ReadListImport>>()
-const panelBusy = computed(() => busy.value || importer.value?.busy)
-async function togglePanel(next: 'create' | 'import') {
-  if (panelBusy.value) return
-  if (panel.value === next) {
-    panel.value = undefined
-    const trigger = next === 'create' ? createButton : importButton
-    trigger.value?.focus()
-    return
-  }
-  panel.value = next
-  await nextTick()
-  panelBody.value?.querySelector('input')?.focus()
-}
-const addition = ref('')
+const isPublic = computed(()=>route.query.view==='public')
+const mine = computed(()=>lists.value.filter(l=>l.owned))
+const others = computed(()=>lists.value.filter(l=>!l.owned))
+const shown = computed(()=>isPublic.value ? others.value : mine.value)
+const back = computed(()=>selected.value?.owned ? '/shared-lists' : '/shared-lists?view=public')
 const selected = computed(() => lists.value.find(list => list.id === Number(route.params.id)))
 type Card = Pick<Book,'id'|'title'|'series'|'modified'|'libraryId'> & {source?:string}
-const search=ref(''), candidatePage=ref(1)
-const total=ref<number>(), candidates=ref<Card[]>([]), cards=ref<Card[]>([])
-const candidateSubtitles = computed(() => cardSubtitles(candidates.value, cardSeries))
-const candidateError=ref(''), memberError=ref('')
-const retryCandidates = ref(0), retryMembers = ref(0)
-const candidatePrompt = computed(() => {
-  if (candidateError.value) return '搜索失败'
-  if (total.value === 0) return search.value.trim() ? '未找到卷册' : '暂无可添加的卷册'
-  return '选择书籍'
-})
+const cards=ref<Card[]>([])
+const memberError=ref('')
+const retryMembers = ref(0)
 const byID=computed(()=>new Map(cards.value.map(book=>[book.id,book])))
-const memberSubtitles = computed(() => cardSubtitles(cards.value, () => undefined))
+const memberSubtitles = computed(() => cardSubtitles(cards.value, cardSeries))
 const memberOffset=computed(()=>(memberPage.value-1)*24)
 const reading=ref<{bookId:string;page:number}>()
 const members=ref<string[]>([])
@@ -76,8 +57,6 @@ watch([selected, memberPage, () => route.query.page], ([list, page, requested]) 
 function readerLink(bookID:string) {
   return {path:'/book/'+bookID+'/read', query:{list:selected.value?.id, listPage:memberPage.value > 1 ? memberPage.value : undefined}}
 }
-watch(()=>route.params.id,()=>{search.value='';candidatePage.value=1;panel.value=undefined})
-watch(search,()=>{candidatePage.value=1})
 watch([selected,memberPage,retryMembers],async ([list,page],[previousList,previousPage],cleanup)=>{
  const controller=new AbortController()
  cleanup(()=>controller.abort())
@@ -104,28 +83,6 @@ watch([selected,memberPage,retryMembers],async ([list,page],[previousList,previo
   }
  }finally{if(!controller.signal.aborted)membersLoading.value=false}
 },{immediate:true})
-watch([selected,search,candidatePage,retryCandidates],async ([list,q,page],[previousList,previousQuery,previousPage],cleanup)=>{
- const controller=new AbortController()
- cleanup(()=>controller.abort())
- if (list !== previousList || q !== previousQuery) total.value=undefined
- const previousChoice = list?.id === previousList?.id && q === previousQuery && page === previousPage ? addition.value : ''
- candidates.value=[];addition.value='';candidateError.value=''
- if(!list || !user.value?.admin)return
- try{
-  await waitForBookEdits()
-  controller.signal.throwIfAborted()
-  const params=new URLSearchParams({q,page:String(page),excludeList:String(list.id)})
-  const response=await fetch('/api/books?'+params,{signal:controller.signal})
-  if(!response.ok)throw Error()
-  const result=await response.json()
-  if(controller.signal.aborted)return
-  candidates.value=result.items
-  if (previousChoice && candidates.value.some(book => book.id === previousChoice)) addition.value=previousChoice
-  total.value=result.total
-  candidatePage.value=Math.min(candidatePage.value,Math.max(1,Math.ceil(result.total/24)))
- }catch{if(!controller.signal.aborted)candidateError.value='无法搜索卷册'}
-},{immediate:true})
-
 let pending: AbortController | undefined
 async function refresh() {
   pending?.abort()
@@ -141,67 +98,27 @@ async function refresh() {
     if (!controller.signal.aborted) loadState.value = 'error'
   }
 }
-let viewRevision = 0
-watch(() => route.params.id, (_, __, cleanup) => {
-  busy.value = false
-  lists.value = []
-  loadState.value = 'loading'
+watch(()=>route.params.id,()=>{
+  busy.value=false
+  panel.value=undefined
+  lists.value=[]
   refresh()
-  cleanup(() => {
-    viewRevision++
-    pending?.abort()
-  })
-}, {immediate: true})
-
+},{immediate:true})
+onBeforeUnmount(()=>pending?.abort())
 watch(completedScan, () => { void refresh() })
 
-async function create() {
- if (busy.value) return
- const revision = viewRevision
- busy.value=true
- try {
-  const list=await saveReadList({id:0,revision:0,name:newName.value,books:[]})
-  if (revision !== viewRevision) return
-  newName.value=''
-  await router.push('/readlists/'+list.id)
- }catch(e){if (revision === viewRevision) message.value=e instanceof Error?e.message:'创建书单失败'}
- finally{if (revision === viewRevision) busy.value=false}
+function saved() {
+  panel.value=undefined
+  refresh()
 }
-const editMode=ref<'rename'|'delete'>()
-const editName=ref('')
-watch(() => selected.value?.id, () => { editMode.value = undefined })
-async function editList(){
- const revision = viewRevision
- const list=selected.value
- if(!list || !editMode.value || busy.value)return
- const remove=editMode.value==='delete'
- const submittedName = editName.value
- message.value = ''
- busy.value=true
- try{
-  const response=await fetch('/api/readlists/'+list.id+'?revision='+list.revision,{
-   method:remove?'DELETE':'PATCH',headers:{'Content-Type':'application/json'},
-   body:remove?undefined:JSON.stringify({name:submittedName})
-  })
-  if(!response.ok)throw Error((await response.text()).trim())
-  if (revision !== viewRevision) return
-  if (remove) await router.replace('/shared-lists')
-  else if (editName.value === submittedName) editMode.value = undefined
- }catch(e){
-  if (revision === viewRevision) {
-   if (remove) editMode.value = undefined
-   message.value = e instanceof Error && e.message ? e.message : '无法修改书单'
-  }
- }
- finally{
-  if (revision === viewRevision) await refresh()
-  if (revision === viewRevision) busy.value=false
- }
+function conflict(reason:string) {
+  message.value=reason
+  saved()
 }
-async function change(book:string, action:'add'|'up'|'down'|'remove'){
- const revision = viewRevision
+
+async function change(book:string,action:'up'|'down'|'remove'){
  const list=selected.value
- if(!list || busy.value)return
+ if(!list?.owned || busy.value)return
  busy.value=true
  try{
   const response=await fetch('/api/readlists/'+list.id+'/members',{
@@ -209,111 +126,184 @@ async function change(book:string, action:'add'|'up'|'down'|'remove'){
    body:JSON.stringify({revision:list.revision,book,action})
   })
   if(!response.ok)throw Error((await response.text()).trim())
- }catch(e){if (revision === viewRevision) message.value=e instanceof Error?e.message:'保存书单失败'}
- finally{
-  if (revision === viewRevision) await refresh()
-  if (revision === viewRevision) busy.value=false
+ }catch(e){
+  message.value=e instanceof Error && e.message ? e.message : '更新书单失败'
+ }finally{
+  if (selected.value?.id===list.id) await refresh()
+  if (Number(route.params.id)===list.id) busy.value=false
  }
 }
 </script>
 
 <template>
-<div class="wrap" :class="{'shelf-ready': listReady}">
-  <p v-if="loadState==='error'" role="alert">无法加载共享书单 <button @click="refresh">重试</button></p>
-  <LoadingIndicator v-else-if="loadState==='loading'" label="正在加载共享书单"/>
+<section class="wrap reading-lists" :class="{'shelf-ready':listReady}">
+  <p v-if="loadState==='error'" role="alert">无法加载书单 <button @click="refresh">重试</button></p>
+  <LoadingIndicator v-else-if="loadState==='loading'" label="正在加载书单"/>
   <template v-else-if="!route.params.id">
-    <div class="row index-heading">
-      <h1>共享书单</h1>
-      <div v-if="user?.admin" class="actions">
-        <button ref="importButton" :disabled="panelBusy" :aria-expanded="panel==='import'" @click="togglePanel('import')"><Upload :size="16" aria-hidden="true"/>导入 CBL</button>
-        <button ref="createButton" class="primary" :disabled="panelBusy" :aria-expanded="panel==='create'" @click="togglePanel('create')"><Plus :size="16" aria-hidden="true"/>新建列表</button>
+    <div class="index-heading">
+      <h1>我的书单</h1>
+      <div class="tools">
+        <button title="从 ComicRack 书单文件导入" @click="panel='import'"><Upload :size="16"/>导入 CBL</button>
+        <button v-if="isPublic || mine.length" class="primary" @click="panel='create'"><Plus :size="17"/>新建书单</button>
       </div>
     </div>
-    <div v-if="user?.admin && panel" ref="panelBody" class="list-editor" @keydown.esc="!busy && togglePanel(panel)">
-      <form v-if="panel==='create'" class="actions" @submit.prevent="create">
-        <label>列表名称 <input v-model="newName" required></label>
-        <button class="primary" :disabled="busy || !newName.trim()">创建列表</button>
-        <button type="button" :disabled="busy" @click="togglePanel('create')">取消</button>
-      </form>
-      <ReadListImport v-else ref="importer" @created="id => router.push('/readlists/' + id)"/>
+    <div class="sections">
+      <RouterLink to="/shared-lists" :class="{active:!isPublic}">我创建的 <small>{{mine.length}}</small></RouterLink>
+      <RouterLink to="/shared-lists?view=public" :class="{active:isPublic}">他人公开 <small>{{others.length}}</small></RouterLink>
     </div>
-    <ul class="directory"><li v-for="list in lists" :key="list.id">
-      <RouterLink :to="'/readlists/'+list.id"><List :size="19" aria-hidden="true"/>{{list.name}} <small>· {{list.count}} 本书</small></RouterLink>
-    </li></ul>
-    <p v-if="!lists.length && !panel" class="empty-state">暂无共享书单</p>
+    <div v-if="shown.length" class="directory">
+      <RouterLink v-for="list in shown" :key="list.id" :to="'/readlists/'+list.id" class="entry" :aria-label="list.name+' · '+list.count+' 本书'">
+        <span class="stack">
+          <img v-if="list.cover" v-nearby-cover="coverURL({id:list.cover,modified:String(list.revision)})" alt="">
+          <ListOrdered v-else :size="32"/>
+        </span>
+        <div>
+          <strong :title="list.name">{{list.name}}</strong>
+          <small>{{list.count}} 本<span>·</span>
+            <component :is="list.public?UsersRound:LockKeyhole" :size="13"/>{{list.public?'公开':'仅自己'}}
+          </small>
+        </div>
+        <ChevronRight :size="17"/>
+      </RouterLink>
+    </div>
+    <div v-else class="blank">
+      <div class="books"><BookOpen :size="32" :stroke-width="1.7"/></div>
+      <h2>{{isPublic?'还没有可阅读的公开书单':'创建你的第一份书单'}}</h2>
+      <p>{{isPublic?'其他读者公开的书单会出现在这里。':'把喜欢的漫画放在一起，按自己的顺序阅读。'}}</p>
+      <button v-if="!isPublic" class="primary" @click="panel='create'"><Plus :size="17"/>新建书单</button>
+    </div>
+    <AdminDialog v-if="panel==='import'" title="导入 CBL" :busy="importer?.busy" @dismiss="panel=undefined">
+      <div class="import">
+        <p>选择 .cbl 文件，核对匹配的漫画后，创建一份仅自己可见的书单。</p>
+        <ReadListImport ref="importer" @created="id=>router.push('/readlists/'+id)"/>
+      </div>
+    </AdminDialog>
+    <ReadListDialog v-if="panel==='create'" @dismiss="panel=undefined" @saved="id=>router.push('/readlists/'+id)"/>
   </template>
   <template v-else-if="selected">
-    <RouterLink to="/shared-lists">← 共享书单</RouterLink>
-    <div class="row list-title catalog-title">
-      <h1 :title="selected.name">{{selected.name}}</h1>
+    <RouterLink :to="back" class="back"><ArrowLeft :size="16"/>我的书单</RouterLink>
+    <div class="list-title">
+      <h1>{{selected.name}}</h1>
+      <small><component :is="selected.public?UsersRound:LockKeyhole" :size="14"/>{{selected.public?'公开':'仅自己'}} · {{selected.count}} 本</small>
+      <button v-if="selected.owned" class="tool" title="书单设置" aria-label="书单设置" :disabled="busy" @click="panel='edit'"><Settings2 :size="18"/></button>
+    </div>
+    <div class="tools detail-tools" v-if="selected.count">
+      <RouterLink v-if="reading?.bookId" class="primary" :to="readerLink(reading.bookId)">
+        <BookOpen :size="16"/>{{reading.page?'继续阅读':'开始阅读'}}
+      </RouterLink>
+      <button v-if="selected.owned" :disabled="busy" @click="panel='pick'"><BookPlus :size="16"/>添加漫画</button>
+      <RouterLink class="tool" aria-label="在书架浏览" title="在书架浏览" :to="{path:'/library',query:{readList:String(selected.id)}}"><Library :size="17"/><span>在书架浏览</span></RouterLink>
+      <a class="tool" aria-label="导出 CBL" title="导出 CBL" :href="'/api/readlists/'+selected.id+'/cbl'" download><Download :size="17"/><span>导出 CBL</span></a>
       <CatalogPagination :page="memberPage" :pages="memberPages" label="书单分页"/>
     </div>
-    <div class="actions">
-      <RouterLink :to="{path:'/library', query:{readList:String(selected.id)}}">在书架浏览</RouterLink>
-      <a v-if="selected.count" :href="`/api/readlists/${selected.id}/cbl`" download>导出 CBL</a>
-      <div v-if="user?.admin && !editMode" class="actions">
-        <button :disabled="busy" @click="editName=selected.name;editMode='rename'">重命名</button>
-        <button :disabled="busy" @click="editMode='delete'">删除书单</button>
-      </div>
-    </div>
-    <RouterLink v-if="reading?.bookId" class="primary" :to="readerLink(reading.bookId)">
-      {{reading.page?'继续阅读':'开始阅读'}}
-    </RouterLink>
-    <form v-if="editMode" class="actions" @submit.prevent="editList">
-      <label v-if="editMode==='rename'">新书单名称 <input required v-model.trim="editName"></label>
-      <span v-else>确定删除《{{selected.name}}》？书库中的卷册会保留。</span>
-      <button :disabled="busy || (editMode==='rename' && !editName)">{{editMode==='rename'?'保存名称':'确认删除'}}</button>
-      <button type="button" :disabled="busy" @click="editMode=undefined">取消</button>
-    </form>
-    <form v-if="user?.admin" class="actions" @submit.prevent="change(addition,'add')">
-      <label>搜索卷册 <input type="search" v-model="search"></label>
-      <div class="volume-field"><label for="readlist-volume">卷册</label> <select id="readlist-volume" v-model="addition" :disabled="!candidates.length" required><option value="" disabled>{{candidatePrompt}}</option>
-        <option v-for="book in candidates" :key="book.id" :value="book.id">{{[candidateSubtitles.get(book), book.title].filter(Boolean).join(' · ')}}</option>
-      </select></div>
-      <LoadingIndicator v-if="!candidates.length && total!==0 && !candidateError" inline label="正在加载卷册"/>
-      <button :disabled="busy || !addition">添加卷册</button>
-      <template v-if="total !== undefined && total>24"><button type="button" :disabled="candidatePage===1" @click="candidatePage--" aria-label="上一页候选" title="上一页候选" data-page-step><PageBack :size="19" aria-hidden="true"/></button><span>{{candidatePage}} / {{Math.ceil(total/24)}}</span><button type="button" :disabled="candidatePage*24>=total" @click="candidatePage++" aria-label="下一页候选" title="下一页候选" data-page-step><PageNext :size="19" aria-hidden="true"/></button></template>
-    </form>
-    <p v-if="candidateError" role="alert">{{candidateError}} <button @click="retryCandidates++">重试</button></p>
     <p v-if="memberError" role="alert">{{memberError}} <button @click="retryMembers++">重试</button></p>
-    <LoadingIndicator v-if="membersLoading && !members.length" label="正在加载书单成员"/>
-    <ol ref="memberList" :start="memberOffset+1" class="lists"><li v-for="(id,i) in members" :key="id">
-      <div class="actions"><template v-if="byID.has(id)">
-        <img v-nearby-cover="coverURL(byID.get(id)!)" alt="" width="48" height="68">
-        <RouterLink :to="readerLink(id)" @click.capture="rememberKeyboardLink">{{byID.get(id)?.title}}<template v-if="memberSubtitles.get(byID.get(id)!)"> · {{memberSubtitles.get(byID.get(id)!)}}</template></RouterLink>
-      </template><span v-else>书籍已移出书库</span>
-      <div class="member-controls" v-if="user?.admin">
-        <button :disabled="busy || membersLoading || memberOffset+i===0" @click="change(id,'up')">上移</button>
-        <button :disabled="busy || membersLoading || memberOffset+i===selected.count-1" @click="change(id,'down')">下移</button>
-        <button :disabled="busy || membersLoading" @click="change(id,'remove')">移出</button>
-      </div></div>
-    </li></ol>
-    <p v-if="!selected.count">列表中暂无卷册</p>
+    <LoadingIndicator v-else-if="membersLoading && !members.length" label="正在加载书单成员"/>
+    <div v-else-if="!selected.count" class="blank">
+      <div class="books"><ListOrdered :size="32"/></div>
+      <h2>书单里还没有漫画</h2>
+      <p>在这里一次选多本，也可以从漫画详情页加入。</p>
+      <button v-if="selected.owned" class="primary" @click="panel='pick'"><Plus :size="17"/>添加漫画</button>
+    </div>
+    <ol v-else ref="memberList" :start="memberOffset+1" class="lists">
+      <li v-for="(id,i) in members" :key="id">
+        <span class="number">{{memberOffset+i+1}}</span>
+        <RouterLink v-if="byID.has(id)" class="member" :to="readerLink(id)" @click.capture="rememberKeyboardLink" :aria-label="byID.get(id)!.title">
+          <img v-nearby-cover="coverURL(byID.get(id)!)" alt="" width="52" height="74">
+          <div><strong>{{byID.get(id)!.title}}</strong>
+            <small>{{memberSubtitles.get(byID.get(id)!)}}</small>
+          </div>
+        </RouterLink>
+        <span v-else class="member">书籍已移出书库</span>
+        <div class="member-controls" v-if="selected.owned">
+          <button title="上移" aria-label="上移" :disabled="busy||membersLoading||memberOffset+i===0" @click="change(id,'up')"><ArrowUp :size="16"/></button>
+          <button title="下移" aria-label="下移" :disabled="busy||membersLoading||memberOffset+i===selected.count-1" @click="change(id,'down')"><ArrowDown :size="16"/></button>
+          <button class="remove" title="移出书单" aria-label="移出书单" :disabled="busy||membersLoading" @click="change(id,'remove')"><Trash2 :size="16"/></button>
+        </div>
+      </li>
+    </ol>
+    <ReadListDialog v-if="panel==='edit' && selected.owned" :list="selected" @dismiss="panel=undefined" @saved="saved" @conflict="refresh" @deleted="router.replace('/shared-lists')"/>
+    <CollectionEditor v-if="panel==='pick' && selected.owned" :draft="selected" @dismiss="panel=undefined" @saved="saved" @conflict="conflict"/>
   </template>
-  <p v-else>共享书单不存在</p>
-</div>
+  <p v-else class="empty-state">书单不存在或已不再公开。<RouterLink to="/shared-lists">返回我的书单</RouterLink></p>
+</section>
 </template>
 
-<style scoped src="./directory.css"></style>
 <style scoped>
-.wrap { overflow-wrap: anywhere; }
-.row { flex-wrap: wrap; gap: 8px 18px; }
-.row h1 { min-width: 0; margin:0; }
-.list-title { margin:4px 0 12px; flex-wrap:nowrap; }
-ol img { object-fit: contain; }
-a.primary { margin: 8px 0 16px; }
-.volume-field { min-width: 0; max-width: 100%; display: flex; align-items: center; gap: 8px; }
-.volume-field select { min-width: 0; max-width: 32rem; flex: 1; }
-.volume-field label { flex: none; }
-.lists .actions > a { flex: 1; min-width: 0; justify-content: flex-start; }
-@media (max-width: 600px) {
-  .actions, nav { gap: 8px; }
-  form.actions :is(label, .volume-field) { display: grid; gap: 4px; width: 100%; }
-  form.actions :is(select, input) { width: 100%; max-width: 100%; }
-  ol { padding-inline-start: 28px; }
-  ol .actions { display: grid; grid-template-columns: auto minmax(0, 1fr); }
-  .member-controls { grid-column: 1 / -1; }
-  nav { height: auto; flex-wrap: wrap; padding: 8px; }
+.reading-lists {overflow-wrap:anywhere}
+.index-heading,.tools,.list-title,.sections,.sections a,.entry,.back,.tool,.lists li,.member,.member-controls,small {display:flex; align-items:center; gap:8px}
+.index-heading,.tools,.list-title {flex-wrap:wrap}
+.index-heading {justify-content:space-between; gap:12px}
+h1,h2,p {margin:0}
+h1 {font-size:23px; line-height:1.4}
+.tools,.tool,.back {font-size:14px}
+.sections {gap:26px; margin:16px 0 22px; border-bottom:1px solid var(--border-subtle)}
+.sections a {padding:8px 2px 12px; color:var(--text-secondary); border-bottom:2px solid transparent; margin-bottom:-1px; font-weight:500}
+.sections small {border-radius:6px; background:var(--bg-hover); padding:0 6px; color:inherit}
+.sections .active,.sections a:hover {color:var(--accent-hover)}
+.sections .active {border-color:var(--brand); font-weight:600}
+.active small {background:var(--accent-soft)}
+.directory {display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,295px),1fr)); gap:16px}
+.entry,.lists {background:var(--bg-surface); border:1px solid var(--border-subtle); border-radius:var(--radius-lg)}
+.entry {padding:16px; gap:18px; transition:border-color .2s,box-shadow .2s}
+.entry:hover {border-color:var(--brand); box-shadow:0 4px 18px var(--panel-shadow)}
+.entry>div,.member>div {min-width:0; flex:1}
+.entry>svg,.number {color:var(--text-muted)}
+.stack,.books {position:relative; isolation:isolate; display:grid; place-items:center; width:72px; height:100px; flex:none;
+  border-radius:7px; color:var(--accent-hover); background:var(--accent-soft); margin-right:6px; box-shadow:0 2px 6px var(--panel-shadow)}
+.stack img {width:100%; height:100%; position:absolute; object-fit:cover; border-radius:inherit}
+.stack:before,.stack:after,.books:before,.books:after {content:""; position:absolute; inset:0; z-index:-1; border-radius:inherit}
+.stack:before {background:var(--border-strong); inset:8px -8px 8px 100%; border-radius:0 4px 4px 0}
+.stack:after {background:var(--bg-hover); inset:4px -4px 4px 100%; border-radius:0 4px 4px 0}
+strong {display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; color:var(--text-primary); font-weight:600}
+small {color:var(--text-secondary); font-size:13px; gap:5px}
+.entry small {margin-top:10px}
+.entry small span {margin:0 3px}
+.blank {text-align:center; padding:clamp(45px,10vh,108px) 8px}
+.books {margin:0 auto 26px; color:#774000; background:none; width:65px; height:84px; box-shadow:0 8px 24px #e5941a26}
+.books:before,.books:after {z-index:-2; background:#e399342b; border:1px solid #e3993430; transform:rotate(-18deg) translateX(-20px)}
+.books:after {transform:rotate(18deg) translateX(20px)}
+.books svg {z-index:1; border-radius:inherit; width:100%; height:100%; padding:16px; background:linear-gradient(135deg,#ffdc89,#ffb342)}
+h2 {font-size:19px}
+p {color:var(--text-secondary); font-size:14px; margin:8px auto 20px; line-height:1.8}
+.blank p {max-width:340px}
+.import {padding:0 18px 20px}
+.back {width:fit-content; color:var(--text-secondary); margin-bottom:14px}
+.list-title {margin-bottom:16px; gap:12px}
+.list-title small {white-space:nowrap}
+.tool,.member-controls button {color:var(--text-secondary); background:transparent; padding:8px; border:0; border-radius:var(--radius-sm)}
+.tool:hover,.member:hover strong,.back:hover {color:var(--accent-hover)}
+.detail-tools {margin-bottom:18px}
+.detail-tools .catalog-pagination {margin-left:auto}
+.lists {margin:0; padding:0; list-style:none}
+.lists li {padding:10px 14px; gap:14px}
+.lists li + li {border-top:1px solid var(--border-subtle)}
+.number {text-align:center; min-width:2ch; font-size:14px; font-variant-numeric:tabular-nums}
+.member {min-width:0; flex:1; gap:16px}
+.member img {border-radius:5px; object-fit:cover; background:var(--bg-input)}
+.member small {display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin-top:4px}
+.member-controls {gap:3px}
+.member-controls button {width:36px; height:36px}
+.member-controls button:disabled {opacity:.3}
+.remove:hover {color:var(--danger)}
+@media (max-width:620px){
+ .list-title {gap:6px}
+ .list-title h1 {flex:1 1 auto; font-size:20px}
+ .detail-tools .tool span {display:none}
+ .detail-tools .tool {justify-content:center; min-width:36px; height:36px}
+ .index-heading h1 {font-size:21px}
+ .tools {gap:5px}
+ .tools button,.tools a {padding:8px; font-size:13px}
+ .entry {padding:13px}
+ .lists li {gap:8px; padding:10px 8px; position:relative}
+ .member {gap:10px}
+ .member strong {font-size:14px}
+ .member img {width:46px; height:66px}
+ .lists li:has(.member-controls) .member>div {padding-bottom:32px}
+ .member small {margin-top:1px; font-size:12px}
+ .member {align-items:flex-start}
+ .member img {align-self:center; flex:none}
+ .member-controls {position:absolute; right:6px; bottom:6px}
+ .member-controls button {height:32px}
+ .number {font-size:12px}
 }
-.member-controls { display: flex; flex-wrap: wrap; gap: 6px; }
 </style>

@@ -14,12 +14,15 @@ type ReadList struct {
 	ID         int64    `json:"id"`
 	Revision   int64    `json:"revision"`
 	Name       string   `json:"name"`
+	Public     bool     `json:"public"`
+	Owned      bool     `json:"owned"`
 	Books      []string `json:"books"`
 }
 
 type ReadLists struct {
-	db    *sql.DB
-	table string
+	db     *sql.DB
+	table  string
+	viewer int64
 }
 
 var ErrStaleList = errors.New("列表已变更，请重新加载")
@@ -70,7 +73,49 @@ func newListStore(db *sql.DB, table string) (*ReadLists, error) {
 	if _, err := tx.Exec("CREATE INDEX IF NOT EXISTS " + table + "_name ON " + table + "(name)"); err != nil {
 		return nil, err
 	}
-	return &ReadLists{db, table}, tx.Commit()
+	if table == "readlists" && !strings.Contains(definition, "owner_id") {
+		// Older lists were curated by the server administrator and shared.
+		if _, err := tx.Exec(`ALTER TABLE readlists ADD COLUMN owner_id INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE readlists ADD COLUMN public INTEGER NOT NULL DEFAULT 0;`); err != nil {
+			return nil, err
+		}
+		var users bool
+		if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='users')").Scan(&users); err != nil {
+			return nil, err
+		}
+		owner := "0"
+		if users {
+			owner = "coalesce((SELECT min(id) FROM users WHERE admin=1),0)"
+		}
+		if _, err := tx.Exec("UPDATE readlists SET public=1,owner_id=" + owner); err != nil {
+			return nil, err
+		}
+	}
+	if table == "readlists" {
+		if _, err := tx.Exec("CREATE INDEX IF NOT EXISTS readlists_owner ON readlists(owner_id)"); err != nil {
+			return nil, err
+		}
+	}
+	return &ReadLists{db: db, table: table}, tx.Commit()
+}
+
+// ForUser scopes a copy; the service's store is shared across requests.
+func (l ReadLists) ForUser(id int64) *ReadLists {
+	l.viewer = id
+	return &l
+}
+
+const visibleLists = "(SELECT * FROM readlists WHERE owner_id=? OR public=1)"
+
+func (l *ReadLists) OwnedVisibility(id int64) (bool, error) {
+	var public bool
+	err := l.db.QueryRow("SELECT public FROM readlists WHERE id=? AND owner_id=?", id, l.viewer).Scan(&public)
+	return public, err
+}
+
+func RemoveReaderLists(tx *sql.Tx, user int64) error {
+	_, err := tx.Exec("DELETE FROM readlists WHERE owner_id=?", user)
+	return err
 }
 
 func (l *ReadLists) All() ([]ReadList, error) {
@@ -89,8 +134,14 @@ func (l *ReadLists) Find(id int64) (ReadList, bool, error) {
 }
 
 func (l *ReadLists) matching(id int64) ([]ReadList, error) {
-	query := "SELECT id, revision, name, books, created_at, modified_at FROM " + l.table
+	query := "SELECT id, revision, name, books, created_at, modified_at"
 	var args []any
+	if l.table == "readlists" {
+		query += ", public,owner_id=? FROM " + visibleLists
+		args = append(args, l.viewer, l.viewer)
+	} else {
+		query += ", 0,0 FROM " + l.table
+	}
 	if id != 0 {
 		query += " WHERE id=?"
 		args = append(args, id)
@@ -104,7 +155,7 @@ func (l *ReadLists) matching(id int64) ([]ReadList, error) {
 	for rows.Next() {
 		var list ReadList
 		var books []byte
-		if err := rows.Scan(&list.ID, &list.Revision, &list.Name, &books, &list.CreatedAt, &list.ModifiedAt); err != nil {
+		if err := rows.Scan(&list.ID, &list.Revision, &list.Name, &books, &list.CreatedAt, &list.ModifiedAt, &list.Public, &list.Owned); err != nil {
 			return nil, err
 		}
 		if err := json.Unmarshal(books, &list.Books); err != nil {
@@ -148,7 +199,15 @@ func (l *ReadLists) saveValidated(db listWriter, list *ReadList) error {
 	}
 	now := time.Now().UnixNano()
 	if list.ID == 0 {
-		result, err := db.Exec("INSERT INTO "+l.table+"(revision,name,books,created_at,modified_at) VALUES(1,?,?,?,?)", list.Name, string(books), now, now)
+		fields, values := "revision,name,books,created_at,modified_at", "1,?,?,?,?"
+		args := []any{list.Name, string(books), now, now}
+		if l.table == "readlists" {
+			fields += ",owner_id,public"
+			values += ",?,?"
+			args = append(args, l.viewer, list.Public)
+			list.Owned = true
+		}
+		result, err := db.Exec("INSERT INTO "+l.table+"("+fields+") VALUES("+values+")", args...)
 		if err != nil {
 			return err
 		}
@@ -157,7 +216,7 @@ func (l *ReadLists) saveValidated(db listWriter, list *ReadList) error {
 		list.CreatedAt, list.ModifiedAt = now, now
 		return err
 	}
-	result, err := db.Exec("UPDATE "+l.table+" SET revision=revision+1,name=?,books=?,modified_at=? WHERE id=? AND revision=?", list.Name, string(books), now, list.ID, list.Revision)
+	result, err := l.update(db, "UPDATE "+l.table+" SET revision=revision+1,name=?,books=?,modified_at=? WHERE id=? AND revision=?", list.Name, string(books), now, list.ID, list.Revision)
 	if err := checkListRevision(result, err); err != nil {
 		return err
 	}
@@ -174,7 +233,7 @@ type ListNavigation struct {
 }
 
 func (l *ReadLists) Navigation(listID int64, bookID string, libraries []string) (ListNavigation, error) {
-	members, args := listMemberRows(false, libraries)
+	members, args := l.listMemberRows(libraries)
 	query := `WITH target AS MATERIALIZED (
  SELECT member.key AS position FROM readlists list CROSS JOIN json_each(list.books) member
  WHERE list.id=? AND member.value=?
@@ -190,15 +249,28 @@ func (l *ReadLists) Navigation(listID int64, bookID string, libraries []string) 
 	return navigation, err
 }
 
-func (l *ReadLists) Rename(id, revision int64, name string) error {
-	name = strings.TrimSpace(name)
-	if name == "" {
+func (l *ReadLists) update(db listWriter, query string, args ...any) (sql.Result, error) {
+	if l.table == "readlists" {
+		query += " AND owner_id=?"
+		args = append(args, l.viewer)
+	}
+	return db.Exec(query, args...)
+}
+
+func (l *ReadLists) Settings(id, revision int64, name *string, public *bool) error {
+	if name == nil && public == nil {
 		return ErrInvalidList
 	}
-	return checkListRevision(l.db.Exec("UPDATE "+l.table+" SET name=?, revision=revision+1, modified_at=? WHERE id=? AND revision=?", name, time.Now().UnixNano(), id, revision))
+	if name != nil {
+		*name = strings.TrimSpace(*name)
+		if *name == "" {
+			return ErrInvalidList
+		}
+	}
+	return checkListRevision(l.update(l.db, "UPDATE readlists SET name=coalesce(?,name),public=coalesce(?,public),revision=revision+1,modified_at=? WHERE id=? AND revision=?", name, public, time.Now().UnixNano(), id, revision))
 }
 func (l *ReadLists) Delete(id, revision int64) error {
-	return checkListRevision(l.db.Exec("DELETE FROM "+l.table+" WHERE id=? AND revision=?", id, revision))
+	return checkListRevision(l.update(l.db, "DELETE FROM "+l.table+" WHERE id=? AND revision=?", id, revision))
 }
 func checkListRevision(result sql.Result, err error) error {
 	if err != nil {
@@ -217,7 +289,7 @@ type ListReading struct {
 }
 
 func (l *ReadLists) Reading(listID, user int64, libraries []string) (ListReading, error) {
-	members, args := listMemberRows(false, libraries)
+	members, args := l.listMemberRows(libraries)
 	query := `SELECT shelf.id, coalesce(p.page,0)` + members + `
  LEFT JOIN progress AS p ON p.book_id=shelf.id AND p.user_id=?
  WHERE list.id=? AND (p.page IS NULL OR p.page<` + lastPageSQL("shelf") + `)

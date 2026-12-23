@@ -36,12 +36,15 @@ type renderJob struct {
 }
 
 type renderBudget struct {
-	mu                  sync.Mutex
-	cpu                 renderQueue
-	memory              renderQueue
-	jobs                map[string]*renderJob
-	pending, background int
-	changed             chan struct{}
+	limits                       Limits
+	thumbnailJobs, transcodeJobs int
+	previewLoads                 renderQueue
+	mu                           sync.Mutex
+	cpu                          renderQueue
+	memory                       renderQueue
+	jobs                         map[string]*renderJob
+	pending, background          int
+	changed                      chan struct{}
 }
 
 // CPU slots and decode bytes use the same priority and cancellation rules.
@@ -260,7 +263,14 @@ func (b *renderBudget) runImage(ctx context.Context, key string, priority render
 			b.mu.Unlock()
 			return nil, false, errBusy
 		}
-		if priority == backfill && (b.pending > b.background || b.background >= max(1, int(b.cpu.limit/(2*b.slots(backfill))))) {
+		// Cap jobs before they take CPU or memory. A shared key still joins
+		// its existing job even when there is no room for a new one.
+		active, limit := &b.thumbnailJobs, b.limits.Thumbnails
+		if priority == readingPage {
+			active, limit = &b.transcodeJobs, b.limits.Transcodes
+		}
+		full := limit > 0 && *active >= limit && b.jobs[key] == nil
+		if full || priority == backfill && (b.pending > b.background || b.background >= max(1, int(b.cpu.limit/(2*b.slots(backfill))))) {
 			if b.changed == nil {
 				b.changed = make(chan struct{})
 			}
@@ -295,6 +305,7 @@ func (b *renderBudget) runImage(ctx context.Context, key string, priority render
 		if priority == backfill {
 			b.background++
 		}
+		*active++
 		b.pending++
 		job.err = b.acquireSlot(ctx, priority)
 		acquired := job.err == nil
@@ -310,10 +321,8 @@ func (b *renderBudget) runImage(ctx context.Context, key string, priority render
 			if priority == backfill {
 				b.background--
 			}
-			if b.changed != nil {
-				close(b.changed)
-				b.changed = nil
-			}
+			*active--
+			b.notify()
 			b.mu.Unlock()
 		}()
 		obs.Note(ctx, obs.Elapsed("queue_ms", started))

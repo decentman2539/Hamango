@@ -43,7 +43,11 @@ func TestRecommendationScope(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = lib.AddLibrary("Other", other, true); err != nil {
+	enabled := true
+	if _, err := lib.UpdateLibrary(primaryLibrary(t, lib), catalog.LibraryPatch{AutoCollections: &enabled}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := lib.AddLibrary("Other", other, true); err != nil {
 		t.Fatal(err)
 	}
 	books := map[string]string{}

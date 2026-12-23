@@ -47,6 +47,14 @@ func Analyze(path string) (Analysis, error) {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".zip", ".cbz":
 		z, file, err := openZIP(path)
+		if err == errRenamedRAR {
+			v, err := openRAR(path, renamedRAROrder)
+			if err != nil {
+				return Analysis{}, err
+			}
+			defer v.Close()
+			return v.analysis(len(v.Pages)), nil
+		}
 		if err != nil {
 			return Analysis{}, err
 		}

@@ -354,7 +354,7 @@ watch([panel, tagsLoading, tagError, pendingOptions], () => {
   </select>
 </fieldset>
 <fieldset v-if="panel && (readLists.length || readList || readListsFailed)" class="shelf-filter compact-filter">
-  <legend>共享书单</legend>
+  <legend>书单</legend>
   <div v-if="readListsFailed"><span role="status">无法加载书单</span> <button type="button" @click="retryReadLists++">重试书单</button></div>
   <select v-model="readList" aria-label="书单筛选">
     <option value="">全部书单</option>

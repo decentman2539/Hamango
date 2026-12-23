@@ -8,8 +8,10 @@ import {cardSeries, cardSubtitles, completedScan, coverURL, seriesPath} from './
 import {vNearbyCover} from './nearbyCover'
 import {accountError, connectionError, user} from './session'
 import {loadSeriesPage, loadShelfPage, type ShelfCard} from './shelfPages'
+import {appendRequest, type ListSummary} from './readlists'
 
-const props = defineProps<{draft:CollectionDraft}>()
+const props = defineProps<{draft:CollectionDraft | ListSummary}>()
+const list = 'count' in props.draft ? props.draft : undefined
 const emit = defineEmits<{dismiss:[]; saved:[key?:string | number]; conflict:[reason:string]}>()
 const folders = 'series' in props.draft
 const subject = folders ? '系列' : '卷册'
@@ -25,7 +27,7 @@ const panel = ref<HTMLElement>(), toggleButton = ref<HTMLButtonElement>()
 const selected = ref(new Map<string, FolderRef | undefined>())
 if ('series' in props.draft) {
   for (const member of props.draft.series) selected.value.set(seriesPath(member), member)
-} else {
+} else if ('books' in props.draft) {
   for (const id of props.draft.books) selected.value.set(id, undefined)
 }
 
@@ -109,7 +111,9 @@ watch([term, page, selectedKeys, attempt, completedScan], async ([q, current, ke
       if (signal.aborted) return
       choices.value = picked
     } else {
-      const query = new URLSearchParams({q, page:String(current)}).toString()
+      const params = new URLSearchParams({q,page:String(current)})
+      if (list) params.set('excludeList',String(list.id))
+      const query = params.toString()
       if (folders) {
         const data = await loadSeriesPage(user.value.id, query, signal)
         if (signal.aborted) return
@@ -150,7 +154,8 @@ async function submit(remove = false) {
   const root = folders ? '/api/collections' : '/api/manual-series'
   const members = folders ? {series:[...selected.value.values()]} : {books:[...selected.value.keys()]}
   try {
-    const response = remove
+    if (list && !selected.value.size) return
+    const response = list ? await appendRequest(list, [...selected.value.keys()]) : remove
       ? await fetch(root + '/' + id + '?revision=' + revision, {method:'DELETE'})
       : await fetch(root, {method:'POST', headers:{'Content-Type':'application/json'},
         body:JSON.stringify({id, revision, name:name.value.trim(), ...members})})
@@ -160,7 +165,7 @@ async function submit(remove = false) {
       else saveError.value = reason
       return
     }
-    emit('saved', remove ? undefined : (await response.json()).id)
+    emit('saved', list ? list.id : remove ? undefined : (await response.json()).id)
   } catch {
     saveError.value = connectionError
   } finally {
@@ -170,14 +175,14 @@ async function submit(remove = false) {
 </script>
 
 <template>
-  <AdminDialog class="collection-editor" :title="draft.id ? '编辑合集' : '创建合集'" :busy="busy" @dismiss="emit('dismiss')">
+  <AdminDialog class="collection-editor" :title="list ? '添加漫画 · ' + list.name : draft.id ? '编辑合集' : '创建合集'" :busy="busy" @dismiss="emit('dismiss')">
     <form class="list-editor" @submit.prevent="!confirming && submit()">
       <div class="fields">
-        <input v-model="name" autofocus required aria-label="合集名称" placeholder="合集名称" :disabled="busy">
+        <input v-if="!list" v-model="name" autofocus required aria-label="合集名称" placeholder="合集名称" :disabled="busy">
         <div class="picker-tools">
           <label class="search">
             <Search :size="17" aria-hidden="true"/>
-            <input type="search" v-model="searched" :aria-label="'搜索' + subject" :placeholder="'搜索' + subject"
+            <input type="search" :autofocus="!!list" v-model="searched" :aria-label="'搜索' + subject" :placeholder="'搜索' + subject"
               :disabled="busy" @focus="showingSelected = false" @keydown.enter.prevent>
           </label>
           <button type="button" ref="toggleButton" :aria-pressed="showingSelected" :disabled="busy" @click="showingSelected = !showingSelected">
@@ -219,11 +224,11 @@ async function submit(remove = false) {
             <button type="button" class="danger" :disabled="busy" @click="submit(true)">确认删除</button>
           </template>
           <template v-else>
-            <button v-if="draft.id" type="button" class="remove" :disabled="busy" aria-label="删除合集" title="删除合集" @click="confirming = true">
+            <button v-if="draft.id && !list" type="button" class="remove" :disabled="busy" aria-label="删除合集" title="删除合集" @click="confirming = true">
               <Trash2 :size="17" aria-hidden="true"/><span>删除合集</span>
             </button>
             <button type="button" :disabled="busy" @click="emit('dismiss')">取消</button>
-            <button class="primary" :disabled="busy || !name.trim() || (!folders && !selected.size)">{{ busy ? '保存中' : '保存合集' }}</button>
+            <button class="primary" :disabled="busy || !name.trim() || (!folders && !selected.size)">{{ busy ? '保存中' : list ? '加入书单' : '保存合集' }}</button>
           </template>
         </div>
       </div>
@@ -233,6 +238,7 @@ async function submit(remove = false) {
 
 <style scoped>
 dialog.collection-editor {width:min(914px, calc(100% - 24px)); max-width:none; max-height:calc(100dvh - 24px)}
+.collection-editor :deep(h2) {overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
 .list-editor {display:grid; grid-template-rows:auto minmax(108px, 1fr) auto; height:min(684px, calc(100dvh - 96px))}
 .fields, .footer {padding:12px 18px; display:flex; flex-wrap:wrap; gap:10px}
 .fields {border-bottom:1px solid var(--border-subtle)}

@@ -78,7 +78,7 @@ func registerMihonReadLists(mux routes, lib *catalog.Library, tags *catalog.Tags
 			requested := strings.Split(strings.Join(values, ","), ",")
 			scope = slices.DeleteFunc(scope, func(id string) bool { return !slices.Contains(requested, id) })
 		}
-		rows, err := lists.All()
+		rows, err := lists.ForUser(currentUser(r).ID).All()
 		if err != nil {
 			obs.Fail(w, err, "无法读取书单", 500)
 			return
@@ -138,7 +138,7 @@ func registerMihonReadLists(mux routes, lib *catalog.Library, tags *catalog.Tags
 				http.NotFound(w, r)
 				return
 			}
-			row, found, err := lists.Find(id)
+			row, found, err := lists.ForUser(currentUser(r).ID).Find(id)
 			if err != nil {
 				obs.Fail(w, err, "无法读取书单", 500)
 				return

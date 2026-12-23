@@ -68,7 +68,8 @@ async function checkImage(sampleDirectory, localDirectory) {
           const response = await api.get(base + '/api/books')
           assert(response.ok())
           const source = phase === 'claim' ? 'Color Study.pdf' : 'Moved/Color Study Renamed.pdf'
-          const book = (await response.json()).items.find(book => book.source === source)
+          const books = (await response.json()).items
+          const book = books.find(book => book.source === source)
           assert(book, 'Sample directory must contain the Color Study PDF')
           if (phase === 'claim') originalBookID = book.id
           else assert.equal(book.id, originalBookID, 'Volume ID changed after restart')
@@ -76,20 +77,12 @@ async function checkImage(sampleDirectory, localDirectory) {
           const location = await api.get(progress)
           assert(location.ok())
           assert.equal((await location.json()).page, phase === 'claim' ? 1 : 2)
-          const duplicates = await api.get(base + '/api/duplicates?page=1')
-          assert(duplicates.ok())
-          const {groups, pages} = await duplicates.json()
-          assert.equal(pages, 1)
-          assert.deepEqual(groups.map(group => group.map(member => member.source).sort()),
-            [['Color Study Copy.pdf', source].sort()])
-          assert.equal(new Set(groups[0].map(member => member.id)).size, 2)
-          if (phase === 'claim') await checkLibraryMaintenance(page, base, groups[0].length)
-          await page.goto(base + '/#/manage/duplicates')
-          await page.getByText(/Color Study Copy\.pdf/).waitFor()
-          await page.locator(`.duplicate-groups a[href^="#/book/${originalBookID}?"]`).click()
-          await page.getByRole('link', {name: '← 重复卷册', exact: true}).click()
-          await page.getByText(/Color Study Copy\.pdf/).waitFor()
-          assert.equal(new URL(page.url()).hash, '#/manage/duplicates')
+          const copy = books.find(member => member.source === 'Color Study Copy.pdf')
+          assert(copy && copy.id !== originalBookID)
+          if (phase === 'claim') {
+            assert((await api.put(base+'/api/me/guide',{data:{step:'skip'}})).ok())
+            await checkLibraryMaintenance(page, base, books.length)
+          }
           await page.goto(`${base}/#/book/${originalBookID}/read`)
           if (phase === 'claim') {
             await page.getByAltText('第 1 页', {exact: true}).evaluate(img => img.decode())
@@ -103,7 +96,6 @@ async function checkImage(sampleDirectory, localDirectory) {
             return [img.naturalWidth, img.naturalHeight]
           })
           assert.deepEqual(size, [2048, 1536])
-          const copy = groups[0].find(member => member.source === 'Color Study Copy.pdf')
           const copyProgress = await api.get(`${base}/api/books/${copy.id}/progress?location=true`)
           assert(copyProgress.ok())
           assert.equal((await copyProgress.json()).page, 1)
@@ -147,7 +139,7 @@ async function checkLibraryMaintenance(page, base, volumeCount) {
     ['刷新元数据', 'metadata', 'metadata'],
     ['分析书库', 'analysis', 'analysis'],
   ]) {
-    await page.getByRole('button', {name: /操作$/}).click()
+    await page.getByRole('checkbox',{name:'全选书库'}).check()
     const pending = page.waitForResponse(response =>
       new URL(response.url()).pathname === '/api/library/scan' && response.request().method() === 'POST')
     await page.getByRole('button', {name, exact: true}).click()

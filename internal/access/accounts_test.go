@@ -304,3 +304,30 @@ INSERT INTO users VALUES(7,'admin@example.test',x'01',1,1),(8,'legacy@example.te
 		t.Fatal(err)
 	}
 }
+
+func TestGuideByAccount(t *testing.T) {
+	a, err := New(accountsDB(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Create("guide@example.test", "test password", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"navigation", "shelf", "shelf"} {
+		if err := a.MarkGuide(1, key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if ids, err := a.Guide(1); err != nil || len(ids) != 2 {
+		t.Fatal(ids, err)
+	}
+	if ids, err := a.Guide(2); err != nil || len(ids) != 0 {
+		t.Fatal(ids, err)
+	}
+	if err := a.MarkGuide(1, "reset"); err != nil {
+		t.Fatal(err)
+	}
+	if ids, err := a.Guide(1); err != nil || len(ids) != 0 {
+		t.Fatal(ids, err)
+	}
+}

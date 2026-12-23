@@ -55,7 +55,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 	registerAdPages(mux, lib, tags)
 	registerSimilarity(mux, lib, tags, covers)
 	registerImageCache(mux, lib, covers)
-	registerServerDashboard(mux, lib, tags, jobs, covers)
+	registerServerDashboard(mux, lib, tags, jobs, covers, accounts)
 	registerSeriesCover(mux, lib, tags, covers)
 	mux.HandleFunc("GET /api/readers", func(w http.ResponseWriter, r *http.Request) {
 		if !currentUser(r).Admin {
@@ -90,7 +90,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			http.Error(w, "无效读者编号", 400)
 			return
 		}
-		writeReaderChange(w, accounts.DeleteReader(id, reader.RemoveReaderProgress, catalog.RemoveReaderMarks))
+		writeReaderChange(w, accounts.DeleteReader(id, reader.RemoveReaderProgress, catalog.RemoveReaderMarks, catalog.RemoveReaderLists))
 	})
 	mux.HandleFunc("PUT /api/readers/{user}/password", func(w http.ResponseWriter, r *http.Request) {
 		id, err := strconv.ParseInt(r.PathValue("user"), 10, 64)
@@ -362,7 +362,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 		input := struct {
 			Name, Path      string
 			AutoCollections bool `json:"autoCollections"`
-		}{AutoCollections: true}
+		}{}
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil {
 			http.Error(w, "无效书库", 400)
 			return
@@ -377,46 +377,6 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 		obs.Event(r.Context(), "library.auto_collections", start, nil, slog.String("library_id", source.ID), slog.Bool("enabled", source.AutoCollections))
 		w.WriteHeader(201)
 		encodeJSON(w, source)
-	})
-	mux.HandleFunc("GET /api/duplicates", func(w http.ResponseWriter, r *http.Request) {
-		if !currentUser(r).Admin {
-			http.Error(w, "需要管理员权限", http.StatusForbidden)
-			return
-		}
-		page, valid := parsePage(r.URL.Query().Get("page"), maxCatalogPage)
-		if !valid {
-			http.Error(w, "无效页码", http.StatusBadRequest)
-			return
-		}
-		const pageSize = 24
-		groups := lib.DuplicateBooks()
-		sizes := []int{}
-		keys := []string{}
-		pages := 1
-		items := [][]catalog.DuplicateBook{}
-		if groupID := r.URL.Query().Get("group"); groupID != "" {
-			for _, entry := range groups {
-				if entry.Key != groupID {
-					continue
-				}
-				group := entry.Members
-				pages = (len(group) + pageSize - 1) / pageSize
-				start := (min(page, pages) - 1) * pageSize
-				items = append(items, group[start:min(start+pageSize, len(group))])
-				break
-			}
-		} else {
-			pages = max(1, (len(groups)+pageSize-1)/pageSize)
-			start := (min(page, pages) - 1) * pageSize
-			for _, entry := range groups[start:min(start+pageSize, len(groups))] {
-				group := entry.Members
-				keys = append(keys, entry.Key)
-				sizes = append(sizes, len(group))
-				items = append(items, group[:min(4, len(group))])
-			}
-		}
-		w.Header().Set("Content-Type", "application/json")
-		encodeJSON(w, map[string]any{"groups": items, "sizes": sizes, "keys": keys, "pages": pages})
 	})
 	mux.HandleFunc("GET /api/books/{id}", func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))
@@ -737,6 +697,12 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 		convertPNG := !thumbnail && query.Get("convert") == "png"
 		obs.Note(r.Context(), slog.String("book_id", book.ID), slog.String("library_id", book.LibraryID), slog.Int("page", n))
 		ext := strings.ToLower(filepath.Ext(book.Path))
+		if thumbnail {
+			if err := covers.AcquirePreview(r.Context()); err != nil {
+				return
+			}
+			defer covers.ReleasePreview()
+		}
 		if thumbnail && ext == ".epub" {
 			http.NotFound(w, r)
 			return

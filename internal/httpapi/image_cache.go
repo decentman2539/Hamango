@@ -15,6 +15,34 @@ import (
 )
 
 func registerImageCache(mux routes, lib *catalog.Library, covers *reader.Covers) {
+	for _, method := range []string{"GET", "PUT"} {
+		mux.HandleFunc(method+" /api/admin/concurrency", func(w http.ResponseWriter, r *http.Request) {
+			if !currentUser(r).Admin {
+				http.Error(w, "需要管理员权限", 403)
+				return
+			}
+			if r.Method == http.MethodPut {
+				start := time.Now()
+				var l reader.Limits
+				dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512))
+				dec.DisallowUnknownFields()
+				if dec.Decode(&l) != nil || dec.Decode(new(any)) != io.EOF {
+					http.Error(w, "请提供四项并发数", 400)
+					return
+				}
+				if err := covers.SetLimits(r.Context(), l); err != nil {
+					if errors.Is(err, reader.ErrLimits) {
+						http.Error(w, err.Error(), 400)
+						return
+					}
+					obs.Fail(w, err, "无法保存并发设置", 500)
+					return
+				}
+				obs.Event(r.Context(), "library.concurrency", start, nil, slog.Int("scan", l.Scan), slog.Int("thumbnails", l.Thumbnails), slog.Int("transcodes", l.Transcodes), slog.Int("previews", l.Previews))
+			}
+			writeJSON(w, r, covers.Concurrency(), false)
+		})
+	}
 	mux.HandleFunc("GET /api/admin/image-cache", func(w http.ResponseWriter, r *http.Request) {
 		if !currentUser(r).Admin {
 			http.Error(w, "需要管理员权限", http.StatusForbidden)

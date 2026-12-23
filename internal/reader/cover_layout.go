@@ -13,50 +13,85 @@ const (
 	jacketCover
 )
 
-// Work on the oriented thumbnail, never the original scan. A jacket has
-// two similar portrait panels, a narrow central spine and two outer flaps.
-// A plain panorama should not be cut just because it has the same aspect.
+// Look for portrait panels independently on the oriented thumbnail.
+// An illustrated flap may hide one fold, and a single panel can be off-centre.
+// A full jacket needs a spine-side edge; a framed panorama alone is not enough.
 func (layout coverLayout) frontPanel(img image.Image) image.Rectangle {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
+	if layout == singlePage {
+		return image.Rectangle{}
+	}
+	if h >= foldSamples {
+		edges := verticalFolds(img)
+		var left, right, single image.Rectangle
+		var bestLeft, bestRight, bestSingle int
+		for x, a := range edges {
+			if a == 0 {
+				continue
+			}
+			for y := x + h*60/100; y <= min(w-1, x+h*82/100); y++ {
+				if edges[y] == 0 {
+					continue
+				}
+				// Prefer sustained edges and use proximity to a typical portrait
+				// aspect to break ties between borders within a panel.
+				delta := (y-x)*100/h - 71
+				score := a + edges[y] - max(delta, -delta)
+				panel := image.Rect(x+1, 0, y-1, h).Add(b.Min)
+				if y <= w/2 && (layout == spreadCover || y >= w/2-h/10) && score > bestLeft {
+					left, bestLeft = panel, score
+				} else if x >= w/2 && (layout == spreadCover || x <= w/2+h/10) && score > bestRight {
+					right, bestRight = panel, score
+				}
+				if layout == spreadCover && score > bestSingle {
+					single, bestSingle = panel, score
+				}
+			}
+		}
+		// An offset panel crossing the centre is valid on a spread unless
+		// there is independent evidence for a pair of complete panels.
+		if !single.Empty() && (left.Empty() || right.Empty()) {
+			return single
+		}
+		if !left.Empty() {
+			return left
+		}
+		if !right.Empty() {
+			return right
+		}
+		// A borderless spread may only have a seam. Require both sides
+		// to fit the same portrait proportions as a bounded panel.
+		if layout == spreadCover {
+			best := 0
+			for x, strength := range edges {
+				if strength == 0 || min(x, w-x)*100 < h*60 || max(x, w-x)*100 > h*82 {
+					continue
+				}
+				if strength > edges[best] || strength == edges[best] && min(x, w-x) > min(best, w-best) {
+					best = x
+				}
+			}
+			if best > 0 {
+				// The three-pixel difference gives a hard seam three equal
+				// scores. Keep its centre instead of the pixel on the back.
+				lo, hi := best, best
+				for lo > 0 && edges[lo-1] == edges[best] {
+					lo--
+				}
+				for hi+1 < w && edges[hi+1] == edges[best] {
+					hi++
+				}
+				b.Max.X = b.Min.X + (lo+hi)/2
+				return b
+			}
+		}
+	}
 	if layout == spreadCover {
 		b.Max.X = b.Min.X + w/2
 		return b
 	}
-	if layout != jacketCover || h < foldSamples {
-		return image.Rectangle{}
-	}
-	edges := verticalFolds(img)
-	// Look for each pair together. The mirrored edge helps distinguish a
-	// fold from an illustrated border or a block of advertising on a flap.
-	pair := func(lo, hi int) (left, right int) {
-		best := 0
-		for x := lo; x <= hi; x++ {
-			if edges[x] == 0 {
-				continue
-			}
-			for y := max(w-hi, w-x-h/40); y <= min(w-lo, w-x+h/40); y++ {
-				if edges[y] == 0 {
-					continue
-				}
-				if score := edges[x] + edges[y]; score > best {
-					left, right, best = x, y, score
-				}
-			}
-		}
-		return
-	}
-	spine, back := pair(w/2-h*7/100, w/2-max(2, h/100))
-	if spine == 0 {
-		return image.Rectangle{}
-	}
-	fold, opposite := pair(max(h/12, spine-h*82/100), spine-h*60/100)
-	if fold == 0 || opposite-back < h*60/100 || opposite-back > h*82/100 {
-		return image.Rectangle{}
-	}
-	// The three-pixel difference can put either edge one pixel outside
-	// the panel. Leave that strip out to avoid a hairline from the flap.
-	return image.Rect(fold+1, 0, spine-1, h).Add(b.Min)
+	return image.Rectangle{}
 }
 
 const foldSamples = 96
@@ -74,14 +109,14 @@ func verticalFolds(img image.Image) []int {
 		for x := 2; x < w-1; x++ {
 			a, b := row.RGBAAt(x-2, 0), row.RGBAAt(x+1, 0)
 			diff := func(a, b byte) byte { return max(a, b) - min(a, b) }
-			if max(diff(a.R, b.R), diff(a.G, b.G), diff(a.B, b.B)) >= 36 {
+			if max(diff(a.R, b.R), diff(a.G, b.G), diff(a.B, b.B)) >= 24 {
 				counts[x]++
 			}
 		}
 	}
 	edges := make([]int, w)
 	for x := 4; x < w-4; x++ {
-		if counts[x] >= foldSamples*7/10 && counts[x]-(counts[x-4]+counts[x+4])/2 >= foldSamples/5 {
+		if counts[x] >= foldSamples*6/10 && counts[x]-(counts[x-4]+counts[x+4])/2 >= foldSamples/5 {
 			edges[x] = counts[x]
 		}
 	}

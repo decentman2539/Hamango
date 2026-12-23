@@ -30,7 +30,7 @@ const bookGroups=[
 ]
 const groups=[
   ...bookGroups,
-  {name:'共享书单',endpoint:'/api/search/readlists'}
+  {name:'书单',endpoint:'/api/search/readlists'}
 ]
 interface Row {restore?:SearchPosition; name:string; endpoint:string; cards:Card[]; page:number; more:boolean; loading:boolean; failed:boolean}
 const rows=ref<Row[]>([])

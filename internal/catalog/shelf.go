@@ -503,12 +503,12 @@ func (s *Tags) shelfSelection(ctx context.Context, tx *sql.Tx, q ShelfFilter, or
 		args = append(args, q.CollectionID)
 	}
 	if q.ReadListID > 0 {
-		where += " AND shelf.id IN (SELECT member.value FROM readlists l JOIN json_each(l.books) member WHERE l.id=?)"
-		args = append(args, q.ReadListID)
+		where += " AND shelf.id IN (SELECT member.value FROM " + visibleLists + " l JOIN json_each(l.books) member WHERE l.id=?)"
+		args = append(args, q.UserID, q.ReadListID)
 	}
 	if q.ExcludeList > 0 {
-		where += " AND id NOT IN (SELECT member.value FROM readlists l JOIN json_each(l.books) member WHERE l.id=?)"
-		args = append(args, q.ExcludeList)
+		where += " AND id NOT IN (SELECT member.value FROM " + visibleLists + " l JOIN json_each(l.books) member WHERE l.id=?)"
+		args = append(args, q.UserID, q.ExcludeList)
 	}
 	if q.Series != "" {
 		where += " AND series=?"

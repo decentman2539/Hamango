@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 
 	"hamango/internal/access"
@@ -14,6 +15,12 @@ import (
 )
 
 const sessionCookieName = "hamango_session"
+
+var guideSections = []string{
+	"navigation", "home", "shelf", "series", "volumes", "collections", "collection",
+	"favorites", "later", "history", "search", "detail", "reader",
+	"dashboard", "lists", "list", "tasks", "libraries", "users", "keys", "password",
+}
 
 type scopeKey struct{}
 
@@ -72,6 +79,29 @@ func registerAccountRoutes(mux routes, app http.Handler, accounts *access.Accoun
 	preferences := readerPreferences(accounts, progress)
 	mux.HandleFunc("GET /api/me/reader-preferences", preferences)
 	mux.HandleFunc("PUT /api/me/reader-preferences", preferences)
+	avatar := accountAvatar(accounts)
+	mux.HandleFunc("PUT /api/me/avatar", avatar)
+	mux.HandleFunc("DELETE /api/me/avatar", avatar)
+	mux.HandleFunc("PUT /api/me/guide", func(w http.ResponseWriter, r *http.Request) {
+		u, err := accounts.Resolve(sessionToken(r))
+		if err != nil {
+			http.Error(w, "请登录", 401)
+			return
+		}
+		var input struct {
+			Step string `json:"step"`
+		}
+		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 128)).Decode(&input) != nil ||
+			(input.Step != "skip" && input.Step != "reset" && !slices.Contains(guideSections, input.Step)) {
+			http.Error(w, "无效的引导步骤", 400)
+			return
+		}
+		if err := accounts.MarkGuide(u.ID, input.Step); err != nil {
+			obs.Fail(w, err, "无法保存引导进度", 500)
+			return
+		}
+		w.WriteHeader(204)
+	})
 	mux.HandleFunc("GET /api/session", func(w http.ResponseWriter, r *http.Request) {
 		empty, err := accounts.Unclaimed()
 		if err != nil {
@@ -80,7 +110,6 @@ func registerAccountRoutes(mux routes, app http.Handler, accounts *access.Accoun
 		}
 		state := map[string]any{"claim": empty}
 		if u, err := requestUser(accounts, r); err == nil {
-			state["user"] = u
 			if r.URL.Query().Get("catalog") == "1" {
 				state["version"] = lib.Version()
 				state["workVersion"] = tags.WorkVersion()
@@ -90,7 +119,19 @@ func registerAccountRoutes(mux routes, app http.Handler, accounts *access.Accoun
 					return
 				}
 				state["libraries"] = sources
+				guide, err := accounts.Guide(u.ID)
+				if err != nil {
+					obs.Fail(w, err, "无法读取引导进度", 500)
+					return
+				}
+				state["guide"] = guide
+				u.Avatar, err = accounts.Avatar(u.ID)
+				if err != nil {
+					obs.Fail(w, err, "无法读取头像", 500)
+					return
+				}
 			}
+			state["user"] = u
 		}
 		w.Header().Set("Content-Type", "application/json")
 		encodeJSON(w, state)
@@ -191,7 +232,7 @@ func registerAccountRoutes(mux routes, app http.Handler, accounts *access.Accoun
 			return
 		}
 		readOnlyPost := r.Method == http.MethodPost && (r.URL.Path == mihonSeriesListPath || r.URL.Path == mihonBooksListPath)
-		if r.Method != "GET" && r.Method != "HEAD" && !readOnlyPost && !u.Admin {
+		if r.Method != "GET" && r.Method != "HEAD" && !readOnlyPost && !u.Admin && !personalListWrite(app, r) {
 			obs.TraceRejectedRoute(r, app)
 			http.Error(w, "需要管理员权限", 403)
 			return

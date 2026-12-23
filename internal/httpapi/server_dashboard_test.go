@@ -147,6 +147,37 @@ func TestServerDashboard(t *testing.T) {
 	if len(got.Traffic.Routes) != 1 || got.Traffic.Routes[0].Route != "GET /api/libraries" || got.Traffic.Routes[0].Count != 1 {
 		t.Fatalf("dashboard polluted traffic: %s", w.Body)
 	}
+	request("/api/admin/overview", keys[0], 401)
+	request("/api/admin/overview", keys[2], 403)
+	var overview map[string]int
+	if err := json.Unmarshal(request("/api/admin/overview", keys[1], 200).Body.Bytes(), &overview); err != nil || overview["libraries"] != 1 || overview["users"] != 2 || len(overview) != 6 {
+		t.Fatal(overview, err)
+	}
+	const limitsPath = "/api/admin/concurrency"
+	request(limitsPath, keys[0], 401)
+	request(limitsPath, keys[2], 403)
+	put := func(path, key, body string, status int) {
+		t.Helper()
+		r := httptest.NewRequest("PUT", path, strings.NewReader(body))
+		r.Header.Set("X-API-Key", key)
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, r)
+		if w.Code != status {
+			t.Fatalf("PUT %s: got %d want %d", path, w.Code, status)
+		}
+	}
+	const one = `{"scan":1,"thumbnails":1,"transcodes":1,"previews":1}`
+	put(limitsPath, keys[2], one, 403)
+	put(limitsPath, keys[1], one, 200)
+	put(limitsPath, keys[1], `{"scan":1,"transcodes":1,"thumbnails":1}`, 400)
+	put(limitsPath, keys[1], `{"scan":17,"previews":1,"transcodes":1,"thumbnails":1}`, 400)
+	put(limitsPath, keys[1], one+one, 400)
+	var config reader.Concurrency
+	if err := json.Unmarshal(request(limitsPath, keys[1], 200).Body.Bytes(), &config); err != nil || config.Threads < 1 || config.Limits != (reader.Limits{Scan: 1, Thumbnails: 1, Transcodes: 1, Previews: 1}) {
+		t.Fatal(config, err)
+	}
+	put("/api/me/avatar", keys[1], "invalid", 401)
+	put("/api/me/guide", keys[1], `{"step":"reset"}`, 401)
 	if _, err := db.Exec("DROP TABLE scan_jobs"); err != nil {
 		t.Fatal(err)
 	}

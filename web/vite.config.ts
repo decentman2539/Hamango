@@ -18,9 +18,14 @@ export default defineConfig({
     // Both HTML entries need the user's override before the first paint.
     transformIndexHtml() {
       return [{tag:'script', injectTo:'head-prepend', children:`
+        const root = document.documentElement
+        const system = matchMedia('(prefers-color-scheme: dark)')
+        const follow = () => root.toggleAttribute('data-system-dark', system.matches)
+        follow()
+        system.addEventListener('change', follow)
         try {
           const mode = localStorage.getItem('hamango.theme')
-          if (mode === 'light' || mode === 'dark') document.documentElement.dataset.theme = mode
+          if (mode === 'light' || mode === 'dark') root.dataset.theme = mode
         } catch {}
       `}]
     }

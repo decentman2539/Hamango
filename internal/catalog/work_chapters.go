@@ -67,6 +67,26 @@ func (b *indexedBook) chapterName(title string) string {
 	if b.workCreator == "" || b.periodical || b.workName == "" || len(b.pairs) < 3 {
 		return ""
 	}
+	// A separate 前編 / 後編 is a chapter designation. Reuse the same
+	// creator and visible-heading checks as numbered installments.
+	if at := strings.LastIndexFunc(title, unicode.IsSpace); at > 0 {
+		part := strings.TrimSpace(title[at:])
+		var order string
+		switch part {
+		case "前編", "前篇", "前编":
+			order = "1"
+		case "中編", "中篇", "中编":
+			order = "2"
+		case "後編", "後篇", "后篇", "后编":
+			order = "3"
+		}
+		if order != "" {
+			if base := strings.TrimSpace(title[:at]); cjkName(base, 5) && base != "リクエスト" {
+				b.chapterOrder(order, "")
+				return base
+			}
+		}
+	}
 	if strings.Contains(title, "#") {
 		if m := hashChapter.FindStringSubmatch(title); m != nil && cjkName(m[1], 4) {
 			season := m[2]

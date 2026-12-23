@@ -1,7 +1,10 @@
 <script setup lang="ts">
+import ConfirmButton from './ConfirmButton.vue'
+import GettingStarted from './GettingStarted.vue'
 import ThemeSwitch from './ThemeSwitch.vue'
 import SidebarResize, {sidebarPreference} from './SidebarResize.vue'
 import LoadingIndicator from './LoadingIndicator.vue'
+import AccountMenu from './AccountMenu.vue'
 import {Heart, Bookmark, LayoutDashboard, ListOrdered, Minimize} from '@lucide/vue'
 import {exitFullscreen, fullscreenMode, useFullscreenSession} from './fullscreen'
 import {nextTick, onMounted, onUnmounted, ref, watch} from 'vue'
@@ -12,6 +15,9 @@ import {waitForLibraryWrites} from './bookEdits'
 import {user, refreshSession} from "./session"
 import {canOpenShelf, checkCatalogVersion, completedScan, initializeLibraries, libraries, libraryLoadFailed, load, loading, message, scan, scanning} from './library'
 
+const guide = ref<InstanceType<typeof GettingStarted>>()
+const guidingReader = ref(false)
+const steps = ref<string[]>([])
 const router = useRouter()
 const route = useRoute()
 const startup = ref<'loading' | 'ready' | 'failed'>('loading')
@@ -64,6 +70,7 @@ async function init() {
     if (user.value) {
       message.value = ''
       if (!state.libraries || !state.version || state.workVersion === undefined) throw Error()
+      steps.value = state.guide ?? []
       initializeLibraries(state.libraries, state.version, state.workVersion)
     }
     startup.value = 'ready'
@@ -194,59 +201,59 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
       </div>
 
       <nav id="sidebar-nav" ref="sidebarNav" class="sidebar-nav" aria-label="主导航">
-        <RouterLink to="/" class="nav-item" @click="closeSidebarOnMobile">
-          <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
-          <span>主页</span>
-        </RouterLink>
+        <div class="nav-group" data-guide="reading">
+          <RouterLink to="/" class="nav-item" @click="closeSidebarOnMobile">
+            <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/></svg>
+            <span>主页</span>
+          </RouterLink>
 
-        <!-- Libraries group with Komga-style quick actions -->
-        <div class="nav-group">
-          <div class="nav-item-row">
-            <RouterLink to="/library" class="nav-item nav-item-grow" @click="closeSidebarOnMobile">
-              <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
-              <span>全部书库</span>
-            </RouterLink>
-            <div v-if="user?.admin" class="nav-quick-actions lib-menu-anchor">
-              <RouterLink to="/manage/libraries" class="icon-btn" title="添加 / 管理书库" aria-label="添加书库" @click="closeSidebarOnMobile">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+          <!-- Libraries group with Komga-style quick actions -->
+          <div class="nav-group">
+            <div class="nav-item-row">
+              <RouterLink to="/library" class="nav-item nav-item-grow" @click="closeSidebarOnMobile">
+                <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H20v20H6.5a2.5 2.5 0 0 1 0-5H20"/></svg>
+                <span>全部书库</span>
               </RouterLink>
-              <button type="button" class="icon-btn" title="全部书库操作" aria-label="全部书库操作" @click.stop="toggleLibMenu('all')">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg>
-              </button>
-              <div v-if="activeLibMenu === 'all'" class="quick-dropdown" role="menu">
-                <button type="button" role="menuitem" :disabled="scanning" @click="closeLibMenu(); scan()">
-                  扫描全部书库
-                </button>
-                <button type="button" role="menuitem" :disabled="loading" @click="closeLibMenu(); load()">
-                  刷新书库列表
-                </button>
-                <RouterLink role="menuitem" to="/manage/libraries" @click="closeLibMenu(); closeSidebarOnMobile()">
-                  管理书库
+              <div v-if="user?.admin" class="nav-quick-actions lib-menu-anchor">
+                <RouterLink to="/manage/libraries" class="icon-btn" title="添加 / 管理书库" aria-label="添加书库" @click="closeSidebarOnMobile">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
                 </RouterLink>
+                <button type="button" class="icon-btn" title="全部书库操作" aria-label="全部书库操作" @click.stop="toggleLibMenu('all')">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg>
+                </button>
+                <div v-if="activeLibMenu === 'all'" class="quick-dropdown" role="menu">
+                  <ConfirmButton role="menuitem" confirm="确认扫描" :disabled="scanning" @confirm="closeLibMenu(); scan()">扫描全部书库</ConfirmButton>
+                  <button type="button" role="menuitem" :disabled="loading" @click="closeLibMenu(); load()">
+                    刷新书库列表
+                  </button>
+                  <RouterLink role="menuitem" to="/manage/libraries" @click="closeLibMenu(); closeSidebarOnMobile()">
+                    管理书库
+                  </RouterLink>
+                </div>
               </div>
             </div>
-          </div>
 
-          <!-- Individual libraries -->
-          <div v-for="lib in libraries" :key="lib.id" class="nav-item-row nav-sub-row">
-            <RouterLink :to="'/library/' + lib.id" class="nav-item nav-sub-item nav-item-grow" @click="closeSidebarOnMobile">
-              <span class="nav-sub-dot" aria-hidden="true"></span>
-              <span class="truncate">{{ lib.name }}</span>
-            </RouterLink>
-            <div v-if="user?.admin" class="nav-quick-actions lib-menu-anchor">
-              <button type="button" class="icon-btn" :title="'操作 ' + lib.name" :aria-label="'操作 ' + lib.name" @click.stop="toggleLibMenu(lib.id)">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg>
-              </button>
-              <div v-if="activeLibMenu === lib.id" class="quick-dropdown" role="menu">
-                <button type="button" role="menuitem" :disabled="scanning" @click="closeLibMenu(); scan(false, lib.id)">
-                  扫描此书库
+            <!-- Individual libraries -->
+            <div v-for="lib in libraries" :key="lib.id" class="nav-item-row nav-sub-row">
+              <RouterLink :to="'/library/' + lib.id" class="nav-item nav-sub-item nav-item-grow" @click="closeSidebarOnMobile">
+                <span class="nav-sub-dot" aria-hidden="true"></span>
+                <span class="truncate">{{ lib.name }}</span>
+              </RouterLink>
+              <div v-if="user?.admin" class="nav-quick-actions lib-menu-anchor">
+                <button type="button" class="icon-btn" :title="'操作 ' + lib.name" :aria-label="'操作 ' + lib.name" @click.stop="toggleLibMenu(lib.id)">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg>
                 </button>
-                <button type="button" role="menuitem" :disabled="loading" @click="closeLibMenu(); load()">
-                  刷新书库
-                </button>
-                <RouterLink role="menuitem" to="/manage/libraries" @click="closeLibMenu(); closeSidebarOnMobile()">
-                  书库设置
-                </RouterLink>
+                <div v-if="activeLibMenu === lib.id" class="quick-dropdown" role="menu">
+                  <button type="button" role="menuitem" :disabled="scanning" @click="closeLibMenu(); scan(false, lib.id)">
+                    扫描此书库
+                  </button>
+                  <button type="button" role="menuitem" :disabled="loading" @click="closeLibMenu(); load()">
+                    刷新书库
+                  </button>
+                  <RouterLink role="menuitem" to="/manage/libraries" @click="closeLibMenu(); closeSidebarOnMobile()">
+                    书库设置
+                  </RouterLink>
+                </div>
               </div>
             </div>
           </div>
@@ -254,66 +261,58 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
 
         <div class="menu-divider" role="separator"></div>
 
-        <RouterLink to="/collections" class="nav-item" @click="closeSidebarOnMobile">
-          <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
-          <span>系列合集</span>
-        </RouterLink>
-        <RouterLink to="/favorites" class="nav-item" @click="closeSidebarOnMobile">
-          <Heart class="menu-icon" aria-hidden="true"/>
-          <span>我的收藏</span>
-        </RouterLink>
-        <RouterLink to="/readlists" class="nav-item" @click="closeSidebarOnMobile">
-          <Bookmark class="menu-icon" aria-hidden="true"/>
-          <span>稍后阅读</span>
-        </RouterLink>
-        <RouterLink to="/history" class="nav-item" @click="closeSidebarOnMobile">
-          <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
-          <span>历史记录</span>
-        </RouterLink>
-
-        <template v-if="user?.admin">
-          <div class="menu-divider" role="separator"></div>
-          <span class="menu-section-label">服务器</span>
-          <RouterLink to="/manage/dashboard" class="nav-item" @click="closeSidebarOnMobile">
-            <LayoutDashboard class="menu-icon" aria-hidden="true"/>
-            <span>服务器看板</span>
+        <div class="nav-group" data-guide="personal">
+          <RouterLink to="/collections" class="nav-item" @click="closeSidebarOnMobile">
+            <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+            <span>系列合集</span>
           </RouterLink>
           <RouterLink to="/shared-lists" class="nav-item" @click="closeSidebarOnMobile">
             <ListOrdered class="menu-icon" aria-hidden="true"/>
-            <span>共享书单</span>
+            <span>我的书单</span>
           </RouterLink>
-          <RouterLink to="/tasks" class="nav-item" @click="closeSidebarOnMobile">
-            <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
-            <span>后台任务</span>
+          <RouterLink to="/favorites" class="nav-item" @click="closeSidebarOnMobile">
+            <Heart class="menu-icon" aria-hidden="true"/>
+            <span>我的收藏</span>
           </RouterLink>
-          <RouterLink to="/manage/libraries" class="nav-item" @click="closeSidebarOnMobile">
-            <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
-            <span>管理书库</span>
+          <RouterLink to="/readlists" class="nav-item" @click="closeSidebarOnMobile">
+            <Bookmark class="menu-icon" aria-hidden="true"/>
+            <span>稍后阅读</span>
           </RouterLink>
-          <RouterLink to="/manage/readers/new" class="nav-item" @click="closeSidebarOnMobile">
-            <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
-            <span>用户管理</span>
+          <RouterLink to="/history" class="nav-item" @click="closeSidebarOnMobile">
+            <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+            <span>历史记录</span>
           </RouterLink>
+        </div>
+
+        <template v-if="user?.admin">
+          <div class="menu-divider" role="separator"></div>
+          <div class="nav-group" data-guide="server">
+            <RouterLink to="/manage/dashboard" class="nav-item" @click="closeSidebarOnMobile">
+              <LayoutDashboard class="menu-icon" aria-hidden="true"/>
+              <span>服务器看板</span>
+            </RouterLink>
+            <RouterLink to="/tasks" class="nav-item" @click="closeSidebarOnMobile">
+              <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+              <span>后台任务</span>
+            </RouterLink>
+            <RouterLink to="/manage/libraries" class="nav-item" @click="closeSidebarOnMobile">
+              <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+              <span>管理书库</span>
+            </RouterLink>
+            <RouterLink to="/manage/readers/new" class="nav-item" @click="closeSidebarOnMobile">
+              <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="8.5" cy="7" r="4"/><line x1="20" y1="8" x2="20" y2="14"/><line x1="23" y1="11" x2="17" y2="11"/></svg>
+              <span>用户管理</span>
+            </RouterLink>
+          </div>
         </template>
 
-        <div class="menu-divider" role="separator"></div>
-        <span class="menu-section-label">我的账户</span>
-        <RouterLink to="/account/api-keys" class="nav-item" @click="closeSidebarOnMobile">
-          <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 2-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0 3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
-          <span>API 密钥</span>
-        </RouterLink>
-        <RouterLink to="/account/password" class="nav-item" @click="closeSidebarOnMobile">
-          <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-          <span>修改密码</span>
-        </RouterLink>
-        <button type="button" class="nav-item nav-logout" :disabled="loggingOut" @click="logout">
-          <svg class="menu-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>
-          <span>退出登录</span>
-        </button>
       </nav>
+      <AccountMenu :visible="sidebarOpen" :logging-out="loggingOut" @logout="logout" @navigate="closeSidebarOnMobile" @restart="guide?.restart()"/>
       <SidebarResize v-model="sidebarWidth"/>
     </aside>
 
+    <GettingStarted v-if="user && startup==='ready'" ref="guide" :key="user.id"
+      :initial="steps" v-model:sidebar-open="sidebarOpen" v-model:guiding-reader="guidingReader"/>
     <!-- Main workspace column -->
     <div class="app-workspace">
       <header class="topbar">
@@ -347,6 +346,7 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
         <p v-else-if="!route.matched.length" class="wrap" role="alert">页面不存在</p>
         <RouterView v-else :key="route.meta.keepMountedDuringLibraryRefresh ? 0 : completedScan" v-slot="{Component}">
           <component v-if="route.name==='change-password'" :is="Component" @cancel="closeAccountForm" @done="signedOut('密码已修改，请重新登录')"/>
+          <component v-else-if="route.name==='reader'" :is="Component" :guiding="guidingReader"/>
           <component v-else :is="Component"/>
         </RouterView>
       </main>

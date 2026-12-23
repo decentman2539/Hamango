@@ -1,20 +1,27 @@
 <script setup lang="ts">
 import {computed, onMounted, onUnmounted, ref} from 'vue'
 import {RefreshCw, Trash2} from '@lucide/vue'
+import SizeRing from './SizeRing.vue'
 import AdminDialog from './AdminDialog.vue'
 import LoadingIndicator from './LoadingIndicator.vue'
 import {formatBytes, libraries, type CacheStatus} from './library'
 import {accountError, connectionError} from './session'
 
-const props = defineProps<{initialLibrary: string}>()
-defineEmits<{dismiss: []}>()
+const emit = defineEmits<{dismiss: []; changed: []}>()
 
 const kinds = {covers: '封面与书卡', previews: '内页预览', reading: '阅读转码'}
 type Kind = keyof typeof kinds
 type Group = {count: number; bytes: number; hits: number; misses: number}
 type Stats = Record<Kind, Group> & CacheStatus
 const stats = ref<Stats>()
-const library = ref(props.initialLibrary)
+const focus = ref('')
+const colors = {covers:'var(--brand)', previews:'var(--success)', reading:'var(--purple)'}
+const slices = computed(() => {
+  const data = stats.value
+  return data ? (Object.keys(kinds) as Kind[]).map(id => ({id, name:kinds[id], color:colors[id], ...data[id]})) : []
+})
+const total = computed(() => slices.value.reduce((n,item) => n+item.bytes,0))
+const library = ref('')
 const scope = computed(() => library.value === '' ? '全部书库' : libraries.value.find(l => l.id === library.value)?.name)
 const kind = ref<Kind | 'all'>('previews')
 const kindName = computed(() => kind.value === 'all' ? '全部图片' : kinds[kind.value])
@@ -73,6 +80,7 @@ async function run(action: 'warm' | 'clear') {
       error.value = response.status === 404 ? '书库已移除' : await accountError(response)
       return
     }
+    emit('changed')
     confirming.value = false
     notice.value = scope.value + (action === 'clear' ? ' · 已清理' + kindName.value + '缓存' : ' · 已提交封面预热')
     await refresh(action === 'warm')
@@ -102,17 +110,18 @@ onUnmounted(() => {
         </button>
       </div>
       <template v-if="stats">
-        <table aria-label="全库图片缓存统计">
-          <thead><tr><th>类型</th><th>数量</th><th>图片大小</th><th>命中率</th></tr></thead>
-          <tbody>
-            <tr v-for="(label, key) in kinds" :key="key">
-              <th scope="row">{{ label }}</th>
-              <td>{{ stats[key].count.toLocaleString() }}</td>
-              <td>{{ formatBytes(stats[key].bytes) }}</td>
-              <td :title="'命中 ' + stats[key].hits + ' 次，未命中 ' + stats[key].misses + ' 次'">{{ hitRate(stats[key]) }}</td>
-            </tr>
-          </tbody>
-        </table>
+        <div class="breakdown">
+          <SizeRing v-model:focus="focus" :items="slices" :total="total" label="图片合计"/>
+          <div class="legend">
+            <button v-for="slice in slices" :key="slice.id" type="button" :style="{'--swatch':slice.color}"
+              :class="{highlight:focus===slice.id}" :title="'命中 '+slice.hits+' 次，未命中 '+slice.misses+' 次'"
+              @mouseenter="focus=slice.id" @mouseleave="focus=''" @focus="focus=slice.id" @blur="focus=''"
+              @click="focus=slice.id">
+              <i/><strong>{{ slice.name }}</strong><b>{{ formatBytes(slice.bytes) }}</b>
+              <small>{{ slice.count.toLocaleString() }} 张 · 命中率 {{ hitRate(slice) }}</small>
+            </button>
+          </div>
+        </div>
         <div v-if="stats.warm.running || stats.warm.total" class="task">
           <div>
             <span>{{ stats.warm.running ? '封面预热中' : '上次预热' }} {{ stats.warm.checked }} / {{ stats.warm.total }}</span>
@@ -156,12 +165,22 @@ onUnmounted(() => {
 .summary, .task div {display:flex; align-items:center; flex-wrap:wrap; gap:6px 12px}
 .summary strong {font-size:14px; margin-right:auto}
 .summary button {width:32px; height:32px; padding:0}
-.summary span, .task, label, thead {color:var(--text-secondary)}
-table {border-collapse:collapse; width:100%}
-th, td {font-weight:400; text-align:right; padding:6px 0}
-th:first-child {text-align:left}
-thead, .task {font-size:12px}
-tbody tr {border-top:1px solid var(--border-subtle)}
+.summary span, .task, label {color:var(--text-secondary)}
+.breakdown {display:flex; align-items:center; gap:10px; background:var(--bg-input); padding:12px 8px; border-radius:14px}
+.ring {width:40%; --ring-font:17px}
+.legend {flex:1; min-width:0; display:grid; gap:3px}
+.legend button {display:grid; grid-template-columns:8px 1fr auto; text-align:left; gap:4px 7px;
+  padding:7px 8px; background:transparent; border:none; border-radius:8px; font-size:13px}
+.legend .highlight, .legend button:hover {background:var(--bg-elevated); box-shadow:var(--shadow-md)}
+.legend i {background:var(--swatch); border-radius:50%; height:8px}
+.legend b {font-weight:500}
+.legend small {grid-column:2/-1; font-size:12px; color:var(--text-secondary)}
+.task {font-size:12px}
+@media (max-width:420px) {
+  .breakdown {flex-direction:column; gap:2px; padding:8px}
+  .legend {width:100%}
+  .ring {width:126px; --ring-font:15px}
+}
 .task div {justify-content:space-between}
 progress {width:100%; height:5px; accent-color:var(--accent)}
 .controls {display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; padding-top:14px; border-top:1px solid var(--border-strong)}

@@ -148,7 +148,7 @@ async function confirm() {
     </div>
     <div class="actions">
     <button v-if="pages > 1 && unresolvedIndex >= 0" type="button" :disabled="busy" @click="focusEntry(unresolvedIndex)">定位待处理条目</button>
-    <button :disabled="busy || !name.trim() || !books.length || duplicate || unresolvedIndex >= 0">创建书单</button>
+    <button class="primary" :disabled="busy || !name.trim() || !books.length || duplicate || unresolvedIndex >= 0">创建书单</button>
     <button type="button" :disabled="busy" @click="cancelPreview">取消</button>
     </div>
   </form>

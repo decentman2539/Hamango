@@ -1,6 +1,7 @@
 package access
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -14,6 +15,7 @@ import (
 )
 
 type User struct {
+	Avatar      []byte          `json:"avatar,omitempty"`
 	KeyID       int64           `json:"-"`
 	ID          int64           `json:"id"`
 	Email       string          `json:"email"`
@@ -42,6 +44,8 @@ func NewWithCredentialReader(db, credentials *sql.DB) (*Accounts, error) {
 	defer tx.Rollback()
 	if _, err = tx.Exec(users + keySchema + `
  CREATE TABLE IF NOT EXISTS sessions(hash BLOB PRIMARY KEY,user_id INTEGER NOT NULL,expires INTEGER NOT NULL);
+ CREATE TABLE IF NOT EXISTS user_avatars(user_id INTEGER PRIMARY KEY,jpeg BLOB NOT NULL);
+ CREATE TABLE IF NOT EXISTS guide_steps(user_id INTEGER NOT NULL,step TEXT NOT NULL,PRIMARY KEY(user_id,step)) WITHOUT ROWID;
  CREATE TABLE IF NOT EXISTS library_permissions(user_id INTEGER NOT NULL,library_id TEXT NOT NULL,allowed INTEGER NOT NULL,PRIMARY KEY(user_id,library_id));`); err != nil {
 		return nil, err
 	}
@@ -234,7 +238,7 @@ func (a *Accounts) SetDisabled(id int64, disabled bool) error {
 }
 
 // DeleteReader shares the account transaction with the owners of personal data.
-func (a *Accounts) DeleteReader(id int64, removeProgress, removeMarks func(*sql.Tx, int64) error) error {
+func (a *Accounts) DeleteReader(id int64, remove ...func(*sql.Tx, int64) error) error {
 	tx, err := a.db.Begin()
 	if err != nil {
 		return err
@@ -243,16 +247,75 @@ func (a *Accounts) DeleteReader(id int64, removeProgress, removeMarks func(*sql.
 	if err = tx.QueryRow("DELETE FROM users WHERE id=? AND admin=0 RETURNING id", id).Scan(&id); err != nil {
 		return err
 	}
-	for _, table := range []string{"sessions", "api_keys", "library_permissions"} {
+	for _, table := range []string{"sessions", "api_keys", "library_permissions", "guide_steps", "user_avatars"} {
 		if _, err = tx.Exec("DELETE FROM "+table+" WHERE user_id=?", id); err != nil {
 			return err
 		}
 	}
-	if err = removeProgress(tx, id); err != nil {
-		return err
-	}
-	if err = removeMarks(tx, id); err != nil {
-		return err
+	for _, cleanup := range remove {
+		if err = cleanup(tx, id); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
+}
+
+func (a *Accounts) UserCount(ctx context.Context) (int, error) {
+	var count int
+	err := a.credentials.QueryRowContext(ctx, "SELECT count(*) FROM users").Scan(&count)
+	return count, err
+}
+
+func (a *Accounts) Guide(id int64) ([]string, error) {
+	rows, err := a.credentials.Query("SELECT step FROM guide_steps WHERE user_id=? ORDER BY step", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	steps := []string{}
+	for rows.Next() {
+		var step string
+		if err := rows.Scan(&step); err != nil {
+			return nil, err
+		}
+		steps = append(steps, step)
+	}
+	return steps, rows.Err()
+}
+
+func (a *Accounts) MarkGuide(id int64, step string) error {
+	if step == "reset" {
+		_, err := a.db.Exec("DELETE FROM guide_steps WHERE user_id=?", id)
+		return err
+	}
+	// Merge individual completions so two tabs cannot discard each other's steps.
+	_, err := a.db.Exec("INSERT OR IGNORE INTO guide_steps SELECT id,? FROM users WHERE id=?", step, id)
+	return err
+}
+
+// Avatar is loaded only for the initial profile, never for per-page authentication.
+func (a *Accounts) Avatar(id int64) ([]byte, error) {
+	var data []byte
+	err := a.credentials.QueryRow("SELECT jpeg FROM user_avatars WHERE user_id=?", id).Scan(&data)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return data, err
+}
+
+func (a *Accounts) SetAvatar(id int64, data []byte) error {
+	if data == nil {
+		_, err := a.db.Exec("DELETE FROM user_avatars WHERE user_id=?", id)
+		return err
+	}
+	result, err := a.db.Exec(`INSERT INTO user_avatars(user_id,jpeg) SELECT id,? FROM users WHERE id=?
+ ON CONFLICT(user_id) DO UPDATE SET jpeg=excluded.jpeg`, data, id)
+	if err != nil {
+		return err
+	}
+	count, err := result.RowsAffected()
+	if err == nil && count == 0 {
+		return sql.ErrNoRows
+	}
+	return err
 }

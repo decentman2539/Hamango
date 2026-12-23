@@ -818,3 +818,37 @@ func TestUploadedCoverSurvivesVersionAndPageSelection(t *testing.T) {
 		t.Fatal("uploaded cover still selected")
 	}
 }
+
+func TestAutomaticPanelFromIndependentEdges(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		layout             coverLayout
+		width, left, right int
+	}{
+		{"one offset panel", spreadCover, 589, 182, 534},
+		{"single seam", spreadCover, 680, 0, 322},
+		{"missing right fold", jacketCover, 1152, 205, 552},
+		{"missing left fold", jacketCover, 1152, 600, 944},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			img := image.NewGray(image.Rect(0, 0, tc.width, 480))
+			draw.Draw(img, image.Rect(tc.left, 0, tc.right, 480), image.White, image.Point{}, draw.Src)
+			panel := tc.layout.frontPanel(img)
+			if panel.Min.X < tc.left || panel.Min.X > tc.left+3 || panel.Max.X > tc.right || panel.Max.X < tc.right-3 {
+				t.Fatal(panel)
+			}
+		})
+	}
+}
+
+func TestSpreadPrefersLeftOfTwoDetectedPanels(t *testing.T) {
+	// The right panel is slightly closer to the nominal portrait ratio.
+	img := image.NewGray(image.Rect(0, 0, 780, 480))
+	for _, panel := range []image.Rectangle{image.Rect(46, 0, 367, 480), image.Rect(404, 0, 745, 480)} {
+		draw.Draw(img, panel, image.White, image.Point{}, draw.Src)
+	}
+	got := spreadCover.frontPanel(img)
+	if got.Min.X < 46 || got.Min.X > 49 || got.Max.X < 364 || got.Max.X > 367 {
+		t.Fatal(got)
+	}
+}

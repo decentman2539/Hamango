@@ -11,6 +11,7 @@
   "type": "module",
   "dependencies": {
     "@lucide/vue": "^1.91.0",
+    "@oddbird/popover-polyfill": "^0.7.3",
     "vue": "^3.5.47",
     "vue-router": "^4.6.5"
   },

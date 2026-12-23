@@ -63,17 +63,71 @@ func TestKOReaderSyncWithCopiesAcrossLibraries(t *testing.T) {
 	}
 	mux := http.NewServeMux()
 	registerKOReader(mux, accounts, lib, progress)
-	sync := func(page int, want int) {
+	put := func(secret string, page int, want int) string {
 		t.Helper()
-		req := httptest.NewRequest("PUT", "/koreader/syncs/progress", strings.NewReader(fmt.Sprintf(`{"document":%q,"progress":"%d"}`, hash, page)))
-		req.Header.Set("X-Auth-User", key.Secret)
+		req := httptest.NewRequest("PUT", "/koreader/syncs/progress", strings.NewReader(fmt.Sprintf(`{"document":%q,"progress":"%d","device":"Tablet","device_id":"android-1"}`, hash, page)))
+		req.Header.Set("X-Auth-User", secret)
 		w := httptest.NewRecorder()
 		mux.ServeHTTP(w, req)
 		if w.Code != want {
 			t.Fatalf("sync page %d: status %d, body %s", page, w.Code, w.Body.String())
 		}
+		return w.Body.String()
+	}
+	sync := func(page, want int) {
+		t.Helper()
+		put(key.Secret, page, want)
 	}
 	sync(1, 200)
+	var id string
+	for _, b := range lib.List() {
+		if b.LibraryID == primary {
+			id = b.ID
+		}
+	}
+	t.Run("suspend retry before pull keeps newer web position", func(t *testing.T) {
+		if err := progress.Save(1, id, 2); err != nil {
+			t.Fatal(err)
+		}
+		_, _, stamp, err := progress.DeviceLocation(1, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		sync(1, 200)
+		var replay syncDocument
+		if body := put(key.Secret, 1, 200); json.Unmarshal([]byte(body), &replay) != nil || replay.Position != "2" || replay.Device != "Hamango" {
+			t.Errorf("repeat PUT did not return web position: %s", body)
+		}
+		if pos, d, at, err := progress.DeviceLocation(1, id); err != nil || pos.Page != 2 || d.ID != "" || !at.Equal(stamp) {
+			t.Errorf("replayed position displaced web progress: %+v, %v", pos, err)
+		}
+		req := httptest.NewRequest("GET", "/koreader/syncs/progress/"+hash, nil)
+		req.Header.Set("X-Auth-User", key.Secret)
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, req)
+		var doc syncDocument
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &doc) != nil || doc.Position != "2" || doc.Device != "Hamango" {
+			t.Errorf("pull returned %+v, status %d", doc, w.Code)
+		}
+		// Having pulled the new page, the reader may intentionally go back.
+		sync(1, 200)
+		if got, err := progress.Page(1, id); err != nil || got != 1 {
+			t.Errorf("intentional rewind: %d %v", got, err)
+		}
+	})
+	t.Run("other key is free to save the same page", func(t *testing.T) {
+		another, err := accounts.CreateKey(1, "second reader")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := progress.Save(1, id, 2); err != nil {
+			t.Fatal(err)
+		}
+		var result syncDocument
+		if body := put(another.Secret, 1, 200); json.Unmarshal([]byte(body), &result) != nil || result.Position != "1" {
+			t.Errorf("second device failed to rewind: %s", body)
+		}
+	})
 	if err := accounts.SetLibraryPermissions(1, map[string]bool{other.ID: true}); err != nil {
 		t.Fatal(err)
 	}

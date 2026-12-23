@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import {computed, ref} from 'vue'
 import {Cpu, MemoryStick} from '@lucide/vue'
-import {formatBytes, type CacheStatus} from './library'
+import {formatBytes} from './library'
 import {clock, number, share, type IndexMemory, type MemoryCache, type ProcessStats} from './serverDashboard'
 
-const props = defineProps<{process:ProcessStats; cache:CacheStatus; indexes:IndexMemory; memoryCache:MemoryCache}>()
+const props = defineProps<{process:ProcessStats; indexes:IndexMemory; memoryCache:MemoryCache}>()
 const latest = computed(() => props.process.samples.at(-1))
 const resident = computed(() => {
   const memory = props.process.memory, rss = latest.value?.rssBytes
@@ -122,7 +122,6 @@ const readings = computed(() => graphs.value.map(graph => {
     </div>
     <div class="details">
       <span>协程 <b>{{ number(process.goroutines) }}</b></span>
-      <span>图片缓存（磁盘）<b>{{ formatBytes(cache.fileBytes) }}</b></span>
     </div>
   </section>
 </template>
@@ -139,7 +138,6 @@ svg[role=img] {width:100%; height:60px; cursor:crosshair; touch-action:pan-y; ba
 .resident {margin:16px 0 2px;}
 .bar {display:flex; height:7px; border-radius:4px; overflow:hidden; gap:2px; margin-bottom:8px;}
 .legend {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px;}
-.details {display:flex; flex-wrap:wrap; gap:6px 10px; justify-content:space-between;}
 .legend span {display:block; margin-bottom:1px;}
 .legend i {display:inline-block; width:7px; height:7px; border-radius:2px; margin-right:5px;}
 b {font-weight:550; color:var(--text-primary); white-space:nowrap;}

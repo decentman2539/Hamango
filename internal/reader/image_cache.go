@@ -29,6 +29,7 @@ type Covers struct {
 	publishMu                                 sync.Mutex
 	epoch                                     atomic.Uint64
 	coverCounts, previewCounts, readingCounts cacheCounts
+	settingsMu                                sync.Mutex
 	warmMu                                    sync.Mutex
 	warm                                      WarmStats
 }
@@ -79,6 +80,9 @@ func NewCoversWithReader(db, catalogReads *sql.DB) (*Covers, error) {
 		}
 	}
 	if _, err := db.Exec(choiceSchema); err != nil {
+		return nil, err
+	}
+	if err := c.loadLimits(); err != nil {
 		return nil, err
 	}
 	if err := c.openCache(); err != nil {

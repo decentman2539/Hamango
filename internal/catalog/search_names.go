@@ -24,21 +24,32 @@ func (s *Collections) ScopedSummaries(ctx context.Context, libraries []string, s
 }
 
 func (s *ReadLists) namedMatches(ctx context.Context, term string, libraries []string, admin bool, series string, limit, offset int) ([]NamedList, error) {
-	query := "SELECT list.id,list.name FROM " + s.table + " list WHERE instr(unicode_lower(list.name),?)>0"
-	args := []any{strings.ToLower(term)}
-	if !admin {
+	source := s.table
+	var args []any
+	if source == "readlists" {
+		source = visibleLists
+		args = append(args, s.viewer)
+	}
+	query := "SELECT list.id,list.name FROM " + source + " list WHERE instr(unicode_lower(list.name),?)>0"
+	args = append(args, strings.ToLower(term))
+	if !admin || s.table == "readlists" {
 		scope, ids := libraryFilter(libraries)
 		member := "shelf.id=member.value"
 		if s.table == "collections" {
 			member = "shelf.library_id=json_extract(member.value,'$.libraryId') AND shelf.series=json_extract(member.value,'$.series')"
 		}
-		query += " AND EXISTS(SELECT 1 FROM json_each(list.books) member JOIN shelf ON " + member + " WHERE " + scope
+		query += " AND ("
+		if admin {
+			query += "list.owner_id=? OR "
+			args = append(args, s.viewer)
+		}
+		query += "EXISTS(SELECT 1 FROM json_each(list.books) member JOIN shelf ON " + member + " WHERE " + scope
 		args = append(args, ids...)
 		if series != "" {
 			query += " AND shelf.series=?"
 			args = append(args, series)
 		}
-		query += ")"
+		query += "))"
 	}
 	rows, err := s.db.QueryContext(ctx, query+" ORDER BY list.name,list.id LIMIT ? OFFSET ?", append(args, limit, offset)...)
 	if err != nil {

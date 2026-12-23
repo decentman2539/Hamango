@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ConfirmButton from './ConfirmButton.vue'
 import LoadingIndicator from './LoadingIndicator.vue'
 import {RefreshCw} from '@lucide/vue'
 import {computed, ref, shallowRef, watch} from 'vue'
@@ -172,10 +173,10 @@ function startScan(task?:ScanJob) {
         <span class="tasks-count">
           <template v-if="loaded && (!error || tasks.length)">共 {{ total }} 条任务记录<template v-if="hasMore"> · 已加载 {{ tasks.length }} 条</template></template>
         </span>
-        <button type="button" class="primary" :disabled="scanActive" @click="startScan()">
+        <ConfirmButton class="primary" confirm="确认扫描" :disabled="scanActive" @confirm="startScan()">
           <RefreshCw :size="15" aria-hidden="true"/>
           {{ scanActive ? '扫描中…' : '扫描全部书库' }}
-        </button>
+        </ConfirmButton>
       </div>
 
       <p v-if="error" role="alert">{{ error }}</p>

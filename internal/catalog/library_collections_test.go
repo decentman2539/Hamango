@@ -143,3 +143,19 @@ func TestWorkLibraryParticipation(t *testing.T) {
 		t.Fatal("lost exclusions after restart")
 	}
 }
+
+func TestNewPrimaryDoesNotGroupAutomatically(t *testing.T) {
+	db, err := OpenDatabase(filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(t.TempDir(), db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources, err := lib.Sources()
+	if err != nil || len(sources) != 1 || sources[0].AutoCollections {
+		t.Fatal(sources, err)
+	}
+}

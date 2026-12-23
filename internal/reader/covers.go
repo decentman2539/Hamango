@@ -45,7 +45,7 @@ func (c *Covers) SelectPage(id string, page, total int) error {
 	return err
 }
 
-const automaticCoverPrefix = "cover-9:"
+const automaticCoverPrefix = "cover-10:"
 
 func coverVersion(path, version string) string {
 	if strings.EqualFold(filepath.Ext(path), ".epub") {

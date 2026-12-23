@@ -60,7 +60,7 @@ func openPrimaryLibrary(db *sql.DB, root string) (string, error) {
 	if errors.Is(err, sql.ErrNoRows) {
 		id, err = newLibraryID(rand.Reader, nil)
 		if err == nil {
-			_, err = db.Exec("INSERT INTO library_roots(id,name,path,is_primary) VALUES(?,'我的书库',?,1)", id, root)
+			_, err = db.Exec("INSERT INTO library_roots(id,name,path,is_primary,auto_collections) VALUES(?,'我的书库',?,1,0)", id, root)
 		}
 	} else if err == nil && !primary {
 		return "", errors.New("缺少主书库")

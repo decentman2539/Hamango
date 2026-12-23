@@ -53,6 +53,7 @@ type Book struct {
 }
 
 type Library struct {
+	Scanner           scan.Walker
 	primaryID         string
 	imported          map[string]*SourceMetadata    // Loaded once, keyed by stable volume identity.
 	invalidZIP        map[string]scan.File          // Previous scan, guarded by scanMu.
@@ -62,7 +63,6 @@ type Library struct {
 	scanMu            sync.Mutex
 	mu                sync.RWMutex
 	books             []Book
-	duplicates        []DuplicateGroup
 	documents         map[string][]string
 	series            map[SeriesRef]bool // All known names. True if any member is a directory volume.
 	libraryStats      map[string]LibraryStats
@@ -355,7 +355,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 		var count int
 		var err error
 		if len(directories) == 0 {
-			files, count, err = scan.Files(source.Path, previousCounts[source.ID])
+			files, count, err = lib.Scanner.FilesInDirectory(source.Path, ".", previousCounts[source.ID])
 		} else {
 			visited := make(map[string]bool)
 			for _, dir := range directories {
@@ -366,7 +366,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 				if inScanDirectories(dir, directories) && dir != "." {
 					continue
 				}
-				found, n, walkErr := scan.FilesInDirectory(source.Path, dir, 0)
+				found, n, walkErr := lib.Scanner.FilesInDirectory(source.Path, dir, 0)
 				count += n
 				if walkErr != nil {
 					err = walkErr
@@ -716,7 +716,6 @@ func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChang
 	lib.mu.Lock()
 	if changed {
 		lib.bookPayloadBytes = bookPayloadBytes
-		lib.duplicates = nil
 		lib.booksChanged("")
 		lib.version = strconv.FormatInt(time.Now().UnixNano(), 36)
 	}

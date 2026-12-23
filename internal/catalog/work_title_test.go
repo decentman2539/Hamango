@@ -445,3 +445,22 @@ func TestWorkSplitChapter(t *testing.T) {
 		t.Errorf("found %d chapters", n)
 	}
 }
+
+func TestPairedPartsShortHeading(t *testing.T) {
+	var books []*indexedBook
+	for i, name := range []string{"星降る港の旅 前編", "星降る港の旅 後編", "星降る港の旅 冬", "星降る港の旅 後編"} {
+		writer := "Sky"
+		if i == 3 {
+			writer = "Other"
+		}
+		books = append(books, indexRecommendation(recommendationInput{id: fmt.Sprint(i), library: "A", writer: writer, title: "[Circle (" + writer + ")] " + name + " [中国翻訳] [123456]"}, nil))
+	}
+	idx := publishTitles(t, books...)
+	f := idx.family(books[0].workID, func(string) bool { return true })
+	if len(f.books) != 2 || f.books[0].id != "0" || f.books[1].id != "1" {
+		t.Fatalf("unexpected pair %+v", f.books)
+	}
+	if view := visibleWork(f, func(string) bool { return true }, 0, 2, false); view.name != "星降る港の旅" {
+		t.Fatalf("collection named after one part: %q", view.name)
+	}
+}

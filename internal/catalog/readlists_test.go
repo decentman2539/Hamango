@@ -163,10 +163,10 @@ func TestMemberChangeChecksRevision(t *testing.T) {
 	if err := lists.Save(&list); err != nil {
 		t.Fatal(err)
 	}
-	if err := lists.ChangeMember(list.ID, list.Revision, "b", "up"); err != nil {
+	if err := lists.ChangeMember(list.ID, list.Revision, "b", "up", nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := lists.ChangeMember(list.ID, list.Revision, "a", "remove"); !errors.Is(err, ErrStaleList) {
+	if err := lists.ChangeMember(list.ID, list.Revision, "a", "remove", nil); !errors.Is(err, ErrStaleList) {
 		t.Fatal(err)
 	}
 	got, err := lists.All()
@@ -189,7 +189,8 @@ func TestReadListRenameAndDelete(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := lists.Rename(7, 2, " After "); err != nil {
+	name := " After "
+	if err := lists.Settings(7, 2, &name, nil); err != nil {
 		t.Fatal(err)
 	}
 	got, err := lists.All()
@@ -339,5 +340,29 @@ func TestSummaryLooksUpOneListWithinScope(t *testing.T) {
 		if tc.count == 0 && len(rows) != 0 || tc.count > 0 && (len(rows) != 1 || rows[0].Count != tc.count || rows[0].ID != 1) {
 			t.Fatal(tc, rows)
 		}
+	}
+}
+
+func TestReadListMoveAcrossUnavailableBook(t *testing.T) {
+	db, err := OpenDatabase(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lists, err := NewReadLists(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lists = lists.ForUser(1)
+	list := ReadList{Name: "Order", Books: []string{"a", "hidden", "b"}}
+	if err := lists.Save(&list); err != nil {
+		t.Fatal(err)
+	}
+	if err := lists.ChangeMember(list.ID, list.Revision, "b", "up", func(id string) bool { return id != "hidden" }); err != nil {
+		t.Fatal(err)
+	}
+	got, _, err := lists.Find(list.ID)
+	if err != nil || !slices.Equal(got.Books, []string{"b", "hidden", "a"}) {
+		t.Fatal(got, err)
 	}
 }

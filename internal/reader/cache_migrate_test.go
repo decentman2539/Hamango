@@ -45,7 +45,7 @@ func TestImageMigrationPreservesChoicesAndImages(t *testing.T) {
  INSERT INTO cover_candidates VALUES(8,'existing',x'cc'),(9,'existing',x'ff');
  INSERT INTO covers VALUES('existing',1,'uploaded',x'cc',x'aa',NULL),('upload',1,'uploaded',x'dd',NULL,NULL),
  ('pending',4,'',NULL,NULL,NULL),('manual',2,'cover-5:v',x'11',x'22',NULL),
- ('spread',1,'cover-9:v',x'33',x'',x'44'),('portrait',1,'cover-5:v',x'55',NULL,x'');
+ ('spread',1,'cover-10:v',x'33',x'',x'44'),('portrait',1,'cover-5:v',x'55',NULL,x'');
  CREATE TABLE progress(book_id TEXT PRIMARY KEY,page INTEGER);
  INSERT INTO progress VALUES('manual',7);`)
 	store, err := NewCovers(db)
@@ -101,12 +101,12 @@ func TestStripUpgradeRechecksBannersAndSpreads(t *testing.T) {
 		Msg, Stage string
 		Covers     int
 	}
-	if err := json.Unmarshal(out.Bytes(), &event); err != nil || event.Msg != "cache.migrate" || event.Stage != "cover-9" || event.Covers != 3 {
+	if err := json.Unmarshal(out.Bytes(), &event); err != nil || event.Msg != "cache.migrate" || event.Stage != "cover-10" || event.Covers != 3 {
 		t.Fatalf("expected one summary for the three reused covers: %s", out.String())
 	}
 	ctx := context.Background()
-	checkMigrationCount(t, store.cache, "SELECT count(*) FROM cover_state WHERE book_id='selected' AND version='cover-9:v'", 1)
-	checkMigrationCount(t, store.cache, "SELECT count(*) FROM cover_state WHERE book_id='masked' AND version LIKE 'cover-9:%'", 0)
+	checkMigrationCount(t, store.cache, "SELECT count(*) FROM cover_state WHERE book_id='selected' AND version='cover-10:v'", 1)
+	checkMigrationCount(t, store.cache, "SELECT count(*) FROM cover_state WHERE book_id='masked' AND version LIKE 'cover-10:%'", 0)
 	for _, id := range []string{"wide", "pending", "strip", "spread", "jacket", "banner", "cropped", "oldBanner", "twoBanners"} {
 		if _, err := again.Image(ctx, id, "missing.cbz", "v", 1); err == nil {
 			t.Errorf("%s: stale jacket accepted without checking the source", id)

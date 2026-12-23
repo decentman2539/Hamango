@@ -123,9 +123,21 @@ func ImageType(name string) string {
 	}
 }
 
-func isPageNumber(name string) bool {
+// Existing archives have saved page references (including ads and manual
+// covers). Only newly supported, mislabeled downloads have no old page order.
+type pageOrder bool
+
+const (
+	standardOrder   pageOrder = false
+	renamedRAROrder pageOrder = true
+)
+
+func (order pageOrder) isPageNumber(name string) bool {
 	stem := strings.TrimSuffix(name, path.Ext(name))
-	_, rest := splitDigits(stem)
+	digits, rest := splitDigits(stem)
+	if order == renamedRAROrder && digits == "" && len(rest) < len(stem) && strings.TrimLeft(rest, " _-") == "cover" {
+		return true
+	}
 	return stem != "" && rest == ""
 }
 
@@ -168,13 +180,14 @@ func Open(filename string) (*Volume, error) {
 	v := new(Volume)
 	switch strings.ToLower(filepath.Ext(filename)) {
 	case ".cbr", ".rar":
-		if err := v.loadRAR(filename); err != nil {
-			return nil, err
-		}
+		return openRAR(filename, standardOrder)
 	case ".epub":
 		return openEPUB(filename, 0)
 	default:
 		z, file, err := openZIP(filename)
+		if err == errRenamedRAR {
+			return openRAR(filename, renamedRAROrder)
+		}
 		if err != nil {
 			return nil, err
 		}
@@ -186,7 +199,7 @@ func Open(filename string) (*Volume, error) {
 			return nil, err
 		}
 	}
-	return v.ordered()
+	return v.ordered(standardOrder)
 }
 
 func (v *Volume) addZIP(z *zip.Reader) {
@@ -205,16 +218,16 @@ func (v *Volume) visitZIP(z *zip.Reader, page func(member)) {
 
 var errNoPages = errors.New("archive contains no readable pages")
 
-func (v *Volume) ordered() (*Volume, error) {
+func (v *Volume) ordered(rule pageOrder) (*Volume, error) {
 	if len(v.Pages) == 0 {
 		v.Close()
 		return nil, errNoPages
 	}
-	if !pagesOrdered(v.Pages) {
+	if !rule.pagesOrdered(v.Pages) {
 		keys := make([]pageSortKey, len(v.Pages))
 		order := make([]int, len(v.Pages))
 		for i, page := range v.Pages {
-			keys[i] = pageKey(page.Name)
+			keys[i] = rule.pageKey(page.Name)
 			order[i] = i
 		}
 		slices.SortFunc(order, func(i, j int) int {
@@ -248,15 +261,15 @@ type pageSortKey struct {
 	numbered  bool
 }
 
-func pageKey(name string) pageSortKey {
+func (order pageOrder) pageKey(name string) pageSortKey {
 	dir, base := path.Split(strings.ToLower(path.Clean(name)))
-	return pageSortKey{dir, base, isPageNumber(base)}
+	return pageSortKey{dir, base, order.isPageNumber(base)}
 }
 
-func pagesOrdered(pages []member) bool {
+func (order pageOrder) pagesOrdered(pages []member) bool {
 	var previous pageSortKey
 	for i, page := range pages {
-		current := pageKey(page.Name)
+		current := order.pageKey(page.Name)
 		if i > 0 && comparePageKeys(previous, current) > 0 {
 			return false
 		}

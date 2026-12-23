@@ -1,22 +1,19 @@
 <script setup lang="ts">
+import SizeRing from './SizeRing.vue'
 import {computed, ref} from 'vue'
-import {ChevronRight} from '@lucide/vue'
+import {ChevronRight, Images} from '@lucide/vue'
 import {formatBytes, libraryPath} from './library'
 import {number, share, type LibraryStats} from './serverDashboard'
 
-const props = defineProps<{libraries:LibraryStats[]; totalBytes:number}>()
-const colors = ['var(--accent-hover)','var(--success)','var(--purple)','var(--info)','var(--favorite)','light-dark(#85661a,#f5dc79)','light-dark(#06778e,#72d5ef)']
+const props = defineProps<{libraries:LibraryStats[]; totalBytes:number; cacheBytes:number}>()
+defineEmits<{openCache:[]}>()
+const colors = ['var(--accent-hover)','var(--success)','var(--purple)','var(--info)','var(--favorite)','var(--chart-gold)','var(--chart-cyan)']
 const focus = ref('')
 const rows = computed(() => {
-  let offset = 0
-  return [...props.libraries].sort((a,b)=>b.bytes-a.bytes).map((library, i) => {
-    const percent = props.totalBytes ? 100 * library.bytes / props.totalBytes : 0
-    const row = {library, percent, offset, color:colors[i % colors.length]}
-    offset += percent
-    return row
-  })
+  return [...props.libraries].sort((a,b)=>b.bytes-a.bytes).map((library, i) => ({
+    ...library, color:colors[i % colors.length]
+  }))
 })
-const active = computed(() => rows.value.find(row => row.library.id === focus.value))
 </script>
 
 <template>
@@ -28,24 +25,16 @@ const active = computed(() => rows.value.find(row => row.library.id === focus.va
       </h2>
     </div>
     <div class="distribution-body">
-      <div class="ring" role="img" :aria-label="'占用合计 '+formatBytes(totalBytes)">
-        <svg viewBox="0 0 120 120" aria-hidden="true" @mouseleave="focus=''">
-          <circle cx="60" cy="60" r="50" stroke="var(--bg-hover)"/>
-          <template v-for="row in rows" :key="row.library.id">
-            <circle v-if="row.percent" cx="60" cy="60" r="50" pathLength="100" :stroke="row.color"
-                    :stroke-dasharray="(row.percent - Math.min(row.percent*.13,row.percent===100 ? 0 : .55)) + ' 100'"
-                    :stroke-dashoffset="-row.offset" :class="{dim:active && active !== row}"
-                    @mouseenter="focus=row.library.id"/>
-          </template>
-        </svg>
-        <div>
-          <strong>{{ active ? share(active.percent) : formatBytes(totalBytes) }}</strong>
-          <span>{{ active?.library.name ?? '全部书库' }}</span>
-        </div>
+      <div class="storage">
+        <SizeRing v-model:focus="focus" :items="rows" :total="totalBytes" label="全部书库" :aria-label="'占用合计 '+formatBytes(totalBytes)"/>
+        <button type="button" class="cache-link" aria-label="图片缓存" title="查看与管理图片缓存" aria-haspopup="dialog"
+                @click="$emit('openCache')">
+          <Images :size="16" aria-hidden="true"/>图片缓存 <b>{{ formatBytes(cacheBytes) }}</b>
+        </button>
       </div>
       <div class="libraries">
-        <RouterLink v-for="{library:l, percent, color} in rows" :key="l.id" :to="libraryPath(l.id)"
-                    :style="{'--color':color}" :class="{highlight:focus===l.id}"
+        <RouterLink v-for="l in rows" :key="l.id" :to="libraryPath(l.id)"
+                    :style="{'--color':l.color}" :class="{highlight:focus===l.id}"
                     @mouseenter="focus=l.id" @mouseleave="focus=''" @focus="focus=l.id" @blur="focus=''">
           <i/>
           <div class="library-title">
@@ -53,7 +42,7 @@ const active = computed(() => rows.value.find(row => row.library.id === focus.va
             <small class="path" :title="l.path"><span>{{ l.path }}</span></small>
           </div>
           <b>{{ formatBytes(l.bytes) }}</b>
-          <span>{{ share(percent) }}</span>
+          <span>{{ share(totalBytes ? l.bytes*100/totalBytes : 0) }}</span>
           <small>{{ number(l.books) }} 本 · {{ number(l.series) }} 个系列 · {{ number(l.pages) }} 页</small>
         </RouterLink>
         <span v-if="!rows.length" class="muted">暂无书库</span>
@@ -65,12 +54,11 @@ const active = computed(() => rows.value.find(row => row.library.id === focus.va
 <style scoped>
 .distribution {display:flex; flex-direction:column;}
 .distribution-body {display:flex; align-items:center; flex:1; gap:clamp(16px,4cqi,48px); padding:4px 0 10px;}
-.ring {width:clamp(146px,32cqi,212px); flex:none; display:grid; place-items:center; position:relative;}
-.ring svg {width:100%; transform:rotate(-90deg); fill:none; stroke-width:12;}
-.dim {opacity:.35;}
-.ring div {position:absolute; pointer-events:none; width:68%; text-align:center;}
-.ring strong {display:block; font-size:clamp(16px,3.5cqi,24px); letter-spacing:-.04em;}
-.ring span {display:block; color:var(--muted); font-size:13px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;}
+.storage {flex:none; display:grid; justify-items:center; gap:14px; width:clamp(158px,32cqi,212px)}
+.ring {width:100%}
+.storage .cache-link {max-width:100%; flex-wrap:wrap; gap:4px 6px; padding:8px; font-size:12px; color:var(--accent-hover); background:var(--accent-soft); border:0}
+.storage .cache-link b {color:var(--text-primary); white-space:nowrap}
+.storage .cache-link:hover {box-shadow:inset 0 0 0 1px var(--accent)}
 .libraries {flex:1; min-width:0; max-height:355px; overflow:auto;}
 .libraries a {display:grid; grid-template-columns:9px minmax(0,1fr) auto 55px; align-items:center; padding:14px 6px; gap:5px 9px;}
 .libraries a + a {border-top:1px solid var(--line);}
@@ -97,7 +85,8 @@ const active = computed(() => rows.value.find(row => row.library.id === focus.va
 }
 @container (max-width:480px) {
   .distribution-body {flex-direction:column; gap:8px;}
-  .ring {width:154px;}
+  .storage {width:168px; gap:8px}
+  .ring {width:146px}
   .libraries {width:100%; flex:auto;}
   .libraries a {padding-inline:0;}
 }

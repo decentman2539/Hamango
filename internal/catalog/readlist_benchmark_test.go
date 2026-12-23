@@ -149,7 +149,7 @@ func BenchmarkLongReadListMove(b *testing.B) {
 		if i%2 == 1 {
 			action = "down"
 		}
-		if err := lists.ChangeMember(list.ID, list.Revision+int64(i), book, action); err != nil {
+		if err := lists.ChangeMember(list.ID, list.Revision+int64(i), book, action, nil); err != nil {
 			b.Fatal(err)
 		}
 	}

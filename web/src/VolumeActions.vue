@@ -1,8 +1,11 @@
 <script setup lang="ts">
-import {onBeforeUnmount, ref} from 'vue'
+import {BookPlus} from '@lucide/vue'
+import {defineAsyncComponent, onBeforeUnmount, ref} from 'vue'
 import {marks, markKinds, setMark, type MarkKind} from './bookMarks'
 import {setVolumeReadStatuses} from './readStatus'
 
+const ReadListDialog = defineAsyncComponent(()=>import('./ReadListDialog.vue'))
+const choosingList = ref(false)
 const props = defineProps<{books: {id:string; pages:number}[]; selectAllLabel:string}>()
 const selected = defineModel<string[]>({required:true})
 const saving = defineModel<boolean>('saving', {required:true})
@@ -52,6 +55,8 @@ async function mark(completed:boolean) {
     <button v-for="kind in markKinds" :key="kind" :disabled="saving" @click="save(kind)">
       <component :is="marks[kind].icon" :size="16" aria-hidden="true"/>{{marks[kind].action}}
     </button>
+    <button :disabled="saving" @click="choosingList=true"><BookPlus :size="16"/>加入书单</button>
+    <ReadListDialog v-if="choosingList" :books="selected" @dismiss="choosingList=false" @joined="text=>{choosingList=false;selected=[];notice=text}"/>
     <button :disabled="saving" @click="selected=[]">取消选择</button>
   </div>
   <p v-if="notice" role="status">{{notice}}</p>

@@ -1,16 +1,18 @@
 <script setup lang="ts">
-import {computed} from 'vue'
+import {computed, ref} from 'vue'
 import {BookOpen, Files, HardDrive, LibraryBig, Pause, Play, RefreshCw} from '@lucide/vue'
 import {user} from './session'
 import {formatBytes} from './library'
 import LoadingIndicator from './LoadingIndicator.vue'
 import LibraryDistribution from './LibraryDistribution.vue'
+import ImageCacheDialog from './ImageCacheDialog.vue'
 import ServerResources from './ServerResources.vue'
 import ServerTraffic from './ServerTraffic.vue'
 import ServerTasks from './ServerTasks.vue'
 import {clock, elapsed, number, useServerDashboard} from './serverDashboard'
 
 const {data, busy, auto, error, refresh, toggle, period, loadSnapshot} = useServerDashboard()
+const showCache = ref(false)
 const totals = computed(() => {
   const sum = {bytes:0, books:0, series:0, pages:0}
   for (const library of data.value?.libraries ?? []) {
@@ -57,9 +59,13 @@ const cards = computed(() => [
         </div>
       </div>
       <div class="board-grid">
-        <LibraryDistribution :libraries="data.libraries" :total-bytes="totals.bytes"/>
-        <ServerResources :process="data.process" :cache="data.cache" :indexes="data.indexes" :memory-cache="data.memoryCache"/>
+        <LibraryDistribution :libraries="data.libraries" :total-bytes="totals.bytes" :cache-bytes="data.cache.fileBytes"
+          @open-cache="showCache = true"/>
+        <ServerResources :process="data.process" :indexes="data.indexes" :memory-cache="data.memoryCache"/>
       </div>
+      <Teleport to="body">
+        <ImageCacheDialog v-if="showCache" @dismiss="showCache = false" @changed="refresh"/>
+      </Teleport>
       <div class="board-grid activity">
         <ServerTasks :tasks="data.tasks" :updated="data.updated" :warm="data.cache.warm"/>
         <ServerTraffic :traffic="data.traffic" :period="period" :busy="busy" @period="loadSnapshot"/>

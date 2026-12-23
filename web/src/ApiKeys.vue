@@ -30,8 +30,8 @@ async function copySecret() {
 }
 const connections = [
   {name:'OPDS 2.0', url:catalogURL, help:'用户名填账号邮箱，密码填 API 密钥'},
-  {name:'KOReader', url:syncURL, help:'同步服务器的用户名填 API 密钥'},
-  {name:'Mihon', url:serverURL, help:'在 Komga 扩展中填写服务地址和 API 密钥'}
+  {name:'KOReader', url:syncURL, help:'进度同步的自定义服务器填此地址，用户名填 API 密钥，密码填任意非空值。每台设备单独用一枚密钥，切换前先同步。连续滚动时同步的是屏幕顶部的页码。'},
+  {name:'Mihon', url:serverURL, help:'在 Komga 扩展中填写服务地址和 API 密钥。仅配置图源时，阅读进度保存在 Mihon 本机。'}
 ]
 interface KeyCall { at:number; route:string; status:number; result:string }
 interface Key { id:number; label:string; createdAt?:number; recent?:KeyCall[] }

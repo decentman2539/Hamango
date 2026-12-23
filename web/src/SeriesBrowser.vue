@@ -18,7 +18,7 @@ import {completedScan,coverURL,seriesCoverURL,libraries,seriesPath} from './libr
 import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
 import {vNearbyCover} from './nearbyCover'
 import {user} from './session'
-import {loadSeriesPage,ShelfFilterError,type SeriesCard} from './shelfPages'
+import {randomSeriesSort,loadSeriesPage,ShelfFilterError,type SeriesCard} from './shelfPages'
 const route=useRoute(), router=useRouter()
 const items=ref<SeriesCard[]>([]), total=ref(0), loading=ref(true), error=ref<Error>(), retry=ref(0)
 const library=computed(()=>String(route.params.library || ''))
@@ -37,8 +37,7 @@ function changeSort(value:string) {
   else router.push({query: {...route.query, sort: value || undefined, page: undefined}})
 }
 function reshuffle() {
-  const [seed] = crypto.getRandomValues(new Uint32Array(1))
-  router.push({query: {...route.query, sort: 'random-' + seed.toString(16).padStart(8, '0'), page: undefined}})
+  router.push({query: {...route.query, sort: randomSeriesSort(), page: undefined}})
 }
 const filtersReady = ref(true)
 const filters = computed(() => shelfFilters(route.query))

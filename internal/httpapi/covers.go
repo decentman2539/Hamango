@@ -93,6 +93,10 @@ func registerCovers(mux routes, lib *catalog.Library, covers *reader.Covers, che
 			return
 		}
 		obs.Note(r.Context(), slog.String("book_id", book.ID), slog.String("library_id", book.LibraryID))
+		if err := covers.AcquirePreview(r.Context()); err != nil {
+			return
+		}
+		defer covers.ReleasePreview()
 		var data []byte
 		var err error
 		if r.URL.Query().Has("page") {

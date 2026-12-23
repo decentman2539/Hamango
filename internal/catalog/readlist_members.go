@@ -11,44 +11,52 @@ type ListSummary struct {
 	Name     string `json:"name"`
 	Revision int64  `json:"revision"`
 	Count    int    `json:"count"`
+	Owned    bool   `json:"owned"`
+	Public   bool   `json:"public"`
+	Cover    string `json:"cover,omitempty"`
 }
 
-func listMemberRows(admin bool, libraries []string) (string, []any) {
-	const members = " FROM readlists list CROSS JOIN json_each(list.books) member"
-	if admin {
-		return members, nil
-	}
+func (l *ReadLists) listMemberRows(libraries []string) (string, []any) {
+	const members = " FROM " + visibleLists + " list CROSS JOIN json_each(list.books) member"
 	where, args := libraryFilter(libraries)
 	// Visit only books named in this list, then check library access.
-	return members + " CROSS JOIN shelf ON shelf.id=member.value AND " + where, args
+	return members + " CROSS JOIN shelf ON shelf.id=member.value AND " + where, append([]any{l.viewer}, args...)
 }
 
 func (l *ReadLists) Summaries(id int64, admin bool, libraries []string) ([]ListSummary, error) {
-	return l.summaries(id, admin, libraries, "")
+	return l.summaries(id, admin, libraries, "", true)
 }
 
 func (l *ReadLists) ScopedSummaries(id int64, libraries []string, series string) ([]ListSummary, error) {
-	return l.summaries(id, false, libraries, series)
+	return l.summaries(id, false, libraries, series, false)
 }
 
-func (l *ReadLists) summaries(id int64, admin bool, libraries []string, series string) ([]ListSummary, error) {
-	var args []any
-	query := "SELECT list.id,list.name,list.revision,json_array_length(list.books) FROM readlists list"
-	if !admin {
-		var scope string
-		scope, args = listMemberRows(false, libraries)
-		query = "SELECT list.id,list.name,list.revision,count(*)" + scope
-		if series != "" {
-			query += " AND shelf.series=?"
-			args = append(args, series)
-		}
+func (l *ReadLists) summaries(id int64, admin bool, libraries []string, series string, includeOwn bool) ([]ListSummary, error) {
+	args := []any{l.viewer, l.viewer}
+	query := "SELECT list.id,list.name,list.revision,list.owner_id=?,list.public,"
+	// Only administrators managing their own lists need offline slots.
+	if admin {
+		query += "CASE WHEN list.owner_id=? THEN json_array_length(list.books) ELSE count(shelf.id) END,"
+		args = append(args, l.viewer)
+	} else {
+		query += "count(shelf.id),"
+	}
+	scope, ids := libraryFilter(libraries)
+	query += `coalesce(json_extract(list.books,'$['||min(member.key) FILTER (WHERE shelf.id IS NOT NULL)||']'),'')
+ FROM ` + visibleLists + ` list LEFT JOIN json_each(list.books) member LEFT JOIN shelf ON shelf.id=member.value AND ` + scope
+	args = append(args, ids...)
+	if series != "" {
+		query += " AND shelf.series=?"
+		args = append(args, series)
 	}
 	if id != 0 {
 		query += " WHERE list.id=?"
 		args = append(args, id)
 	}
-	if !admin {
-		query += " GROUP BY list.id"
+	query += " GROUP BY list.id HAVING count(shelf.id)>0"
+	if includeOwn && (admin || l.viewer > 0) {
+		query += " OR list.owner_id=?"
+		args = append(args, l.viewer)
 	}
 	rows, err := l.db.Query(query+" ORDER BY list.name,list.id", args...)
 	if err != nil {
@@ -58,7 +66,7 @@ func (l *ReadLists) summaries(id int64, admin bool, libraries []string, series s
 	result := []ListSummary{}
 	for rows.Next() {
 		var list ListSummary
-		if err := rows.Scan(&list.ID, &list.Name, &list.Revision, &list.Count); err != nil {
+		if err := rows.Scan(&list.ID, &list.Name, &list.Revision, &list.Owned, &list.Public, &list.Count, &list.Cover); err != nil {
 			return nil, err
 		}
 		result = append(result, list)
@@ -66,8 +74,17 @@ func (l *ReadLists) summaries(id int64, admin bool, libraries []string, series s
 	return result, rows.Err()
 }
 func (l *ReadLists) MemberIDs(id int64, offset int, admin bool, libraries []string) ([]string, error) {
-	scope, args := listMemberRows(admin, libraries)
-	query := "SELECT member.value" + scope + " WHERE list.id=? ORDER BY member.key LIMIT 24 OFFSET ?"
+	var scope string
+	var args []any
+	if admin {
+		scope = " FROM " + visibleLists + " list CROSS JOIN json_each(list.books) member LEFT JOIN shelf ON shelf.id=member.value"
+		scope += " WHERE (list.owner_id=? OR shelf.id IS NOT NULL) AND list.id=?"
+		args = []any{l.viewer, l.viewer}
+	} else {
+		scope, args = l.listMemberRows(libraries)
+		scope += " WHERE list.id=?"
+	}
+	query := "SELECT member.value" + scope + " ORDER BY member.key LIMIT 24 OFFSET ?"
 	rows, err := l.db.Query(query, append(args, id, offset)...)
 	if err != nil {
 		return nil, err
@@ -86,7 +103,7 @@ func (l *ReadLists) MemberIDs(id int64, offset int, admin bool, libraries []stri
 func (l *ReadLists) editableList(id, revision int64) (ReadList, error) {
 	var list ReadList
 	var raw []byte
-	err := l.db.QueryRow("SELECT id,name,revision,books FROM readlists WHERE id=?", id).Scan(&list.ID, &list.Name, &list.Revision, &raw)
+	err := l.db.QueryRow("SELECT id,name,revision,books FROM readlists WHERE id=? AND owner_id=?", id, l.viewer).Scan(&list.ID, &list.Name, &list.Revision, &raw)
 	if err != nil {
 		return list, err
 	}
@@ -106,7 +123,7 @@ func (l *ReadLists) appendOne(id, revision int64, book string) (int, error) {
 		return 0, err
 	}
 	defer tx.Rollback()
-	result, err := tx.Exec(`UPDATE readlists SET books=json_insert(books,'$[#]',?), revision=revision+1, modified_at=?
+	result, err := l.update(tx, `UPDATE readlists SET books=json_insert(books,'$[#]',?), revision=revision+1, modified_at=?
  WHERE id=? AND revision=? AND ?<>'' AND NOT EXISTS (SELECT 1 FROM json_each(books) WHERE value=?)`, book, time.Now().UnixNano(), id, revision, book, book)
 	if err != nil {
 		return 0, err
@@ -117,7 +134,7 @@ func (l *ReadLists) appendOne(id, revision int64, book string) (int, error) {
 	}
 	if rows == 0 {
 		var storedRevision int64
-		if err := tx.QueryRow("SELECT revision FROM readlists WHERE id=?", id).Scan(&storedRevision); err != nil {
+		if err := tx.QueryRow("SELECT revision FROM readlists WHERE id=? AND owner_id=?", id, l.viewer).Scan(&storedRevision); err != nil {
 			return 0, err
 		}
 		if storedRevision != revision {
@@ -165,7 +182,7 @@ func (l *ReadLists) AppendBooks(id, revision int64, books []string) (int, error)
 	return added, nil
 }
 
-func (l *ReadLists) ChangeMember(id, revision int64, book, action string) error {
+func (l *ReadLists) ChangeMember(id, revision int64, book, action string, visible func(string) bool) error {
 	list, err := l.editableList(id, revision)
 	if err != nil {
 		return err
@@ -183,11 +200,19 @@ func (l *ReadLists) ChangeMember(id, revision int64, book, action string) error 
 		}
 		list.Books = slices.Delete(list.Books, index, index+1)
 	case "up", "down":
-		target := index - 1
-		if action == "down" {
-			target = index + 1
+		if index < 0 {
+			return ErrInvalidList
 		}
-		if index < 0 || target < 0 || target >= len(list.Books) {
+		step := -1
+		if action == "down" {
+			step = 1
+		}
+		// Leave inaccessible books in their original slots.
+		target := index + step
+		for target >= 0 && target < len(list.Books) && visible != nil && !visible(list.Books[target]) {
+			target += step
+		}
+		if target < 0 || target >= len(list.Books) {
 			return ErrInvalidList
 		}
 		list.Books[index], list.Books[target] = list.Books[target], list.Books[index]

@@ -101,7 +101,7 @@ function change(event: Event, library?:string) {
   color:var(--text-primary); background:var(--bg-elevated); border:1px solid var(--border-strong);
   border-radius:6px; box-shadow:var(--shadow-lg); overflow:hidden;
 }
-.library-options:popover-open {display:flex; flex-direction:column}
+.library-options:is(:popover-open,.\:popover-open) {display:flex; flex-direction:column}
 .search-field {display:flex; align-items:center; gap:8px; padding:8px 10px}
 .search-field svg {flex:none; color:var(--text-muted)}
 .search-field input {min-width:0; width:100%; padding:5px 7px}

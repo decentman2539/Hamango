@@ -20,6 +20,7 @@ import {waitForProgress,writeProgress} from './readStatus'
 import {completedScan,message,refreshCover} from './library'
 import {user} from './session'
 import {setBookCover} from './bookEdits'
+defineProps<{guiding?:boolean}>()
 const route=useRoute(), router=useRouter()
 const {book,detail,body,isEpub,fileVersion,imageURL:physicalURL,previewURL,error,refresh}=useBookDetail()
 const showAds=ref(false)
@@ -952,8 +953,8 @@ onUnmounted(() => {
     <PageExplorer ref="explorer" v-if="explorerOpen && detail" :key="book.id+fileVersion" :page="n" :order="order" :book-id="book.id"
       :version="detail.fileVersion" :ads="detail.adPages ?? []" :show-ads="showAds"
       :url="previewURL" :webtoon="stripBook" @close="explorerOpen=false" @select="selectPreview" @saved="adsSaved"/>
-    <button ref="controlsButton" class="show-controls" v-if="!controls" aria-keyshortcuts="M" @click="toggleControls">显示工具栏</button>
-    <template v-if="controls">
+    <button ref="controlsButton" class="show-controls" v-if="!controls && !guiding" aria-keyshortcuts="M" @click="toggleControls">显示工具栏</button>
+    <template v-if="controls || guiding">
       <nav ref="toolbar" class="reader-top" aria-label="阅读工具栏">
         <RouterLink v-if="returnShelf" :to="returnShelf"><span aria-hidden="true">← </span>{{returnShelfLabel}}</RouterLink>
         <RouterLink v-else-if="list && returnList" :to="returnList" custom v-slot="{href, navigate}">
@@ -1093,7 +1094,7 @@ onUnmounted(() => {
 .reader-top{inset:0 0 auto;gap:8px}
 .reader-top .actions {gap:4px}
 #cover-pages {position:fixed;inset:var(--toolbar-inset) 10px auto auto;margin:0;padding:5px;color:var(--text-primary);background:var(--bg-surface);border:1px solid var(--border-strong);border-radius:var(--radius-md);box-shadow:var(--shadow-lg)}
-#cover-pages:popover-open {display:flex;gap:4px}
+#cover-pages:is(:popover-open,.\:popover-open) {display:flex;gap:4px}
 #cover-pages button {min-height:40px}
 .reader-top .actions > button[aria-busy=true] {color:var(--accent)}
 .reader-top .actions > button {padding:0;width:40px;height:40px;background:transparent;border-color:transparent}
@@ -1126,7 +1127,7 @@ onUnmounted(() => {
 .option-switches input{appearance:none;margin:0;padding:3px;width:34px;height:20px;border:0;border-radius:12px;background:#505664;cursor:pointer}
 .option-switches input:before{display:block;content:"";background:white;width:14px;height:14px;border-radius:50%;transition:transform .14s var(--ease-out)}
 .option-switches input:checked{background:var(--accent)}
-.option-switches input:checked:before{background:light-dark(white,#171a22)}
+.option-switches input:checked:before{background:var(--bg-surface)}
 .option-switches input:checked:before{transform:translateX(14px)}
 @media(pointer:coarse){.reader-options label,.reader-options select{min-height:40px}}
 .reader-message{left:10px;max-width:calc(100% - 20px);overflow-wrap:anywhere;bottom:max(8px,var(--footer-inset));margin:0;padding:8px}

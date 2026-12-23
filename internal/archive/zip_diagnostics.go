@@ -17,6 +17,21 @@ var (
 	errZIPDirectory = errors.New("ZIP 目录与文件头不一致，请检查归档")
 )
 
+// Keep the normal ZIP path free of extra reads. Some CBZ downloads are
+// RAR archives renamed without repacking; only a verified signature selects RAR.
+var errRenamedRAR = errors.New("RAR archive with ZIP extension")
+
+func zipDirectory(r io.ReaderAt, size int64) (*zip.Reader, error) {
+	z, err := zip.NewReader(r, size)
+	if errors.Is(err, zip.ErrFormat) {
+		var sig [8]byte
+		if _, e := r.ReadAt(sig[:], 0); e == nil && (string(sig[:7]) == "Rar!\x1a\x07\x00" || string(sig[:]) == "Rar!\x1a\x07\x01\x00") {
+			return nil, errRenamedRAR
+		}
+	}
+	return z, err
+}
+
 func openZIP(filename string) (*zip.Reader, *os.File, error) {
 	f, err := os.Open(filename)
 	if err != nil {
@@ -27,7 +42,7 @@ func openZIP(filename string) (*zip.Reader, *os.File, error) {
 		f.Close()
 		return nil, nil, err
 	}
-	z, err := zip.NewReader(f, info.Size())
+	z, err := zipDirectory(f, info.Size())
 	if err != nil {
 		f.Close()
 		return nil, nil, err

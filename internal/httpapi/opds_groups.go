@@ -66,7 +66,7 @@ func registerOPDSGroups(mux routes, lib *catalog.Library, lists *catalog.ReadLis
 					obs.Fail(w, err, "无法读取书库", 500)
 					return
 				}
-				rows, err := lists.Summaries(groupID, false, scope)
+				rows, err := lists.ForUser(user.ID).ScopedSummaries(groupID, scope, "")
 				if err != nil {
 					obs.Fail(w, err, "无法读取书单", 500)
 					return
@@ -78,7 +78,7 @@ func registerOPDSGroups(mux routes, lib *catalog.Library, lists *catalog.ReadLis
 					}
 					found = true
 					title, total = row.Name, row.Count
-					ids, err := lists.MemberIDs(groupID, offset, false, scope)
+					ids, err := lists.ForUser(user.ID).MemberIDs(groupID, offset, false, scope)
 					if err != nil {
 						obs.Fail(w, err, "无法读取书单成员", 500)
 						return

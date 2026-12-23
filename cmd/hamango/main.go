@@ -88,6 +88,7 @@ func run() int {
 	if err != nil {
 		return failed("catalog", err)
 	}
+	lib.Scanner.Limit = covers.ScanLimit
 	covers.BindCoverSource(lib.CoverSource)
 	if err := tags.EnableShelfRevisions(); err != nil {
 		return failed("revisions", err)

@@ -62,8 +62,10 @@ func TestBulkStartupBackfillsDocumentAndDigest(t *testing.T) {
 		}
 	}
 	lib = startup()
-	if len(lib.DuplicateBooks()) != 0 {
-		t.Fatal("pending volumes matched as duplicates")
+	for _, b := range lib.List() {
+		if b.ID != known.ID && b.digest != "" {
+			t.Fatal("pending volumes hashed before backfill")
+		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -78,8 +80,10 @@ func TestBulkStartupBackfillsDocumentAndDigest(t *testing.T) {
 		if _, err := l.DocumentBook(known.documentID, func(string) bool { return true }); err != ErrAmbiguousDocument {
 			t.Fatalf("document lookup did not include copy: %v", err)
 		}
-		if len(l.DuplicateBooks()) != 2 {
-			t.Fatal("missing duplicate groups")
+		for _, b := range l.List() {
+			if b.digest == "" {
+				t.Fatal("missing digest after backfill")
+			}
 		}
 		if b, ok := l.Lookup(known.ID); !ok || b.Source != known.Source {
 			t.Fatal("old ID changed")

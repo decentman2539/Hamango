@@ -17,6 +17,10 @@ const fields: {key:Field;label:string}[]=[
 const keys: Field[] = ['title', ...fields.map(field => field.key)]
 const filename = computed(() => props.book.source.split('/').pop()!.replace(/\.[^.]+$/, ''))
 const sourceTitle = computed(() => defaultValue('title') || filename.value)
+function source(key: Field) {
+  if (props.book.imported?.[key] != null) return '导入'
+  return key === 'title' && sourceTitle.value === filename.value ? '与文件名相同' : '归档'
+}
 const editing=ref(false)
 defineExpose({editing})
 const editorButton = ref<HTMLButtonElement>()
@@ -70,7 +74,7 @@ async function save(){
       </div>
       <input id="comic-title" type="text" :value="draft.title ?? (sourceTitle === filename ? '' : sourceTitle)"
         :placeholder="filename" @input="draft.title=($event.target as HTMLInputElement).value">
-      <small>留空显示文件名：{{filename}}</small>
+      <small>{{ draft.title !== undefined ? '手工设置' : source('title') }} · 留空显示文件名：{{filename}}</small>
     </div>
     <div v-for="field in fields" :key="field.key">
       <label><input type="checkbox" :checked="field.key in draft" @change="toggle(field.key,$event)"> 手工设置{{field.label}}</label>
@@ -78,7 +82,7 @@ async function save(){
         <textarea v-if="field.key==='summary'" :aria-label="field.label" v-model="draft[field.key]" rows="4"/>
         <input v-else :type="field.key==='releaseDate' ? 'date' : 'text'" :aria-label="field.label" v-model="draft[field.key]">
       </template>
-      <small v-else-if="defaultValue(field.key)">{{defaultValue(field.key)}}</small>
+      <small v-else-if="defaultValue(field.key)">{{source(field.key)}}：{{defaultValue(field.key)}}</small>
     </div>
     <div class="actions"><button :disabled="saving">保存元数据</button><button type="button" :disabled="saving" @click="closeEditor">取消</button></div>
   </form>

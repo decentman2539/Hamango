@@ -7,13 +7,41 @@ import (
 	"strconv"
 	"time"
 
+	"hamango/internal/access"
 	"hamango/internal/catalog"
 	obs "hamango/internal/observability"
 	"hamango/internal/reader"
 	"hamango/internal/scan"
 )
 
-func registerServerDashboard(mux routes, lib *catalog.Library, tags *catalog.Tags, jobs *scan.Jobs, covers *reader.Covers) {
+func registerServerDashboard(mux routes, lib *catalog.Library, tags *catalog.Tags, jobs *scan.Jobs, covers *reader.Covers, accounts *access.Accounts) {
+	mux.HandleFunc("GET /api/admin/overview", func(w http.ResponseWriter, r *http.Request) {
+		if !currentUser(r).Admin {
+			http.Error(w, "需要管理员权限", 403)
+			return
+		}
+		start := time.Now()
+		stats, err := lib.LibraryStats()
+		if err != nil {
+			obs.Fail(w, err, "无法读取书库统计", 500)
+			return
+		}
+		users, err := accounts.UserCount(r.Context())
+		if err != nil {
+			obs.Fail(w, err, "无法读取用户统计", 500)
+			return
+		}
+		counts := map[string]int64{"libraries": int64(len(stats)), "users": int64(users), "books": 0, "series": 0, "bytes": 0, "pages": 0}
+		for _, s := range stats {
+			counts["books"] += int64(s.Books)
+			counts["series"] += int64(s.Series)
+			counts["bytes"] += s.Bytes
+			counts["pages"] += int64(s.Pages)
+		}
+		obs.Note(r.Context(), obs.Elapsed("query_ms", start))
+		writeJSON(w, r, counts, false)
+	})
+
 	mux.HandleFunc("GET /api/admin/dashboard", func(w http.ResponseWriter, r *http.Request) {
 		if !currentUser(r).Admin {
 			http.Error(w, "需要管理员权限", http.StatusForbidden)

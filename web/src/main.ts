@@ -15,29 +15,28 @@ let shelfEntry: number | undefined
 let readingShelfPosition: ReturnType<typeof captureShelfPosition> | undefined
 let readingDetailEntry: number | undefined
 const router=createRouter({history:createWebHashHistory(),routes:[
- {path:'/search',component:Search,meta:{...watchedCatalog, volumeShelf:true,returnLabel:'返回搜索'}},
- {path:'/manage/duplicates',component:()=>import('./Duplicates.vue'),meta:{...watchedCatalog,scrollList:true}},
- {path:'/account/password',name:'change-password',component:()=>import('./ChangePassword.vue'),meta:{keepMountedDuringLibraryRefresh:true}},
- {path:'/manage/readers/new',name:'add-reader',component:()=>import('./Users.vue'),meta:{keepMountedDuringLibraryRefresh:true}},
- {path:'/account/api-keys',component:()=>import('./ApiKeys.vue'),meta:{keepMountedDuringLibraryRefresh:true}},
- {path:'/browse-series',component:SeriesBrowser,meta:scopedShelf},
- {path:'/library/:library',component:SeriesBrowser,meta:{...scopedShelf, volumeShelf:true}},
- {path:'/library/:library/volumes',component:Shelf,meta:{...scopedShelf, volumeShelf:true}},
- {path:'/collections/:id?',component:()=>import('./Collections.vue'),meta:{...watchedCatalog,scrollList:true,volumeShelf:true,returnLabel:'返回系列合集'}},
- {path:'/favorites',component:()=>import('./PersonalShelf.vue'),props:{kind:'favorite'},meta:{...watchedCatalog,scrollList:true,volumeShelf:true,returnLabel:'返回我的收藏'}},
- {path:'/readlists',component:()=>import('./PersonalShelf.vue'),props:{kind:'later'},meta:{...watchedCatalog,scrollList:true,volumeShelf:true,returnLabel:'返回稍后阅读'}},
- {path:'/shared-lists',component:()=>import('./ReadLists.vue'),meta:{...watchedCatalog,scrollList:true}},
- {path:'/readlists/:id',component:()=>import('./ReadLists.vue'),meta:{...watchedCatalog,scrollList:true}},
- {path:'/',component:Dashboard,meta:{...watchedCatalog,volumeShelf:true,returnLabel:'返回主页'}},
- {path:'/history',component:Dashboard,props:{historyOnly:true},meta:{...watchedCatalog,volumeShelf:true,returnLabel:'返回历史记录'}},
- {path:'/manage/libraries',component:()=>import('./Libraries.vue'),meta:{keepMountedDuringLibraryRefresh:true}},
- {path:'/manage/dashboard',component:()=>import('./ServerDashboard.vue'),meta:{keepMountedDuringLibraryRefresh:true}},
- {path:'/tasks',component:()=>import('./Tasks.vue'),meta:{keepMountedDuringLibraryRefresh:true}},
- {path:'/library',component:Shelf,meta:{...scopedShelf, volumeShelf:true}},
- {path:'/library/:library/series/:series',component:Shelf,meta:{...scopedShelf, volumeShelf:true}},
- {path:'/series/:series',component:Shelf,meta:{...scopedShelf, volumeShelf:true}},
- {path:'/book/:id',component:Detail,meta:{...watchedCatalog,scrollList:true}},
- {path:'/book/:id/read',name:'reader',component:()=>import('./Reader.vue'),meta:watchedCatalog}
+ {path:'/search',component:Search,meta:{guide:'search',...watchedCatalog, volumeShelf:true,returnLabel:'返回搜索'}},
+ {path:'/account/password',name:'change-password',component:()=>import('./ChangePassword.vue'),meta:{guide:'password',keepMountedDuringLibraryRefresh:true}},
+ {path:'/manage/readers/new',name:'add-reader',component:()=>import('./Users.vue'),meta:{guide:'users',keepMountedDuringLibraryRefresh:true}},
+ {path:'/account/api-keys',component:()=>import('./ApiKeys.vue'),meta:{guide:'keys',keepMountedDuringLibraryRefresh:true}},
+ {path:'/browse-series',component:SeriesBrowser,meta:{guide:'shelf',...scopedShelf}},
+ {path:'/library/:library',component:SeriesBrowser,meta:{guide:'shelf',...scopedShelf, volumeShelf:true}},
+ {path:'/library/:library/volumes',component:Shelf,meta:{guide:'volumes',...scopedShelf, volumeShelf:true}},
+ {path:'/collections/:id?',component:()=>import('./Collections.vue'),meta:{guide:'collections',...watchedCatalog,scrollList:true,volumeShelf:true,returnLabel:'返回系列合集'}},
+ {path:'/favorites',component:()=>import('./PersonalShelf.vue'),props:{kind:'favorite'},meta:{guide:'favorites',...watchedCatalog,scrollList:true,volumeShelf:true,returnLabel:'返回我的收藏'}},
+ {path:'/readlists',component:()=>import('./PersonalShelf.vue'),props:{kind:'later'},meta:{guide:'later',...watchedCatalog,scrollList:true,volumeShelf:true,returnLabel:'返回稍后阅读'}},
+ {path:'/shared-lists',component:()=>import('./ReadLists.vue'),meta:{guide:'lists',...watchedCatalog,scrollList:true}},
+ {path:'/readlists/:id',component:()=>import('./ReadLists.vue'),meta:{guide:'list',...watchedCatalog,scrollList:true}},
+ {path:'/',component:Dashboard,meta:{guide:'home',...watchedCatalog,volumeShelf:true,returnLabel:'返回主页'}},
+ {path:'/history',component:Dashboard,props:{historyOnly:true},meta:{guide:'history',...watchedCatalog,volumeShelf:true,returnLabel:'返回历史记录'}},
+ {path:'/manage/libraries',component:()=>import('./Libraries.vue'),meta:{guide:'libraries',keepMountedDuringLibraryRefresh:true}},
+ {path:'/manage/dashboard',component:()=>import('./ServerDashboard.vue'),meta:{guide:'dashboard',keepMountedDuringLibraryRefresh:true}},
+ {path:'/tasks',component:()=>import('./Tasks.vue'),meta:{guide:'tasks',keepMountedDuringLibraryRefresh:true}},
+ {path:'/library',component:Shelf,meta:{guide:'volumes',...scopedShelf, volumeShelf:true}},
+ {path:'/library/:library/series/:series',component:Shelf,meta:{guide:'series',...scopedShelf, volumeShelf:true}},
+ {path:'/series/:series',component:Shelf,meta:{guide:'series',...scopedShelf, volumeShelf:true}},
+ {path:'/book/:id',component:Detail,meta:{guide:'detail',...watchedCatalog,scrollList:true}},
+ {path:'/book/:id/read',name:'reader',component:()=>import('./Reader.vue'),meta:{guide:'reader',...watchedCatalog}}
 ],scrollBehavior(to,from,saved){
  if (!saved && to.path === from.path && to.matched.some(record =>
   record.components?.default === Shelf || record.components?.default === SeriesBrowser)) {
@@ -93,4 +92,6 @@ router.afterEach((to, _from, failure) => {
  if (!failure && to.meta.volumeShelf) shelfEntry = history.state?.position
 })
 observeLoads()
-createApp(App).use(router).mount('#app')
+function mount() { createApp(App).use(router).mount('#app') }
+if ('showPopover' in HTMLElement.prototype) mount()
+else void import('@oddbird/popover-polyfill').then(mount)

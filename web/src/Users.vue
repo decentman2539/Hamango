@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import UserAvatar from './UserAvatar.vue'
 import LoadingIndicator from './LoadingIndicator.vue'
 import AdminDialog from './AdminDialog.vue'
 import {onMounted, ref} from 'vue'
@@ -11,6 +12,7 @@ import {accountError, connectionError, user} from './session'
 type Reader = {
   id: number
   email: string
+  avatar?: string
   disabled?: boolean
   download?: boolean
   permissions?: Record<string, boolean>
@@ -185,7 +187,7 @@ onMounted(loadReaders)
           <tbody>
             <!-- Current Admin -->
             <tr>
-              <td class="user-email">{{ user.email }}</td>
+              <td class="user-email"><div><UserAvatar :account="user"/><span>{{ user.email }}</span></div></td>
               <td><span class="role-badge role-admin">管理员</span></td>
               <td class="access">
                 <ReaderLibrarySelect :model-value="libraries.map(library => library.id)" :label="user.email" disabled/>
@@ -197,7 +199,7 @@ onMounted(loadReaders)
             </tr>
             <!-- Readers -->
             <tr v-for="r in readers" :key="r.id">
-              <td class="user-email">{{ r.email }}</td>
+              <td class="user-email"><div><UserAvatar :account="r"/><span>{{ r.email }}</span></div></td>
               <td><span class="role-badge role-reader" :class="{inactive:r.disabled}">{{ r.disabled ? '已停用' : '读者' }}</span></td>
               <td class="access">
                 <ReaderLibrarySelect :model-value="selectedLibraries(r)" :label="r.email"
@@ -255,7 +257,7 @@ onMounted(loadReaders)
     <AdminDialog v-if="action" :title="action.name+'读者'" :busy="!!busyKey" @dismiss="action=undefined">
       <div class="modal-body">
         <strong>{{action.reader.email}}</strong>
-        <p v-if="action.name==='删除'">永久删除此账号及其密钥、书库授权、阅读进度、偏好、收藏和稍后阅读。此操作无法撤销。</p>
+        <p v-if="action.name==='删除'">永久删除此账号及其密钥、书库授权、阅读进度、偏好、收藏、稍后阅读和创建的所有书单（含公开书单）。此操作无法撤销。</p>
         <p v-else-if="action.name==='停用'">立即退出所有设备并暂停密钥访问。书库授权和个人记录会保留。</p>
         <p v-else>恢复登录和原有密钥的访问权限。读者需要重新登录。</p>
         <p v-if="failure" role="alert">{{failure}}</p>
@@ -332,6 +334,7 @@ onMounted(loadReaders)
   background: rgba(255, 255, 255, 0.025);
 }
 
+.user-email > div { display:flex; gap:10px; align-items:center; }
 .user-email {
   width: 26%;
   font-weight: 500;

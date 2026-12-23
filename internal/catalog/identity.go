@@ -402,7 +402,6 @@ func (lib *Library) saveBackfilledDigest(ctx context.Context, b Book, ids archiv
 		lib.bookPayloadBytes += int64(len(ids.documentID))
 		lib.documentListBytes += appendDocument(lib.documents, book)
 	}
-	lib.duplicates = nil
 	lib.mu.Unlock()
 	return nil
 }

@@ -49,7 +49,15 @@ journalctl --user -u hamango.service --since '1 hour ago' -o cat |
 
 已识别的页面图片或页面尺寸请求取消且总耗时达到 500 ms 时，默认按 INFO 记录 `http.request`，结果仍为 `canceled`。同一路由的取消每分钟最多 10 条明细，超出部分看 `log.suppressed`，汇总仍计全部请求。更快的取消只在 debug 有明细。看板「慢请求 6（均已取消） 取消 12」表示 12 次取消中有 6 次达到阈值。跨旧数据时仅把已分类的慢取消当作下限。
 
-查等待先看 `queue_ms`（渲染名额或正在生成的同图），再看 `archive_ms`（ZIP 文件与目录获取，含等待目录、失败和取消）。其中 `archive_open_ms` 是尝试打开并核对文件的耗时，不能与外层耗时相加。`archive_hit` 表示命中目录索引，`archive_reused=true` 表示本次请求至少借用过一次同版本的活动文件。请求总耗时从服务端接收开始计算，无法据此判断客户端何时断开。
+保存并发上限的成功事件为 `library.concurrency`，查看 `scan`、`thumbnails`、`transcodes`、`previews` 和 `duration_ms`。参数错误、非管理员、落库失败和取消按 `PUT /api/admin/concurrency` 查统一 HTTP 结果。概览看 `GET /api/admin/overview` 的 `query_ms`，引导按 `PUT /api/me/guide` 查 204、400、401 和服务端失败，均不打印请求内容。本人头像按 `PUT /api/me/avatar`、`DELETE /api/me/avatar` 查 HTTP 汇总及耗时，设置成功 200、移除成功 204；400 检查格式与尺寸，401 检查会话，413 检查 64 KiB 上限，500 按请求号核对编码或存储故障。日志不记录图片、邮箱和密钥。看板「书库分布」环图下的图片缓存操作仍查 `cache.admin` 与 `covers.warm`。
+
+我的书单按 `/api/readlists`、`/api/readlists/summaries`、`/api/readlists/{id}`、`/api/readlists/{id}/members` 等静态模板定位。创建、追加成功为 200，设置、排序和删除成功为 204。400 检查成员是否可读或参数是否有效，401 检查凭证，修改时 404 表示书单不存在或非本人创建，409 需重新读取版本。读取不可见书单的摘要或成员只返回空结果。慢请求、取消和内部错误沿用 HTTP 汇总、耗时与请求号，不记录书单名、成员、CBL 内容或请求正文。
+
+KOReader 回到旧位置时，按时间核对 `PUT /koreader/syncs/progress` 与 `GET /koreader/syncs/progress/{hash}` 的状态和耗时。debug 的 `http.request` 带 `sync_replay=true` 表示识别出重复上报：返回当前进度，不刷新阅读时间。进程重启、记录淘汰或客户端变更位置后不保证命中。401 核对设备密钥，404/409 核对授权库中是否没有匹配文件或存在多个副本。不要打印文件标识、设备、位置、密钥或请求正文。
+
+ZIP/CBZ 检出 RAR 签名时在线读取标 `archive_format=rar`，结合 `scan.file_error` 和请求结果区分兼容读取与损坏。示例：`jq -c 'select(.msg=="library.concurrency" or .preview_wait_ms>100 or .archive_format=="rar")'`。
+
+查等待先看 `preview_wait_ms`（封面和预览请求排队，含缓存命中），再看 `queue_ms`（渲染名额或正在生成的同图），再看 `archive_ms`（ZIP 文件与目录获取，含等待目录、失败和取消）。其中 `archive_open_ms` 是尝试打开并核对文件的耗时，不能与外层耗时相加。`archive_hit` 表示命中目录索引，`archive_reused=true` 表示本次请求至少借用过一次同版本的活动文件。请求总耗时从服务端接收开始计算，无法据此判断客户端何时断开。
 
 实际进入编解码时，`http.request` 同时带上最近一次 `image.codec` 的 `format`、`codec_ms`、`decode_us` 和 `encode_us`，包括慢取消。后两项是微秒，已包含在编解码总耗时内。解码可能含读取、解压和内存等待，合并转码整体计入解码。缓存直接命中不产生编解码字段。按分钟查看 `stage.summary` 时，微秒字段为该组累计值。
 
@@ -113,7 +121,7 @@ docker logs --since 1h Hamango 2>&1 |
 | 按路径查书未命中 | 在 debug 的 `GET /api/books` 请求中比对 `source_count`（含重复项）、`items`、`metadata`、`query_ms` 和状态码。无权或离线也会返回空页。409 表示本次查询与已发布的卷册路径不一致，重新查询。叠加标签时查看 `tag_candidates` 和 `tag_match_ms`。日志不写入路径、标签或查询串。 |
 | 封面首次出现慢 | `covers.warm` 的 `queued` 是本批合并后的卷册数，`checked` 含检查时已离线的卷册，`ready` 是无需补图的数量。用 `manifest_us` 区分清单核对和整批耗时 `duration_ms`。检查 `result`、`failed`、`first_failed_book` 和 `invalidated`，清理导致旧批次失效时可能未跑完。书卡请求中 `card_cache=stored` 表示直接取图，缩放降级查 `image.card_fallback`。 |
 | 图片返回成功但反复转码 | 按请求号查 `cache.cover_read`、`cache.cover_write`、`cache.preview_read`、`cache.preview_write`、`cache.reading_read` 和 `cache.reading_write`。前台缓存故障时仍可能返回生成的图。封面事件含 `book_id`，写入的 `kind` 为 0 封面、1 书卡、2 完整首页。后台补图失败看 `covers.warm` 汇总。 |
-| 升级或重启后封面缺失 | `cache.migrate` 的 `stage=copy/retire` 区分复制与旧表退出，核对 `covers`、`bytes`、`batches`、`selected` 和 `uploaded`。中断重试只计本轮新增的图片。`stage=cover-9` 时 `covers` 表示直接沿用的旧封面数，只在有更新或失败时记录。可能包含横幅、展开书衣或条漫的旧封面由 `covers.warm` 或首次请求补齐。出现 `cache.quarantine` 说明启动遇到损坏的图片库并已隔离，接着检查 `service.start` 和 `covers.warm`。 |
+| 升级或重启后封面缺失 | `cache.migrate` 的 `stage=copy/retire` 区分复制与旧表退出，核对 `covers`、`bytes`、`batches`、`selected` 和 `uploaded`。中断重试只计本轮新增的图片。`stage=cover-10` 时 `covers` 表示直接沿用的旧封面数，只在有更新或失败时记录。可能包含横幅、展开书衣或条漫的旧封面由 `covers.warm` 或首次请求补齐。出现 `cache.quarantine` 说明启动遇到损坏的图片库并已隔离，接着检查 `service.start` 和 `covers.warm`。 |
 | 条漫未切换或封面未换页 | `stage.summary` 按 `event=reader.strip` 汇总识别耗时、失败与取消。慢请求或调试明细的 `items` 为去重后取样的正文页数（最多 10），`strip` 为判定结果。先查是否手选、上传或命中缓存。首次生成自动封面时若顺延成功，`cover_page` 为选中页的原文件页码；候选解码失败看 `image.codec`。条漫证据不足或前六张正文没有合适竖版时沿用原构图。 |
 | 清理后文件仍大 | `cache.admin` 记录成功的 `action`、`kind` 和 `library_id`，空库号代表全库。预热受理后另查 `covers.warm`。失败按请求号查 HTTP 错误。清理后查看 `cache.reclaim` 的回收页数 `pages` 与 `busy`，读者占用时 WAL 可能暂未截断。迁移后主库收缩看 `cache.compact` 的 `stage=measure/vacuum` 和 `free_bytes`，收缩失败不影响已提交的数据。 |
 | WebP 封面缺失 | 后台补图的 `image.codec` 失败明细含 `book_id`。按 `format=webp` 查 `stage`、尺寸和输入长度。`invalid WebP animation` 表示动画头、帧边界或尺寸异常。`unexpected_eof`、`archive_checksum`、`invalid_archive` 需先核实归档条目的长度和 CRC。用 `stage.summary` 的 `failed` 统计次数，明细受限流影响。 |

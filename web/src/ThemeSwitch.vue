@@ -91,7 +91,7 @@ function choose(next: Mode) {
 .appearance {display:flex;align-items:center;flex:none;margin-left:auto;border-radius:24px;background:var(--bg-input)}
 .appearance button {display:grid;place-items:center;border:0;padding:0;height:36px;background:transparent}
 .appearance button:is(:hover,:focus-visible) {background:var(--bg-hover)}
-.switch {width:36px;border-radius:50%;color:light-dark(#b86000,#ffcb74)}
+.switch {width:36px;border-radius:50%;color:var(--theme-icon)}
 .choices {width:22px;border-radius:6px 20px 20px 6px;color:var(--text-secondary)}
 .themes {position:fixed;inset:auto;margin:0;padding:5px;width:148px;background:var(--bg-elevated);border:1px solid var(--border-strong);border-radius:10px;box-shadow:var(--shadow-md)}
 .themes button {width:100%;grid-template-columns:16px 1fr 16px;justify-items:start;padding-inline:10px;gap:8px;font-size:14px}

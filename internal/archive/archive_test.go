@@ -384,3 +384,54 @@ func TestChapterWithMissingIllustration(t *testing.T) {
 		t.Fatal("chapter with no readable content should report an error")
 	}
 }
+
+func TestRARWithCBZExtension(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "book.cbz")
+	data, err := os.ReadFile("testdata/colors.cbr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	a, err := Analyze(path)
+	if err != nil || a.Pages != 2 || a.Metadata.Title != "Ink Study" {
+		t.Fatal(a, err)
+	}
+	for _, open := range []func(string) (*Volume, error){Open, func(path string) (*Volume, error) { return OpenForReading(context.Background(), path) }} {
+		v, err := open(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(v.Pages) != 2 || v.Pages[0].Name != "2.png" {
+			t.Fatal(v.Pages)
+		}
+		r, err := v.Pages[0].Open()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n, err := io.Copy(io.Discard, r); err != nil || n == 0 {
+			t.Fatal(n, err)
+		}
+		r.Close()
+		v.Close()
+	}
+}
+
+func TestZeroCoverBeforeNumericPages(t *testing.T) {
+	v := new(Volume)
+	for _, n := range []string{"10.png", "1.png", "00_cover.png", "2.png"} {
+		v.appendPage(member{Name: n})
+	}
+	if _, err := v.ordered(renamedRAROrder); err != nil {
+		t.Fatal(err)
+	}
+	for i, n := range []string{"00_cover.png", "1.png", "2.png", "10.png"} {
+		if v.Pages[i].Name != n {
+			t.Fatal(i, v.Pages[i].Name)
+		}
+	}
+	if _, err := v.ordered(standardOrder); err != nil || v.Pages[0].Name != "1.png" {
+		t.Fatal("legacy page references changed", err)
+	}
+}

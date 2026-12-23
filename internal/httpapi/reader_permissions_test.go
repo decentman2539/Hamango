@@ -52,7 +52,11 @@ func TestReaderLibraryPermissions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app := Handler(lib, nil, accounts, progress, nil, nil, nil, nil)
+	lists, err := catalog.NewReadLists(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := Handler(lib, nil, accounts, progress, lists, nil, nil, nil)
 	request := func(method, path, body, session string, want int) {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))

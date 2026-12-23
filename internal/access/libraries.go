@@ -30,11 +30,11 @@ func readPermissions(db *sql.DB, user int64) (map[string]bool, error) {
 	return permissions, rows.Err()
 }
 
-const readerQuery = "SELECT id,email,download,disabled FROM users WHERE admin=0"
+const readerQuery = "SELECT id,email,download,disabled,jpeg FROM users LEFT JOIN user_avatars ON user_id=id WHERE admin=0"
 
 func (a *Accounts) Reader(id int64) (User, error) {
 	var u User
-	err := a.db.QueryRow(readerQuery+" AND id=?", id).Scan(&u.ID, &u.Email, &u.Download, &u.Disabled)
+	err := a.db.QueryRow(readerQuery+" AND id=?", id).Scan(&u.ID, &u.Email, &u.Download, &u.Disabled, &u.Avatar)
 	if err == nil {
 		u.Permissions, err = a.permissions(id)
 	}
@@ -49,7 +49,7 @@ func (a *Accounts) Readers() ([]User, error) {
 	var users = []User{}
 	for rows.Next() {
 		var user User
-		if err := rows.Scan(&user.ID, &user.Email, &user.Download, &user.Disabled); err != nil {
+		if err := rows.Scan(&user.ID, &user.Email, &user.Download, &user.Disabled, &user.Avatar); err != nil {
 			rows.Close()
 			return nil, err
 		}

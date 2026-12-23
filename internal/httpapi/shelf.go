@@ -239,10 +239,6 @@ func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags) {
 				}
 				var exclude int64
 				if query.Has("excludeList") {
-					if !currentUser(r).Admin {
-						http.Error(w, "需要管理员权限", 403)
-						return
-					}
 					exclude, err = strconv.ParseInt(query.Get("excludeList"), 10, 64)
 					if err != nil || exclude < 1 {
 						http.Error(w, "无效书单", 400)

@@ -10,11 +10,11 @@ import (
 
 func registerGroupSearch(mux routes, lib *catalog.Library, lists *catalog.ReadLists, collections *catalog.Collections, tags *catalog.Tags) {
 	mux.HandleFunc("GET /api/search/{kind}", func(w http.ResponseWriter, r *http.Request) {
-		search := lists.SearchNames
+		search := collections.SearchNames
 		switch r.PathValue("kind") {
 		case "collections":
-			search = collections.SearchNames
 		case "readlists":
+			search = lists.ForUser(currentUser(r).ID).SearchNames
 		default:
 			http.NotFound(w, r)
 			return
