@@ -6,6 +6,17 @@
 
 支持 CBZ、ZIP、CBR、RAR、PDF 和 EPUB。网页和 API 由同一个 Go 服务提供，数据存入 SQLite。
 
+## 界面预览
+
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="screenshots/01-library.jpg">
+  <img src="screenshots/preview.webp" alt="漫仓界面轮播：全部书库、漫画详情、双页阅读、系列合集、书库设置和服务器看板" width="100%">
+</picture>
+
+查看原图：[全部书库](screenshots/01-library.jpg) · [漫画详情](screenshots/02-detail.jpg) · [双页阅读](screenshots/03-reader.jpg) · [系列合集](screenshots/04-collections.jpg) · [书库设置](screenshots/05-settings.jpg) · [服务器看板](screenshots/06-dashboard.jpg)
+
+<sub>示例漫画：《小辣椒与萝卜头》 · David Revoy · 中文翻译：Ran Zhuang · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [素材与完整署名](screenshots/CREDITS.md)</sub>
+
 ## 写在前面
 **ps.建议用ai搓一个爬虫来定时下载漫画并调用本项目的写入tag标签和元数据，体验更佳**
 
