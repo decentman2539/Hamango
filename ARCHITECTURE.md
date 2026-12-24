@@ -96,6 +96,7 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `web/src/ReadBadge.vue`、`readStatus.ts` | 封面已读角标、读取进度、等待进度写入 | 书架和首页由 catalog 在列表中返回当前账号的完成状态，详情以 overview=1 一并获取当前用户进度和下载权限 |
 | `web/src/MetadataValues.vue`、`BookTagEditor.vue` | 系列多值字段与卷册标签输入、逐项增删 | SeriesMetadata 保存题材和别名。BookTags 展示全部筛选链接，BookTagEditor 通过 bookEdits 仅提交标签差量 |
 | `internal/httpapi/openapi*.go`、`web/docs.html`、`web/src/docs.ts`、`web/src/ApiDocs.vue` | 原生接口的权限、参数、示例和响应说明 | 账号层公开 `GET /api/docs` 和 `GET /api/openapi.json`。独立入口不启动主应用和会话加载，和密钥页共用 ApiDocs。Go 生成与账号和主机无关的 OpenAPI，路由测试核对两层注册的方法和路径。Vue 在本地检索并按当前站点生成示例。 |
+| `internal/httpapi/opds.go`、`opds_groups.go`、`opds_atom.go`、`opds_search.go` | OPDS 1.2（Atom、OpenSearch、PSE）及 2.0（JSON、分组搜索） | 两版目录共用 catalog 查询、书库范围、书单权限和分页；api_keys.go 对目录及相关资源接受邮箱和设备密钥。PSE 通过 server.go 复用页校验与 reader.PNGPage，PDF 直接走 archive 的 JPEG 渲染；原文件仍单独鉴权。 |
 | `web/src/ApiKeys.vue`、`KeyHistory.vue`、`CopyButton.vue`、`internal/httpapi/api_keys.go` | 设备密钥和客户端连接地址 | 登录会话管理当前账号密钥，access 验证散列。httpapi 在密钥认证成功后传递账号与密钥编号。observability 在 HTTP 请求结束时按模板批量记录，按账号和时间查询，支持撤销后回查。KeyHistory 复用 activityTime.ts 计算日期区间。通用复制按钮处理公开地址和示例。一次性密钥只保留在当前页面的创建结果中 |
 | `internal/httpapi/book_navigation.go`、`shelf.go` | 正文页、同卷版本、书架与阅读历史的分页输出 | 调用 catalog 的 BodyPages、Editions、Shelf 和 ReadingCards。版本和推荐复用可读范围内的聚簇，元数据展开仅批量查当页标签。按路径查询由 shelfSelection 从 volume_identity 的库号和路径索引查在线书架，标签仅筛选命中卷册。HTTP 逐卷核对查询时的路径与 Library.Lookup。 |
 | `web/src/Users.vue`、`ReaderLibrarySelect.vue`、`internal/access/libraries.go` | 读者书库权限与可搜索的多选下拉框 | Users 计算授权差量，经 httpapi 的 PATCH 一次提交。access 在单次事务中验证读者和每个库号并写入。管理员固定拥有全部权限。 |

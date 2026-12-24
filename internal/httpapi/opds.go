@@ -3,7 +3,9 @@ package httpapi
 import (
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strconv"
+	"strings"
 
 	"hamango/internal/access"
 	"hamango/internal/archive"
@@ -15,31 +17,53 @@ const opdsType = "application/opds+json"
 const opdsRoot = "/opds/v2/catalog"
 
 type opdsLink struct {
-	Href      string `json:"href"`
-	Type      string `json:"type"`
-	Rel       string `json:"rel,omitempty"`
-	Title     string `json:"title,omitempty"`
-	Templated bool   `json:"templated,omitempty"`
+	Href       string `json:"href"`
+	Type       string `json:"type"`
+	Rel        string `json:"rel,omitempty"`
+	Title      string `json:"title,omitempty"`
+	Templated  bool   `json:"templated,omitempty"`
+	navigation bool
+}
+type publicationMetadata struct {
+	Title         string `json:"title"`
+	Identifier    string `json:"identifier"`
+	NumberOfPages int    `json:"numberOfPages"`
+	Author        string `json:"author,omitempty"`
+	Description   string `json:"description,omitempty"`
 }
 type publication struct {
-	Metadata map[string]any `json:"metadata"`
-	Links    []opdsLink     `json:"links"`
-	Images   []opdsLink     `json:"images"`
+	Metadata   publicationMetadata `json:"metadata"`
+	modified   string
+	streamID   string
+	streamType string
+	Links      []opdsLink `json:"links"`
+	Images     []opdsLink `json:"images"`
+}
+
+// A PSE template advertises one image format for the entire volume.
+func pseMediaType(book catalog.Book) string {
+	switch {
+	case book.Pages <= 0, strings.EqualFold(filepath.Ext(book.Source), ".epub"):
+		return ""
+	case archive.IsPDF(book.Source):
+		return "image/jpeg"
+	default:
+		return "image/png"
+	}
 }
 
 func opdsBook(book catalog.Book, download bool) publication {
 	base := "/api/books/" + book.ID
 	pub := publication{
-		Metadata: map[string]any{"title": book.Title, "identifier": "urn:hamango:book:" + book.ID, "numberOfPages": book.Pages},
+		Metadata: publicationMetadata{
+			Title: book.Title, Identifier: "urn:hamango:book:" + book.ID,
+			NumberOfPages: book.Pages, Author: book.Writer, Description: book.Summary,
+		},
+		modified: book.Modified,
 		Links:    []opdsLink{{Href: "/#/book/" + book.ID, Type: "text/html", Rel: "alternate"}},
 		Images:   []opdsLink{{Href: base + "/cover", Type: "image/jpeg"}},
 	}
-	if book.Writer != "" {
-		pub.Metadata["author"] = book.Writer
-	}
-	if book.Summary != "" {
-		pub.Metadata["description"] = book.Summary
-	}
+	pub.streamID, pub.streamType = book.ID, pseMediaType(book)
 	if download {
 		pub.Links = append(pub.Links, opdsLink{Href: base + "/file", Type: archive.BookMediaType(book.Source), Rel: "http://opds-spec.org/acquisition"})
 	}
@@ -62,7 +86,18 @@ func opdsSeriesLink(series catalog.SeriesRef) opdsLink {
 
 const size = 24
 
-func writeOPDSPage(w http.ResponseWriter, r *http.Request, title, term string, page, total int, feed map[string]any, extra []opdsLink) {
+type opdsEntries struct {
+	navigation   []opdsLink
+	publications []publication
+}
+
+// The same query and access checks serve both catalog representations.
+func registerOPDSFeed(mux routes, path string, handler http.HandlerFunc) {
+	mux.HandleFunc("GET "+path, handler)
+	mux.HandleFunc("GET "+atomPath(path), handler)
+}
+
+func writeOPDSPage(w http.ResponseWriter, r *http.Request, title, term string, page, total int, entries opdsEntries, extra []opdsLink) {
 	path := r.URL.EscapedPath()
 	links := []opdsLink{opdsPageLink(path, term, page, "self"), {Href: opdsRoot, Type: opdsType, Rel: "start"}, opdsSearchLink}
 	links = append(links, extra...)
@@ -72,14 +107,24 @@ func writeOPDSPage(w http.ResponseWriter, r *http.Request, title, term string, p
 	if page*size < total {
 		links = append(links, opdsPageLink(path, term, page+1, "next"))
 	}
-	feed["links"] = links
+	if isAtomRequest(r) {
+		writeAtom(w, title, links, entries)
+		return
+	}
+	feed := map[string]any{"links": links}
+	if entries.navigation != nil {
+		feed["navigation"] = entries.navigation
+	} else {
+		feed["publications"] = entries.publications
+	}
 	feed["metadata"] = map[string]any{"title": title, "numberOfItems": total, "itemsPerPage": size, "currentPage": page}
 	w.Header().Set("Content-Type", opdsType)
 	encodeJSON(w, feed)
 }
 
 func registerOPDS(mux routes, lib *catalog.Library, store *catalog.Tags) {
-	mux.HandleFunc("GET "+opdsRoot, func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET "+atomSearch, writeOpenSearch)
+	registerOPDSFeed(mux, opdsRoot, func(w http.ResponseWriter, r *http.Request) {
 		sources, err := lib.Sources()
 		if err != nil {
 			obs.Fail(w, err, "无法读取书库", 500)
@@ -91,14 +136,20 @@ func registerOPDS(mux routes, lib *catalog.Library, store *catalog.Tags) {
 				navigation = append(navigation, opdsLink{Href: "/opds/v2/libraries/" + source.ID, Title: source.Name, Type: opdsType})
 			}
 		}
+		links := []opdsLink{{Href: opdsRoot, Rel: "self", Type: opdsType}, opdsSearchLink}
+		if isAtomRequest(r) {
+			links = append(links, opdsLink{Href: opdsRoot, Rel: "start"})
+			writeAtom(w, "Hamango", links, opdsEntries{navigation: navigation})
+			return
+		}
 		w.Header().Set("Content-Type", opdsType)
-		encodeJSON(w, map[string]any{"metadata": map[string]string{"title": "Hamango"}, "links": []opdsLink{{Href: opdsRoot, Rel: "self", Type: opdsType}, opdsSearchLink}, "navigation": navigation})
+		encodeJSON(w, map[string]any{"metadata": map[string]string{"title": "Hamango"}, "links": links, "navigation": navigation})
 	})
 	feedHandler := func(browse bool) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
 			term := r.URL.Query().Get("query")
 			title := "卷册"
-			if r.URL.Path == "/opds/v2/search" {
+			if r.PathValue("id") == "" {
 				title = "搜索结果"
 			}
 			sources, err := readableSources(lib, currentUser(r))
@@ -118,7 +169,7 @@ func registerOPDS(mux routes, lib *catalog.Library, store *catalog.Tags) {
 			}
 			user := currentUser(r)
 			var total int
-			feed := map[string]any{}
+			var feed opdsEntries
 
 			if browse {
 				series, err := store.SeriesPage(r.Context(), libraries, term, size, (page-1)*size)
@@ -133,7 +184,7 @@ func registerOPDS(mux routes, lib *catalog.Library, store *catalog.Tags) {
 				}
 				title = "系列"
 				total = series.Total
-				feed["navigation"] = nav
+				feed.navigation = nav
 			} else {
 				series := r.PathValue("series")
 				if series != "" {
@@ -145,7 +196,7 @@ func registerOPDS(mux routes, lib *catalog.Library, store *catalog.Tags) {
 					return
 				}
 				total = shelf.Total
-				feed["publications"] = shelfPublications(lib, shelf, user)
+				feed.publications = shelfPublications(lib, shelf, user)
 			}
 			var extra []opdsLink
 			if !browse && r.PathValue("series") == "" && r.PathValue("id") != "" {
@@ -155,10 +206,10 @@ func registerOPDS(mux routes, lib *catalog.Library, store *catalog.Tags) {
 		}
 	}
 	publications := feedHandler(false)
-	mux.HandleFunc("GET /opds/v2/libraries/{id}/browse", feedHandler(true))
-	mux.HandleFunc("GET /opds/v2/libraries/{id}/series/{series}", publications)
-	mux.HandleFunc("GET /opds/v2/libraries/{id}", publications)
-	mux.HandleFunc("GET /opds/v2/search", publications)
+	registerOPDSFeed(mux, "/opds/v2/libraries/{id}/browse", feedHandler(true))
+	registerOPDSFeed(mux, "/opds/v2/libraries/{id}/series/{series}", publications)
+	registerOPDSFeed(mux, "/opds/v2/libraries/{id}", publications)
+	registerOPDSFeed(mux, "/opds/v2/search", publications)
 }
 
 func shelfPublications(lib *catalog.Library, shelf catalog.ShelfPage, user access.User) []publication {

@@ -6,7 +6,6 @@ import CopyButton from './CopyButton.vue'
 import {user} from './session'
 import LoadingIndicator from './LoadingIndicator.vue'
 import {nextTick,onMounted,ref} from 'vue'
-const catalogURL = location.origin + '/opds/v2/catalog'
 const syncURL = location.origin + '/koreader'
 const serverURL = location.origin
 const nameInput = ref<HTMLInputElement>()
@@ -29,7 +28,8 @@ async function copySecret() {
   }
 }
 const connections = [
-  {name:'OPDS 2.0', url:catalogURL, help:'用户名填账号邮箱，密码填 API 密钥'},
+  {name:'OPDS 1.2', url:serverURL + '/opds/v1.2/catalog', catalog:true, help:'适合传统阅读器，支持 PSE 的客户端可逐页阅读。用户名填账号邮箱，密码填 API 密钥。'},
+  {name:'OPDS 2.0', url:serverURL + '/opds/v2/catalog', catalog:true, help:'适合支持 JSON 目录的阅读器。用户名填账号邮箱，密码填 API 密钥。'},
   {name:'KOReader', url:syncURL, help:'进度同步的自定义服务器填此地址，用户名填 API 密钥，密码填任意非空值。每台设备单独用一枚密钥，切换前先同步。连续滚动时同步的是屏幕顶部的页码。'},
   {name:'Mihon', url:serverURL, help:'在 Komga 扩展中填写服务地址和 API 密钥。仅配置图源时，阅读进度保存在 Mihon 本机。'}
 ]
@@ -179,7 +179,7 @@ onMounted(load)
           <dt>{{item.name}}</dt>
           <dd>
             <div class="address">
-              <a v-if="item.url===catalogURL" :href="catalogURL">{{item.url}}</a><code v-else>{{item.url}}</code>
+              <a v-if="item.catalog" :href="item.url">{{item.url}}</a><code v-else>{{item.url}}</code>
               <CopyButton :text="item.url" :label="'复制 '+item.name+' 地址'" compact/>
             </div>
             <small>{{item.help}}</small>

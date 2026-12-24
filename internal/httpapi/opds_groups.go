@@ -10,8 +10,8 @@ import (
 
 func groupLinks() []opdsLink {
 	return []opdsLink{
-		{Href: "/opds/v2/libraries/collections", Title: "系列合集", Type: opdsType, Rel: "subsection"},
-		{Href: "/opds/v2/libraries/readlists", Title: "阅读列表", Type: opdsType, Rel: "subsection"},
+		{Href: "/opds/v2/libraries/collections", Title: "系列合集", Type: opdsType, Rel: "subsection", navigation: true},
+		{Href: "/opds/v2/libraries/readlists", Title: "阅读列表", Type: opdsType, Rel: "subsection", navigation: true},
 	}
 }
 
@@ -28,7 +28,7 @@ func registerOPDSGroups(mux routes, lib *catalog.Library, lists *catalog.ReadLis
 			title := category.Title
 			total := 0
 			nav := []opdsLink{}
-			feed := map[string]any{}
+			var feed opdsEntries
 			var groupID int64
 			if raw := r.PathValue("group"); raw != "" {
 				var err error
@@ -41,7 +41,7 @@ func registerOPDSGroups(mux routes, lib *catalog.Library, lists *catalog.ReadLis
 			user := currentUser(r)
 			found := false
 			addGroup := func(id int64, name string) {
-				nav = append(nav, opdsLink{Title: name, Href: "/opds/v2/" + kind + "/" + strconv.FormatInt(id, 10), Type: opdsType, Rel: "subsection"})
+				nav = append(nav, opdsLink{Title: name, Href: "/opds/v2/" + kind + "/" + strconv.FormatInt(id, 10), Type: opdsType, Rel: "subsection", navigation: kind == "collections"})
 			}
 			if kind == "collections" {
 				rows, err := visibleCollections(collections, lib, user.CanRead, groupID)
@@ -57,7 +57,7 @@ func registerOPDSGroups(mux routes, lib *catalog.Library, lists *catalog.ReadLis
 					found = true
 					title = row.Name
 					total = len(row.Series)
-					feed["navigation"] = collectionSeriesPage(row.Series, offset)
+					feed.navigation = collectionSeriesPage(row.Series, offset)
 					break
 				}
 			} else {
@@ -89,7 +89,7 @@ func registerOPDSGroups(mux routes, lib *catalog.Library, lists *catalog.ReadLis
 							books = append(books, opdsBook(book, user.Download))
 						}
 					}
-					feed["publications"] = books
+					feed.publications = books
 					break
 				}
 			}
@@ -99,12 +99,12 @@ func registerOPDSGroups(mux routes, lib *catalog.Library, lists *catalog.ReadLis
 			}
 			if groupID == 0 {
 				total = len(nav)
-				feed["navigation"] = nav[min(offset, total):min(offset+size, total)]
+				feed.navigation = nav[min(offset, total):min(offset+size, total)]
 			}
 			writeOPDSPage(w, r, title, "", page, total, feed, nil)
 		}
-		mux.HandleFunc("GET "+category.Href, handler)
-		mux.HandleFunc("GET /opds/v2/"+kind+"/{group}", handler)
+		registerOPDSFeed(mux, category.Href, handler)
+		registerOPDSFeed(mux, "/opds/v2/"+kind+"/{group}", handler)
 	}
 }
 

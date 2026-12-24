@@ -685,16 +685,30 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 	})
 	servePage := func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))
-		n, err := strconv.Atoi(r.PathValue("page"))
+		index := r.PathValue("page")
+		query := r.URL.Query()
+		streamType := ""
+		if zeroBased := r.PathValue("pageNumber"); zeroBased != "" {
+			// OPDS-PSE uses zero-based indexes and a fixed representation.
+			streamType = pseMediaType(book)
+			if streamType == "" {
+				http.NotFound(w, r)
+				return
+			}
+			index, query = zeroBased, nil
+		}
+		n, err := strconv.Atoi(index)
+		if streamType != "" {
+			n++
+		}
 		if !ok || !currentUser(r).CanRead(book.LibraryID) || err != nil || n < 1 || n > book.Pages {
 			http.NotFound(w, r)
 			return
 		}
-		query := r.URL.Query()
 		warm := query.Get("warm") == "1"
 		strip := query.Get("thumbnail") == "strip"
 		thumbnail := warm || strip || query.Get("thumbnail") == "1"
-		convertPNG := !thumbnail && query.Get("convert") == "png"
+		convertPNG := streamType == "image/png" || (!thumbnail && query.Get("convert") == "png")
 		obs.Note(r.Context(), slog.String("book_id", book.ID), slog.String("library_id", book.LibraryID), slog.Int("page", n))
 		ext := strings.ToLower(filepath.Ext(book.Path))
 		if thumbnail {
@@ -852,6 +866,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 		}
 	}
 	mux.HandleFunc("GET /api/books/{id}/pages/{page}", servePage)
+	mux.HandleFunc("GET "+atomPrefix+"books/{id}/pages/{pageNumber}", servePage)
 	registerMihonPages(mux, lib, servePage)
 	mux.HandleFunc("GET /api/books/{id}/file", func(w http.ResponseWriter, r *http.Request) {
 		book, ok := lib.Lookup(r.PathValue("id"))

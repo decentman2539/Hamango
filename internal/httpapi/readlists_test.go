@@ -106,12 +106,12 @@ func TestPersonalReadLists(t *testing.T) {
 	}
 	const item = base + "/43"
 	for _, who := range []int{0, 2} {
-		for _, path := range []string{base, base + "/summaries", "/api/search/readlists?q=PrivateList&page=1", "/opds/v2/libraries/readlists", "/opds/v2/search?query=Private", "/api/v1/readlists", "/api/books?readList=43", item + "/members?page=1"} {
+		for _, path := range []string{base, base + "/summaries", "/api/search/readlists?q=PrivateList&page=1", "/opds/v2/libraries/readlists", "/opds/v1.2/libraries/readlists", "/opds/v2/search?query=Private", "/api/v1/readlists", "/api/books?readList=43", item + "/members?page=1"} {
 			if body := call(who, "GET", path, "", 200); strings.Contains(body, "PrivateList") || strings.Contains(body, book) {
 				t.Errorf("private data at %s: %s", path, body)
 			}
 		}
-		for _, path := range []string{item + "/cbl", item + "/navigation/" + book, "/opds/v2/readlists/43", "/api/v1/readlists/43/books"} {
+		for _, path := range []string{item + "/cbl", item + "/navigation/" + book, "/opds/v2/readlists/43", "/opds/v1.2/readlists/43", "/api/v1/readlists/43/books"} {
 			call(who, "GET", path, "", 404)
 		}
 		if body := call(who, "GET", "/api/books?excludeList=43", "", 200); !strings.Contains(body, book) {
@@ -127,6 +127,7 @@ func TestPersonalReadLists(t *testing.T) {
 		call(who, "GET", item+"/cbl", "", 200)
 		call(who, "GET", item+"/navigation/"+book, "", 200)
 		call(who, "GET", "/opds/v2/readlists/43", "", 200)
+		call(who, "GET", "/opds/v1.2/readlists/43", "", 200)
 		call(who, "GET", "/api/v1/readlists/43/books", "", 200)
 		call(who, "PATCH", item+"?revision=2", `{"name":"wrong"}`, 404)
 		call(who, "DELETE", item+"?revision=2", "", 404)

@@ -44,7 +44,7 @@ func opdsCredentialRequest(r *http.Request) bool {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		return false
 	}
-	if strings.HasPrefix(r.URL.Path, "/opds/v2/") {
+	if strings.HasPrefix(r.URL.Path, "/opds/v2/") || isAtomRequest(r) {
 		return true
 	}
 	path, ok := strings.CutPrefix(r.URL.Path, "/api/books/")

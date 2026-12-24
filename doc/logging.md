@@ -53,6 +53,8 @@ journalctl --user -u hamango.service --since '1 hour ago' -o cat |
 
 我的书单按 `/api/readlists`、`/api/readlists/summaries`、`/api/readlists/{id}`、`/api/readlists/{id}/members` 等静态模板定位。创建、追加成功为 200，设置、排序和删除成功为 204。400 检查成员是否可读或参数是否有效，401 检查凭证，修改时 404 表示书单不存在或非本人创建，409 需重新读取版本。读取不可见书单的摘要或成员只返回空结果。慢请求、取消和内部错误沿用 HTTP 汇总、耗时与请求号，不记录书单名、成员、CBL 内容或请求正文。
 
+排查 OPDS 1.2 时，按模板查 `GET /opds/v1.2/catalog`、`GET /opds/v1.2/opensearch.xml` 和 `GET /opds/v1.2/search`。401 核对邮箱与设备密钥。逐页查 `GET /opds/v1.2/books/{id}/pages/{pageNumber}`：请求从 0 开始，日志 page 仍是从 1 开始的原页号。404 核对书库授权、页号和格式；422 检查图片能否转为 PNG。按 `page.summary` 的 variant=png（归档）或 original（PDF）核对延迟、缓存、失败与取消。下载 403 查 `GET /api/books/{id}/file` 的下载权限。不要记录凭据、原始地址、搜索词和书名。
+
 KOReader 回到旧位置时，按时间核对 `PUT /koreader/syncs/progress` 与 `GET /koreader/syncs/progress/{hash}` 的状态和耗时。debug 的 `http.request` 带 `sync_replay=true` 表示识别出重复上报：返回当前进度，不刷新阅读时间。进程重启、记录淘汰或客户端变更位置后不保证命中。401 核对设备密钥，404/409 核对授权库中是否没有匹配文件或存在多个副本。不要打印文件标识、设备、位置、密钥或请求正文。
 
 ZIP/CBZ 检出 RAR 签名时在线读取标 `archive_format=rar`，结合 `scan.file_error` 和请求结果区分兼容读取与损坏。示例：`jq -c 'select(.msg=="library.concurrency" or .preview_wait_ms>100 or .archive_format=="rar")'`。
