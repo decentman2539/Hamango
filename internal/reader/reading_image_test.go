@@ -34,6 +34,13 @@ func TestSmallReadingPageSkipsBusyRenderer(t *testing.T) {
 	}
 }
 
+func pngChunk(kind string, payload []byte) []byte {
+	buf := binary.BigEndian.AppendUint32(nil, uint32(len(payload)))
+	buf = append(buf, kind...)
+	buf = append(buf, payload...)
+	return binary.BigEndian.AppendUint32(buf, crc32.ChecksumIEEE(buf[4:]))
+}
+
 func TestReadingPNGWithLongMetadata(t *testing.T) {
 	img := image.NewGray(image.Rect(0, 0, 1600, 2000))
 	rand.New(rand.NewSource(77)).Read(img.Pix)
@@ -41,14 +48,8 @@ func TestReadingPNGWithLongMetadata(t *testing.T) {
 	if err := png.Encode(&src, img); err != nil {
 		t.Fatal(err)
 	}
-	chunk := func(kind string, payload []byte) []byte {
-		buf := binary.BigEndian.AppendUint32(nil, uint32(len(payload)))
-		buf = append(buf, kind...)
-		buf = append(buf, payload...)
-		return binary.BigEndian.AppendUint32(buf, crc32.ChecksumIEEE(buf[4:]))
-	}
 	text := func(n int) []byte {
-		return chunk("iTXt", append([]byte("Description\x00\x00\x00\x00\x00"), bytes.Repeat([]byte("a"), n)...))
+		return pngChunk("iTXt", append([]byte("Description\x00\x00\x00\x00\x00"), bytes.Repeat([]byte("a"), n)...))
 	}
 	path := filepath.Join(t.TempDir(), "scan.cbz")
 	f, err := os.Create(path)
@@ -56,7 +57,7 @@ func TestReadingPNGWithLongMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	z := zip.NewWriter(f)
-	for i, extra := range [][]byte{nil, chunk("acTL", []byte{0, 0, 0, 2, 0, 0, 0, 0}), chunk("tRNS", []byte{0, 0}), text(65536)} {
+	for i, extra := range [][]byte{nil, pngChunk("acTL", []byte{0, 0, 0, 2, 0, 0, 0, 0}), pngChunk("tRNS", []byte{0, 0}), text(65536)} {
 		w, err := z.CreateHeader(&zip.FileHeader{Name: fmt.Sprintf("%d.png", i+1), Method: zip.Store})
 		if err != nil {
 			t.Fatal(err)

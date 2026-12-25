@@ -31,6 +31,9 @@ func DecodeWebP(r io.Reader, width, height int, opts DecodeOptions) (image.Image
 		return nil, err
 	}
 	if string(header[12:16]) != "VP8X" || header[20]&2 == 0 {
+		if opts.Profile != nil && string(header[12:16]) == "VP8X" && header[20]&0x20 != 0 {
+			br = opts.Profile.webPHeader(br)
+		}
 		return decodeWebPStill(br, width, height, opts)
 	}
 	header, err = br.Peek(30)

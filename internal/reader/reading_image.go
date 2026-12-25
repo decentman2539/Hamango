@@ -1,10 +1,8 @@
 package reader
 
 import (
-	"bufio"
 	"context"
 	"database/sql"
-	"encoding/binary"
 	"errors"
 	"image/png"
 	"log/slog"
@@ -161,38 +159,6 @@ func readingSize(w, h int) (int, int) {
 		return 0, 0
 	}
 	return width, height
-}
-
-// A valid APNG must declare acTL before IDAT. Scanners often insert more
-// than 4 KiB of text first. Grow only for those headers and replay the
-// buffered bytes to the decoder without opening the archive again.
-func stillPNG(r *bufio.Reader) *bufio.Reader {
-	const limit = 64 << 10
-	header, err := r.Peek(33)
-	if err != nil || (!archive.CanEncodeWebP && (header[25] == 4 || header[25] == 6)) {
-		return nil
-	}
-	for offset := 33; offset <= limit-8; {
-		if offset+8 > r.Size() {
-			r = bufio.NewReaderSize(r, limit)
-		}
-		header, err = r.Peek(offset + 8)
-		if err != nil {
-			return nil
-		}
-		switch string(header[offset+4:]) {
-		case "IDAT":
-			return r
-		case "acTL", "tRNS":
-			return nil
-		}
-		n := binary.BigEndian.Uint32(header[offset:])
-		if n > limit {
-			return nil
-		}
-		offset += int(n) + 12
-	}
-	return nil
 }
 
 type readingEntry struct {

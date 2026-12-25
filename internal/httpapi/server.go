@@ -733,7 +733,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 				mode = "warm"
 			}
 		case convertPNG:
-			variant, mode = "-png-v1", "png"
+			variant, mode = "-png-v2", "png"
 		}
 		obs.Note(r.Context(), slog.String("variant", mode))
 		var stamp string
@@ -926,7 +926,7 @@ func serveImage(w http.ResponseWriter, r *http.Request, data []byte, validator s
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
 
-const readingVariant = "-reading-v4"
+const readingVariant = "-reading-v5"
 
 func writeReaderChange(w http.ResponseWriter, err error) {
 	switch {

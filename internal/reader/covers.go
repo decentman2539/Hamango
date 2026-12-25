@@ -47,9 +47,9 @@ func (c *Covers) SelectPage(id string, page, total int) error {
 
 func coverVersion(path, version string) string {
 	if strings.EqualFold(filepath.Ext(path), ".epub") {
-		return "epub-cover-3:" + version
+		return "epub-cover-4:" + version
 	}
-	return "cover-11:" + version
+	return "cover-12:" + version
 }
 
 // Series artwork is independent of any one volume. Cache it by content.
@@ -88,7 +88,7 @@ func (c *Covers) cardImage(ctx context.Context, cover []byte, priority renderPri
 			return nil, err
 		}
 		defer c.budget.releaseDecode(reserve)
-		var profile archive.JPEGProfile
+		var profile archive.ColorProfile
 		opts := archive.DecodeOptions{Size: uint64(len(cover)), Profile: &profile}
 		opts.JPEGOrientation(bytes.NewReader(cover))
 		data, err := archive.TranscodeJPEG(bytes.NewReader(cover), cfg, w, h, 82, opts)
@@ -107,7 +107,7 @@ func (c *Covers) cardImage(ctx context.Context, cover []byte, priority renderPri
 		if err != nil {
 			obs.Event(ctx, "image.card_fallback", started, err)
 		}
-		data = profile.Apply(data)
+		data = profile.JPEG(data)
 		if err != nil || len(data) >= len(cover) {
 			data = []byte{}
 		}
@@ -414,23 +414,16 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 	}
 	buffered := bufio.NewReader(pageInput{ctx, stream})
 	stage = "header"
-	var profile archive.JPEGProfile
+	var profile archive.ColorProfile
 	opts.Profile = &profile
 	config, format, orientation, reopen, err := opts.ImageHeader(buffered)
 	if err != nil {
 		stream.Close()
 		return nil, err
 	}
-	if reading && format != "jpeg" {
-		if format != "png" || reopen {
-			stream.Close()
-			return nil, nil
-		}
-		if buffered = stillPNG(buffered); buffered == nil {
-			stage = "png_original"
-			stream.Close()
-			return nil, nil
-		}
+	if reading && format != "jpeg" && (format != "png" || reopen) {
+		stream.Close()
+		return nil, nil
 	}
 	limit := archive.MaxThumbnailPixels
 	if scaledLimit > archive.MaxThumbnailPixels {
@@ -455,6 +448,15 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 			return nil, err
 		}
 		pixels = pageInput{ctx, stream}
+	}
+	if format == "png" {
+		var still bool
+		pixels, still = profile.PNGHeader(bufio.NewReader(pixels))
+		if reading && !still {
+			stage = "png_original"
+			stream.Close()
+			return nil, nil
+		}
 	}
 	// JPEG and PNG reserve inside the codec once the decode path is known.
 	// The other decoders may keep an entire frame and the encoded input.
@@ -501,11 +503,11 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 	decodeStart := time.Now()
 	switch format {
 	case "avif":
-		source, err = archive.DecodeAVIF(pixels, w, h, size, b.avifThreads(priority, config.Width*config.Height))
+		source, err = opts.DecodeAVIF(pixels, w, h, b.avifThreads(priority, config.Width*config.Height))
 	case "webp":
 		source, err = archive.DecodeWebP(pixels, w, h, opts)
 	case "jpeg", "png":
-		if reading && format == "jpeg" && orientation == 1 {
+		if reading && format == "jpeg" && orientation == 1 && !profile.Gray() {
 			if size >= minReadingBytes {
 				opts.MaxJPEGBytes = readingByteLimit(size)
 			}
@@ -538,7 +540,7 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 		return nil, err
 	}
 	if encoded != nil {
-		return profile.Apply(encoded), nil
+		return profile.JPEG(encoded), nil
 	}
 	stage = "resize"
 	bounds := source.Bounds()
@@ -547,6 +549,15 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 		target = imaging.Resize(source, w, h, imaging.Box)
 	}
 	target = orientCover(target, orientation)
+	if profile.NeedsConversion(target, reading && format == "png" && size >= largeReadingBytes && archive.CanEncodeWebP) {
+		img := straightPixels(target, false)
+		if profile.Convert(img) {
+			target = img
+		} else if reading {
+			stage = "color_original"
+			return nil, ctx.Err()
+		}
+	}
 	if thumb.strip {
 		target = stripThumbnail(target)
 	}
@@ -565,7 +576,7 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 		} else {
 			stage = "encode_preview"
 			*firstPreview, err = archive.EncodeJPEG(full, quality)
-			*firstPreview = profile.Apply(*firstPreview)
+			*firstPreview = profile.JPEG(*firstPreview)
 			if err != nil {
 				return nil, err
 			}
@@ -596,7 +607,7 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 	stage = "encode_jpeg"
 	start := time.Now()
 	data, err = archive.EncodeJPEG(target, quality)
-	data = profile.Apply(data)
+	data = profile.JPEG(data)
 	encode = time.Since(start)
 	return data, err
 }

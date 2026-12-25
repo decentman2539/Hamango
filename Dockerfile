@@ -7,7 +7,7 @@ COPY web/ ./
 RUN npm run build
 
 FROM golang:1.26-trixie AS backend
-RUN apt-get update && apt-get install -y --no-install-recommends libavif-dev libwebp-dev libjpeg62-turbo-dev curl make && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends libavif-dev libwebp-dev libjpeg62-turbo-dev liblcms2-dev curl make && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY scripts/native-go.sh ./scripts/
 COPY internal/archive/png ./internal/archive/png
@@ -25,7 +25,7 @@ RUN test "$VERSION" = "$(cat VERSION)" && test -n "$REVISION" && CGO_ENABLED=1 s
 FROM ${RUNTIME_IMAGE} AS runtime
 ARG RUNTIME_APT_MIRROR
 RUN set -eu; \
-    set -- curl poppler-utils libavif16 libwebp7 libjpeg62-turbo; \
+    set -- curl poppler-utils libavif16 libwebp7 libjpeg62-turbo liblcms2-2; \
     sources=/etc/apt/sources.list.d/debian.sources; \
     if [ -n "${RUNTIME_APT_MIRROR:-}" ]; then \
         sed -i.orig "s|^URIs: http://deb.debian.org/|URIs: $RUNTIME_APT_MIRROR/|" "$sources"; \

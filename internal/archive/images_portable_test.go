@@ -19,7 +19,7 @@ func TestPortableAVIFReadLimit(t *testing.T) {
 	}
 	for _, size := range []uint64{uint64(len(data)), 0} {
 		input := &measuredPage{Reader: bytes.NewReader(data)}
-		_, err := DecodeAVIF(input, 80, 40, size, 1)
+		_, err := (DecodeOptions{Size: size}).DecodeAVIF(input, 80, 40, 1)
 		if err == nil || input.bytes > MaxEncodedImageBytes+1 || (size > 0 && input.bytes != 0) {
 			t.Errorf("size %d: read %d bytes: %v", size, input.bytes, err)
 		}

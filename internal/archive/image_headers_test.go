@@ -64,7 +64,7 @@ func TestJPEGProfileSegments(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			page := bytes.Join([][]byte{raw[:2], bytes.Join(tc.parts, nil), raw[2:]}, nil)
-			var profile JPEGProfile
+			var profile ColorProfile
 			opts := DecodeOptions{Profile: &profile}
 			_, _, orientation, reopen, err := opts.ImageHeader(bufio.NewReader(bytes.NewReader(page)))
 			if reopen && orientation == 0 {
@@ -75,9 +75,9 @@ func TestJPEGProfileSegments(t *testing.T) {
 			}
 			want := raw
 			if tc.keep {
-				want = bytes.Join([][]byte{raw[:2], first, last, raw[2:]}, nil)
+				want = bytes.Join([][]byte{raw[:2], part(1, 2, rgb[:65519]), part(2, 2, rgb[65519:]), raw[2:]}, nil)
 			}
-			if !bytes.Equal(profile.Apply(raw), want) {
+			if !bytes.Equal(profile.JPEG(raw), want) {
 				t.Fatalf("wrong profile, want preserved=%v", tc.keep)
 			}
 		})
@@ -155,5 +155,42 @@ func TestJPEGHeaderPreservesInputAndOrientation(t *testing.T) {
 	probe.Reset(bytes.NewReader(late.Bytes()))
 	if _, _, direction, reopen, err := ImageHeader(probe); err != nil || reopen || direction != 6 {
 		t.Fatalf("late EXIF: direction %d, reopen %v: %v", direction, reopen, err)
+	}
+}
+
+func TestAVIFPrimaryProfile(t *testing.T) {
+	v, err := Open("../reader/testdata/colors-avif.cbz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	f, err := v.Pages[0].Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Replace the primary image's nclx with an ICC property, preserving
+	// property indexes and moving the media payload by the same amount.
+	icc := make([]byte, 160)
+	binary.BigEndian.PutUint32(icc, uint32(len(icc)))
+	copy(icc[16:], "RGB XYZ ")
+	copy(icc[36:], "acsp")
+	off := bytes.Index(data, []byte("colrnclx")) + 4
+	delta := uint32(len(icc) + 4 - 11)
+	for _, name := range []string{"meta", "iprp", "ipco", "colr"} {
+		b := data[bytes.Index(data, []byte(name))-4:]
+		binary.BigEndian.PutUint32(b, binary.BigEndian.Uint32(b)+delta)
+	}
+	loc := data[bytes.Index(data, []byte("iloc"))+18:]
+	binary.BigEndian.PutUint32(loc, binary.BigEndian.Uint32(loc)+delta)
+	data = bytes.Join([][]byte{data[:off], []byte("prof"), icc, data[off+11:]}, nil)
+	var p ColorProfile
+	opts := DecodeOptions{Size: uint64(len(data)), Profile: &p}
+	if _, err := opts.DecodeAVIF(bytes.NewReader(data), 128, 80, 1); err != nil || !bytes.Equal(p.icc, icc) {
+		t.Fatalf("lost primary profile: %v", err)
 	}
 }

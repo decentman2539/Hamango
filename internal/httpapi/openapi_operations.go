@@ -44,7 +44,7 @@ func describeCatalog(paths *apiPaths) {
 	detail["source"] = book["source"]
 	g.add("GET books/{id}", member, "卷册详情与前后卷", "overview=1 reader=1", nil, 200, "book.title 是显示的漫画名，book.source 为原文件相对路径。元数据按字段依次采用手工 edits、导入 imported、归档 archiveMetadata。归档可从包内 ComicInfo.xml 读取，标题缺失时回退到文件名；刷新归档不会清除手工和导入值。示例节选常用字段。adPages 为广告原页码。overview=1 增加原文件进度 recordedPage、favorite、later 和 download。reader=1 增加布尔值 webtoon，按前六张正文的显示尺寸识别条漫，超过六张时另参考前 18 张正文中最后四张，EPUB 或证据不足为 false，不修改阅读偏好").example(object{"book": detail, "format": "zip", "fileVersion": "FILE_VERSION", "adPages": []int{1}, "previous": "", "next": "NEXT_BOOK_ID", "position": 1, "readingDirection": "rtl", "webtoon": false, "recordedPage": 12, "favorite": true, "later": false, "download": true})
 	g.add("GET "+bookPath+"pages", member, "正文页列表与缩略图", "page", nil, 200, "按正文分页，跳过广告页。读取图片、保存进度请使用 number 原文件页码。url、thumbnail 是相对地址，EPUB 无缩略图。total 为正文页数，fileVersion 为文件版本").example(object{"items": []object{{"number": 2, "url": "/api/books/BOOK_ID/pages/2", "thumbnail": "/api/books/BOOK_ID/pages/2?thumbnail=1"}}, "total": 1, "fileVersion": "FILE_VERSION"})
-	op := g.add("GET "+bookPath+"pages/{page}", member, "读取原页、缩略图或省流图", "thumbnail quality convert warm", nil, 200, "*/* | 原文件页码对应的图像或章节，支持 ETag 校验。ZIP/CBZ 与 RAR/CBR 按目录和文件名自然排序，同目录纯数字页优先，不按文件大小。扩展名为 CBZ/ZIP 但签名为 RAR 的下载可直接读取，零号封面（如 00_cover.png）排在第 1 页正文前。thumbnail=strip 返回一张 JPEG，预览变体独立校验。JPEG 缩略图和 JPEG 省流图保留原页完整的 RGB ICC 配置（最多 256 KiB）。渐进式 JPEG 的首轮缩略图在后台校验完成前返回 private, no-store，不带 ETag。校验失败后再次请求该页缩略图可能返回 500")
+	op := g.add("GET "+bookPath+"pages/{page}", member, "读取原页、缩略图或省流图", "thumbnail quality convert warm", nil, 200, "*/* | 原文件页码对应的图像或章节，支持 ETag 校验。ZIP/CBZ 与 RAR/CBR 按目录和文件名自然排序，同目录纯数字页优先，不按文件大小。扩展名为 CBZ/ZIP 但签名为 RAR 的下载可直接读取，零号封面（如 00_cover.png）排在第 1 页正文前。thumbnail=strip 返回一张 JPEG，预览变体独立校验。缩略图、省流图和 convert=png 会保留匹配的 ICC（最多 256 KiB）或按源图颜色转换。原生版支持灰度、CMYK、常见 SDR 广色域和透明图校色。PNG 原页请求转 PNG 时原样返回。渐进式 JPEG 的首轮缩略图在后台校验完成前返回 private, no-store，不带 ETag。校验失败后再次请求该页缩略图可能返回 500")
 	op["responses"].(object)["204"] = object{"description": "已处理预热请求"}
 	g.add("GET "+bookPath+"page-sizes", member, "获取原页尺寸", "pages=1,3,4", nil, 200, "按所选原页顺序返回显示尺寸数组（width、height），省略 pages 返回全卷。非法页码或重复参数返回 400，EPUB 除外")
 	compare := g.add("GET "+bookPath+"similarity", member, "比对两卷的相似页面", "other!=BOOK_ID_2", nil, 200, "两卷均须可读，EPUB 除外。排除广告，按原页码有序一对一配对。与系列合集共用 16×16 亮度指纹，differentBits 不超过 42，单页 similarity=1−differentBits/256。pages 为正文数，comparable 排除低信息量 ignored 和读取失败 failed；coverage 为命中数除以本卷可比页数。整卷 similarity=2×命中数/双方可比页数之和，无可比页时为 0。")
@@ -92,7 +92,7 @@ func describeCatalog(paths *apiPaths) {
 		}
 		base := prefix + "cover"
 		coverQuery := q
-		description := "image/jpeg | 从原文件第 1 页自动生成时，根据双开和展开书衣的连续边缘定位竖版封面，两块取左、一块取该块；无可信边界时普通双开取左半，宽幅保留全图。条漫按裁切前的首张正文判断，若不适合则在前六张正文中依次尝试可解码的竖版页，跳过广告。找不到时保留原构图，手选和上传优先。size=card 沿用相同构图。新生成的 JPEG 封面和书卡保留源 JPEG 的完整 RGB ICC 配置（最多 256 KiB）"
+		description := "image/jpeg | 从原文件第 1 页自动生成时，根据双开和展开书衣的连续边缘定位竖版封面，两块取左、一块取该块；无可信边界时普通双开取左半，宽幅保留全图。条漫按裁切前的首张正文判断，若不适合则在前六张正文中依次尝试可解码的竖版页，跳过广告。找不到时保留原构图，手选和上传优先。size=card 沿用相同构图。新生成的封面和书卡与内页缩略图共用颜色处理，保留匹配的 RGB ICC（最多 256 KiB）或转换为 sRGB"
 		if prefix == bookPath {
 			coverQuery = "page"
 			description += "。管理员用 page 预览指定页时保留完整画面，尚在校验的缩略图返回 private, no-store"

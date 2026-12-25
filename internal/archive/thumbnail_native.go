@@ -131,7 +131,11 @@ const MaxScanlinePixels = 192_000_000
 // Both native encoders borrow a four-byte pixel buffer. A subimage can
 // retain its parent's stride without padding after the last visible row.
 func validEncodeBuffer(w, h, stride, length int) bool {
-	return w > 0 && h > 0 && w <= 1800 && h <= 1800 && stride >= 4*w && stride <= 1<<30 &&
+	return w <= 1800 && h <= 1800 && validPixelBuffer(w, h, stride, length)
+}
+
+func validPixelBuffer(w, h, stride, length int) bool {
+	return w > 0 && h > 0 && w <= MaxThumbnailPixels/h && stride >= 4*w && stride <= 1<<30 &&
 		int64(length) >= int64(stride)*int64(h-1)+int64(4*w)
 }
 

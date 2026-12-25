@@ -8,6 +8,7 @@
 #include <jpeglib.h>
 #include <jerror.h>
 #include <png.h>
+#include <lcms2.h>
 #include "_cgo_export.h"
 #include "jpeg_blocks.h"
 
@@ -17,6 +18,7 @@ typedef struct {
     uintptr_t input;
     int fills;
     struct sequential_scan *scan;
+    cmsHTRANSFORM cmyk;
     JOCTET buffer[32768];
 } jpeg_stream;
 
@@ -96,6 +98,11 @@ static int read_rgba(j_decompress_ptr d, JSAMPROW row) {
     if (stream->scan) return sequential_rgba(d, stream->scan, row);
     if (jpeg_read_scanlines(d, &row, 1) != 1) return 0;
     if (d->out_color_space == JCS_CMYK) {
+        if (stream->cmyk) {
+            cmsDoTransform(stream->cmyk, row, row, d->output_width);
+            for (JDIMENSION x = 0; x < d->output_width; ++x) row[x*4+3] = 255;
+            return 1;
+        }
         // Assume Adobe's inverted channels even without APP14, as Pillow
         // does. Convert before averaging RGB rows.
         for (JDIMENSION x = 0; x < d->output_width; ++x, row += 4) {
@@ -207,7 +214,7 @@ static int resize_jpeg(j_decompress_ptr d, j_compress_ptr c, uint8_t *pixels, in
 static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
                      uintptr_t input, uint64_t size, uint8_t *pixels,
                      int w, int h, int width, int height, int denom, int rowsOnly,
-                     j_compress_ptr c, int quality, uint8_t **output, unsigned long *length, uint64_t limit) {
+                     cmsHTRANSFORM *cmyk, j_compress_ptr c, int quality, uint8_t **output, unsigned long *length, uint64_t limit) {
     jpeg_failure failure;
     d->err = jpeg_std_error(&failure.err);
     failure.err.error_exit = jpeg_fail;
@@ -261,6 +268,7 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
         jpeg_start_decompress(d);
     }
     if (d->output_components != 4) return 0;
+    if (d->out_color_space == JCS_CMYK) s.cmyk = *cmyk = mgCMYKTransform(input);
     if (!c && sequential) {
         mgJPEGSingleThread(input);
         s.scan = prepare_sequential(d);
@@ -309,8 +317,10 @@ unsigned long mgJPEG(uintptr_t input, uint64_t size, uint8_t *pixels, int w, int
     row_scans scans = {.may_defer = pending != NULL};
     d.client_data = &store;
     unsigned long length = 1;
+    cmsHTRANSFORM cmyk = NULL;
     int ok = read_jpeg(&d, &scans, input, size, pixels, w, h, width, height, denom, rowsOnly,
-                       output ? &c : NULL, quality, output, &length, limit);
+                       &cmyk, output ? &c : NULL, quality, output, &length, limit);
+    if (cmyk) cmsDeleteTransform(cmyk);
     if (output) {
         // Only the growing destination can have replaced the output pointer.
         if (!ok && *output && !bounded_output(limit)) c.dest->term_destination(&c);

@@ -20,7 +20,7 @@ catalog 在创建书库时分配 8 位字母数字 ID。添加书库时在扫描
 
 Komga 的只读导出由 `scripts/export_komga.py` 处理。`cmd/import-komga` 调用 `catalog.ImportKomga`，通过在线卷册的库名、相对路径和字节数确认身份。catalog 在启动时按稳定 ID 恢复 source_metadata。资料优先级依次为手工设置、导入值、归档值。book_tags 存储可筛选的标签，tag_aliases 提供中英文双向查询。转译、筛选和计数均在 catalog，HTTP 限定可见库，ShelfFilters 和 BookTags 沿用书架 URL。
 
-catalog.FileChanges 合并启动、添加书库、扫描发布和管理员请求预热的卷册 ID。cmd/hamango 的单个消费者调用 reader.Covers.WarmBatch，按最新书目核对手动选择与图片清单，释放查询连接后仅补缺图。Reader.vue 在页面显示并停留后请求附近预览，HTTP 检查权限和文件版本。封面选页与内页预览共用缓存键。reader 统一分配渲染名额，按容器内存和预计的 JPEG、AVIF 解码开销限制并发。archive 在 nativeimages 构建中调用 libavif、libwebp、libjpeg-turbo 和 libpng。
+catalog.FileChanges 合并启动、添加书库、扫描发布和管理员请求预热的卷册 ID。cmd/hamango 的单个消费者调用 reader.Covers.WarmBatch，按最新书目核对手动选择与图片清单，释放查询连接后仅补缺图。Reader.vue 在页面显示并停留后请求附近预览，HTTP 检查权限和文件版本。封面选页与内页预览共用缓存键。reader 统一分配渲染名额，按容器内存和预计的 JPEG、AVIF 解码开销限制并发。archive 在 nativeimages 构建中调用 libavif、libwebp、libjpeg-turbo、libpng 和 Little CMS 2。
 
 服务入口将 SQLite WAL 只读池注入 catalog 和 reader，详情、首页、版本、阅读进度和偏好等短查询共用。重查询与索引构建保留独立连接。卷序复用 catalog 的只读标签索引，版本与详情事务匹配时按库和系列定位，否则读原事务内的 series_members。详情不触发全库建索引。
 
@@ -52,7 +52,8 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/archive/` | 文件版本、阅读目录与尺寸缓存，分析 ZIP、CBZ、RAR、CBR、PDF 和含图像或正文章节的 EPUB，确定页序和页面方向、计算 KOReader 文档标识、读取原图或渲染 PDF 页面 | scan、catalog、HTTP 和阅读流程共用文件版本规则，扫描分析与阅读共用归档读取行为。zip_diagnostics.go 对无页 ZIP 有界核对本地文件头和视频条目；ZIP 目录格式错误时检查 RAR 签名，确认后分析、预热和阅读复用同一 RAR 入口 |
 | `internal/httpapi/koreader.go` | KOReader 同步协议、重复上报保护 | keyUser 和 catalog.DocumentBook 鉴权定位后调用 reader.Progress。按账号、设备密钥 ID、卷册在进程内保留至多 1024 个上报或拉取位置。同一设备重发旧位置时返回当前记录，不更新阅读时间。 |
 | `internal/reader/` | 页面与封面交付、缩略图缓存失效、按用户和书籍保存进度、按用户保存阅读设置 | 阅读接口调用，书籍身份取自 catalog，页面取自 archive |
-| `internal/archive/jpeg_orientation.go`、`jpeg_profile.go` | 解析 JPEG 方向和完整 RGB ICC 分段，限制配置大小 | reader 的 decodeImage、cardImage 复用头部遍历。JPEGProfile.Apply 只在新编码的 JPEG 上附回颜色配置；预览、书卡和省流缓存使用各自的变体版本。 |
+| `internal/archive/jpeg_orientation.go`、`jpeg_profile.go`、`color_profile.go`、`color_native.go` | 解析 JPEG 方向和分段、PNG 头、静态 WebP 的 ICC、常见 SDR 颜色参数；配置上限 256 KiB | reader 的 decodeImage、cardImage、convertPNG 复用 ColorProfile。输出颜色空间匹配时写回 ICC；原生构建用 Little CMS 2 在逐行解码 CMYK 时或缩放后合成透明度前转换，灰度 PNG 可保留灰度 ICC。PNG 头同时判断是否允许省流。 |
+| `internal/archive/avif_boxes.go`、`avif_native.go`、`images_portable.go` | AVIF 尺寸、像素和主图颜色属性 | DecodeOptions.DecodeAVIF 由 reader 在缩图和转 PNG 时调用。原生构建复用 libavif 主图元数据；普通构建从有界头部读取常用短编号关联。AVIF 属性定位与空 pixi 兼容共用分层解析。 |
 | `internal/reader/image_cache.go`、`cache_migrate.go` | 图片库生命周期、旧图迁移、统计、清理和回收 | cmd 创建 Covers。管理操作按主库 volume_identity 限定卷册。书库和离线卷册删除沿用原清理入口 |
 | `internal/reader/cover_store.go`、`cover_warm.go` | 核对 cover_state，按需读取 cover_images 中的封面、书卡或完整首页 | cmd 注入当前书目查询。前台请求与预热共用渲染预算和发布逻辑，发布前核对版本、选页及清理代次 |
 | `internal/reader/webtoon.go`、`internal/archive/orientations.go` | 按开头六张和前 18 张正文末尾四张的显示尺寸识别条漫。仅在前六张正文内顺延找竖版封面 | 阅读详情 `reader=1` 和生成封面共用判定。catalog 的 BodyPages 与 CoverSource 提供正文页序，CoverVersion 计入广告标记。封面缓存和预热使用所选页码，生成时解析原页码。archive 只取缺失样本头，不把局部尺寸当作全卷缓存。 |

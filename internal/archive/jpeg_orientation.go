@@ -29,7 +29,7 @@ type DecodeOptions struct {
 	RowThreads   func(parallel bool) int // negotiate workers once a bounded row path is certain
 	MaxJPEGBytes uint64                  // inclusive limit for row transcoding, zero means unlimited
 	Deferred     **JPEGCheck             // optional output for first-scan previews only
-	Profile      *JPEGProfile            // optional RGB profile for re-encoded JPEGs
+	Profile      *ColorProfile           // optional colour information for rendering
 }
 
 // JPEGCheck owns the remaining independent bands of a provisional preview.
@@ -98,6 +98,11 @@ func (opts DecodeOptions) ImageHeader(r *bufio.Reader) (cfg image.Config, format
 func (opts DecodeOptions) longJPEGHeader(r *bufio.Reader) (image.Config, int, bool, error) {
 	var prefix bytes.Buffer
 	limited := &io.LimitedReader{R: r, N: 64 << 10}
+	// A complete ICC may span four or more APP2 markers. Only rendering
+	// needs the extra replay space; dimension probes keep the 64 KiB cap.
+	if opts.Profile != nil {
+		limited.N += maxICCBytes
+	}
 	probe := io.TeeReader(limited, &prefix)
 	cfg, err := jpeg.DecodeConfig(probe)
 	orientation := 0
@@ -145,7 +150,8 @@ func JPEGOrientation(stream io.Reader) int {
 // orientation tag. Commit the profile once the entire header is available.
 func (opts DecodeOptions) JPEGOrientation(stream io.Reader) int {
 	r := bufio.NewReader(stream)
-	var profile JPEGProfile
+	var profile jpegParts
+	var components byte
 	orientation := 0
 	var signature [2]byte
 	if _, err := io.ReadFull(r, signature[:]); err != nil || signature != [2]byte{0xff, 0xd8} {
@@ -162,7 +168,13 @@ func (opts DecodeOptions) JPEGOrientation(stream io.Reader) int {
 		}
 		if err == nil && marker == 0xda {
 			if opts.Profile != nil {
-				*opts.Profile = profile
+				p := profile.complete()
+				switch {
+				case components == 1 && p.Gray(), components == 3 && p.space() == "RGB ", components == 4 && p.CMYK():
+					*opts.Profile = p
+				default:
+					*opts.Profile = ColorProfile{}
+				}
 			}
 			return max(1, orientation)
 		}
@@ -176,6 +188,13 @@ func (opts DecodeOptions) JPEGOrientation(stream io.Reader) int {
 		size := int(binary.BigEndian.Uint16(length[:])) - 2
 		if size < 0 {
 			return 0
+		}
+		// Reject mismatched profiles before a CMYK or gray decoder
+		// turns the source into what now looks like an RGB image.
+		if opts.Profile != nil && marker >= 0xc0 && marker <= 0xc2 && size >= 6 {
+			if frame, err := r.Peek(6); err == nil {
+				components = frame[5]
+			}
 		}
 		if marker == 0xe1 && orientation == 0 {
 			data := make([]byte, size)

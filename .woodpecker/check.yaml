@@ -17,7 +17,7 @@ steps:
       - hamango-apt-trixie-${CI_PIPELINE_EVENT}-archives:/var/cache/apt/archives
       - hamango-apt-trixie-${CI_PIPELINE_EVENT}-lists:/var/lib/apt/lists
     commands:
-      - sh scripts/ci-install-deps.sh poppler-utils libavif-dev libwebp-dev libjpeg62-turbo-dev curl make
+      - sh scripts/ci-install-deps.sh poppler-utils libavif-dev libwebp-dev libjpeg62-turbo-dev liblcms2-dev curl make
       - sh scripts/native-go.sh test -count=1 ./...
       - go test -tags nodynamic ./internal/archive ./internal/reader
       - sh scripts/native-go.sh vet ./...
@@ -47,7 +47,7 @@ steps:
       - hamango-apt-trixie-${CI_PIPELINE_EVENT}-archives:/var/cache/apt/archives
       - hamango-apt-trixie-${CI_PIPELINE_EVENT}-lists:/var/lib/apt/lists
     commands:
-      - sh scripts/ci-install-deps.sh chromium fonts-noto-cjk fonts-dejavu-core poppler-utils python3-pil debianutils libavif16 libwebp7 libjpeg62-turbo
+      - sh scripts/ci-install-deps.sh chromium fonts-noto-cjk fonts-dejavu-core poppler-utils python3-pil debianutils libavif16 libwebp7 libjpeg62-turbo liblcms2-2
       - npm install --prefer-offline --no-fund --prefix /tmp/reader-js playwright@1.62.1
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --mixed-search
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-layout

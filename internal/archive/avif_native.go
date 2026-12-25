@@ -73,6 +73,7 @@ import (
 	"image/color"
 	"io"
 	"runtime"
+	"unsafe"
 )
 
 // YUV is decoded before scaling. Keep this below the limits for row codecs.
@@ -83,33 +84,7 @@ const MaxScaledAVIFPixels = 40_000_000
 // that exact property as unknown; keep box lengths and associations intact.
 // Never search compressed data or change the caller's buffered input.
 func avifProperties(data []byte, borrowed bool) []byte {
-	boxes := data
-	pos := 0
-	for _, name := range []string{"meta", "iprp", "ipco", "pixi"} {
-		for {
-			if len(boxes) < 8 {
-				return data
-			}
-			n := int(binary.BigEndian.Uint32(boxes))
-			if n < 8 || n > len(boxes) {
-				return data
-			}
-			if string(boxes[4:8]) == name {
-				pos += 8
-				boxes = boxes[8:n]
-				break
-			}
-			pos += n
-			boxes = boxes[n:]
-		}
-		if name == "meta" {
-			if len(boxes) < 4 {
-				return data
-			}
-			pos += 4
-			boxes = boxes[4:]
-		}
-	}
+	boxes, pos := avifBox(data, "meta", "iprp", "ipco", "pixi")
 	if len(boxes) == 5 && binary.BigEndian.Uint32(boxes) == 0 && boxes[4] == 0 {
 		if borrowed {
 			data = bytes.Clone(data)
@@ -120,7 +95,7 @@ func avifProperties(data []byte, borrowed bool) []byte {
 }
 
 func init() {
-	decode := func(r io.Reader) (image.Image, error) { return DecodeAVIF(r, 0, 0, 0, 1) }
+	decode := func(r io.Reader) (image.Image, error) { return DecodeOptions{}.DecodeAVIF(r, 0, 0, 1) }
 	config := func(r io.Reader) (image.Config, error) {
 		// Some encoders put a free or profile box before the metadata.
 		// Grow on demand before resorting to the entire encoded file.
@@ -134,7 +109,7 @@ func init() {
 				break
 			}
 		}
-		_, cfg, err := readAVIF(r, true, 0, 0, 0, 1)
+		_, cfg, err := DecodeOptions{}.readAVIF(r, true, 0, 0, 1)
 		return cfg, err
 	}
 	for _, magic := range []string{"????ftypavif", "????ftypavis"} {
@@ -160,8 +135,8 @@ func CompactAVIF(r *bufio.Reader) bool {
 }
 
 // DecodeAVIF scales the first frame in YUV before allocating RGB pixels.
-func DecodeAVIF(r io.Reader, width, height int, size uint64, threads int) (image.Image, error) {
-	img, _, err := readAVIF(r, false, width, height, size, threads)
+func (opts DecodeOptions) DecodeAVIF(r io.Reader, width, height, threads int) (image.Image, error) {
+	img, _, err := opts.readAVIF(r, false, width, height, threads)
 	return img, err
 }
 
@@ -190,9 +165,9 @@ func readEncodedImage(r io.Reader, size uint64) ([]byte, error) {
 	return data, err
 }
 
-func readAVIF(r io.Reader, configOnly bool, width, height int, size uint64, threads int) (image.Image, image.Config, error) {
+func (opts DecodeOptions) readAVIF(r io.Reader, configOnly bool, width, height, threads int) (image.Image, image.Config, error) {
 	var cfg image.Config
-	data, err := readEncodedImage(r, size)
+	data, err := readEncodedImage(r, opts.Size)
 	if err != nil {
 		return nil, cfg, err
 	}
@@ -222,6 +197,16 @@ func readAVIF(r io.Reader, configOnly bool, width, height int, size uint64, thre
 		return nil, cfg, errors.New("cannot decode AVIF frame")
 	}
 	img := d.image
+	if opts.Profile != nil {
+		if img.icc.size > 0 && img.icc.size <= maxICCBytes {
+			icc := iccProfile(C.GoBytes(unsafe.Pointer(img.icc.data), C.int(img.icc.size)))
+			if icc.space() == "RGB " {
+				*opts.Profile = icc
+			}
+		} else if img.icc.size == 0 {
+			*opts.Profile, _ = cicpProfile(uint16(img.colorPrimaries), uint16(img.transferCharacteristics))
+		}
+	}
 	if width > 0 && height > 0 && (width < int(img.width) || height < int(img.height)) {
 		if width > int(img.width) || height > int(img.height) || C.avifImageScale(img, C.uint32_t(width), C.uint32_t(height), &d.diag) != C.AVIF_RESULT_OK {
 			return nil, cfg, errors.New("cannot resize AVIF frame")

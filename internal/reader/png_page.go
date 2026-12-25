@@ -81,6 +81,8 @@ func convertPNG(open func() (io.ReadCloser, error), opts archive.DecodeOptions) 
 	}
 	input := &io.LimitedReader{R: pageInput{ctx, stream}, N: archive.MaxEncodedImageBytes + 1}
 	reader := bufio.NewReader(input)
+	var profile archive.ColorProfile
+	opts.Profile = &profile
 	cfg, format, _, consumed, err := opts.ImageHeader(reader)
 	if err != nil || cfg.Width < 1 || cfg.Height < 1 || cfg.Width > archive.MaxThumbnailPixels/cfg.Height {
 		stream.Close()
@@ -111,9 +113,14 @@ func convertPNG(open func() (io.ReadCloser, error), opts archive.DecodeOptions) 
 	}
 	decodeStart := time.Now()
 	var bitmap image.Image
-	if format == "webp" {
+	switch {
+	case format == "avif":
+		bitmap, err = opts.DecodeAVIF(reader, cfg.Width, cfg.Height, 1)
+	case format == "jpeg" && profile.CMYK():
+		bitmap, err = archive.DecodeThumbnail(reader, format, cfg, cfg.Width, cfg.Height, opts)
+	case format == "webp":
 		bitmap, err = archive.DecodeWebP(reader, cfg.Width, cfg.Height, opts)
-	} else {
+	default:
 		bitmap, _, err = image.Decode(reader)
 	}
 	decode = time.Since(decodeStart)
@@ -128,12 +135,28 @@ func convertPNG(open func() (io.ReadCloser, error), opts archive.DecodeOptions) 
 	if err != nil || input.N == 0 {
 		return nil, ErrPageConversion
 	}
-	out := pngOutput{ctx: ctx}
 	encodeStart := time.Now()
+	chunk := profile.PNGChunk(bitmap)
+	if chunk == nil && profile.NeedsConversion(bitmap, false) {
+		img := straightPixels(bitmap, false)
+		if profile.Convert(img) {
+			bitmap = img
+		}
+	}
+	out := pngOutput{ctx: ctx}
+	// Reserve space up front. Move just the signature and IHDR instead
+	// of copying a potentially large compressed page to insert the ICC.
+	out.buf.Write(chunk)
 	err = png.Encode(&out, bitmap)
 	encode = time.Since(encodeStart)
 	if err != nil {
 		return nil, err
 	}
-	return out.buf.Bytes(), ctx.Err()
+	data = out.buf.Bytes()
+	if len(chunk) > 0 {
+		const header = 33
+		copy(data[:header], data[len(chunk):len(chunk)+header])
+		copy(data[header:], chunk)
+	}
+	return data, ctx.Err()
 }

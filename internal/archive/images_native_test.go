@@ -96,7 +96,7 @@ func TestAVIFEmptyPixelInformation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want, err := DecodeAVIF(bytes.NewReader(data), 160, 100, uint64(len(data)), 1)
+	want, err := (DecodeOptions{Size: uint64(len(data))}).DecodeAVIF(bytes.NewReader(data), 160, 100, 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,11 +116,11 @@ func TestAVIFEmptyPixelInformation(t *testing.T) {
 	if err != nil || cfg.Width != 512 || cfg.Height != 320 {
 		t.Fatalf("header %+v: %v", cfg, err)
 	}
-	got, err := DecodeAVIF(bytes.NewReader(data), 160, 100, uint64(len(data)), 1)
+	got, err := (DecodeOptions{Size: uint64(len(data))}).DecodeAVIF(bytes.NewReader(data), 160, 100, 1)
 	if err != nil || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) || !bytes.Equal(before, data) {
 		t.Fatalf("empty pixi changed image or input: %v", err)
 	}
-	if _, err := DecodeAVIF(bytes.NewReader(data[:len(data)-20]), 160, 100, 0, 1); err == nil {
+	if _, err := (DecodeOptions{Size: 0}).DecodeAVIF(bytes.NewReader(data[:len(data)-20]), 160, 100, 1); err == nil {
 		t.Fatal("accepted truncated image")
 	}
 }
@@ -1422,7 +1422,7 @@ func TestAVIFScaledDecode(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stream.Close()
-	got, err := DecodeAVIF(stream, 320, 200, vol.Pages[0].ImageBytes(), 2)
+	got, err := (DecodeOptions{Size: vol.Pages[0].ImageBytes()}).DecodeAVIF(stream, 320, 200, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1433,7 +1433,23 @@ func TestAVIFScaledDecode(t *testing.T) {
 	if r <= b {
 		t.Fatal("expected red thumbnail")
 	}
-	if _, err := DecodeAVIF(bytes.NewReader([]byte("0000ftypavif")), 320, 200, 0, 1); err == nil {
+	if _, err := (DecodeOptions{Size: 0}).DecodeAVIF(bytes.NewReader([]byte("0000ftypavif")), 320, 200, 1); err == nil {
 		t.Fatal("accepted truncated AVIF")
+	}
+}
+
+// A full-size compatibility PNG can be much taller than the JPEG/WebP
+// encoder limit. Interpret P3 before compositing, retaining the alpha.
+func TestDisplayP3FullPage(t *testing.T) {
+	p, ok := cicpProfile(12, 13)
+	if !ok {
+		t.Fatal("missing P3 profile")
+	}
+	img := image.NewNRGBA(image.Rect(0, 0, 1, 2400))
+	img.SetNRGBA(0, 2399, color.NRGBA{160, 80, 48, 128})
+	p.Convert(img)
+	got := img.NRGBAAt(0, 2399)
+	if got.R < 171 || got.R > 173 || got.G < 73 || got.G > 75 || got.B < 37 || got.B > 40 || got.A != 128 || p.NeedsConversion(img, false) {
+		t.Fatalf("P3 to sRGB: got %+v", got)
 	}
 }

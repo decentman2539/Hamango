@@ -85,8 +85,8 @@ func cacheBook(ctx context.Context) string {
 	return id
 }
 
-const ThumbnailVariant = "-thumbnail-v2"
-const StripVariant = "-strip-v2"
+const ThumbnailVariant = "-thumbnail-v3"
+const StripVariant = "-strip-v3"
 
 // PageValidator is both the HTTP ETag and the cache key for a page variant.
 func PageValidator(id, path string, n int, stamp, suffix string) string {
