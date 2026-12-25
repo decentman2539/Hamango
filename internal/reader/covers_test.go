@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"errors"
 	"image"
 	"image/color"
@@ -69,6 +70,64 @@ func TestJPEGThumbnailSingleStream(t *testing.T) {
 	}, archive.MaxScaledPagePixels, foreground, uint64(src.Len()), 0)
 	if err != nil || opens != 1 {
 		t.Fatalf("opened %d times: %v", opens, err)
+	}
+}
+
+func TestJPEGProfileSurvivesResizing(t *testing.T) {
+	// Minimal ICC envelope with RGB input. Colour interpretation belongs to
+	// the browser; preserve the payload, not the other application markers.
+	profile := make([]byte, 160)
+	binary.BigEndian.PutUint32(profile, uint32(len(profile)))
+	copy(profile[16:], "RGB XYZ ")
+	copy(profile[36:], "acsp")
+	icc := append([]byte("\xff\xe2\x00\xb0ICC_PROFILE\x00\x01\x01"), profile...)
+	exif := []byte("\xff\xe1\x00\x22Exif\x00\x00II*\x00\x08\x00\x00\x00\x01\x00\x12\x01\x03\x00\x01\x00\x00\x00\x01\x00\x00\x00\x00\x00\x00\x00")
+	img := image.NewRGBA(image.Rect(0, 0, 900, 1350))
+	rand.New(rand.NewSource(136)).Read(img.Pix)
+	var src bytes.Buffer
+	if err := jpeg.Encode(&src, img, &jpeg.Options{Quality: 95}); err != nil {
+		t.Fatal(err)
+	}
+	raw := src.Bytes()
+	input := bytes.Join([][]byte{raw[:2], exif, icc, raw[2:]}, nil)
+	ctx := context.Background()
+	c := testCovers(t)
+	check := func(kind string, data []byte, err error) {
+		t.Helper()
+		if err != nil || !bytes.Contains(data, icc) || bytes.Contains(data, []byte("Exif")) {
+			t.Errorf("%s: expected just the RGB profile in %d bytes: %v", kind, len(data), err)
+		}
+	}
+	cover, err := c.UploadThumbnail(ctx, input)
+	check("upload", cover, err)
+	card, err := c.cardImage(ctx, cover, foreground)
+	check("card", card, err)
+	read, err := c.budget.renderImage(ctx, func() (io.ReadCloser, error) {
+		return io.NopCloser(bytes.NewReader(input)), nil
+	}, archive.MaxScaledPagePixels, readingPage, uint64(len(input)), 0)
+	check("reading", read, err)
+	for _, tc := range []struct {
+		name string
+		w, h int
+	}{{"strip", 190, 1900}, {"spread", 900, 650}} {
+		src.Reset()
+		if err := jpeg.Encode(&src, image.NewRGBA(image.Rect(0, 0, tc.w, tc.h)), nil); err != nil {
+			t.Fatal(err)
+		}
+		raw := src.Bytes()
+		input := bytes.Join([][]byte{raw[:2], icc, raw[2:]}, nil)
+		opts := thumbnailOptions{strip: tc.name == "strip"}
+		var first []byte
+		if !opts.strip {
+			opts.firstPreview = &first
+		}
+		data, err := c.budget.decodeImage(func() (io.ReadCloser, error) {
+			return io.NopCloser(bytes.NewReader(input)), nil
+		}, archive.MaxScaledPagePixels, foreground, archive.DecodeOptions{Context: ctx}, opts)
+		check(tc.name, data, err)
+		if !opts.strip {
+			check("full first preview", first, err)
+		}
 	}
 }
 

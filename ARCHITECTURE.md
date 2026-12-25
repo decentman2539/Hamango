@@ -52,6 +52,7 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `internal/archive/` | 文件版本、阅读目录与尺寸缓存，分析 ZIP、CBZ、RAR、CBR、PDF 和含图像或正文章节的 EPUB，确定页序和页面方向、计算 KOReader 文档标识、读取原图或渲染 PDF 页面 | scan、catalog、HTTP 和阅读流程共用文件版本规则，扫描分析与阅读共用归档读取行为。zip_diagnostics.go 对无页 ZIP 有界核对本地文件头和视频条目；ZIP 目录格式错误时检查 RAR 签名，确认后分析、预热和阅读复用同一 RAR 入口 |
 | `internal/httpapi/koreader.go` | KOReader 同步协议、重复上报保护 | keyUser 和 catalog.DocumentBook 鉴权定位后调用 reader.Progress。按账号、设备密钥 ID、卷册在进程内保留至多 1024 个上报或拉取位置。同一设备重发旧位置时返回当前记录，不更新阅读时间。 |
 | `internal/reader/` | 页面与封面交付、缩略图缓存失效、按用户和书籍保存进度、按用户保存阅读设置 | 阅读接口调用，书籍身份取自 catalog，页面取自 archive |
+| `internal/archive/jpeg_orientation.go`、`jpeg_profile.go` | 解析 JPEG 方向和完整 RGB ICC 分段，限制配置大小 | reader 的 decodeImage、cardImage 复用头部遍历。JPEGProfile.Apply 只在新编码的 JPEG 上附回颜色配置；预览、书卡和省流缓存使用各自的变体版本。 |
 | `internal/reader/image_cache.go`、`cache_migrate.go` | 图片库生命周期、旧图迁移、统计、清理和回收 | cmd 创建 Covers。管理操作按主库 volume_identity 限定卷册。书库和离线卷册删除沿用原清理入口 |
 | `internal/reader/cover_store.go`、`cover_warm.go` | 核对 cover_state，按需读取 cover_images 中的封面、书卡或完整首页 | cmd 注入当前书目查询。前台请求与预热共用渲染预算和发布逻辑，发布前核对版本、选页及清理代次 |
 | `internal/reader/webtoon.go`、`internal/archive/orientations.go` | 按开头六张和前 18 张正文末尾四张的显示尺寸识别条漫。仅在前六张正文内顺延找竖版封面 | 阅读详情 `reader=1` 和生成封面共用判定。catalog 的 BodyPages 与 CoverSource 提供正文页序，CoverVersion 计入广告标记。封面缓存和预热使用所选页码，生成时解析原页码。archive 只取缺失样本头，不把局部尺寸当作全卷缓存。 |
@@ -106,7 +107,7 @@ scan 分批读取文件属性。catalog 复用未变化的按库快照，首次�
 | `web/` | 书架、筛选 URL、浏览器列表缓存与滚动恢复 | 页面共享筛选状态和 API 调用入口，按用户和书库隔离缓存 |
 | `web/src/MixedSearch.vue`、`shelfFilters.ts` | 顶栏和合集搜索共用输入草稿、键盘操作与标签联想。路由保存已提交的文本、包含和排除项 | ShelfFilters 与顶栏共用标签范围、选中规则和候选请求。Shelf、SeriesBrowser 和 Search 共用筛选参数，catalog 在分页前取交集。 |
 | `web/src/SelectionActions.vue`、`RemoveBooks.vue`、`RemovedBooks.vue` | 卷册、系列的选择操作与管理员移出、恢复 | Shelf、SeriesBrowser、Search 共用选择栏，通过 library.useShelfRevision 暂缓操作中的列表刷新。SelectionActions、Detail 和 Shelf 共用 RemoveBooks，调用 bookEdits 预览并在原按钮二次点击确认。Libraries 在单选书库时经 RemovedBooks 查询和逐卷恢复。 |
-| `web/src/bookEdits.ts` | 发送卷册标签、元数据、封面、广告页修改及移出请求，等待书目写入完成 | BookMetadata 提交 title，catalog 在 metadata.go 统一解析漫画名和文件名。Reader 与 CoverPicker 通过 setBookCover 提交原页码，reader 区分手选首页与自动封面。详情按卷等待，首页和书单同时等待 readStatus.ts 的进度写入。 |
+| `web/src/bookEdits.ts` | 发送卷册标签、元数据、封面、广告页修改及移出请求，等待书目写入完成 | BookMetadata 提交 title，catalog 在 metadata.go 统一解析漫画名和文件名。Reader 与 CoverPicker 通过 setBookCover 提交原页码，reader 区分手选首页与自动封面。CoverPicker 删除封面时通过同一入口恢复自动选择，保留上传候选。详情按卷等待，首页和书单同时等待 readStatus.ts 的进度写入。 |
 | `web/src/nearbyCover.ts`、`internal/reader/covers.go`、`cover_layout.go` | 邻近书卡的封面加载、按显示尺寸选图 | 书架、推荐、搜索、历史及书单共用。reader 在方向校正后的缩小图上裁切双开首页或识别展开书衣的折口和书脊，内页缩略图保留完整画面。HTTP 鉴权后通过 writeCover 交付系列和卷册封面，Covers.BookCard 读取持久化小图，独立上传的系列图按内容在内存缓存。第一页和选页共用 pageThumbnail，按实时文件版本查 FirstPreview，再回退到滚动缓存。 |
 | `web/src/LoadingIndicator.vue` | 页面和局部等待的 Logo 动画、减少动态效果和无障碍状态 | 书架、详情、阅读器、管理及选择器按各自加载状态调用。单张图片由 nearbyCover 的 vImagePlaceholder 提供占位，完成或失败后移除 |
 

@@ -1,15 +1,12 @@
 package reader
 
 import (
-	"bytes"
 	"context"
 	"database/sql"
-	"encoding/json"
 	"path/filepath"
 	"testing"
 
 	"github.com/mattn/go-sqlite3"
-	obs "hamango/internal/observability"
 )
 
 func migrationCatalog(t *testing.T, schema string) *sql.DB {
@@ -63,59 +60,15 @@ func TestImageMigrationPreservesChoicesAndImages(t *testing.T) {
 	if data, err := store.Image(ctx, "upload", "missing.cbz", "v", 2); err != nil || string(data) != "\xdd" {
 		t.Fatalf("recovered upload: %x %v", data, err)
 	}
-	if card, err := store.BookCard(ctx, "manual", "missing.cbz", "v", 2); err != nil || string(card) != "\x22" {
-		t.Fatalf("selected page card: %x %v", card, err)
-	}
-	if card, err := store.BookCard(ctx, "spread", "missing.cbz", "v", 2); err != nil || string(card) != "\x33" {
-		t.Fatalf("reused cover: %x %v", card, err)
-	}
-	if first, err := store.FirstPreview(ctx, "spread", "missing.cbz", "v"); err != nil || string(first) != "\x44" {
-		t.Fatalf("uncropped first page: %x %v", first, err)
-	}
-}
-
-func TestStripUpgradeRechecksBannersAndSpreads(t *testing.T) {
-	store := testCovers(t)
-	// Old wide covers reused the same JPEG for the card and first preview.
-	if _, err := store.cache.Exec(`INSERT INTO cover_state VALUES
- ('wide','cover-5:v',1,1,0,0), ('pending','cover-5:v',1,1,NULL,0),
- ('portrait','cover-5:v',1,1,1,0), ('spread','cover-5:v',1,1,0,1),
- ('strip','cover-6:v',1,1,0,0), ('jacket','cover-6:v',1,1,0,1),
- ('banner','cover-7:v',1,1,0,0), ('cropped','cover-7:v',1,1,1,1),
- ('masked','cover-8:v:body:ads',2,1,1,0),
- ('oldBanner','cover-8:v',1,1,0,0), ('twoBanners','cover-8:v',1,1,NULL,0),
- ('selected','cover-8:v',2,1,0,0), ('normal','cover-7:v',1,1,1,0);
- INSERT INTO cover_images SELECT book_id,0,x'11' FROM cover_state;
- INSERT INTO cover_images VALUES('portrait',1,x'22'),('spread',2,x'33')`); err != nil {
-		t.Fatal(err)
-	}
-	var out bytes.Buffer
-	stop := obs.Start(&out, "info")
-	again, err := NewCovers(store.db)
-	stop()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer again.Close()
-	var event struct {
-		Msg, Stage string
-		Covers     int
-	}
-	if err := json.Unmarshal(out.Bytes(), &event); err != nil || event.Msg != "cache.migrate" || event.Stage != "cover-10" || event.Covers != 3 {
-		t.Fatalf("expected one summary for the three reused covers: %s", out.String())
-	}
-	ctx := context.Background()
-	checkMigrationCount(t, store.cache, "SELECT count(*) FROM cover_state WHERE book_id='selected' AND version='cover-10:v'", 1)
-	checkMigrationCount(t, store.cache, "SELECT count(*) FROM cover_state WHERE book_id='masked' AND version LIKE 'cover-10:%'", 0)
-	for _, id := range []string{"wide", "pending", "strip", "spread", "jacket", "banner", "cropped", "oldBanner", "twoBanners"} {
-		if _, err := again.Image(ctx, id, "missing.cbz", "v", 1); err == nil {
-			t.Errorf("%s: stale jacket accepted without checking the source", id)
+	// Old images cannot prove that an ICC profile wasn't lost. Keep the
+	// manual choice but require the source when generating the new pixels.
+	for _, id := range []string{"manual", "spread", "portrait"} {
+		if _, err := store.BookCard(ctx, id, "missing.cbz", "v", 2); err == nil {
+			t.Fatalf("reused unprofiled card for %s", id)
 		}
 	}
-	for _, id := range []string{"portrait", "normal"} {
-		if hit, err := again.WarmCover(ctx, id, "missing.cbz", "v", 1); err != nil || !hit {
-			t.Errorf("%s: discarded a known portrait: %v", id, err)
-		}
+	if first, err := store.FirstPreview(ctx, "spread", "missing.cbz", "v"); err != nil || first != nil {
+		t.Fatalf("reused unprofiled first preview: %x %v", first, err)
 	}
 }
 

@@ -45,13 +45,11 @@ func (c *Covers) SelectPage(id string, page, total int) error {
 	return err
 }
 
-const automaticCoverPrefix = "cover-10:"
-
 func coverVersion(path, version string) string {
 	if strings.EqualFold(filepath.Ext(path), ".epub") {
-		return "epub-cover-2:" + version
+		return "epub-cover-3:" + version
 	}
-	return automaticCoverPrefix + version
+	return "cover-11:" + version
 }
 
 // Series artwork is independent of any one volume. Cache it by content.
@@ -90,7 +88,10 @@ func (c *Covers) cardImage(ctx context.Context, cover []byte, priority renderPri
 			return nil, err
 		}
 		defer c.budget.releaseDecode(reserve)
-		data, err := archive.TranscodeJPEG(bytes.NewReader(cover), cfg, w, h, 82, archive.DecodeOptions{Size: uint64(len(cover))})
+		var profile archive.JPEGProfile
+		opts := archive.DecodeOptions{Size: uint64(len(cover)), Profile: &profile}
+		opts.JPEGOrientation(bytes.NewReader(cover))
+		data, err := archive.TranscodeJPEG(bytes.NewReader(cover), cfg, w, h, 82, opts)
 		if err == nil && data == nil {
 			src, err := jpeg.Decode(bytes.NewReader(cover))
 			if err != nil {
@@ -106,6 +107,7 @@ func (c *Covers) cardImage(ctx context.Context, cover []byte, priority renderPri
 		if err != nil {
 			obs.Event(ctx, "image.card_fallback", started, err)
 		}
+		data = profile.Apply(data)
 		if err != nil || len(data) >= len(cover) {
 			data = []byte{}
 		}
@@ -412,6 +414,8 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 	}
 	buffered := bufio.NewReader(pageInput{ctx, stream})
 	stage = "header"
+	var profile archive.JPEGProfile
+	opts.Profile = &profile
 	config, format, orientation, reopen, err := opts.ImageHeader(buffered)
 	if err != nil {
 		stream.Close()
@@ -473,7 +477,7 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 		}
 	}
 	if format == "jpeg" && orientation == 0 {
-		orientation = archive.JPEGOrientation(pixels)
+		orientation = opts.JPEGOrientation(pixels)
 		stream.Close()
 		stream, err = open()
 		if err != nil {
@@ -534,7 +538,7 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 		return nil, err
 	}
 	if encoded != nil {
-		return encoded, nil
+		return profile.Apply(encoded), nil
 	}
 	stage = "resize"
 	bounds := source.Bounds()
@@ -561,6 +565,7 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 		} else {
 			stage = "encode_preview"
 			*firstPreview, err = archive.EncodeJPEG(full, quality)
+			*firstPreview = profile.Apply(*firstPreview)
 			if err != nil {
 				return nil, err
 			}
@@ -591,6 +596,7 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 	stage = "encode_jpeg"
 	start := time.Now()
 	data, err = archive.EncodeJPEG(target, quality)
+	data = profile.Apply(data)
 	encode = time.Since(start)
 	return data, err
 }

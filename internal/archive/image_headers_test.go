@@ -3,6 +3,7 @@ package archive
 import (
 	"bufio"
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"image"
 	"image/jpeg"
@@ -24,6 +25,62 @@ func TestAVIFHeaderReservesBeforeReadingPastPrefix(t *testing.T) {
 	_, _, _, _, err := opts.ImageHeader(bufio.NewReader(stream))
 	if !errors.Is(err, blocked) || stream.bytes > 4096 {
 		t.Fatalf("probe read %d bytes with reservation denied: %v", stream.bytes, err)
+	}
+}
+
+func TestJPEGProfileSegments(t *testing.T) {
+	var encoded bytes.Buffer
+	if err := jpeg.Encode(&encoded, image.NewRGBA(image.Rect(0, 0, 24, 32)), nil); err != nil {
+		t.Fatal(err)
+	}
+	raw := encoded.Bytes()
+	part := func(index, count byte, payload []byte) []byte {
+		b := binary.BigEndian.AppendUint16([]byte{0xff, 0xe2}, uint16(len(payload)+16))
+		b = append(b, "ICC_PROFILE\x00"...)
+		return append(append(b, index, count), payload...)
+	}
+	rgb := make([]byte, 68000)
+	binary.BigEndian.PutUint32(rgb, uint32(len(rgb)))
+	copy(rgb[16:], "RGB XYZ ")
+	copy(rgb[36:], "acsp")
+	first, last := part(1, 2, rgb[:34000]), part(2, 2, rgb[34000:])
+	cmyk := bytes.Clone(rgb[:34000])
+	copy(cmyk[16:], "CMYK")
+	big := make([]byte, 60000)
+	copy(big, rgb)
+	binary.BigEndian.PutUint32(big, uint32(len(big)*5))
+	for _, tc := range []struct {
+		name  string
+		parts [][]byte
+		keep  bool
+	}{
+		{"out of order", [][]byte{last, first}, true},
+		{"missing", [][]byte{first}, false},
+		{"duplicate", [][]byte{first, first, last}, false},
+		{"bad index", [][]byte{part(0, 2, rgb[:34000]), last}, false},
+		{"wrong color space", [][]byte{part(1, 2, cmyk), last}, false},
+		{"size mismatch", [][]byte{first, part(2, 2, rgb[34001:])}, false},
+		{"over budget", [][]byte{part(1, 5, big), part(2, 5, big), part(3, 5, big), part(4, 5, big), part(5, 5, big)}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			page := bytes.Join([][]byte{raw[:2], bytes.Join(tc.parts, nil), raw[2:]}, nil)
+			var profile JPEGProfile
+			opts := DecodeOptions{Profile: &profile}
+			_, _, orientation, reopen, err := opts.ImageHeader(bufio.NewReader(bytes.NewReader(page)))
+			if reopen && orientation == 0 {
+				orientation = opts.JPEGOrientation(bytes.NewReader(page))
+			}
+			if err != nil || orientation != 1 {
+				t.Fatalf("unreadable JPEG: orientation %d, %v", orientation, err)
+			}
+			want := raw
+			if tc.keep {
+				want = bytes.Join([][]byte{raw[:2], first, last, raw[2:]}, nil)
+			}
+			if !bytes.Equal(profile.Apply(raw), want) {
+				t.Fatalf("wrong profile, want preserved=%v", tc.keep)
+			}
+		})
 	}
 }
 

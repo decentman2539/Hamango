@@ -29,6 +29,7 @@ type DecodeOptions struct {
 	RowThreads   func(parallel bool) int // negotiate workers once a bounded row path is certain
 	MaxJPEGBytes uint64                  // inclusive limit for row transcoding, zero means unlimited
 	Deferred     **JPEGCheck             // optional output for first-scan previews only
+	Profile      *JPEGProfile            // optional RGB profile for re-encoded JPEGs
 }
 
 // JPEGCheck owns the remaining independent bands of a provisional preview.
@@ -56,10 +57,10 @@ func (opts DecodeOptions) ImageHeader(r *bufio.Reader) (cfg image.Config, format
 	cfg, format, err = image.DecodeConfig(bytes.NewReader(header))
 	if format == "jpeg" {
 		if err == nil {
-			orientation = JPEGOrientation(bytes.NewReader(header))
+			orientation = opts.JPEGOrientation(bytes.NewReader(header))
 		}
 		if orientation == 0 && peekErr == nil {
-			cfg, orientation, consumed, err = longJPEGHeader(r)
+			cfg, orientation, consumed, err = opts.longJPEGHeader(r)
 		}
 		if _, unsupported := err.(jpeg.UnsupportedError); unsupported && !consumed {
 			if native, ok := jpegDimensions(r); ok {
@@ -94,14 +95,14 @@ func (opts DecodeOptions) ImageHeader(r *bufio.Reader) (cfg image.Config, format
 
 // DecodeConfig and EXIF can stop at different markers. Save what either
 // parser reads so a long header need not restart archive decompression.
-func longJPEGHeader(r *bufio.Reader) (image.Config, int, bool, error) {
+func (opts DecodeOptions) longJPEGHeader(r *bufio.Reader) (image.Config, int, bool, error) {
 	var prefix bytes.Buffer
 	limited := &io.LimitedReader{R: r, N: 64 << 10}
 	probe := io.TeeReader(limited, &prefix)
 	cfg, err := jpeg.DecodeConfig(probe)
 	orientation := 0
 	if err == nil {
-		orientation = JPEGOrientation(io.MultiReader(bytes.NewReader(prefix.Bytes()), probe))
+		orientation = opts.JPEGOrientation(io.MultiReader(bytes.NewReader(prefix.Bytes()), probe))
 	}
 	// Move the unread tail into the replay reader. Its buffer and the
 	// new reader's buffer must be independent, including after Reset.
@@ -111,7 +112,7 @@ func longJPEGHeader(r *bufio.Reader) (image.Config, int, bool, error) {
 		if err != nil {
 			cfg, err = jpeg.DecodeConfig(r)
 		} else {
-			orientation = JPEGOrientation(r)
+			orientation = opts.JPEGOrientation(r)
 		}
 		return cfg, orientation, true, err
 	}
@@ -136,10 +137,16 @@ func (r *avifInput) Read(p []byte) (int, error) {
 	return n, err
 }
 
-// JPEG may contain multiple APP1 segments. Read only EXIF records, stopping
-// at the first scan so compressed pixels are never searched as metadata.
 func JPEGOrientation(stream io.Reader) int {
+	return DecodeOptions{}.JPEGOrientation(stream)
+}
+
+// A profile may follow EXIF. Only rendering needs to continue past the
+// orientation tag. Commit the profile once the entire header is available.
+func (opts DecodeOptions) JPEGOrientation(stream io.Reader) int {
 	r := bufio.NewReader(stream)
+	var profile JPEGProfile
+	orientation := 0
 	var signature [2]byte
 	if _, err := io.ReadFull(r, signature[:]); err != nil || signature != [2]byte{0xff, 0xd8} {
 		return 0
@@ -154,7 +161,10 @@ func JPEGOrientation(stream io.Reader) int {
 			marker, err = r.ReadByte()
 		}
 		if err == nil && marker == 0xda {
-			return 1 // The complete header has no orientation tag.
+			if opts.Profile != nil {
+				*opts.Profile = profile
+			}
+			return max(1, orientation)
 		}
 		if err != nil || marker == 0xd9 {
 			return 0
@@ -167,13 +177,18 @@ func JPEGOrientation(stream io.Reader) int {
 		if size < 0 {
 			return 0
 		}
-		if marker == 0xe1 {
+		if marker == 0xe1 && orientation == 0 {
 			data := make([]byte, size)
 			if _, err = io.ReadFull(r, data); err != nil {
 				return 0
 			}
-			if orientation := exifOrientation(data); orientation != 0 {
+			orientation = exifOrientation(data)
+			if orientation != 0 && opts.Profile == nil {
 				return orientation
+			}
+		} else if marker == 0xe2 && opts.Profile != nil {
+			if err := profile.readPart(r, size); err != nil {
+				return 0
 			}
 		} else if _, err = r.Discard(size); err != nil {
 			return 0

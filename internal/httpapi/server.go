@@ -926,7 +926,7 @@ func serveImage(w http.ResponseWriter, r *http.Request, data []byte, validator s
 	http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(data))
 }
 
-const readingVariant = "-reading-v3"
+const readingVariant = "-reading-v4"
 
 func writeReaderChange(w http.ResponseWriter, err error) {
 	switch {

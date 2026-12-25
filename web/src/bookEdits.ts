@@ -39,10 +39,8 @@ function saveEdit(id: string, field: 'tags' | 'metadata' | 'ad-pages', body: unk
 export async function setBookCover(book: Book, selection: number | File | 'auto', version?: string) {
   const upload = selection instanceof File
   const query = new URLSearchParams()
-  if (typeof selection === 'number') {
-    query.set('exact', 'true')
-    if (version) query.set('fileVersion', version)
-  }
+  if (typeof selection === 'number') query.set('exact', 'true')
+  if (!upload && version) query.set('fileVersion', version)
   const url = '/api/books/' + encodeURIComponent(book.id) + '/cover'
   await trackEdit(book.id, fetch(query.size ? url+'?'+query : url, {
     method: upload ? 'POST' : 'PUT',
