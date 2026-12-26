@@ -1038,6 +1038,19 @@ func TestProgressiveBandDamage(t *testing.T) {
 	check(dense, "")
 	dense[len(dense)-3] = 0x55
 	check(dense, "unterminated second block")
+
+	// Four 12-bit codes with 10 amplitude bits each. Code 1 advances
+	// 16 positions, code 0 advances 10. Only three code prefixes fit
+	// in a single lookahead: the fourth must come from a fresh word.
+	clear(header[last+5 : last+21])
+	header[last+16] = 2
+	header[last+21], header[last+22] = 0x9a, 0xfa
+	block := []byte{0, 0x18, 0, 0, 0x60, 0, 1, 0x80, 0, 2, 0}
+	long := append(bytes.Clone(header), bytes.Repeat(block, 36180)...)
+	long = append(long, 0xff, 0xd9)
+	check(long, "")
+	long[len(long)-4] |= 4 // code 1 would consume 64 slots in a 58-slot band
+	check(long, "fourth prefix outside the lookahead")
 }
 
 // jpegtran -restart 1, so the two inputs have identical coefficients.

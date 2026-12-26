@@ -192,7 +192,25 @@ int band_step(band_cursor *c, JBLOCKROW blocks, uint64_t *masks) {
     } else if (c->table) batch = c->table[index];
     unsigned len = batch & 31, count = (batch >> 5) & 63, eob = batch >> 11;
     if (__builtin_expect(batch && c->offset+count <= c->width, 1)) {
-        if (masks) masks[c->block] |= (uint64_t)r->prefixes->occupied[index] << (r->start+c->offset);
+        if (masks) {
+            masks[c->block] |= (uint64_t)r->prefixes->occupied[index] << (r->start+c->offset);
+        } else if (c->width > narrow_width && !eob) {
+            // A final band needs only lengths and positions. Reuse the
+            // same word for up to two more prefixes within this block.
+            // Each batch can end with ten amplitude bits past its prefix.
+            _Static_assert(2*(band_bits+10) + band_bits <= 56, "AC lookahead");
+#pragma GCC unroll 2
+            for (unsigned i = 0; i < 2; ++i) {
+                bits <<= batch & 31;
+                batch = c->table[bits >> (64-band_bits)];
+                unsigned extent = count + ((batch >> 5) & 63);
+                if (!batch || c->offset+extent > c->width) break;
+                count = extent;
+                len += batch & 31;
+                eob = batch >> 11;
+                if (eob) break;
+            }
+        }
     } else {
         unsigned entry = huffman_code(r, bits);
         len = entry >> 8;
