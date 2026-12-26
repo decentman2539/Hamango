@@ -41,7 +41,7 @@ func (c *Covers) WarmCover(ctx context.Context, id, path, version string, total 
 	if card && !missingFirst {
 		return true, nil
 	}
-	ctx = context.WithValue(ctx, warmBookKey{}, id)
+	ctx = WithCacheBook(ctx, id)
 	if !card {
 		if _, err := c.cover(ctx, id, path, version, total, true, backfill); err != nil {
 			return false, err

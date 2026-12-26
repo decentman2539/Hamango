@@ -152,7 +152,8 @@ func TestAnimatedWebPBackfillFailure(t *testing.T) {
 	stop := obs.Start(&out, "info")
 	_, err := c.WarmCover(context.Background(), "test-id", path, "v1", 1)
 	stop()
-	if err == nil || !bytes.Contains(out.Bytes(), []byte(`"book_id":"test-id"`)) || !bytes.Contains(out.Bytes(), []byte(`"error":"invalid WebP animation"`)) || bytes.Contains(out.Bytes(), []byte(path)) {
+	if err == nil || !bytes.Contains(out.Bytes(), []byte(`"book_id":"test-id"`)) || !bytes.Contains(out.Bytes(), []byte(`"page":1`)) ||
+		!bytes.Contains(out.Bytes(), []byte(`"error":"invalid WebP animation"`)) || bytes.Contains(out.Bytes(), []byte(path)) {
 		t.Fatalf("backfill error %v: %s", err, out.String())
 	}
 }

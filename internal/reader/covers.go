@@ -120,9 +120,13 @@ func (c *Covers) cardImage(ctx context.Context, cover []byte, priority renderPri
 	return data, err
 }
 
-// Backfill jobs have no HTTP request ID. Carry the opaque book ID only
-// when a render is needed so a sampled failure can be traced to its source.
-type warmBookKey struct{}
+// Backfill jobs have no HTTP request ID. Identify the actual source page,
+// which may differ from the chosen cover after skipping ads or long strips.
+type warmPageKey struct{}
+type warmPage struct {
+	book string
+	page int
+}
 
 func noteCache(ctx context.Context, hit bool) {
 	state := "miss"
@@ -234,8 +238,12 @@ func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, pri
 	if window != nil && file.EmptyZIP() {
 		return nil, archive.ErrIncompleteImage
 	}
-	if window != nil {
-		ctx = context.WithValue(ctx, warmBookKey{}, window.id)
+	if priority == backfill {
+		id := cacheBook(ctx)
+		if window != nil {
+			id = window.id
+		}
+		ctx = context.WithValue(ctx, warmPageKey{}, warmPage{id, page})
 	}
 	data, err := b.withDecode(ctx, priority, size, memory, func(opts archive.DecodeOptions) ([]byte, error) {
 		var check *archive.JPEGCheck
@@ -677,14 +685,13 @@ func codecResult(ctx context.Context, started time.Time, err error, format, stag
 	decoded := slog.Int64("decode_us", decode.Microseconds())
 	encoded := slog.Int64("encode_us", encode.Microseconds())
 	obs.Note(ctx, obs.Elapsed("codec_ms", started), slog.String("format", format), decoded, encoded)
-	var book slog.Attr
-	if err != nil {
-		if id, ok := ctx.Value(warmBookKey{}).(string); ok {
-			book = slog.String("book_id", id)
-		}
+	var book, page slog.Attr
+	if src, ok := ctx.Value(warmPageKey{}).(warmPage); ok {
+		book = slog.String("book_id", src.book)
+		page = slog.Int("page", src.page)
 	}
 	obs.Measure(ctx, "image.codec", started, err,
-		book, slog.String("stage", stage), slog.String("format", format), slog.Int("width", cfg.Width), slog.Int("height", cfg.Height),
+		book, page, slog.String("stage", stage), slog.String("format", format), slog.Int("width", cfg.Width), slog.Int("height", cfg.Height),
 		slog.Uint64("input_bytes", size), slog.Int("output_bytes", output), decoded, encoded)
 }
 

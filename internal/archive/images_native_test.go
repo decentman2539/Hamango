@@ -202,10 +202,11 @@ func TestLargeProgressiveJPEG(t *testing.T) {
 		t.Fatal(err)
 	}
 	var peak int64
+	denied := errors.New("excessive progressive workspace")
 	opts := DecodeOptions{Size: uint64(len(data)), Reserve: func(n int64) error {
 		peak = max(peak, n)
 		if n > 16<<20 {
-			return errors.New("excessive progressive workspace")
+			return denied
 		}
 		return nil
 	}}
@@ -222,6 +223,31 @@ func TestLargeProgressiveJPEG(t *testing.T) {
 	}
 	if _, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, side, side, opts); err == nil {
 		t.Fatal("accepted full-size output")
+	}
+
+	// This frame is above the full-frame limit. Pad after EOI to vary the
+	// ZIP member size independently of the pixel count and scan layout.
+	padded := make([]byte, MaxEncodedImageBytes+1)
+	copy(padded, data)
+	opts.Size = MaxEncodedImageBytes
+	src := bytes.NewReader(padded[:opts.Size])
+	if _, err := DecodeThumbnail(src, "jpeg", cfg, 320, 320, opts); !errors.Is(err, denied) || peak < MaxEncodedImageBytes || src.Len() < len(padded)/2 {
+		t.Fatalf("must reserve the compressed input before reading it: peak=%d left=%d err=%v", peak, src.Len(), err)
+	}
+	opts.Reserve = nil
+	src.Reset(padded[:opts.Size])
+	got, err := DecodeThumbnail(src, "jpeg", cfg, 320, 320, opts)
+	if err != nil || !bytes.Equal(got.(*image.RGBA).Pix, img.(*image.RGBA).Pix) {
+		t.Fatalf("large compressed input: %v", err)
+	}
+	src.Reset(padded[:opts.Size])
+	bad := io.MultiReader(src, iotest.ErrReader(zip.ErrChecksum))
+	if got, err := DecodeThumbnail(bad, "jpeg", cfg, 320, 320, opts); !errors.Is(err, zip.ErrChecksum) || got != nil {
+		t.Fatalf("lost ZIP checksum error: %v", err)
+	}
+	opts.Size++
+	if _, err := DecodeThumbnail(bytes.NewReader(padded), "jpeg", cfg, 320, 320, opts); !errors.Is(err, ErrFullFrameLimit) {
+		t.Fatalf("input above buffering limit should require a full frame: %v", err)
 	}
 }
 

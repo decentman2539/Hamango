@@ -17,7 +17,7 @@ var ErrFullFrameLimit = errors.New("image too large for full-frame decoding")
 // MaxThumbnailPixels limits uploads and unbudgeted full-frame decodes.
 const MaxThumbnailPixels = 32_000_000
 
-// MaxEncodedImageBytes limits AVIF and WebP inputs.
+// MaxEncodedImageBytes bounds buffered AVIF, WebP and progressive JPEG inputs.
 const MaxEncodedImageBytes = 32 << 20
 
 func readEncodedImage(r io.Reader, size uint64) ([]byte, error) {

@@ -37,6 +37,15 @@ type thumbnailInput struct {
 	readBytes uint64
 }
 
+// Zero disables the progressive scan buffer, not streaming JPEG decoding.
+// Keep the original size in opts for the final length and ZIP checks.
+func (in *thumbnailInput) jpegBufferSize() C.uint64_t {
+	if in.opts.Size > MaxEncodedImageBytes {
+		return 0
+	}
+	return C.uint64_t(in.opts.Size)
+}
+
 // ReadFull can discard the final error when a ZIP reader supplies its
 // checksum together with the last bytes. Keep it across codec callbacks.
 func (in *thumbnailInput) Read(p []byte) (int, error) {
@@ -199,7 +208,7 @@ func TranscodeJPEG(r io.Reader, cfg image.Config, width, height, quality int, op
 	input := cgo.NewHandle(in)
 	defer input.Delete()
 	var output *C.uint8_t
-	n := C.mgJPEG(C.uintptr_t(input), C.uint64_t(opts.Size), nil, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), rowsOnly, C.int(quality), &output, C.uint64_t(opts.MaxJPEGBytes), nil)
+	n := C.mgJPEG(C.uintptr_t(input), in.jpegBufferSize(), nil, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), rowsOnly, C.int(quality), &output, C.uint64_t(opts.MaxJPEGBytes), nil)
 	defer C.free(unsafe.Pointer(output))
 	exceeded := opts.MaxJPEGBytes != 0 && uint64(n) > opts.MaxJPEGBytes
 	if err := in.result(n != 0 && !exceeded); err != nil {
@@ -308,7 +317,7 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 		if opts.Deferred != nil && denom == 8 {
 			dst = &pending
 		}
-		ok = C.int(C.mgJPEG(C.uintptr_t(input), C.uint64_t(opts.Size), pixels, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), rowsOnly, 0, nil, 0, dst))
+		ok = C.int(C.mgJPEG(C.uintptr_t(input), in.jpegBufferSize(), pixels, C.int(w), C.int(h), C.int(width), C.int(height), C.int(denom), rowsOnly, 0, nil, 0, dst))
 	} else {
 		ok = C.mgPNG(C.uintptr_t(input), pixels, C.int(w), C.int(h), C.int(width), C.int(height), interlaced)
 	}

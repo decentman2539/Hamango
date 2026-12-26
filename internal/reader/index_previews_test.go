@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"hamango/internal/archive"
+	obs "hamango/internal/observability"
 )
 
 const indexTestBook = "testdata/jpeg-orientation.cbz"
@@ -27,6 +28,25 @@ func indexedWindow(t *testing.T, c *Covers) *IndexWindow {
 	w.RetainPreviews()
 	t.Cleanup(w.Close)
 	return w
+}
+
+func TestIndexPreviewCodecLocation(t *testing.T) {
+	w := indexedWindow(t, testCovers(t))
+	var out bytes.Buffer
+	stop := obs.Start(&out, "debug")
+	_, err := w.Page(context.Background(), 2)
+	stop()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range bytes.Split(out.Bytes(), []byte{'\n'}) {
+		if bytes.Contains(line, []byte(`"msg":"image.codec"`)) &&
+			bytes.Contains(line, []byte(`"book_id":"book"`)) && bytes.Contains(line, []byte(`"page":2`)) &&
+			!bytes.Contains(line, []byte(indexTestBook)) {
+			return
+		}
+	}
+	t.Fatalf("missing index page location: %s", &out)
 }
 
 func TestRetainedIndexPreview(t *testing.T) {
