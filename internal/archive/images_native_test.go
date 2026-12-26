@@ -1339,6 +1339,57 @@ func TestProgressiveRefinement(t *testing.T) {
 	}
 }
 
+func TestProgressiveNarrowBandBoundary(t *testing.T) {
+	data, err := os.ReadFile("testdata/rows-444.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocks := ((cfg.Width + 7) / 8) * ((cfg.Height + 7) / 8)
+	// Each pair fills all five slots in the first block (0 + three
+	// amplitude bits each). The following 1000 ends the empty second
+	// block. The last prefix of the first block starts partway through.
+	replaceScan := func(last, precision byte, table, entropy []byte) {
+		t.Helper()
+		sos := []byte{0xff, 0xda, 0, 8, 1, 1, 0, 1, last, precision}
+		at := bytes.Index(data, sos)
+		if at < 23 || !bytes.Equal(data[at-23:at-19], []byte{0xff, 0xc4, 0, 21}) {
+			t.Fatal("unexpected scan layout")
+		}
+		scan := append(table, sos...)
+		scan = append(scan, entropy...)
+		data = slices.Replace(data, at-23, at+len(sos)+5, scan...)
+	}
+	initial := []byte{0xff, 0xc4, 0, 21, 0x10, 1, 0, 0, 1}
+	initial = append(initial, make([]byte, 12)...)
+	replaceScan(5, 2, append(initial, 3, 0), bytes.Repeat([]byte{0x44, 0x44, 0x48}, blocks/2))
+	// Each refinement uses 00 + 0 to end two blocks, followed by
+	// exactly five correction bits for the first block's occupied slots.
+	for _, precision := range []byte{0x21, 0x10} {
+		table := []byte{0xff, 0xc4, 0, 20, 0x10, 0, 1}
+		table = append(table, make([]byte, 14)...)
+		replaceScan(63, precision, append(table, 0x10), make([]byte, blocks/2))
+	}
+	decode := func(size int) (image.Image, error) {
+		return DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, cfg.Width/8, cfg.Height/8, DecodeOptions{Size: uint64(size)})
+	}
+	want, err := decode(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := decode(len(data))
+	if err != nil || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) {
+		t.Fatalf("changed narrow-band boundary: %v", err)
+	}
+	data = slices.Delete(data, len(data)-4, len(data)-3)
+	if got, err := decode(len(data)); err == nil || got != nil {
+		t.Fatal("accepted a missing pair of corrections")
+	}
+}
+
 func TestProgressiveRefinementBlockBoundary(t *testing.T) {
 	data, err := os.ReadFile("testdata/rows-444.jpg")
 	if err != nil {

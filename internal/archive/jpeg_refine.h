@@ -10,11 +10,13 @@ static const uint8_t zigzag[64] = {
 
 enum {
     lookup_bits = 10, band_bits = 12, band_entries = 1 << band_bits,
+    narrow_bits = 10, narrow_width = 5,
     refine_bits = 7, refine_slots = 6, refine_entries = 1 << (refine_bits + refine_slots),
     band_table_min_bits = 4096*8
 };
 typedef union {
     struct { uint16_t batch[band_entries], occupied[band_entries]; };
+    uint16_t narrow[narrow_width << narrow_bits];
     uint16_t refine[refine_entries];
 } mask_prefixes;
 
@@ -116,15 +118,23 @@ static inline uint64_t peek_bits(const ac_scan *r, unsigned bit) {
 static void band_prefixes(const ac_scan *r, uint16_t *table, uint16_t *occupied, int sequential) {
     unsigned width = sequential ? 63 : r->end - r->start + 1;
     if (occupied && width > 16) width = 16;
-    for (unsigned i = 0; i < band_entries; ++i) {
-        uint64_t bits = (uint64_t)i << (64-band_bits);
-        unsigned positions = 0, used = 0, mask = 0, eob = 0;
-        while (used < band_bits && positions < width) {
+    // In a short band (typically 1..5), many prefixes straddle the
+    // block boundary. Include the starting offset in the table index
+    // so that even those lookups can consume the exact remaining slots.
+    // Standalone validation has only the caller's smaller batch table.
+    int narrow = !sequential && r->prefixes && width <= narrow_width;
+    unsigned depth = narrow ? narrow_bits : band_bits;
+    unsigned entries = narrow ? width << depth : band_entries;
+    unsigned run_bits = sequential ? 0 : narrow ? 2 : 4;
+    for (unsigned i = 0; i < entries; ++i) {
+        uint64_t bits = (uint64_t)i << (64-depth);
+        unsigned positions = i >> depth, used = 0, mask = 0, eob = 0;
+        while (used < depth && positions < width) {
             unsigned entry = huffman_code(r, bits << used);
             unsigned len = entry >> 8, size = entry & 15, zeros = (entry >> 4) & 15;
-            if (!len || used + len > band_bits || size > 10) break;
+            if (!len || used + len > depth || size > 10) break;
             if (!size && zeros < 15) {
-                if (zeros > (sequential ? 0 : 4) || used + len + zeros > band_bits) break;
+                if (zeros > run_bits || used + len + zeros > depth) break;
                 used += len;
                 eob = (1u << zeros) + (zeros ? (bits << used) >> (64-zeros) : 0);
                 used += zeros;
@@ -135,6 +145,14 @@ static void band_prefixes(const ac_scan *r, uint16_t *table, uint16_t *occupied,
             positions += zeros + 1;
             if (occupied && size) mask |= 1u << (positions-1);
             used += len + size;
+        }
+        if (narrow) {
+            // Five positions, three bits each for completed blocks
+            // and the next offset, and five for consumed input bits.
+            if (positions == width && !eob) eob = 1;
+            unsigned next = eob ? 0 : positions;
+            r->prefixes->narrow[i] = used ? (mask << 11) | (eob << 8) | (next << 5) | used : 0;
+            continue;
         }
         if (occupied) occupied[i] = mask;
         table[i] = (eob << 11) | (positions << 5) | used;
@@ -160,7 +178,18 @@ int band_step(band_cursor *c, JBLOCKROW blocks, uint64_t *masks) {
     if (c->bit >= r->limit) return 0;
     uint64_t bits = peek_bits(r, c->bit);
     unsigned index = bits >> (64-band_bits);
-    unsigned batch = c->table ? c->table[index] : 0;
+    unsigned batch = 0;
+    if (c->table && r->prefixes && c->width <= narrow_width) {
+        unsigned key = (c->offset << narrow_bits) | (bits >> (64-narrow_bits));
+        unsigned value = r->prefixes->narrow[key];
+        if (__builtin_expect(value != 0, 1)) {
+            if (masks) masks[c->block] |= (uint64_t)(value >> 11) << r->start;
+            c->bit += value & 31;
+            c->offset = (value >> 5) & 7;
+            c->block += (value >> 8) & 7;
+            return 1;
+        }
+    } else if (c->table) batch = c->table[index];
     unsigned len = batch & 31, count = (batch >> 5) & 63, eob = batch >> 11;
     if (__builtin_expect(batch && c->offset+count <= c->width, 1)) {
         if (masks) masks[c->block] |= (uint64_t)r->prefixes->occupied[index] << (r->start+c->offset);
