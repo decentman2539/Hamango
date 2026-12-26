@@ -182,6 +182,13 @@ func TestThumbnailPreservesArchiveError(t *testing.T) {
 	}
 }
 
+func padJPEGHeader(data []byte, n int) []byte {
+	app := make([]byte, n)
+	app[0], app[1] = 0xff, 0xe3
+	binary.BigEndian.PutUint16(app[2:], uint16(n-2))
+	return bytes.Join([][]byte{data[:2], app, data[2:]}, nil)
+}
+
 func TestLargeProgressiveJPEG(t *testing.T) {
 	// Constant gray, one zero-bit Huffman code per block in each scan.
 	const side = 12032
@@ -217,6 +224,28 @@ func TestLargeProgressiveJPEG(t *testing.T) {
 	}
 	if peak < int64(len(data)) {
 		t.Fatal("missing row workspace reservation")
+	}
+	// Metadata can push the first SOS across a source refill. Above
+	// the full-frame limit only a complete, replayable header is safe.
+	first := bytes.Index(data, []byte{0xff, 0xda})
+	for _, start := range []int{32767, 33600, 65536 - 10, 65536 - 9} {
+		input := padJPEGHeader(data, start-first)
+		long := opts
+		long.Size = uint64(len(input))
+		got, err := DecodeThumbnail(bytes.NewReader(input), "jpeg", cfg, 320, 320, long)
+		if start+10 > 65536 {
+			if got != nil || !errors.Is(err, ErrFullFrameLimit) {
+				t.Fatalf("unbuffered header escaped frame limit: %v", err)
+			}
+			continue
+		}
+		if err != nil || !bytes.Equal(got.(*image.RGBA).Pix, img.(*image.RGBA).Pix) {
+			t.Fatalf("first SOS at %d: %v", start, err)
+		}
+		bad := io.MultiReader(bytes.NewReader(input), iotest.ErrReader(zip.ErrChecksum))
+		if got, err := DecodeThumbnail(bad, "jpeg", cfg, 320, 320, long); got != nil || !errors.Is(err, zip.ErrChecksum) {
+			t.Fatalf("lost checksum after SOS at %d: %v", start, err)
+		}
 	}
 	opts.Size -= 2
 	if _, err := DecodeThumbnail(bytes.NewReader(data[:opts.Size]), "jpeg", cfg, 320, 320, opts); !errors.Is(err, ErrFullFrameLimit) {
@@ -762,11 +791,14 @@ func TestProgressiveRows(t *testing.T) {
 	// A comment between scans must fall back without losing buffered bytes.
 	comment := append(bytes.Clone(data[:last]), 0xff, 0xfe, 0, 3, 'x')
 	comment = append(comment, data[last:]...)
+	// A header beyond the replay window must still work when the
+	// full-frame decoder is allowed. The next fill reuses the first chunk.
+	long := padJPEGHeader(data, 65536)
 	want, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, 250, 187, DecodeOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, input := range [][]byte{data, comment} {
+	for _, input := range [][]byte{data, comment, long} {
 		got, err := DecodeThumbnail(bytes.NewReader(input), "jpeg", cfg, 250, 187, DecodeOptions{Size: uint64(len(input))})
 		if err != nil || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) {
 			t.Fatalf("wrong preview with %d input bytes: %v", len(input), err)
@@ -1127,10 +1159,7 @@ func TestRestartRowPreview(t *testing.T) {
 	}
 	// Insert an APP segment so FF and the restart number land in
 	// different source fills, and a comment between the last row and EOI.
-	padding := make([]byte, 32767-i)
-	padding[0], padding[1] = 0xff, 0xe3
-	binary.BigEndian.PutUint16(padding[2:], uint16(len(padding)-2))
-	padded := slices.Insert(bytes.Clone(data), 2, padding...)
+	padded := padJPEGHeader(data, 32767-i)
 	padded = slices.Insert(padded, len(padded)-2, 0xff, 0xfe, 0, 3, 'x')
 	want, err := decode(plain, 7, 6)
 	if err != nil {

@@ -252,7 +252,7 @@ static int full_ac_refinement(j_decompress_ptr d) {
 static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
                         uint64_t size, int64_t *cost, int64_t output_bytes) {
     // jpegBufferSize passes zero for unknown or oversized compressed inputs.
-    if (!size || stream->fills != 1 || d->restart_interval ||
+    if (!size || stream->fills > 2 || d->restart_interval ||
         !d->progressive_mode || d->arith_code || sizeof(JCOEF) != 2 ||
         d->Ss || d->Se || d->Ah || d->comps_in_scan < 1 ||
         d->comps_in_scan > d->num_components) return 0;

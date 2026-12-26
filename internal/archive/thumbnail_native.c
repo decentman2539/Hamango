@@ -13,13 +13,14 @@
 #include "jpeg_blocks.h"
 
 // Feed libjpeg from the open page, including for ZIP entries using deflate.
+enum { jpeg_chunk = 32768 };
 typedef struct {
     struct jpeg_source_mgr src;
     uintptr_t input;
     int fills;
     struct sequential_scan *scan;
     cmsHTRANSFORM cmyk;
-    JOCTET buffer[32768];
+    JOCTET buffer[2 * jpeg_chunk];
 } jpeg_stream;
 
 typedef struct {
@@ -40,10 +41,13 @@ static void noop(j_decompress_ptr d) {}
 
 static boolean jpeg_fill(j_decompress_ptr d) {
     jpeg_stream *s = (jpeg_stream *)d->src;
+    // Keep the first two chunks contiguous for progressive header replay.
+    // The first SOS can straddle a refill after long metadata segments.
+    JOCTET *dst = s->buffer + (s->fills == 1 ? jpeg_chunk : 0);
     s->fills++;
-    s->src.bytes_in_buffer = mgReadImage(s->input, s->buffer, sizeof(s->buffer));
+    s->src.bytes_in_buffer = mgReadImage(s->input, dst, jpeg_chunk);
     if (!s->src.bytes_in_buffer) jpeg_fail((j_common_ptr)d);
-    s->src.next_input_byte = s->buffer;
+    s->src.next_input_byte = dst;
     return TRUE;
 }
 
