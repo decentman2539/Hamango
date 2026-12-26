@@ -279,15 +279,17 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
     if (!mgReserveJPEG(s->input, work)) jpeg_fail((j_common_ptr)d);
     size_t length = size - offset, have = d->src->bytes_in_buffer;
     int can_mask = d->scale_denom == 8 && compact_blocks(d);
-    int dc_only = can_mask && d->comps_in_scan == d->num_components && !d->Al;
     unsigned partial = 0;
-    if (dc_only && s->may_defer) {
+    if (s->may_defer && can_mask && d->comps_in_scan == d->num_components && !d->Al) {
         s->pending = malloc(sizeof(pending_bands) + length + 8);
         if (s->pending) s->pending->count = 0;
     }
-    // Even if indexing later fails, the 1x1 compact coefficient fallback
-    // is synchronous. Don't reserve a verifier while inflating the ZIP.
-    int released = output_bytes && can_mask && !s->pending;
+    int detached = s->pending != NULL;
+    // At 1/8, 4:4:4 has less work to overlap than subsampled color.
+    // Keep the second slot only for large scans or a possible verifier.
+    int share_luma = d->num_components == 3 && size >= 65536 &&
+                     (!dc_idct(&d->comp_info[1]) || size >= (1 << 20));
+    int released = output_bytes && can_mask && !detached && !share_luma;
     if (released) mgJPEGSingleThread(s->input);
     JOCTET *data = s->pending ? s->pending->data :
         d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, length+8);
@@ -328,7 +330,7 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
             child->num_components != d->num_components) jpeg_fail((j_common_ptr)d);
         size_t sos = 8 + 2*child->comps_in_scan;
         if (sos > n) jpeg_fail((j_common_ptr)d);
-        if (!full_ac_band(child)) dc_only = 0;
+        if (!full_ac_band(child)) detached = 0;
         // Partial refinements still need libjpeg's signed coefficients.
         if (child->Ss && child->Ah && !full_ac_refinement(child))
             partial |= 1u << child->cur_comp_info[0]->component_index;
@@ -367,9 +369,8 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
         if (!masks_only && !full_ac_band(child) && !refine) continue;
         if (refine && !masks_only && !s->order) s->order = prepare_order(d);
         ac_scan *r = prepare_ac(child, starts[i+1], ends[i+1]);
-        if (dc_only) {
-            if (s->pending) s->pending->scans[s->pending->count++] = *r;
-            else if (!validate_band(r, s->input)) jpeg_fail((j_common_ptr)d);
+        if (detached) {
+            s->pending->scans[s->pending->count++] = *r;
         } else {
             r->limit = unstuff_bits(r->data, r->limit/8);
             // At most one 16 KiB table per AC scan, within the
@@ -388,8 +389,9 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
             } else s->ac[i] = r;
         }
     }
-    // Independent AC scans have been checked or detached for validation.
-    if (dc_only) free_scans(s);
+    // Only detached scans have a copy. Synchronous groups still borrow
+    // their AC state from the child decoders until the final join.
+    if (detached) free_scans(s);
     // For separate DC scans libjpeg latches only the first component's
     // quantizer in the output decoder. No later DQT passed index_scans.
     for (int i = 0; i < d->num_components; ++i) {
@@ -401,8 +403,7 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
         }
     }
     if (!jpeg_start_output(d, 1)) jpeg_fail((j_common_ptr)d);
-    if (output_bytes && !released && size >= 65536 && s->groups[0].count &&
-        d->num_components == 3 && !dc_idct(&d->comp_info[1])) {
+    if (output_bytes && share_luma && s->groups[0].count) {
         s->parallel = mgStartLuma(s->input, &s->groups[0]);
     } else if (output_bytes && !released && (!s->pending || !s->pending->count)) {
         mgJPEGSingleThread(s->input);

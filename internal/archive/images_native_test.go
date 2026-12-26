@@ -1245,6 +1245,41 @@ func TestSubsampledProgressiveWorkers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkProgressiveWorkers(t, data, true)
+}
+
+func TestProgressiveCoverWorkers444(t *testing.T) {
+	// Full-precision DC, then two independent Y bands and one per
+	// chroma component. The final band alone exceeds 1 MiB.
+	const side = 2816
+	const blocks = side * side / 64
+	data := []byte{0xff, 0xd8, 0xff, 0xdb, 0, 67, 0}
+	data = append(data, bytes.Repeat([]byte{1}, 64)...)
+	data = append(data, 0xff, 0xc2, 0, 17, 8, side>>8, side&255, side>>8, side&255, 3, 1, 17, 0, 2, 17, 0, 3, 17, 0)
+	data = append(data, 0xff, 0xc4, 0, 20, 0, 1)
+	data = append(data, make([]byte, 16)...)
+	data = append(data, 0xff, 0xda, 0, 12, 3, 1, 0, 2, 0, 3, 0, 0, 0, 0)
+	data = append(data, make([]byte, 3*blocks/8)...)
+	// AC: 0 followed by 1 encodes +1, 10 is EOB.
+	data = append(data, 0xff, 0xc4, 0, 21, 0x10, 1, 1)
+	data = append(data, make([]byte, 14)...)
+	data = append(data, 1, 0)
+	for _, comp := range []byte{2, 3, 1} {
+		end := byte(63)
+		if comp == 1 {
+			end = 5
+		}
+		data = append(data, 0xff, 0xda, 0, 8, 1, comp, 0, 1, end, 0)
+		data = append(data, bytes.Repeat([]byte{0xaa}, blocks/4)...)
+	}
+	data = append(data, 0xff, 0xda, 0, 8, 1, 1, 0, 6, 63, 0)
+	data = append(data, bytes.Repeat([]byte{0x55}, blocks*58/4)...)
+	data = append(data, 0xff, 0xd9)
+	checkProgressiveWorkers(t, data, false)
+}
+
+func checkProgressiveWorkers(t *testing.T, data []byte, preview bool) {
+	t.Helper()
 	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
@@ -1255,7 +1290,7 @@ func TestSubsampledProgressiveWorkers(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Leave the directory and EOI intact. Damage a scan on each side
-	// of the join: the last luminance refinement and the first DC scan.
+	// of the join: the last luminance band and the first DC scan.
 	first := bytes.Index(data, []byte{0xff, 0xda})
 	if first < 0 {
 		t.Fatal("missing first scan")
@@ -1269,13 +1304,16 @@ func TestSubsampledProgressiveWorkers(t *testing.T) {
 	for _, slots := range []int{1, 2} {
 		calls := 0
 		var pending *JPEGCheck
-		opts := DecodeOptions{Size: uint64(len(data)), Deferred: &pending, RowThreads: func(parallel bool) int {
+		opts := DecodeOptions{Size: uint64(len(data)), RowThreads: func(parallel bool) int {
 			if parallel {
 				calls++
 				return slots
 			}
 			return 1
 		}}
+		if preview {
+			opts.Deferred = &pending
+		}
 		got, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, w, h, opts)
 		if err != nil || calls != 1 || pending != nil || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) {
 			t.Fatalf("%d worker(s): negotiation %d, pending %v, error %v", slots, calls, pending != nil, err)
