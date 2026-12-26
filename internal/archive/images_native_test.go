@@ -1430,6 +1430,57 @@ func TestProgressiveRefinementRunCorrections(t *testing.T) {
 	}
 }
 
+func TestProgressiveRefinementDistantSlots(t *testing.T) {
+	data, err := os.ReadFile("testdata/rows-444.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := bytes.Index(data, []byte{0xff, 0xda, 0, 8, 1, 1, 0, 1, 63, 0x21})
+	last := bytes.LastIndex(data, []byte{0xff, 0xc4})
+	if first < 23 || last < first+15 || last+33 > len(data) {
+		t.Fatal("unexpected refinement layout")
+	}
+	blocks := ((cfg.Width + 7) / 8) * ((cfg.Height + 7) / 8)
+	// 0 = next vacancy, 10 = seventh vacancy, 1100 = EOB. Four
+	// pairs of 01 101 set slots 1, 8, 9, 16, 17, 24, 25 and 32.
+	header := []byte{0xff, 0xc4, 0, 22, 0x10, 1, 1, 0, 1}
+	header = append(header, make([]byte, 12)...)
+	header = append(header, 1, 0x61, 0)
+	input := append(bytes.Clone(data[:first-23]), header...)
+	input = append(input, data[first:first+10]...)
+	input = append(input, bytes.Repeat([]byte{0x6b, 0x5a, 0xdc}, blocks)...)
+	input = append(input, data[first+15:last]...)
+	// Each ZRL (0) skips 16 vacancies, consuming 5, 3 and 0
+	// correction bits respectively. 1000 + sign fills slot 63.
+	table := bytes.Clone(data[last : last+23])
+	table[6], table[8], table[21], table[22] = 0, 1, 0xf0, 0x61
+	finalSymbol := len(input) + 22
+	input = append(input, table...)
+	input = append(input, data[last+23:last+33]...)
+	input = append(input, bytes.Repeat([]byte{0x7d, 0xd1}, blocks)...)
+	input = append(input, 0xff, 0xd9)
+	w, h := cfg.Width/8, cfg.Height/8
+	want, err := DecodeThumbnail(bytes.NewReader(input), "jpeg", cfg, w, h, DecodeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode := func() (image.Image, error) {
+		return DecodeThumbnail(bytes.NewReader(input), "jpeg", cfg, w, h, DecodeOptions{Size: uint64(len(input))})
+	}
+	got, err := decode()
+	if err != nil || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) {
+		t.Fatalf("rejected valid slot sequence: %v", err)
+	}
+	input[finalSymbol] = 0x71 // eighth vacancy would be slot 64
+	if got, err := decode(); got != nil || err == nil {
+		t.Fatal("accepted insertion past the last slot")
+	}
+}
+
 func TestProgressiveRefinementDamage(t *testing.T) {
 	data, err := os.ReadFile("testdata/rows-444.jpg")
 	if err != nil {

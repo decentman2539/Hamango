@@ -10,7 +10,7 @@ static const uint8_t zigzag[64] = {
 
 enum {
     lookup_bits = 10, band_bits = 12, band_entries = 1 << band_bits,
-    refine_bits = 6, refine_slots = 7, refine_entries = 1 << (refine_bits + refine_slots),
+    refine_bits = 7, refine_slots = 6, refine_entries = 1 << (refine_bits + refine_slots),
     band_table_min_bits = 4096*8
 };
 typedef union {
@@ -263,41 +263,58 @@ static inline int refinement_symbol(const ac_scan *r, unsigned *bit, unsigned *r
 }
 
 static inline uint64_t skip_slots(uint64_t vacant, unsigned n) {
-    while (n--) vacant &= vacant-1;
+    // Most short prefixes skip at most four vacancies. Clear those
+    // low bits without a data-dependent loop on CPUs without PDEP.
+    while (n > 4) {
+        vacant &= vacant-1;
+        --n;
+    }
+    vacant &= vacant - (n > 0);
+    vacant &= vacant - (n > 1);
+    vacant &= vacant - (n > 2);
+    vacant &= vacant - (n > 3);
     return vacant;
 }
 
-// A refinement run counts only vacant slots. Combine the next six bits
-// with seven vacancy flags to batch short symbols and their correction
-// bits. Each entry packs bits consumed (5), positions advanced (3),
-// new nonzeros (7), and a single-block EOB (1).
+// A run counts vacancies, not slots. Index by seven input bits and six
+// vacancy flags. Only the earlier insertions have to fit in those flags:
+// look up the last insertion by rank in the full block at decode time.
+// Each entry holds that rank (or remaining EOB run), the number of
+// non-correction bits minus one, earlier insertions and an EOB flag.
 static void refine_prefixes(ac_scan *r) {
     for (unsigned i = 0; i < refine_entries; ++i) {
         unsigned vacant = i >> refine_bits;
         uint64_t bits = (uint64_t)i << (64-refine_bits);
-        unsigned k = 0, used = 0, add = 0;
-        while (used < refine_bits) {
+        unsigned wire = 0, used = 0, rank = 0, add = 0, batch = 0;
+        // After an insertion, require proof that the block has not
+        // ended before taking another symbol (including an EOB).
+        while (used < refine_bits && (!used || vacant)) {
             unsigned entry = huffman_code(r, bits << used);
             unsigned len = entry >> 8, size = entry & 15, zeros = (entry >> 4) & 15;
             if (!len || used + len > refine_bits || size > 1) break;
             if (!size) {
-                // After a symbol, require proof that this EOB still
-                // belongs to the current block. Leave longer runs alone.
-                if (!zeros && (!k || vacant)) {
-                    add |= 128;
-                    used += len;
+                if (zeros <= 4 && used + len + zeros <= refine_bits) {
+                    unsigned run = (1u << zeros) + (zeros ? (bits << (used+len)) >> (64-zeros) : 0);
+                    wire += len + zeros;
+                    batch = 0x8000 | (add << 8) | ((run-1) << 3) | (wire-1);
                 }
                 break;
             }
+            // Each preceding insertion consumed a vacancy too. At most
+            // six prior vacancies plus fifteen zeros, and eight wire bits
+            // including the final sign (which can lie past the prefix).
+            wire += len + 1;
+            rank += zeros;
+            batch = (add << 8) | (rank << 3) | (wire-1);
             vacant = skip_slots(vacant, zeros);
             if (!vacant) break;
             unsigned target = __builtin_ctz(vacant);
-            used += len + 1 + target - k - zeros;
             add |= 1u << target;
-            k = target + 1;
+            used = wire + target - rank;
+            ++rank;
             vacant &= vacant-1;
         }
-        r->prefixes->refine[i] = (add << 8) | (k << 5) | used;
+        r->prefixes->refine[i] = batch;
     }
 }
 
@@ -328,13 +345,23 @@ int refine_step(refinement *c, uint64_t *masks, unsigned end, int keep,
             key |= peek_bits(r, bit) >> (64-refine_bits);
             batch = r->prefixes->refine[key];
         }
-        if (batch) {
-            bit += batch & 31;
-            if (keep) masks[x] = old | (uint64_t)((batch >> 8) & 127) << k;
-            k += (batch >> 5) & 7;
+        if (__builtin_expect(batch != 0, 1)) {
+            unsigned wire = (batch & 7) + 1, rank = (batch >> 3) & 31;
+            uint64_t add = (batch >> 8) & 63;
             if (batch & 0x8000) {
-                bit += __builtin_popcountll(old >> k);
+                run = rank;
+                bit += wire + __builtin_popcountll(old >> k);
+                if (keep) masks[x] = old | (add << k);
                 k = 64;
+            } else {
+                uint64_t slot = skip(vacant, rank);
+                if (!slot) return 0;
+                unsigned target = __builtin_ctzll(slot);
+                // All slots before the target except the skipped
+                // vacancies require exactly one correction bit each.
+                bit += wire + target - rank;
+                if (keep) masks[x] = old | ((add | (slot & -slot)) << k);
+                k += target + 1;
             }
         } else {
             int sign = 0;
@@ -400,7 +427,7 @@ static inline uint64_t skip_slots_bmi2(uint64_t vacant, unsigned n) {
     return _pdep_u64(UINT64_MAX << n, vacant);
 }
 
-__attribute__((target("bmi2,popcnt")))
+__attribute__((target("bmi,bmi2,popcnt")))
 static int refine_masks_bmi2(ac_scan *r, ac_scan *next, uint64_t *masks, unsigned width) {
     return refine_mask_row(r, next, masks, width, skip_slots_bmi2);
 }
@@ -408,7 +435,7 @@ static int refine_masks_bmi2(ac_scan *r, ac_scan *next, uint64_t *masks, unsigne
 
 static int refine_masks(ac_scan *r, ac_scan *next, uint64_t *masks, unsigned width) {
 #ifdef __x86_64__
-    if (__builtin_cpu_supports("bmi2") && __builtin_cpu_supports("popcnt"))
+    if (__builtin_cpu_supports("bmi") && __builtin_cpu_supports("bmi2") && __builtin_cpu_supports("popcnt"))
         return refine_masks_bmi2(r, next, masks, width);
 #endif
     return refine_mask_row(r, next, masks, width, skip_slots);
