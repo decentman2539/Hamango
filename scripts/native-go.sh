@@ -7,7 +7,7 @@ src=$PWD/internal/archive/png
 cc=$(go env CC)
 cache=$(go env GOCACHE)/hamango-png
 key=$({
-    sha256sum scripts/native-go.sh internal/archive/png/*
+    sha256sum scripts/native-go.sh internal/archive/png/* internal/archive/deflate/*
     "$cc" -dumpmachine
     "$cc" --version
 } | sha256sum | cut -d' ' -f1)
@@ -33,6 +33,7 @@ if [ ! -d "$lib" ]; then
     trap 'rm -rf "$work"' EXIT
     unpack zlib https://codeload.github.com/zlib-ng/zlib-ng/tar.gz/refs/tags/2.3.3 \
         f9c65aa9c852eb8255b636fd9f07ce1c406f061ec19a2e7d508b318ca0c907d1
+    patch -s --batch --fuzz=0 -p1 -d "$work/zlib" < internal/archive/deflate/literals.patch
     unpack png https://codeload.github.com/pnggroup/libpng/tar.gz/refs/tags/v1.6.59 \
         2540302a1844ad2b2b501977abecfa850f265f97b78f065a712ab4074a89f5b5
     jobs=$(nproc)

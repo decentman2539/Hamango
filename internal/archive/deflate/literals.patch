@@ -1,0 +1,66 @@
+Hamango: decode dense Deflate literal runs in the private zlib-ng 2.3.3 build.
+--- a/inffast_tpl.h
++++ b/inffast_tpl.h
+@@ -142,1 +142,13 @@
++#if defined(__x86_64__) && defined(__AVX2__)
++    _Static_assert(sizeof(code) == 4 && INFLATE_FAST_MIN_HAVE >= 15 &&
++                   INFLATE_FAST_MIN_LEFT >= 260,
++                   "review Deflate table entries and buffer bounds");
++    /* Canonical 8-bit literals are contiguous in code order. Test
++       codes 32 and 239 (bit-reversed for Deflate), recheck every
++       emitted symbol and use the original decoder for non-literals. */
++    const int dense_literals = !state->wrap && !extra_safe &&
++        lmask >= 255 && lmask <= 1023 &&
++        lcode[4].bits == 8 && !lcode[4].op &&
++        lcode[247].bits == 8 && !lcode[247].op;
++#endif
+ #define REFILL() do { \
+@@ -151,2 +163,48 @@
+     do {
++#if defined(__x86_64__) && defined(__AVX2__)
++        /* Enter only when all buffered bits are part of THIS input
++           segment. Re-read them along with the next literals using a
++           byte address and bit offset. Existing outer bounds leave at
++           least 15 bytes of input and 260 bytes of output. */
++        if (dense_literals && in - strm->next_in >= 8) {
++            unsigned skip = (0u - bits) & 7;
++            in -= (bits + 7) >> 3;
++            do {
++                uint64_t word = zng_memread_8(in) >> skip;
++
++                /* Consume verified 8-bit literals plus at most one
++                   other literal. The first mismatched alignment ends
++                   the group, even if its code was a literal. */
++#pragma GCC unroll 6
++                for (unsigned n = 0; n < 6; ++n) {
++                    /* Little endian code: op, bit count, value. */
++                    unsigned item = zng_memread_4(lcode + ((word >> (8 * n)) & lmask));
++                    if ((item & 0xffff) != 0x0800) {
++                        in += n;
++                        out += n;
++                        if (item & 255) goto resume_inflate;
++                        *out++ = (unsigned char)(item >> 16);
++                        skip += (item >> 8) & 255;
++                        in += skip >> 3;
++                        skip &= 7;
++                        goto next_group;
++                    }
++                    out[n] = (unsigned char)(item >> 16);
++                }
++                in += 6;
++                out += 6;
++            next_group:
++                continue;
++            } while (in < last && out < end);
++        resume_inflate:
++            /* Hand back a normal sub-byte reservoir. */
++            if (skip) {
++                hold = *in++ >> skip;
++                bits = 8 - skip;
++            } else {
++                hold = bits = 0;
++            }
++            if (in >= last || out >= end) break;
++        }
++#endif
+         REFILL();

@@ -7,10 +7,11 @@ COPY web/ ./
 RUN npm run build
 
 FROM golang:1.26-trixie AS backend
-RUN apt-get update && apt-get install -y --no-install-recommends libavif-dev libwebp-dev libjpeg62-turbo-dev liblcms2-dev curl make && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends libavif-dev libwebp-dev libjpeg62-turbo-dev liblcms2-dev curl make patch && rm -rf /var/lib/apt/lists/*
 WORKDIR /src
 COPY scripts/native-go.sh ./scripts/
 COPY internal/archive/png ./internal/archive/png
+COPY internal/archive/deflate ./internal/archive/deflate
 RUN sh scripts/native-go.sh prepare
 COPY go.mod go.sum ./
 ARG GOPROXY

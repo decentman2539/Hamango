@@ -51,6 +51,67 @@ func TestInflatePage(t *testing.T) {
 	}
 }
 
+func TestDeflateLiteralRuns(t *testing.T) {
+	// Bias incompressible bytes slightly so the dynamic tables have long
+	// runs of eight-bit literals. End runs with rare values and matches.
+	data := make([]byte, 256<<10)
+	rand.New(rand.NewSource(148)).Read(data)
+	for i, b := range data {
+		if i%16 != 0 {
+			data[i] = b % 244
+		}
+		if i >= 4096 && i%1024 < 16 {
+			data[i] = data[i-4096]
+		}
+	}
+	var buf bytes.Buffer
+	w, err := flate.NewWriter(&buf, flate.DefaultCompression)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = w.Write(data); err != nil {
+		t.Fatal(err)
+	}
+	if err = w.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Cross both minimum window sizes of the native fast loop.
+	for _, chunk := range []int{15, 16, 257, 32768} {
+		var parts []io.Reader
+		for b := buf.Bytes(); len(b) > 0; {
+			n := min(chunk, len(b))
+			parts = append(parts, bytes.NewReader(b[:n]))
+			b = b[n:]
+		}
+		r := inflatePage(io.MultiReader(parts...))
+		var got bytes.Buffer
+		var dst [4096]byte
+		sizes := [...]int{259, 260, 261, len(dst)}
+		for i := 0; ; i++ {
+			n, err := r.Read(dst[:sizes[i%len(sizes)]])
+			got.Write(dst[:n])
+			if err == io.EOF {
+				break
+			}
+			if err != nil || n == 0 {
+				t.Fatalf("input chunk %d: read %d, %v", chunk, n, err)
+			}
+		}
+		if err := r.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(got.Bytes(), data) {
+			t.Fatalf("literal run changed across %d-byte input boundaries", chunk)
+		}
+	}
+	r := inflatePage(bytes.NewReader(buf.Bytes()[:buf.Len()-1]))
+	defer r.Close()
+	if _, err := io.Copy(io.Discard, r); err == nil {
+		t.Fatal("accepted truncated literal stream")
+	}
+}
+
 func TestDeflatedPageCRC(t *testing.T) {
 	var raw bytes.Buffer
 	z := zip.NewWriter(&raw)
