@@ -326,11 +326,12 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
             else if (!validate_band(r, s->input)) jpeg_fail((j_common_ptr)d);
         } else {
             unstuff_ac(r);
-            // At most one 16 KiB table per initial AC scan, within the
+            // At most one 16 KiB table per AC scan, within the
             // fixed 1 MiB workspace above. Deferred scans never own one.
-            if (masks_only && !child->Ah && r->limit > band_table_min_bits) {
+            if (masks_only && r->limit > band_table_min_bits) {
                 r->prefixes = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, sizeof(*r->prefixes));
-                band_prefixes(r, r->prefixes->batch, r->prefixes->occupied, 0);
+                if (child->Ah) refine_prefixes(r);
+                else band_prefixes(r, r->prefixes->batch, r->prefixes->occupied, 0);
             }
             s->ac[i] = r;
         }

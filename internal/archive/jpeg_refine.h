@@ -8,9 +8,14 @@ static const uint8_t zigzag[64] = {
     58,59,52,45,38,31,39,46,53,60,61,54,47,55,62,63
 };
 
-enum { lookup_bits = 10, band_bits = 12, band_entries = 1 << band_bits, band_table_min_bits = 4096*8 };
-typedef struct {
-    uint16_t batch[band_entries], occupied[band_entries];
+enum {
+    lookup_bits = 10, band_bits = 12, band_entries = 1 << band_bits,
+    refine_bits = 6, refine_slots = 7, refine_entries = 1 << (refine_bits + refine_slots),
+    band_table_min_bits = 4096*8
+};
+typedef union {
+    struct { uint16_t batch[band_entries], occupied[band_entries]; };
+    uint16_t refine[refine_entries];
 } mask_prefixes;
 
 typedef struct {
@@ -232,6 +237,40 @@ static inline uint64_t skip_slots(uint64_t vacant, unsigned n) {
     return vacant;
 }
 
+// A refinement run counts only vacant slots. Combine the next six bits
+// with seven vacancy flags to batch short symbols and their correction
+// bits. Each entry packs bits consumed (5), positions advanced (3),
+// new nonzeros (7), and a single-block EOB (1).
+static void refine_prefixes(ac_scan *r) {
+    for (unsigned i = 0; i < refine_entries; ++i) {
+        unsigned vacant = i >> refine_bits;
+        uint64_t bits = (uint64_t)i << (64-refine_bits);
+        unsigned k = 0, used = 0, add = 0;
+        while (used < refine_bits) {
+            unsigned entry = huffman_code(r, bits << used);
+            unsigned len = entry >> 8, size = entry & 15, zeros = (entry >> 4) & 15;
+            if (!len || used + len > refine_bits || size > 1) break;
+            if (!size) {
+                // After a symbol, require proof that this EOB still
+                // belongs to the current block. Leave longer runs alone.
+                if (!zeros && (!k || vacant)) {
+                    add |= 128;
+                    used += len;
+                }
+                break;
+            }
+            vacant = skip_slots(vacant, zeros);
+            if (!vacant) break;
+            unsigned target = __builtin_ctz(vacant);
+            used += len + 1 + target - k - zeros;
+            add |= 1u << target;
+            k = target + 1;
+            vacant &= vacant-1;
+        }
+        r->prefixes->refine[i] = (add << 8) | (k << 5) | used;
+    }
+}
+
 // For a 1x1 IDCT, correction bits cannot affect the pixels. In scan
 // order a run counts only vacant positions; each occupied position
 // crossed consumes one correction bit, regardless of its value.
@@ -240,30 +279,48 @@ int refine_mask_row(ac_scan *r, uint64_t *masks, unsigned width,
                     uint64_t (*skip)(uint64_t, unsigned)) {
     unsigned bit = r->bit, run = r->run;
     for (unsigned x = 0; x < width; ++x) {
-        uint64_t mask = masks[x];
+        uint64_t old = masks[x], mask = old;
         if (run) {
-            bit += __builtin_popcountll(mask);
+            bit += __builtin_popcountll(old);
             --run;
             continue;
         }
-        uint64_t vacant = ~(mask | UINT64_C(1));
         unsigned k = 1;
         while (k < 64) {
+            // Only positions occupied before this scan have correction
+            // bits. Shifting the vacancy flags leaves no slots past 63.
+            uint64_t vacant = ~old >> k;
+            if (r->prefixes) {
+                if (bit >= r->limit) return 0;
+                unsigned key = (vacant & ((1u << refine_slots)-1)) << refine_bits;
+                key |= peek_bits(r, bit) >> (64-refine_bits);
+                unsigned batch = r->prefixes->refine[key];
+                if (batch) {
+                    bit += batch & 31;
+                    mask |= (uint64_t)((batch >> 8) & 127) << k;
+                    k += (batch >> 5) & 7;
+                    if (batch & 0x8000) {
+                        bit += __builtin_popcountll(old >> k);
+                        break;
+                    }
+                    continue;
+                }
+            }
             int sign = 0;
             int n = refinement_symbol(r, &bit, &run, &sign);
             if (n < 0) return 0;
             if (run) {
-                bit += 64 - k - __builtin_popcountll(vacant);
+                bit += __builtin_popcountll(old >> k);
                 --run;
                 break;
             }
             vacant = skip(vacant, n);
             if (!vacant) return 0;
             unsigned target = __builtin_ctzll(vacant);
-            bit += target - k - n;
-            if (sign) mask |= UINT64_C(1) << target;
-            vacant &= vacant-1;
-            k = target+1;
+            bit += target - n;
+            k += target;
+            if (sign) mask |= UINT64_C(1) << k;
+            ++k;
         }
         masks[x] = mask;
     }

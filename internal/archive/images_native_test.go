@@ -1299,6 +1299,50 @@ func TestProgressiveRefinement(t *testing.T) {
 	}
 }
 
+func TestProgressiveRefinementBlockBoundary(t *testing.T) {
+	data, err := os.ReadFile("testdata/rows-444.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// All earlier AC scans transmit zeros. Replace the final refinement:
+	// 0 = new coefficient, 10 = EOB, 11000000 = ZRL. Every first block
+	// fills exactly 63 slots (16 zeros, then 47 positive coefficients).
+	// The EOB in the last byte belongs to the next, empty block.
+	last := bytes.LastIndex(data, []byte{0xff, 0xc4})
+	if last < 0 {
+		t.Fatal("missing refinement table")
+	}
+	header := []byte{0xff, 0xc4, 0, 22, 0x10, 1, 1, 0, 0, 0, 0, 0, 1}
+	header = append(header, make([]byte, 8)...)
+	header = append(header, 1, 0, 0xf0, 0xff, 0xda, 0, 8, 1, 1, 0, 1, 63, 0x10)
+	pair := append([]byte{0xc0}, bytes.Repeat([]byte{0x55}, 11)...)
+	pair = append(pair, 0x56)
+	blocks := ((cfg.Width + 7) / 8) * ((cfg.Height + 7) / 8)
+	data = append(data[:last], header...)
+	data = append(data, bytes.Repeat(pair, blocks/2)...)
+	data = append(data, 0xff, 0xd9)
+	w, h := cfg.Width/8, cfg.Height/8
+	want, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, w, h, DecodeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode := func(src []byte) (image.Image, error) {
+		return DecodeThumbnail(bytes.NewReader(src), "jpeg", cfg, w, h, DecodeOptions{Size: uint64(len(src))})
+	}
+	got, err := decode(data)
+	if err != nil || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) {
+		t.Fatalf("changed block boundary: %v", err)
+	}
+	data[len(data)-3] = 0x55 // replace the final EOB with one more coefficient
+	if img, err := decode(data); err == nil || img != nil {
+		t.Fatal("accepted unterminated final block")
+	}
+}
+
 func TestProgressiveRefinementDamage(t *testing.T) {
 	data, err := os.ReadFile("testdata/rows-444.jpg")
 	if err != nil {
