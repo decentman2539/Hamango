@@ -774,6 +774,36 @@ func TestProgressiveLayouts(t *testing.T) {
 	}
 }
 
+func TestSubsampledProgressiveBandLength(t *testing.T) {
+	for _, sampling := range []string{"420", "422"} {
+		t.Run(sampling, func(t *testing.T) {
+			data, err := os.ReadFile("testdata/rows-" + sampling + ".jpg")
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Insert a whole byte of excess data before the next Huffman
+			// table, keeping the remaining scans and end marker intact.
+			i := bytes.Index(data, []byte{0xff, 0xda, 0, 8, 1, 1, 0, 1})
+			if i < 0 {
+				t.Fatal("missing first luminance AC band")
+			}
+			end := bytes.Index(data[i:], []byte{0xff, 0xc4})
+			if end < 0 {
+				t.Fatal("missing next table")
+			}
+			bad := slices.Insert(data, i+end, 0)
+			opts := DecodeOptions{Size: uint64(len(bad))}
+			if got, err := DecodeThumbnail(bytes.NewReader(bad), "jpeg", cfg, cfg.Width/8, cfg.Height/8, opts); err == nil || got != nil {
+				t.Fatal("accepted excess luminance data")
+			}
+		})
+	}
+}
+
 func TestProgressiveBands(t *testing.T) {
 	// jpegtran of refine-444.jpg with one DC scan, then 1..5 and 6..63
 	// for Cb, Cr and Y in that order, all at full precision.
@@ -1093,6 +1123,69 @@ func TestRestartRowZeroRuns(t *testing.T) {
 	}
 	if err := decode(0x00, 0x49, 0x7f); err == nil { // 0 00000000 10 | 0 10 | 0 10 | 1111111
 		t.Fatal("accepted 128 zero coefficients in one block")
+	}
+}
+
+func TestSubsampledProgressiveWorkers(t *testing.T) {
+	data, err := os.ReadFile("testdata/rows-420.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, h := cfg.Width/8, cfg.Height/8
+	want, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, w, h, DecodeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Leave the directory and EOI intact. Damage a scan on each side
+	// of the join: the last luminance refinement and the first DC scan.
+	first := bytes.Index(data, []byte{0xff, 0xda})
+	if first < 0 {
+		t.Fatal("missing first scan")
+	}
+	end := bytes.Index(data[first:], []byte{0xff, 0xc4})
+	if end < 16 {
+		t.Fatal("short DC scan")
+	}
+	shortDC := slices.Delete(bytes.Clone(data), first+end-16, first+end)
+	shortAC := append(bytes.Clone(data[:len(data)-10]), 0xff, 0xd9)
+	for _, slots := range []int{1, 2} {
+		calls := 0
+		var pending *JPEGCheck
+		opts := DecodeOptions{Size: uint64(len(data)), Deferred: &pending, RowThreads: func(parallel bool) int {
+			if parallel {
+				calls++
+				return slots
+			}
+			return 1
+		}}
+		got, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, w, h, opts)
+		if err != nil || calls != 1 || pending != nil || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) {
+			t.Fatalf("%d worker(s): negotiation %d, pending %v, error %v", slots, calls, pending != nil, err)
+		}
+		for _, bad := range [][]byte{shortAC, shortDC} {
+			calls = 0
+			opts.Size = uint64(len(bad))
+			if img, err := DecodeThumbnail(bytes.NewReader(bad), "jpeg", cfg, w, h, opts); calls != 1 || err == nil || img != nil || pending != nil {
+				t.Fatalf("%d worker(s): damaged scan (%d bytes), negotiation %d, error %v", slots, len(bad), calls, err)
+			}
+		}
+		opts.Size = uint64(len(data))
+		src := io.MultiReader(bytes.NewReader(data), iotest.ErrReader(zip.ErrChecksum))
+		if img, err := DecodeThumbnail(src, "jpeg", cfg, w, h, opts); !errors.Is(err, zip.ErrChecksum) || img != nil || pending != nil {
+			t.Fatalf("%d worker(s): lost trailing checksum error: %v", slots, err)
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		opts.Context = ctx
+		opts.RowThreads = func(bool) int { cancel(); return slots }
+		img, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, w, h, opts)
+		cancel()
+		if !errors.Is(err, context.Canceled) || img != nil || pending != nil {
+			t.Fatalf("%d worker(s): lost cancellation: %v", slots, err)
+		}
 	}
 }
 

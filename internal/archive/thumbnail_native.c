@@ -295,10 +295,17 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
     if (rows) {
         if (scans->row != d->total_iMCU_rows || !jpeg_finish_output(d)) return 0;
         for (int i = 0; i < scans->created; ++i) {
+            if (scans->parallel & (1u << i)) continue;
             ac_scan *r = scans->ac[i];
             if (r) {
                 if (!ac_complete(r)) return 0;
             } else if (!jpeg_finish_decompress(&scans->later[i])) return 0;
+        }
+        // jpeg_finish_decompress releases the shared JPOOL_IMAGE. Join
+        // before that call, not just before jpeg_destroy_decompress.
+        if (scans->parallel) {
+            scans->parallel = 0;
+            if (!mgJoinLuma(input, 1)) return 0;
         }
     }
     // sequential_rgba consumed and checked the final marker. libjpeg's
@@ -320,6 +327,7 @@ unsigned long mgJPEG(uintptr_t input, uint64_t size, uint8_t *pixels, int w, int
     cmsHTRANSFORM cmyk = NULL;
     int ok = read_jpeg(&d, &scans, input, size, pixels, w, h, width, height, denom, rowsOnly,
                        &cmyk, output ? &c : NULL, quality, output, &length, limit);
+    if (scans.parallel) mgJoinLuma(input, 0); // early return or longjmp
     if (cmyk) cmsDeleteTransform(cmyk);
     if (output) {
         // Only the growing destination can have replaced the output pointer.

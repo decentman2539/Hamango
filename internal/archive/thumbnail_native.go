@@ -11,6 +11,7 @@ int mgJPEGDimensions(uintptr_t input, int *w, int *h);
 unsigned long mgEncodeJPEG(uint8_t *pixels, int w, int h, int stride, int quality, uint8_t **output);
 unsigned long mgJPEG(uintptr_t input, uint64_t size, uint8_t *pixels, int w, int h, int width, int height, int denom, int rowsOnly, int quality, uint8_t **output, uint64_t limit, void **pending);
 int mgCheckJPEG(void *ptr, uintptr_t input);
+int mgCheckLuma(void *ptr, uintptr_t input);
 size_t mgBandOverhead(void);
 int mgPNG(uintptr_t input, uint8_t *pixels, int w, int h, int width, int height, int interlaced);
 */
@@ -35,6 +36,9 @@ type thumbnailInput struct {
 	err       error
 	readErr   error
 	readBytes uint64
+	resize    bool
+	luma      chan bool
+	stopLuma  context.CancelFunc
 }
 
 // Zero disables the progressive scan buffer, not streaming JPEG decoding.
@@ -96,9 +100,49 @@ func mgReserveJPEG(input C.uintptr_t, bytes C.int64_t) C.int {
 //export mgJPEGSingleThread
 func mgJPEGSingleThread(input C.uintptr_t) {
 	in := cgo.Handle(input).Value().(*thumbnailInput)
-	if in.opts.RowThreads != nil {
+	if !in.resize && in.opts.RowThreads != nil {
 		in.opts.RowThreads(false)
 	}
+}
+
+// The decoder owns the scan buffers. Join even after libjpeg unwinds on
+// an error, before destroying the C memory pool or returning any pixels.
+//
+//export mgStartLuma
+func mgStartLuma(input C.uintptr_t, ptr unsafe.Pointer) C.int {
+	in := cgo.Handle(input).Value().(*thumbnailInput)
+	if in.opts.RowThreads == nil || in.opts.RowThreads(true) < 2 {
+		return 0
+	}
+	ctx := in.opts.Context
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	ctx, in.stopLuma = context.WithCancel(ctx)
+	in.luma = make(chan bool, 1)
+	go func() {
+		worker := cgo.NewHandle(&thumbnailInput{opts: DecodeOptions{Context: ctx}})
+		ok := C.mgCheckLuma(ptr, C.uintptr_t(worker))
+		worker.Delete()
+		in.luma <- ok != 0
+	}()
+	return 1
+}
+
+//export mgJoinLuma
+func mgJoinLuma(input C.uintptr_t, success C.int) C.int {
+	in := cgo.Handle(input).Value().(*thumbnailInput)
+	if success == 0 {
+		in.stopLuma()
+	}
+	ok := <-in.luma
+	in.stopLuma()
+	// The request may have been canceled while waiting for the last
+	// batch. Preserve an earlier main-decoder error on the unwind path.
+	if success == 0 || mgImageActive(input) == 0 || !ok {
+		return 0
+	}
+	return 1
 }
 
 //export mgJPEGFrameLimit
@@ -242,6 +286,7 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 		}
 	}
 	var interlaced C.int
+	var resize bool
 	denom := 1
 	switch format {
 	case "jpeg":
@@ -257,7 +302,7 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 		denom, sw, sh = jpegScale(w, h, width, height)
 		if sw > 2*width || sh > 2*height {
 			width, height = sw, sh
-			opts.RowThreads = nil // the caller still needs a parallel resize
+			resize = true // keep the slot for the caller's parallel resize
 		}
 		// Reserve the actual RGBA frame before allocating it. libjpeg
 		// refines this estimate once it knows the scan layout.
@@ -306,7 +351,7 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 		return nil, errors.New("unsupported thumbnail format")
 	}
 	out := image.NewRGBA(image.Rect(0, 0, width, height))
-	in := &thumbnailInput{Reader: r, opts: opts}
+	in := &thumbnailInput{Reader: r, opts: opts, resize: resize}
 	input := cgo.NewHandle(in)
 	defer input.Delete()
 	pixels := (*C.uint8_t)(&out.Pix[0])

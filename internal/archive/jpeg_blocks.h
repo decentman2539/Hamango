@@ -7,19 +7,23 @@
 #include <emmintrin.h>
 #endif
 
+// At 1/8 scale a subsampled JPEG can use a 1x1 IDCT for luminance but
+// a 2x2 IDCT for chroma. Check the transform chosen for each component.
+static int dc_idct(const jpeg_component_info *c) {
+#if JPEG_LIB_VERSION >= 70
+    return c->DCT_h_scaled_size == 1 && c->DCT_v_scaled_size == 1;
+#else
+    return c->DCT_scaled_size == 1;
+#endif
+}
+
 static int compact_blocks(j_decompress_ptr d) {
     if (!d->progressive_mode || d->arith_code ||
         d->max_h_samp_factor != 1 || d->max_v_samp_factor != 1 ||
         d->num_components > 3 || sizeof(JCOEF) != 2) return 0;
     if (d->scale_denom != 8) return 1;
-    for (int i = 0; i < d->num_components; ++i) {
-        jpeg_component_info *c = &d->comp_info[i];
-#if JPEG_LIB_VERSION >= 70
-        if (c->DCT_h_scaled_size != 1 || c->DCT_v_scaled_size != 1) return 0;
-#else
-        if (c->DCT_scaled_size != 1) return 0;
-#endif
-    }
+    for (int i = 0; i < d->num_components; ++i)
+        if (!dc_idct(&d->comp_info[i])) return 0;
     return 1;
 }
 
