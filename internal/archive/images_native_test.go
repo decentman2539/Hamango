@@ -1364,6 +1364,53 @@ func TestProgressiveRefinementBlockBoundary(t *testing.T) {
 	}
 }
 
+func TestProgressiveRefinementRunCorrections(t *testing.T) {
+	data, err := os.ReadFile("testdata/rows-444.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The first refinement creates eight coefficients per block:
+	// 0 + sign, repeated eight times, then 10000000 for EOB.
+	blocks := ((cfg.Width + 7) / 8) * ((cfg.Height + 7) / 8)
+	first := bytes.Index(data, []byte{0xff, 0xda, 0, 8, 1, 1, 0, 1, 63, 0x21})
+	if first < 23 || blocks != 32767+14421 {
+		t.Fatal("unexpected refinement layout")
+	}
+	header := bytes.Clone(data[:first+10])
+	table := header[first-23 : first]
+	table[6], table[12], table[21], table[22] = 0, 1, 1, 0
+	input := append(header, bytes.Repeat([]byte{0x55, 0x55, 0x80}, blocks)...)
+	// Preserve the DC and chroma scans. The last refinement's EOB
+	// runs can only consume a correction byte once the preceding
+	// refinement has completed the corresponding block.
+	input = append(input, data[first+15:len(data)-4]...)
+	input = append(input, make([]byte, 32767)...)
+	input = append(input, 0x61, 0x54)
+	input = append(input, make([]byte, 14421)...)
+	input[len(input)-1] = 3 // two padding bits
+	input = append(input, 0xff, 0xd9)
+	w, h := cfg.Width/8, cfg.Height/8
+	want, err := DecodeThumbnail(bytes.NewReader(input), "jpeg", cfg, w, h, DecodeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode := func(p []byte) (image.Image, error) {
+		return DecodeThumbnail(bytes.NewReader(p), "jpeg", cfg, w, h, DecodeOptions{Size: uint64(len(p))})
+	}
+	got, err := decode(input)
+	if err != nil || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) {
+		t.Fatalf("rejected valid correction bytes: %v", err)
+	}
+	bad := slices.Delete(input, len(input)-4, len(input)-3)
+	if got, err := decode(bad); got != nil || err == nil {
+		t.Fatal("accepted a missing correction byte")
+	}
+}
+
 func TestProgressiveRefinementDamage(t *testing.T) {
 	data, err := os.ReadFile("testdata/rows-444.jpg")
 	if err != nil {

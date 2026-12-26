@@ -46,8 +46,11 @@ static int check_group(mask_group *job, uintptr_t input) {
         }
         for (; j < job->initial; ++j)
             if (!band_blocks(job->scans[j], NULL, n, NULL, masks)) return 0;
-        for (; j < job->count; ++j)
-            if (!refine_masks(job->scans[j], masks, n)) return 0;
+        while (j < job->count) {
+            ac_scan *r = job->scans[j++];
+            ac_scan *next = j+1 == job->count ? job->scans[j++] : NULL;
+            if (!refine_masks(r, next, masks, n)) return 0;
+        }
         left -= n;
     }
     for (unsigned j = 0; j < job->count; ++j)

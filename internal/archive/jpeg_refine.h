@@ -301,62 +301,95 @@ static void refine_prefixes(ac_scan *r) {
     }
 }
 
-// For a 1x1 IDCT, correction bits cannot affect the pixels. In scan
-// order a run counts only vacant positions; each occupied position
-// crossed consumes one correction bit, regardless of its value.
+// A 1x1 IDCT never needs AC signs or amplitudes. Keep new positions
+// only for following scans, consuming every correction bit either way.
+// The next symbol depends only on positions at or above k. Insertions
+// below k therefore do not affect this pass's count of correction bits.
+typedef struct {
+    ac_scan *scan;
+    unsigned block, bit, run, k;
+} refinement;
+
 static inline __attribute__((always_inline))
-int refine_mask_row(ac_scan *r, uint64_t *masks, unsigned width,
-                    uint64_t (*skip)(uint64_t, unsigned)) {
-    unsigned bit = r->bit, run = r->run;
-    for (unsigned x = 0; x < width; ++x) {
-        uint64_t old = masks[x], mask = old;
-        if (run) {
-            bit += __builtin_popcountll(old);
-            --run;
-            continue;
+int refine_step(refinement *c, uint64_t *masks, unsigned end, int keep,
+                uint64_t (*skip)(uint64_t, unsigned)) {
+    ac_scan *r = c->scan;
+    unsigned bit = c->bit, run = c->run, x = c->block, k = c->k;
+    while (run && x < end) {
+        bit += __builtin_popcountll(masks[x++]);
+        --run;
+    }
+    if (x < end) {
+        if (bit >= r->limit) return 0;
+        uint64_t old = masks[x], vacant = ~old >> k;
+        unsigned batch = 0;
+        if (r->prefixes) {
+            unsigned key = (vacant & ((1u << refine_slots)-1)) << refine_bits;
+            key |= peek_bits(r, bit) >> (64-refine_bits);
+            batch = r->prefixes->refine[key];
         }
-        unsigned k = 1;
-        while (k < 64) {
-            // Only positions occupied before this scan have correction
-            // bits. Shifting the vacancy flags leaves no slots past 63.
-            uint64_t vacant = ~old >> k;
-            if (r->prefixes) {
-                if (bit >= r->limit) return 0;
-                unsigned key = (vacant & ((1u << refine_slots)-1)) << refine_bits;
-                key |= peek_bits(r, bit) >> (64-refine_bits);
-                unsigned batch = r->prefixes->refine[key];
-                if (batch) {
-                    bit += batch & 31;
-                    mask |= (uint64_t)((batch >> 8) & 127) << k;
-                    k += (batch >> 5) & 7;
-                    if (batch & 0x8000) {
-                        bit += __builtin_popcountll(old >> k);
-                        break;
-                    }
-                    continue;
-                }
+        if (batch) {
+            bit += batch & 31;
+            if (keep) masks[x] = old | (uint64_t)((batch >> 8) & 127) << k;
+            k += (batch >> 5) & 7;
+            if (batch & 0x8000) {
+                bit += __builtin_popcountll(old >> k);
+                k = 64;
             }
+        } else {
             int sign = 0;
             int n = refinement_symbol(r, &bit, &run, &sign);
             if (n < 0) return 0;
             if (run) {
                 bit += __builtin_popcountll(old >> k);
                 --run;
-                break;
+                k = 64;
+            } else {
+                vacant = skip(vacant, n);
+                if (!vacant) return 0;
+                unsigned target = __builtin_ctzll(vacant);
+                bit += target - n;
+                k += target;
+                if (keep && sign) masks[x] = old | (UINT64_C(1) << k);
+                ++k;
             }
-            vacant = skip(vacant, n);
-            if (!vacant) return 0;
-            unsigned target = __builtin_ctzll(vacant);
-            bit += target - n;
-            k += target;
-            if (sign) mask |= UINT64_C(1) << k;
-            ++k;
         }
-        masks[x] = mask;
+        if (k == 64) {
+            ++x;
+            k = 1;
+        }
     }
-    r->bit = bit;
-    r->run = run;
-    return bit <= r->limit;
+    c->block = x;
+    c->bit = bit;
+    c->run = run;
+    c->k = k;
+    return 1;
+}
+
+static inline int save_refinement(refinement *c) {
+    c->scan->bit = c->bit;
+    c->scan->run = c->run;
+    return c->bit <= c->scan->limit;
+}
+
+// A refinement needs all preceding scans of its block, but not those
+// of the next block. Interleave the last two passes, never allowing the
+// second to read an unfinished block, even during long EOB runs.
+static inline __attribute__((always_inline))
+int refine_mask_row(ac_scan *a, ac_scan *b, uint64_t *masks, unsigned end,
+                    uint64_t (*skip)(uint64_t, unsigned)) {
+    refinement left = {a, 0, a->bit, a->run, 1};
+    refinement right = {0};
+    if (b) right = (refinement){b, 0, b->bit, b->run, 1};
+    while (left.block < end) {
+        if (!refine_step(&left, masks, end, 1, skip)) return 0;
+        if (b && right.block < left.block && !refine_step(&right, masks, left.block, 0, skip)) return 0;
+    }
+    if (!save_refinement(&left)) return 0;
+    if (!b) return 1;
+    while (right.block < end)
+        if (!refine_step(&right, masks, end, 0, skip)) return 0;
+    return save_refinement(&right);
 }
 
 #ifdef __x86_64__
@@ -368,17 +401,17 @@ static inline uint64_t skip_slots_bmi2(uint64_t vacant, unsigned n) {
 }
 
 __attribute__((target("bmi2,popcnt")))
-static int refine_masks_bmi2(ac_scan *r, uint64_t *masks, unsigned width) {
-    return refine_mask_row(r, masks, width, skip_slots_bmi2);
+static int refine_masks_bmi2(ac_scan *r, ac_scan *next, uint64_t *masks, unsigned width) {
+    return refine_mask_row(r, next, masks, width, skip_slots_bmi2);
 }
 #endif
 
-static int refine_masks(ac_scan *r, uint64_t *masks, unsigned width) {
+static int refine_masks(ac_scan *r, ac_scan *next, uint64_t *masks, unsigned width) {
 #ifdef __x86_64__
     if (__builtin_cpu_supports("bmi2") && __builtin_cpu_supports("popcnt"))
-        return refine_masks_bmi2(r, masks, width);
+        return refine_masks_bmi2(r, next, masks, width);
 #endif
-    return refine_mask_row(r, masks, width, skip_slots);
+    return refine_mask_row(r, next, masks, width, skip_slots);
 }
 
 // Map each byte of the natural-order nonzero mask into zigzag positions.
