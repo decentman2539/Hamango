@@ -66,9 +66,10 @@ func (in *thumbnailInput) result(complete bool) error {
 	if in.err != nil {
 		return in.err
 	}
-	if complete && in.opts.Size > 0 && in.readErr == nil {
+	if in.opts.Size > 0 && in.readErr == nil && (complete || in.readBytes == in.opts.Size) {
 		// Some ZIP streams report their checksum only on the next read.
-		// A page may also carry padding after its end marker.
+		// Probe that byte even when the final scan lacks its marker.
+		// Drain trailing padding only after a successful decode.
 		if in.readBytes <= in.opts.Size && in.opts.Size-in.readBytes <= MaxEncodedImageBytes {
 			_, _ = io.Copy(io.Discard, io.LimitReader(in, int64(in.opts.Size-in.readBytes)+1))
 		}

@@ -188,7 +188,8 @@ static int check_scan(j_decompress_ptr d, int8_t bits[3][64], const JOCTET *sos)
 }
 
 // Only Huffman tables may change between scans. On any unfamiliar
-// marker or scan layout the original input is still intact for libjpeg.
+// marker or scan layout, return zero with the input intact for libjpeg.
+// A negative result means the entire bounded input ended inside a scan.
 static int index_scans(j_decompress_ptr d, const JOCTET *first, JOCTET *data,
                        size_t length, JOCTET **starts, JOCTET **ends) {
     int8_t bits[3][64];
@@ -200,7 +201,7 @@ static int index_scans(j_decompress_ptr d, const JOCTET *first, JOCTET *data,
         starts[i] = p;
         do {
             p = memchr(p, 0xff, end - p);
-            if (!p || end - p < 2) return 0;
+            if (!p || end - p < 2) return -1;
             p += 2;
         } while (!p[-1]); // entropy-coded FF 00
         ends[i] = p - 2;
@@ -298,6 +299,7 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
     d->src->bytes_in_buffer = length;
     JOCTET *starts[max_row_scans], *ends[max_row_scans];
     int count = index_scans(d, first, data, length, starts, ends);
+    if (count < 0) return -1;
     if (!count) {
         // The compressed copy stays live while the fallback decoder replays
         // it. Reserve its worst case now, so a contended retry never needs

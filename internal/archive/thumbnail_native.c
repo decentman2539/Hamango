@@ -257,14 +257,15 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
         cost = (int64_t)w * 128 + (int64_t)width * height * 4 + (1 << 20);
     }
     int rows = prepare_rows(d, scans, &s, size, &cost, c ? 0 : (int64_t)width * height * 4);
-    if (!rows) {
+    if (rows <= 0) {
         // A progressive page above the frame limit is safe only when
         // prepare_rows validated its scans and reserved row buffers.
         if (rowsOnly && !sequential) {
             mgJPEGFrameLimit(input);
             return 0;
         }
-        if (!mgReserveJPEG(input, cost)) return 0;
+        // Replaying an unterminated scan cannot recover the missing marker.
+        if (rows < 0 || !mgReserveJPEG(input, cost)) return 0;
         jpeg_start_decompress(d);
     }
     if (d->output_components != 4) return 0;

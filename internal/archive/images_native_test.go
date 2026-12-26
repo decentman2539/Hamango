@@ -217,6 +217,10 @@ func TestLargeProgressiveJPEG(t *testing.T) {
 	if peak < int64(len(data)) {
 		t.Fatal("missing row workspace reservation")
 	}
+	opts.Size -= 2
+	if _, err := DecodeThumbnail(bytes.NewReader(data[:opts.Size]), "jpeg", cfg, 320, 320, opts); !errors.Is(err, ErrFullFrameLimit) {
+		t.Fatalf("incomplete scans above the full-frame limit: %v", err)
+	}
 	opts.Size = 0
 	if _, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, 320, 320, opts); !errors.Is(err, ErrFullFrameLimit) {
 		t.Fatalf("unknown input length must not fall back to a full coefficient frame: %v", err)
@@ -691,6 +695,29 @@ func TestProgressiveRows(t *testing.T) {
 	broken := DecodeOptions{Size: uint64(len(partial))}
 	if got, err := TranscodeJPEG(bytes.NewReader(partial), cfg, 801, 601, 80, broken); err == nil || got != nil {
 		t.Fatal("partial final scan produced a JPEG")
+	}
+	// A scan ending without a marker cannot be repaired by replaying
+	// the same bytes with a full-frame coefficient buffer.
+	for _, tail := range [][]byte{nil, {0xff}, {0xff, 0}} {
+		truncated := append(bytes.Clone(data[:len(data)-2]), tail...)
+		var peak int64
+		opts := DecodeOptions{Size: uint64(len(truncated)), Reserve: func(n int64) error {
+			peak = max(peak, n)
+			return nil
+		}}
+		if got, err := TranscodeJPEG(bytes.NewReader(truncated), cfg, 801, 601, 80, opts); err == nil || got != nil {
+			t.Fatal("transcoded an unterminated scan")
+		}
+		if got, err := DecodeThumbnail(bytes.NewReader(truncated), "jpeg", cfg, 250, 187, opts); err == nil || got != nil {
+			t.Fatal("rendered an unterminated scan")
+		}
+		if peak > 2<<20 {
+			t.Fatalf("unterminated scan reserved a full frame: %d bytes", peak)
+		}
+		bad := io.MultiReader(bytes.NewReader(truncated), iotest.ErrReader(zip.ErrChecksum))
+		if got, err := DecodeThumbnail(bad, "jpeg", cfg, 250, 187, opts); !errors.Is(err, zip.ErrChecksum) || got != nil {
+			t.Fatalf("unterminated scan hid a final ZIP error: %v", err)
+		}
 	}
 	// A comment between scans must fall back without losing buffered bytes.
 	comment := append(bytes.Clone(data[:last]), 0xff, 0xfe, 0, 3, 'x')
