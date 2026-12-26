@@ -3,6 +3,7 @@ package archive
 import (
 	"os"
 	"strconv"
+	"strings"
 	"syscall"
 )
 
@@ -20,4 +21,14 @@ func FileVersion(info os.FileInfo) string {
 		version = strconv.AppendInt(append(version, '-'), field, 16)
 	}
 	return string(version)
+}
+
+// LinkKey groups paths to recheck, never to reuse cached data. Link creation
+// changes ctime, but leaves the device and inode at the start of the stamp.
+func LinkKey(stamp string) string {
+	_, rest, _ := strings.Cut(stamp, "-")
+	if i := strings.IndexByte(rest, '-'); i >= 0 {
+		return stamp[:len(stamp)-len(rest)+i]
+	}
+	return stamp
 }

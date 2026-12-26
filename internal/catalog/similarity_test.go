@@ -7,7 +7,7 @@ import (
 )
 
 func TestCompareVisualPages(t *testing.T) {
-	store, lib, _, left, right := recommendationFixture(t)
+	_, lib, _, left, right := recommendationFixture(t)
 	a, _ := lib.Lookup(left)
 	b, _ := lib.Lookup(right)
 	a.Pages = 5
@@ -35,7 +35,7 @@ func TestCompareVisualPages(t *testing.T) {
 		}
 		return workImage(211, 5, false), nil
 	})
-	result, err := store.ComparePages(context.Background(), a, b, probe)
+	result, err := lib.ComparePages(context.Background(), a, b, probe)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,13 +46,13 @@ func TestCompareVisualPages(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err = store.ComparePages(ctx, a, b, probe); !errors.Is(err, context.Canceled) {
+	if _, err = lib.ComparePages(ctx, a, b, probe); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }
 
 func TestCompareVisualCache(t *testing.T) {
-	store, lib, _, left, right := recommendationFixture(t)
+	_, lib, _, left, right := recommendationFixture(t)
 	a, _ := lib.Lookup(left)
 	b, _ := lib.Lookup(right)
 	a.Pages, b.Pages = 3, 3
@@ -64,9 +64,9 @@ func TestCompareVisualCache(t *testing.T) {
 		}
 		return workImage(31*n, 4, false), nil
 	})
-	for _, want := range []int{2, 3, 3} {
-		got, err := store.ComparePages(context.Background(), a, b, probe)
-		if err != nil || got.Matched != want {
+	for i, want := range []int{2, 3, 3} {
+		got, err := lib.ComparePages(context.Background(), a, b, probe)
+		if err != nil || got.Matched != want || got.Left.reused != (i == 2) || got.Right.reused != (i > 0) {
 			t.Fatal(got, err)
 		}
 	}
@@ -74,7 +74,7 @@ func TestCompareVisualCache(t *testing.T) {
 		t.Fatal("expected only the failed volume to be retried", reads)
 	}
 	b.ads, _ = newMask([]int{2}, b.Pages)
-	got, err := store.ComparePages(context.Background(), b, a, probe)
+	got, err := lib.ComparePages(context.Background(), b, a, probe)
 	if err != nil || got.Matched != 2 || got.Matches[1].Page != 3 || reads[right] != 5 || reads[left] != 6 {
 		t.Fatal("ad page changed", got, reads, err)
 	}

@@ -11,23 +11,15 @@ import (
 func TestWatchSourcesReload(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	ticks := make(chan time.Time)
-	configs := make(chan []catalog.Source, 1)
-	configs <- []catalog.Source{{ID: "A0000001", Path: "/old"}}
+	active := watchSet{}
 	events := make(chan string, 8)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		watchSources(ctx, ticks, func() ([]catalog.Source, error) { return <-configs, nil }, func(ctx context.Context, source catalog.Source, reconcile bool) {
-			if reconcile {
-				events <- "reconcile " + source.Path
-			} else {
-				events <- source.Path
-			}
-			<-ctx.Done()
-			events <- "stop " + source.Path
-		})
-	}()
+	watch := func(ctx context.Context, w *libraryWatch) {
+		source := w.source
+		events <- source.Path
+		<-ctx.Done()
+		events <- "stop " + source.Path
+	}
+	active.sync(ctx, []catalog.Source{{ID: "A0000001", Path: "/old"}}, watch)
 	expect := func(want string) {
 		t.Helper()
 		select {
@@ -40,13 +32,13 @@ func TestWatchSourcesReload(t *testing.T) {
 		}
 	}
 	expect("/old")
-	configs <- []catalog.Source{{ID: "A0000001", Path: "/new"}}
-	ticks <- time.Now()
+	active.sync(ctx, []catalog.Source{{ID: "A0000001", Path: "/new"}}, watch)
 	expect("stop /old")
-	expect("reconcile /new")
-	configs <- nil
-	ticks <- time.Now()
+	expect("/new")
+	active.sync(ctx, nil, watch)
 	expect("stop /new")
 	cancel()
-	<-done
+	if len(active) != 0 {
+		t.Fatal("stale registration")
+	}
 }

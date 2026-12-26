@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"path/filepath"
 	"testing"
+
+	"hamango/internal/scan"
 )
 
 func TestLibraryCollectionsMigration(t *testing.T) {
@@ -14,18 +16,63 @@ func TestLibraryCollectionsMigration(t *testing.T) {
 	}
 	defer db.Close()
 	root := t.TempDir()
-	if _, err := db.Exec(`CREATE TABLE library_roots(id TEXT PRIMARY KEY,name TEXT UNIQUE,path TEXT UNIQUE,scan_hours INTEGER,is_primary INTEGER) WITHOUT ROWID;
-        INSERT INTO library_roots VALUES('A1234567','Old',?,24,1)`, root); err != nil {
+	if _, err := db.Exec(`CREATE TABLE library_roots(id TEXT PRIMARY KEY,name TEXT UNIQUE,path TEXT UNIQUE,
+        scan_hours INTEGER NOT NULL DEFAULT 0 CHECK(scan_hours IN (0,1,24,168)),is_primary INTEGER) WITHOUT ROWID;
+        INSERT INTO library_roots VALUES ('A1234567','Old',?,24,1),('B1234567','Disabled',?,0,0),
+        ('C1234567','Hourly',?,1,0),('D1234567','Weekly',?,168,0)`, root, t.TempDir(), t.TempDir(), t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	for range 2 {
-		if _, err := Open(root, db); err != nil {
+		lib, err := Open(root, db)
+		if err != nil {
 			t.Fatal(err)
 		}
-		var enabled bool
-		if err := db.QueryRow("SELECT auto_collections FROM library_roots WHERE id='A1234567' AND scan_hours=24").Scan(&enabled); err != nil || !enabled {
-			t.Fatalf("existing primary should participate: %v, %v", enabled, err)
+		sources, err := lib.Sources()
+		if err != nil || len(sources) != 4 {
+			t.Fatal(sources, err)
 		}
+		for _, s := range sources {
+			if !s.AutoCollections {
+				t.Fatalf("existing library settings changed: %+v", s)
+			}
+		}
+		checkGlobalDefault(t, lib)
+	}
+}
+
+func TestLibraryPerRootScheduleRemoved(t *testing.T) {
+	db, err := OpenDatabase(filepath.Join(t.TempDir(), "before.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	root := t.TempDir()
+	if _, err := db.Exec(`CREATE TABLE library_roots(id TEXT PRIMARY KEY,name TEXT UNIQUE,path TEXT UNIQUE,
+ scan_schedule TEXT NOT NULL DEFAULT '{"mode":"off"}' CHECK(json_valid(scan_schedule)),
+ auto_collections INTEGER NOT NULL DEFAULT 0, is_primary INTEGER) WITHOUT ROWID;
+ INSERT INTO library_roots VALUES ('A1234567','Old',?,'{"mode":"daily","time":"08:30"}',0,1)`, root); err != nil {
+		t.Fatal(err)
+	}
+	lib, err := Open(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkGlobalDefault(t, lib)
+	sources, err := lib.Sources()
+	if err != nil || len(sources) != 1 || sources[0].AutoCollections {
+		t.Fatal(sources, err)
+	}
+}
+
+func checkGlobalDefault(t *testing.T, lib *Library) {
+	t.Helper()
+	want := scan.Plan{Mode: "weekly", Time: "03:00", Weekdays: scan.Weekdays{7}}
+	if got, err := lib.ScanSchedule(); err != nil || got != want {
+		t.Fatalf("global default: %+v, %v", got, err)
+	}
+	var cols int
+	if err := lib.db.QueryRow("SELECT count(*) FROM pragma_table_info('library_roots') WHERE name IN ('scan_hours','scan_schedule')").Scan(&cols); err != nil || cols != 0 {
+		t.Fatalf("stale schedule columns: %d, %v", cols, err)
 	}
 }
 

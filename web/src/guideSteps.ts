@@ -1,6 +1,6 @@
 export type Tip = [selector:string, title:string, text:string]
 
-const search:Tip = ['.topbar-search','搜索书库','输入书名或作者，或者从建议里选多个标签，找到同时符合条件的漫画。']
+const search:Tip = ['.topbar-search','搜索书库','输入书名或作者，或从建议里选多个标签一起筛选。也可以粘贴漫画截图，查找对应卷册和页码。']
 const browse:Tip = ['.shelf-tools','浏览书库','点封面查看详情，勾选左上角可批量收藏系列或卷册。只选卷册时，还能标记已读、稍后阅读或加入书单。']
 const guides:Record<string,Tip[]> = {
   navigation:[
@@ -14,8 +14,8 @@ const guides:Record<string,Tip[]> = {
     ['.home-section h2, main .empty-state','主页书架','这里会列出最近加入和正在看的漫画。在「继续阅读」中点封面可续读，点书名可看详情。'],
   ],
   libraries:[
-    ['.libs-toolbar-actions','管理书库','添加服务器上的漫画目录后会自动扫描。目录更新可以手动扫描；磁盘忙时可在并发管理中调低并发。'],
-    ['.lib-card-head','书库设置','点库名进入书架，点铅笔直接改名。定时扫描周期选好即保存。开启「整理合集」才会自动匹配相关作品。'],
+    ['.libs-toolbar-actions','管理书库','添加漫画目录后会自动扫描。在「定时扫描」为全部书库设置增量扫描计划，磁盘忙时可在「并发管理」调低并发。'],
+    ['.lib-card-head','书库设置','点库名进入书架，点铅笔直接改名。开启「整理合集」才会自动匹配相关作品。'],
     ['.select-all-toggle','批量维护','点卡片空白处选中书库，或在这里全选，再扫描、分析或刷新元数据。单选时还可以导入漫画，或从「已移出」恢复漫画。'],
   ],
   shelf:[browse],
@@ -45,7 +45,7 @@ const guides:Record<string,Tip[]> = {
     ['.reader-bottom','翻页与跳转','分页时点画面两侧翻页，连续模式上下滑动。拖进度条或点页码可以跳到指定位置。'],
   ],
   dashboard:[
-    ['.distribution .storage','书库与缓存','环图按漫画原文件大小统计。图片缓存单独保存在磁盘上，点下方的占用数字查看明细、预热或清理。'],
+    ['.distribution .storage','书库与缓存','环图只统计漫画原文件。点「图片缓存」展开明细，按书库预热封面、补齐内页或清理缓存。'],
     ['.resources .panel-heading','运行情况','这里显示最近五分钟的 CPU 和内存用量。下方的任务和接口记录可以帮助查找变慢的原因。'],
   ],
   tasks:[['.tasks-toolbar','后台任务','最近的扫描和维护任务排在前面。遇到异常时，打开任务查看影响范围和失败原因。']],

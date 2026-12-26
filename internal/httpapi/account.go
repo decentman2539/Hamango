@@ -231,7 +231,7 @@ func registerAccountRoutes(mux routes, app http.Handler, accounts *access.Accoun
 			http.Error(w, "请登录", 401)
 			return
 		}
-		readOnlyPost := r.Method == http.MethodPost && (r.URL.Path == mihonSeriesListPath || r.URL.Path == mihonBooksListPath)
+		readOnlyPost := r.Method == http.MethodPost && (r.URL.Path == mihonSeriesListPath || r.URL.Path == mihonBooksListPath || r.URL.Path == imageSearchPath)
 		if r.Method != "GET" && r.Method != "HEAD" && !readOnlyPost && !u.Admin && !personalListWrite(app, r) {
 			obs.TraceRejectedRoute(r, app)
 			http.Error(w, "需要管理员权限", 403)

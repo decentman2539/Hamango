@@ -14,11 +14,36 @@ import (
 // ErrFullFrameLimit is deterministic for a given file and decoder version.
 var ErrFullFrameLimit = errors.New("image too large for full-frame decoding")
 
-// MaxThumbnailPixels limits uploaded images and decoders that may need a full frame.
+// MaxThumbnailPixels limits uploads and unbudgeted full-frame decodes.
 const MaxThumbnailPixels = 32_000_000
 
 // MaxEncodedImageBytes limits AVIF and WebP inputs.
 const MaxEncodedImageBytes = 32 << 20
+
+func readEncodedImage(r io.Reader, size uint64) ([]byte, error) {
+	if size > MaxEncodedImageBytes {
+		return nil, errors.New("encoded image too large")
+	}
+	if size > 0 {
+		// Leave room for the final read. ZIP verifies the CRC at EOF, even
+		// when the preceding read has already returned the declared length.
+		var buf bytes.Buffer
+		buf.Grow(int(size) + bytes.MinRead)
+		n, err := buf.ReadFrom(io.LimitReader(r, int64(size)+1))
+		if err != nil {
+			return nil, err
+		}
+		if uint64(n) != size {
+			return nil, errors.New("encoded image size mismatch")
+		}
+		return buf.Bytes(), nil
+	}
+	data, err := io.ReadAll(io.LimitReader(r, MaxEncodedImageBytes+1))
+	if err == nil && (len(data) == 0 || len(data) > MaxEncodedImageBytes) {
+		return nil, errors.New("invalid encoded image size")
+	}
+	return data, err
+}
 
 // DecodeOptions supplies the archive entry length and the reader's admission
 // and cancellation policy. Unknown lengths use the streaming decoder.
@@ -26,6 +51,7 @@ type DecodeOptions struct {
 	Context      context.Context
 	Size         uint64
 	Reserve      func(int64) error
+	LargeWebP    func() error            // admit a large lossless source only for a reduced preview
 	RowThreads   func(parallel bool) int // negotiate workers once a bounded row path is certain
 	MaxJPEGBytes uint64                  // inclusive limit for row transcoding, zero means unlimited
 	Deferred     **JPEGCheck             // optional output for first-scan previews only

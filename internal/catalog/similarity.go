@@ -76,16 +76,20 @@ func (c *comparisonCache) put(b Book, raw []pagePrint) {
 	c.next = (c.next + 1) % len(c.entries)
 }
 
-func (s *Tags) comparisonPrints(ctx context.Context, b Book, preview workPreview, info *PageCoverage) ([]numberedPrint, error) {
+func (lib *Library) comparisonPrints(ctx context.Context, b Book, preview workPreview, info *PageCoverage) ([]numberedPrint, error) {
 	stamp, err := b.CheckedStamp()
 	if err != nil {
 		return nil, ErrCompareChanged
 	}
 	pages, _ := b.BodyPages(0, b.Pages)
-	raw := s.comparisons.get(b)
+	raw := lib.comparisons.get(b)
+	memoryHit := raw != nil
+	if !memoryHit {
+		raw = lib.indexedPagePrints(b)
+	}
 	*info = PageCoverage{ID: b.ID, Pages: len(pages), Ignored: []int{}, Failed: []int{}, reused: raw != nil}
 	if raw == nil {
-		raw, err = s.readComparisonPages(ctx, b, stamp, pages, preview)
+		raw, err = lib.readComparisonPages(ctx, b, stamp, pages, preview)
 		if err != nil {
 			return nil, err
 		}
@@ -104,8 +108,11 @@ func (s *Tags) comparisonPrints(ctx context.Context, b Book, preview workPreview
 			prints = append(prints, numberedPrint{n, raw[i]})
 		}
 	}
-	if !info.reused && len(info.Failed) == 0 {
-		s.comparisons.put(b, raw)
+	if !memoryHit && len(info.Failed) == 0 {
+		lib.comparisons.put(b, raw)
+		if !info.reused {
+			lib.saveIndexedPagePrints(ctx, b, raw)
+		}
 	}
 	info.Comparable = len(prints)
 	return prints, nil
@@ -113,8 +120,8 @@ func (s *Tags) comparisonPrints(ctx context.Context, b Book, preview workPreview
 
 // Reuse the versioned edition samples, then release the database reader
 // before waiting for any image work. Negate failed page numbers for retry.
-func (s *Tags) readComparisonPages(ctx context.Context, b Book, stamp string, pages []int, preview workPreview) ([]pagePrint, error) {
-	tx, err := s.reads.BeginTx(ctx, nil)
+func (lib *Library) readComparisonPages(ctx context.Context, b Book, stamp string, pages []int, preview workPreview) ([]pagePrint, error) {
+	tx, err := lib.sourceReader.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -144,10 +151,8 @@ func (s *Tags) readComparisonPages(ctx context.Context, b Book, stamp string, pa
 					raw[i] = p
 					continue
 				}
-				data, readErr := window.Page(ctx, n)
-				if readErr == nil {
-					raw[i], readErr = fingerprint(data)
-				}
+				var readErr error
+				raw[i], readErr = previewPrint(ctx, window, n)
 				if readErr != nil {
 					pages[i] = -n
 				}
@@ -213,20 +218,20 @@ func alignPages(ctx context.Context, left, right []numberedPrint) ([]PageMatch, 
 
 // ComparePages applies the edition distance to every visible page, without
 // the candidate, title or book-length filters used for automatic grouping.
-func (s *Tags) ComparePages(ctx context.Context, a, b Book, preview workPreview) (PageComparison, error) {
+func (lib *Library) ComparePages(ctx context.Context, a, b Book, preview workPreview) (PageComparison, error) {
 	var out PageComparison
 	if err := ctx.Err(); err != nil {
 		return out, err
 	}
 	// At most 16 MiB of alignment decisions per comparison.
-	if a.bodyCount()+b.bodyCount() > 8192 {
+	if a.bodyCount()+b.bodyCount() > maxComparisonPages {
 		return out, ErrCompareLimit
 	}
-	left, err := s.comparisonPrints(ctx, a, preview, &out.Left)
+	left, err := lib.comparisonPrints(ctx, a, preview, &out.Left)
 	if err != nil {
 		return out, err
 	}
-	right, err := s.comparisonPrints(ctx, b, preview, &out.Right)
+	right, err := lib.comparisonPrints(ctx, b, preview, &out.Right)
 	if err != nil {
 		return out, err
 	}

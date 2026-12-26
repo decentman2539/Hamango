@@ -5,7 +5,8 @@ import AdminDialog from './AdminDialog.vue'
 import RemovedBooks from './RemovedBooks.vue'
 import ConcurrencyPanel from './ConcurrencyPanel.vue'
 import LibraryCover from './LibraryCover.vue'
-import {Plus, Folder, SlidersHorizontal, Pencil, Check, X, RefreshCw} from '@lucide/vue'
+import LibrarySchedule from './LibrarySchedule.vue'
+import {Plus, Folder, Layers, SlidersHorizontal, Pencil, Check, X, RefreshCw, Clock3} from '@lucide/vue'
 import {computed, nextTick, ref, watch} from 'vue'
 import {useRouter} from 'vue-router'
 import {useVolumeImport} from './volumeImport'
@@ -13,12 +14,34 @@ import {user} from './session'
 import {completedScan, libraries, scan, scanning, type LibrarySource} from './library'
 
 const router = useRouter()
-const showConcurrency = ref(false)
+type SettingsPanel = 'schedule' | 'concurrency'
+const expanded = ref<SettingsPanel>()
+const scheduleTrigger = ref<HTMLButtonElement>()
+const schedulePanel = ref<InstanceType<typeof LibrarySchedule>>()
 const concurrencyTrigger = ref<HTMLButtonElement>()
 const concurrencyPanel = ref<InstanceType<typeof ConcurrencyPanel>>()
-function collapseConcurrency() {
-  showConcurrency.value = false
-  concurrencyTrigger.value?.focus()
+const concurrencyMounted = ref(false)
+const savingPanel = computed(() => schedulePanel.value?.busy || concurrencyPanel.value?.busy)
+
+function collapsePanel() {
+  if (savingPanel.value) return
+  if (expanded.value === 'schedule') {
+    schedulePanel.value?.reset()
+    scheduleTrigger.value?.focus({preventScroll:true})
+  } else {
+    concurrencyMounted.value = false
+    concurrencyTrigger.value?.focus({preventScroll:true})
+  }
+  expanded.value = undefined
+}
+
+function togglePanel(next: SettingsPanel) {
+  if (savingPanel.value) return
+  if (expanded.value === next) return collapsePanel()
+  if (next === 'schedule' && schedulePanel.value?.loadError) return schedulePanel.value.load()
+  // Switching tools hides the other draft; explicitly closing discards it.
+  if (next === 'concurrency') concurrencyMounted.value = true
+  expanded.value = next
 }
 
 // Multi-select state for contextual top action bar
@@ -208,34 +231,6 @@ async function toggleCollections({id, autoCollections}: LibrarySource) {
   }
 }
 
-// Schedule
-const frequencies = new Map([[0, '关闭'], [1, '每小时'], [24, '每天'], [168, '每周']])
-const scheduleErrors = ref<Record<string,string>>({})
-const pendingHours = ref<Record<string,number>>({})
-
-async function saveSchedule({id,scanHours}:LibrarySource, event:Event) {
-  const select = event.currentTarget as HTMLSelectElement
-  const hours = Number(select.value)
-  if (id in pendingHours.value || hours === scanHours) return
-  const editor = user.value
-  pendingHours.value[id] = hours
-  delete scheduleErrors.value[id]
-  try {
-    const response = await fetch(`/api/libraries/${id}/scan-schedule`, {
-      method: 'PUT',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({scanHours: hours}),
-    })
-    if (!response.ok) throw Error((await response.text()).trim() || '无法保存扫描频率')
-    if (user.value !== editor) return
-    libraries.value = libraries.value.map(source => source.id === id ? {...source, scanHours: hours} : source)
-  } catch (e) {
-    scheduleErrors.value[id] = e instanceof Error ? e.message : '无法保存扫描频率'
-  } finally {
-    delete pendingHours.value[id]
-  }
-}
-
 // Remove
 const removing = ref<LibrarySource>()
 const deleting = ref(false)
@@ -311,7 +306,7 @@ async function addLibrary() {
           <button type="button" class="btn-xs" :disabled="scanning" @click="runBatchScan('deep')">深度扫描</button>
           <button type="button" class="btn-xs" :disabled="scanning" @click="runBatchScan('metadata')">刷新元数据</button>
           <button type="button" class="btn-xs" :disabled="scanning" @click="runBatchScan('analysis')">分析书库</button>
-          <button v-if="singleSelected" type="button" class="btn-xs" @click="checkOffline(singleSelected.id)">检查离线</button>
+          <button v-if="singleSelected" type="button" class="btn-xs" :disabled="!!offline?.pending" @click="checkOffline(singleSelected.id)">检查离线</button>
           <button v-if="singleSelected" type="button" class="btn-xs" @click="viewingRemoved=true">已移出</button>
           <label v-if="singleSelected" class="btn-xs upload-btn">
             导入卷册
@@ -319,9 +314,16 @@ async function addLibrary() {
           </label>
           <button v-if="singleSelected && !singleSelected.primary" type="button" class="btn-xs btn-danger" @click="removing = singleSelected; removeError = ''">移除</button>
         </div>
-        <div v-else class="libs-toolbar-actions">
-          <button ref="concurrencyTrigger" type="button" class="concurrency-toggle" :aria-expanded="showConcurrency"
-            aria-controls="concurrency-panel" :disabled="concurrencyPanel?.busy" @click="showConcurrency = !showConcurrency">
+        <div v-show="!selectedIds.length" class="libs-toolbar-actions">
+          <button ref="scheduleTrigger" type="button" class="schedule-toggle" :aria-expanded="expanded === 'schedule'"
+            aria-controls="schedule-panel" :disabled="savingPanel || !schedulePanel?.ready"
+            :aria-label="'定时扫描 ' + (schedulePanel?.summary || '')" :title="schedulePanel?.loadError || schedulePanel?.summary"
+            @keydown.esc="expanded === 'schedule' && collapsePanel()" @click="togglePanel('schedule')">
+            <span><Clock3 :size="15" aria-hidden="true"/>定时扫描</span>
+            <span class="plan" :class="{failed:schedulePanel?.loadError}">{{ schedulePanel?.compact || '读取中…' }}</span>
+          </button>
+          <button ref="concurrencyTrigger" type="button" :aria-expanded="expanded === 'concurrency'"
+            aria-controls="concurrency-panel" :disabled="savingPanel" @click="togglePanel('concurrency')">
             <SlidersHorizontal :size="15" aria-hidden="true"/>并发管理
           </button>
           <ConfirmButton class="primary" confirm="确认扫描" :disabled="scanning" @confirm="scan()">
@@ -334,7 +336,9 @@ async function addLibrary() {
         </div>
       </div>
 
-      <ConcurrencyPanel v-if="showConcurrency" id="concurrency-panel" ref="concurrencyPanel" @dismiss="collapseConcurrency"/>
+      <LibrarySchedule id="schedule-panel" ref="schedulePanel" :expanded="expanded === 'schedule' && !selectedIds.length" @dismiss="collapsePanel"/>
+      <ConcurrencyPanel v-if="concurrencyMounted" v-show="expanded === 'concurrency' && !selectedIds.length"
+        id="concurrency-panel" ref="concurrencyPanel" @dismiss="collapsePanel"/>
 
       <div class="lib-grid">
         <article
@@ -348,8 +352,7 @@ async function addLibrary() {
             <input type="checkbox" class="lib-checkbox" :checked="selectedIds.includes(lib.id)"
               :aria-label="'选择 ' + lib.name" @change="toggleSelect(lib.id)">
           </label>
-          <div class="lib-card-head">
-            <LibraryCover :library="lib"/>
+          <LibraryCover :library="lib" class="lib-card-head" v-slot="{counts}">
             <div class="lib-title-text">
               <div class="lib-title-row" @click.stop>
                 <form v-if="editing === lib.id" class="rename" @submit.prevent="saveName(lib.id)"
@@ -363,25 +366,19 @@ async function addLibrary() {
                     <X :size="17" aria-hidden="true"/>
                   </button>
                 </form>
-                <RouterLink v-else :to="'/library/' + lib.id" class="lib-name">{{ lib.name }}</RouterLink>
+                <RouterLink v-else :to="'/library/' + lib.id" class="lib-name" :title="lib.name">{{ lib.name }}</RouterLink>
                 <button v-show="editing !== lib.id" type="button" class="icon-btn" title="重命名" aria-label="重命名书库" @click="editName(lib, $event)">
                   <Pencil :size="15" aria-hidden="true"/>
                 </button>
               </div>
-              <label class="lib-schedule" @click.stop>定时扫描
-                <select :value="pendingHours[lib.id] ?? lib.scanHours" :aria-label="lib.name+' 定时扫描频率'"
-                  :disabled="lib.id in pendingHours" @change="saveSchedule(lib,$event)">
-                  <option v-for="[hours, label] in frequencies" :key="hours" :value="hours">{{ label }}</option>
-                </select>
-              </label>
+              <span class="lib-counts">{{ counts }}</span>
               <button type="button" class="collection-switch" role="switch"
                 :aria-label="lib.name + ' ' + autoCollectionsLabel" :aria-checked="lib.autoCollections"
                 :disabled="updatingCollections.has(lib.id)" @click.stop="toggleCollections(lib)">
-                {{ autoCollectionsLabel }}
+                <Layers :size="15" aria-hidden="true"/>{{ autoCollectionsLabel }}
               </button>
             </div>
-          </div>
-          <span v-if="scheduleErrors[lib.id]" role="alert" class="sub-error">{{ scheduleErrors[lib.id] }}</span>
+          </LibraryCover>
           <span v-if="collectionErrors[lib.id]" role="alert" class="sub-error">{{ collectionErrors[lib.id] }}</span>
 
           <span v-if="editing === lib.id && renameError" role="alert" class="sub-error">{{ renameError }}</span>
@@ -390,15 +387,30 @@ async function addLibrary() {
           <div v-if="offline?.id === lib.id" class="lib-status-bar" @click.stop>
             <LoadingIndicator v-if="offline.pending" inline :label="offline.pending"/>
             <span v-else>{{ offline.message }}</span>
-            <button v-if="offline.revision" type="button" class="btn-xs" @click="clearOffline(lib.id, offline.revision)">清理离线卷册</button>
+            <template v-if="offline.revision">
+              <span>清理会删除这些卷册的阅读进度、书单关联和手动编辑记录。</span>
+              <ConfirmButton class="btn-xs btn-danger" confirm="确认清理" @confirm="clearOffline(lib.id, offline.revision)">清理离线卷册</ConfirmButton>
+            </template>
           </div>
 
           <!-- Upload progress & results -->
           <div v-if="resultLibrary === lib.id && (importing || results.length)" class="lib-status-bar" @click.stop>
-            <span v-if="importing">正在导入 {{ activeFile }} ({{ uploadPercent }}%)</span>
-            <button v-if="importing" type="button" class="btn-xs" @click="cancelUpload">取消</button>
-            <span v-else>{{ results.map(r => r.message).join('；') }}</span>
-            <button v-if="!importing && retryBatch" type="button" class="btn-xs" @click="retryUpload()">重试{{ skippedUploads ? ` (${skippedUploads})` : '' }}</button>
+            <template v-if="importing">
+              <span v-if="activeFile">{{ activeFile }}</span>
+              <span v-if="uploadPercent === 100" role="status">正在检查并入库…</span>
+              <template v-else>
+                <span>正在上传{{ uploadPercent === undefined ? '…' : ' ' + uploadPercent + '%' }}</span>
+                <button type="button" class="btn-xs" @click="cancelUpload">取消上传</button>
+              </template>
+            </template>
+            <template v-else>
+              <div v-for="(result, i) in results" :key="i" class="import-result">
+                <span>{{ result.name ? result.name + ' · ' : '' }}{{ result.message }}</span>
+                <RouterLink v-if="result.id" :to="'/book/' + result.id">打开卷册</RouterLink>
+              </div>
+              <span v-if="skippedUploads">还有 {{ skippedUploads }} 卷未上传</span>
+              <button v-if="retryBatch" type="button" class="btn-xs" @click="retryUpload()">重试 ({{ retryBatch.files.length }})</button>
+            </template>
           </div>
         </article>
       </div>
@@ -516,8 +528,8 @@ async function addLibrary() {
 
 .lib-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 304px), 1fr));
+  gap: 16px;
 }
 
 .lib-card {
@@ -526,10 +538,10 @@ async function addLibrary() {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  padding: 16px;
+  padding: 16px 18px 16px 16px;
   background: var(--bg-surface);
   border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
+  border-radius: 12px;
   cursor: pointer;
   transition: border-color 0.18s var(--ease-out), background-color 0.18s var(--ease-out), box-shadow 0.18s var(--ease-out);
 }
@@ -538,28 +550,27 @@ async function addLibrary() {
   background: var(--bg-elevated);
 }
 .lib-card.selected {
-  border-color: var(--accent);
-  background: rgba(245, 166, 35, 0.06);
-  box-shadow: 0 0 0 1px rgba(245, 166, 35, 0.25);
+  border-color: var(--brand);
+  background: color-mix(in srgb,var(--brand) 9%,var(--bg-surface));
+  box-shadow: 0 0 0 1px var(--brand);
 }
 
-.lib-select {position:absolute; top:4px; right:4px; width:36px; height:36px; display:grid; place-items:center; cursor:pointer}
+.lib-select {position:absolute; top:12px; right:10px; width:36px; height:36px; display:grid; place-items:center; cursor:pointer}
 @media (hover:hover) and (pointer:fine) {
   .lib-select {opacity:0; transition:opacity .15s}
   .lib-card:is(:hover,:focus-within,.selected) .lib-select, .libs-page:has(.lib-card.selected) .lib-select {opacity:1}
 }
-.lib-card-head {display:flex; align-items:center; gap:14px}
 .lib-title-text {
   flex:1;
   display: flex;
   flex-direction: column;
-  gap: 2px;
   min-width: 0;
 }
 
 .lib-name {
-  font-size: 15.5px;
-  font-weight: 600;
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 28px;
   color: var(--text-primary);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -569,14 +580,31 @@ async function addLibrary() {
   color: var(--accent-hover);
 }
 
-.lib-title-row { padding-right:24px; display:flex; align-items:center; gap:4px; min-width:0; }
+.lib-title-row {padding-right:30px; display:flex; align-items:center; gap:4px; min-width:0}
 .lib-title-row button { flex:none; }
-.lib-schedule, .lib-title-text .collection-switch {
-  display:flex; align-items:center; justify-content:flex-start; align-self:flex-start;
-  gap:12px; min-height:30px; padding:0; color:var(--text-primary); font-size:14px; font-weight:500;
+.lib-counts {
+  min-height: 20px;
+  margin-top: 2px;
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
-.lib-schedule select {width:auto; min-width:84px; padding:4px 7px; font-size:13px; cursor:pointer}
-.lib-schedule select:disabled {cursor:wait}
+.lib-title-text .collection-switch {
+  margin-top: 12px;
+  padding: 12px 0 2px;
+  border-top: 1px solid var(--border-subtle);
+  border-radius: 0;
+  justify-content: flex-start;
+  gap: 7px;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 500;
+}
+.lib-title-text .collection-switch svg {color:var(--text-secondary)}
+.lib-title-text .collection-switch::after {margin-left:auto}
+.lib-title-text .collection-switch:hover:not(:disabled) {background:transparent; color:var(--accent-hover)}
 button.collection-switch {
   justify-content: space-between;
   padding: 4px 0;
@@ -588,13 +616,14 @@ button.collection-switch {
 }
 .collection-switch::after {
   content: '';
-  width: 32px;
-  height: 18px;
+  flex: none;
+  width: 34px;
+  height: 20px;
   border-radius: 10px;
-  background: radial-gradient(circle at 9px 50%, #fff 6px, transparent 7px) var(--text-muted);
+  background: radial-gradient(circle at 10px 50%, #fff 6.5px, transparent 7.5px) var(--text-muted);
 }
 .collection-switch[aria-checked="true"]::after {
-  background: radial-gradient(circle at 23px 50%, #fff 6px, transparent 7px) var(--accent);
+  background: radial-gradient(circle at 24px 50%, #fff 6.5px, transparent 7.5px) var(--brand);
 }
 
 .btn-xs {
@@ -620,7 +649,11 @@ button.collection-switch {
 .rename {display:flex; flex:1; align-items:center; gap:4px; min-width:0}
 .rename input {flex:1; min-width:0; width:0; height:28px; padding:0 6px; font-size:15px; font-weight:600}
 .rename button.primary {box-shadow:none}
-.concurrency-toggle[aria-expanded=true] {
+.schedule-toggle {gap:8px; white-space:nowrap}
+.schedule-toggle span {display:inline-flex; align-items:center; gap:6px}
+.schedule-toggle .plan {color:var(--text-secondary); font-size:13px; font-variant-numeric:tabular-nums}
+.schedule-toggle .failed {color:var(--danger)}
+.libs-toolbar-actions button[aria-expanded=true] {
   background:var(--accent-soft);
   border-color:var(--brand);
   color:var(--accent-hover);
@@ -643,7 +676,10 @@ button.collection-switch {
   background: rgba(255, 255, 255, 0.04);
   font-size: 12.5px;
   color: var(--text-secondary);
+  overflow-wrap: anywhere;
 }
+.import-result {display:flex; align-items:center; gap:8px; justify-content:space-between; width:100%}
+.import-result a {flex:none; color:var(--accent-hover)}
 
 /* Path Autocomplete */
 .path-field {
@@ -732,11 +768,16 @@ button.collection-switch {
 }
 
 @media (max-width: 600px) {
-  .lib-grid {grid-template-columns:minmax(0,1fr)}
+  .lib-grid {grid-template-columns:minmax(0,1fr); gap:12px}
+  .lib-card {padding:12px 14px 12px 12px}
+  .lib-select {top:8px; right:6px}
+  .lib-title-text .collection-switch {margin-top:8px; padding-top:9px}
   .libs-toolbar {gap:4px; margin-bottom:12px}
   .libs-left {min-height:32px}
-  .libs-toolbar-actions {display:grid; width:100%; grid-template-columns:repeat(3, minmax(0,1fr)); gap:6px}
-  .libs-toolbar-actions button {font-size:13px; padding:10px 2px; gap:4px}
+  .libs-toolbar-actions {display:grid; width:100%; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch; gap:6px}
+  .schedule-toggle {flex-direction:column; padding:5px 2px; gap:2px; line-height:1.3; font-size:13px}
+  .schedule-toggle .plan {font-size:12px}
+  .libs-toolbar-actions button:not(.schedule-toggle) {font-size:13px; padding:10px 2px; gap:4px; min-height:44px}
 }
 @media (max-width: 340px) {
   .libs-toolbar-actions :deep(svg) {display:none}

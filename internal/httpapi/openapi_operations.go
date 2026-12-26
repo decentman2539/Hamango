@@ -16,8 +16,8 @@ func sampleCard() object {
 
 func describeCatalog(paths *apiPaths) {
 	g := apiGroup{paths, "书库与检索"}
-	source := object{"id": "A0000001", "name": "漫画", "primary": true, "scanHours": 24, "autoCollections": false}
-	g.add("GET libraries", member, "列出可读书库", "", nil, 200, "书库数组，含 id、name、primary、scanHours、autoCollections").example([]object{source})
+	source := object{"id": "A0000001", "name": "漫画", "primary": true, "autoCollections": false}
+	g.add("GET libraries", member, "列出可读书库", "", nil, 200, "书库数组，含 id、name、primary、autoCollections").example([]object{source})
 	g.add("GET libraries/{id}", member, "查询单个书库", "", nil, 200, "按 ID 返回可读书库配置，不包含服务器路径。无权限时返回 404").example(source)
 	book := sampleCard()
 	book["source"] = "星海/01.cbz"
@@ -38,13 +38,15 @@ func describeCatalog(paths *apiPaths) {
 		g.add("GET shelf/"+path, member, "获取"+name+"筛选项", q, nil, 200, "当前范围可选的"+name+"数组")
 	}
 	g.add("GET search/{kind}", member, "搜索目录合集或可见书单", "q=demo tag[] excludeTag[] page!", nil, 200, "items 和 more。须提供 q，目录合集可改用标签并返回 total")
+	describeImageSearch(g)
 	g = apiGroup{paths, "卷册与阅读"}
 	detail := sampleCard()
 	detail["tags"] = []string{"题材:科幻"}
 	detail["source"] = book["source"]
 	g.add("GET books/{id}", member, "卷册详情与前后卷", "overview=1 reader=1", nil, 200, "book.title 是显示的漫画名，book.source 为原文件相对路径。元数据按字段依次采用手工 edits、导入 imported、归档 archiveMetadata。归档可从包内 ComicInfo.xml 读取，标题缺失时回退到文件名；刷新归档不会清除手工和导入值。示例节选常用字段。adPages 为广告原页码。overview=1 增加原文件进度 recordedPage、favorite、later 和 download。reader=1 增加布尔值 webtoon，按前六张正文的显示尺寸识别条漫，超过六张时另参考前 18 张正文中最后四张，EPUB 或证据不足为 false，不修改阅读偏好").example(object{"book": detail, "format": "zip", "fileVersion": "FILE_VERSION", "adPages": []int{1}, "previous": "", "next": "NEXT_BOOK_ID", "position": 1, "readingDirection": "rtl", "webtoon": false, "recordedPage": 12, "favorite": true, "later": false, "download": true})
 	g.add("GET "+bookPath+"pages", member, "正文页列表与缩略图", "page", nil, 200, "按正文分页，跳过广告页。读取图片、保存进度请使用 number 原文件页码。url、thumbnail 是相对地址，EPUB 无缩略图。total 为正文页数，fileVersion 为文件版本").example(object{"items": []object{{"number": 2, "url": "/api/books/BOOK_ID/pages/2", "thumbnail": "/api/books/BOOK_ID/pages/2?thumbnail=1"}}, "total": 1, "fileVersion": "FILE_VERSION"})
-	op := g.add("GET "+bookPath+"pages/{page}", member, "读取原页、缩略图或省流图", "thumbnail quality convert warm", nil, 200, "*/* | 原文件页码对应的图像或章节，支持 ETag 校验。ZIP/CBZ 与 RAR/CBR 按目录和文件名自然排序，同目录纯数字页优先，不按文件大小。扩展名为 CBZ/ZIP 但签名为 RAR 的下载可直接读取，零号封面（如 00_cover.png）排在第 1 页正文前。thumbnail=strip 返回一张 JPEG，预览变体独立校验。缩略图、省流图和 convert=png 会保留匹配的 ICC（最多 256 KiB）或按源图颜色转换。原生版支持灰度、CMYK、常见 SDR 广色域和透明图校色。PNG 原页请求转 PNG 时原样返回。渐进式 JPEG 的首轮缩略图在后台校验完成前返回 private, no-store，不带 ETag。校验失败后再次请求该页缩略图可能返回 500")
+	const scaledWebP = "。原生版在解码预算允许时，可为书中最高 6400 万像素的无损 WebP 静图生成缩略图"
+	op := g.add("GET "+bookPath+"pages/{page}", member, "读取原页、缩略图或省流图", "thumbnail quality convert warm", nil, 200, "*/* | 原文件页码对应的图像或章节，支持 ETag 校验。ZIP/CBZ 与 RAR/CBR 按目录和文件名自然排序，同目录纯数字页优先，不按文件大小。扩展名为 CBZ/ZIP 但签名为 RAR 的下载可直接读取，零号封面（如 00_cover.png）排在第 1 页正文前。thumbnail=strip 对长页按需取景，合成一张分段 JPEG，普通页保留完整画面。预览变体独立校验。缩略图、省流图和 convert=png 会保留匹配的 ICC（最多 256 KiB）或按源图颜色转换。原生版支持灰度、CMYK、常见 SDR 广色域和透明图校色。PNG 原页请求转 PNG 时原样返回。渐进式 JPEG 的首轮缩略图在后台校验完成前返回 private, no-store，不带 ETag。校验失败后再次请求该页缩略图可能返回 500"+scaledWebP)
 	op["responses"].(object)["204"] = object{"description": "已处理预热请求"}
 	g.add("GET "+bookPath+"page-sizes", member, "获取原页尺寸", "pages=1,3,4", nil, 200, "按所选原页顺序返回显示尺寸数组（width、height），省略 pages 返回全卷。非法页码或重复参数返回 400，EPUB 除外")
 	compare := g.add("GET "+bookPath+"similarity", member, "比对两卷的相似页面", "other!=BOOK_ID_2", nil, 200, "两卷均须可读，EPUB 除外。排除广告，按原页码有序一对一配对。与系列合集共用 16×16 亮度指纹，differentBits 不超过 42，单页 similarity=1−differentBits/256。pages 为正文数，comparable 排除低信息量 ignored 和读取失败 failed；coverage 为命中数除以本卷可比页数。整卷 similarity=2×命中数/双方可比页数之和，无可比页时为 0。")
@@ -92,7 +94,7 @@ func describeCatalog(paths *apiPaths) {
 		}
 		base := prefix + "cover"
 		coverQuery := q
-		description := "image/jpeg | 从原文件第 1 页自动生成时，根据双开和展开书衣的连续边缘定位竖版封面，两块取左、一块取该块；无可信边界时普通双开取左半，宽幅保留全图。条漫按裁切前的首张正文判断，若不适合则在前六张正文中依次尝试可解码的竖版页，跳过广告。找不到时保留原构图，手选和上传优先。size=card 沿用相同构图。新生成的封面和书卡与内页缩略图共用颜色处理，保留匹配的 RGB ICC（最多 256 KiB）或转换为 sRGB"
+		description := "image/jpeg | 从原文件第 1 页自动生成时，根据双开和展开书衣的连续边缘定位竖版封面，两块取左、一块取该块；无可信边界时普通双开取左半，宽幅保留全图。条漫按裁切前的首张正文判断，若不适合则在前六张正文中依次尝试可解码的竖版页，跳过广告。找不到时保留原构图，手选和上传优先。size=card 沿用相同构图。新生成的封面和书卡与内页缩略图共用颜色处理，保留匹配的 RGB ICC（最多 256 KiB）或转换为 sRGB" + scaledWebP
 		if prefix == bookPath {
 			coverQuery = "page"
 			description += "。管理员用 page 预览指定页时保留完整画面，尚在校验的缩略图返回 private, no-store"
@@ -105,8 +107,30 @@ func describeCatalog(paths *apiPaths) {
 		g.add("PUT "+candidate, adminOnly, "选用"+name+"候选封面", q, nil, 204, "已更换封面")
 		g.add("DELETE "+candidate, adminOnly, "删除"+name+"候选封面", q, nil, 204, "已删除候选封面")
 	}
-	g.add("PUT "+bookPath+"cover", adminOnly, "指定卷册封面页", "exact=true fileVersion", 1, 204, "请求体为原文件页码，不能指定广告页。exact=true 可固定首页；不传 exact 且页码为 1 时清除手选页或上传图的当前选择，恢复自动封面，保留候选图片。提供 fileVersion 且文件已更新时返回 409").conflict()
+	g.add("PUT "+bookPath+"cover", adminOnly, "指定卷册封面页", "exact=true fileVersion", 1, 204, "请求体为原文件页码，不能指定广告页。exact=true 可固定首页；不传 exact 且页码为 1 时清除手选页或上传图的当前选择，恢复自动封面，保留候选图片。提供 fileVersion 时核对书目和磁盘文件，版本变化或无法核实时返回 409").conflict()
 	g.add("PUT series/cover", adminOnly, "指定系列封面卷", seriesQuery, object{"bookId": "BOOK_ID"}, 204, "已设置封面卷")
+}
+
+func describeImageSearch(g apiGroup) {
+	const status = "enabled 表示当前服务器已启用。统计限当前账号可读的在线卷册，排除 EPUB。total 为总卷数，indexed 为可搜卷数，failed 为有页面失败的卷数；部分成功的卷同时计入两项。building 表示仍在建立或修复索引。"
+	state := object{"enabled": true, "building": true, "indexed": 6, "total": 10, "failed": 0}
+	g.add("GET image-search/status", member, "查询以图搜漫进度", "", nil, 200, status).example(state)
+	enable := g.add("POST image-search/index", adminOnly, "启用以图搜漫或重试失败的卷册", "", nil, 200, "空请求，不传参数、Content-Type 或请求体。首次启用后在后台读取所有书库，后续自动更新，重复提交会重试失败项。建库时会保留全部正文缩略图，额外占用磁盘。条漫保存整页缩略图，按需生成分段取景。已建索引的旧卷需通过 POST /api/admin/image-cache/warm 手动补齐预览。返回当前状态。"+status)
+	enable.example(state)
+	enable["responses"].(object)["400"] = object{"description": "请求包含参数、Content-Type 或请求体"}
+	search := g.add("POST image-search", member, "以图搜漫：用整页或局部截图查找漫画", "", upload("image/png"), 200, "请求体为单张 PNG、JPEG 或 WebP 的原始字节，Content-Type 与图片格式一致。只查已有索引的正文页，跳过广告。matches 按匹配程度排序，至多 12 卷，每卷只返回最佳命中，page 是从 1 开始的原文件页码。未启用或无命中时返回空数组。搜索不保存截图或修改阅读进度。"+status)
+	types := search["requestBody"].(object)["content"].(object)
+	types["image/jpeg"], types["image/webp"] = types["image/png"], types["image/png"]
+	search.example(object{"enabled": true, "building": false, "indexed": 10, "total": 10, "failed": 0, "matches": []object{{"id": "BOOK_ID", "title": "星海 01", "series": "星海", "page": 12}}})
+	errors := search["responses"].(object)
+	errors["400"] = object{"description": "图片损坏或无法解码"}
+	errors["403"] = object{"description": "跨站请求或搜索期间书库权限已变化"}
+	errors["413"] = object{"description": "图片超过 12 MiB、2400 万像素或单边超过 32768 像素"}
+	errors["415"] = object{"description": "未提供正确的图片 Content-Type"}
+	errors["429"] = object{"description": "已有两张图片正在搜索，请稍后重试"}
+	for _, op := range []object{enable, search} {
+		op["responses"].(object)["503"] = object{"description": "图片搜索索引暂不可用"}
+	}
 }
 
 func describePersonal(paths *apiPaths) {
@@ -184,13 +208,46 @@ func describeCollections(paths *apiPaths) {
 	op.conflict()
 }
 
+func scanScheduleSchema() object {
+	clock := object{"type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"}
+	weekday := object{"type": "integer", "minimum": 1, "maximum": 7}
+	fields := object{
+		"minutes":  object{"type": "integer", "minimum": 1, "maximum": 525600},
+		"time":     clock,
+		"weekdays": object{"type": "array", "items": weekday, "uniqueItems": true, "minItems": 1, "maxItems": 7},
+		"day":      object{"type": "integer", "minimum": 1, "maximum": 31},
+		"week":     object{"type": "integer", "enum": []int{-1, 1, 2, 3, 4, 5}},
+		"weekday":  weekday,
+	}
+	variant := func(mode string, names ...string) object {
+		props := object{"mode": object{"type": "string", "enum": []string{mode}}}
+		for _, name := range names {
+			props[name] = fields[name]
+		}
+		return object{"type": "object", "properties": props, "required": append([]string{"mode"}, names...), "additionalProperties": false}
+	}
+	return object{"oneOf": []object{
+		variant("off"), variant("interval", "minutes"), variant("daily", "time"),
+		variant("weekly", "time", "weekdays"), variant("monthly", "time", "day"),
+		variant("monthly", "time", "week", "weekday"),
+	}}
+}
+
 func describeAdministration(paths *apiPaths) {
 	g := apiGroup{paths, "书库管理"}
 	g.add("GET filesystem", adminOnly, "浏览服务器目录", "prefix", nil, 200, "最多返回 50 个匹配目录")
 	g.add("POST libraries", adminOnly, "创建书库（默认关闭整理合集）", "", object{"name": "漫画", "path": "/data/manga", "autoCollections": false}, 201, "新书库信息，含 8 位 id")
 	g.add("PATCH libraries/{id}", adminOnly, "修改书库名称或自动归集设置", "", object{"name": "漫画", "autoCollections": true}, 200, "更新后的书库信息").conflict()
 	g.add("DELETE libraries/{id}", adminOnly, "移除书库", "", nil, 204, "已移除书库及关联记录，保留原文件").conflict()
-	g.add("PUT libraries/{id}/scan-schedule", adminOnly, "设置定期扫描间隔", "", object{"scanHours": 24}, 204, "已设置扫描间隔，0 关闭")
+	schedule := scanScheduleSchema()
+	format := "全部书库共用，默认每周日 03:00。mode 为 off（关闭）、interval（minutes 整数 1～525600）、daily（time）、weekly（time 和非空且不重复的 weekdays 数组）或 monthly。monthly 必须传 time，并二选一：day（1～31，短月取月末），或 week（1～5 表示第几个，-1 表示最后一个）和 weekday；第五个不存在时跳过当月。weekday 和 weekdays 的星期编号为 1 周一至 7 周日。time 为服务器本地时间 HH:mm。只传对应模式的字段。"
+	current := g.add("GET admin/scan-schedule", adminOnly, "读取全局定时扫描计划", "", nil, 200, format+"private, no-store。")
+	current.example(object{"mode": "weekly", "time": "03:00", "weekdays": []int{7}})
+	current["responses"].(object)["200"].(object)["content"].(object)["application/json"].(object)["schema"] = schedule
+	plan := g.add("PUT admin/scan-schedule", adminOnly, "设置全局定时扫描计划", "", object{"mode": "monthly", "time": "08:05", "week": 2, "weekday": 2}, 204, "已保存。定时增量检查变动路径，无变化跳过。首次、通知不可用或丢失时核对相应书库的文件版本。")
+	plan["requestBody"].(object)["content"].(object)["application/json"].(object)["schema"] = schedule
+	plan["description"] = format
+	plan["responses"].(object)["400"] = object{"description": "扫描计划无效，拒绝旧参数或多余字段"}
 	g.add("GET libraries/{id}/offline", adminOnly, "预览离线卷册清理", "", nil, 200, "count 为离线数量，revision 用于确认清理").conflict()
 	g.add("POST libraries/{id}/offline", adminOnly, "清理离线卷册记录", "", "REVISION", 200, "请求体为预览返回的 revision 字符串，返回 count").conflict()
 	op := g.add("POST library/scan", adminOnly, "发起扫描、元数据刷新或分析", "library directory kind retryFailed", nil, 202, "返回后台任务 id，用 GET /api/tasks/status?jobId=编号 查询进度。指定 directory 时，目录不存在、无法读取或经过符号链接会使任务失败，不会扩大扫描范围")
@@ -223,14 +280,25 @@ func describeAdministration(paths *apiPaths) {
 		},
 		"traffic": object{"bucketMinutes": 1, "ended": int64(1800000020000), "minutes": []object{{"started": int64(1800000000000), "count": 2, "failed": 0}}, "routes": []object{{"route": "GET /api/books", "count": 2, "failed": 0, "rejected": 0, "canceled": 0, "slow": 0, "bytes": int64(8152), "avgMs": 3.5, "maxMs": 4.2, "latencySamples": 2, "p95Ms": 4.2, "p99Ms": 4.2, "canceledSamples": 0, "slowCanceled": 0}}},
 	})
-	limits := object{"scan": 8, "thumbnails": 8, "transcodes": 8, "previews": 8}
-	concurrency := object{"threads": 8, "defaults": limits, "limits": limits}
-	description := "threads 为可用逻辑线程数，defaults 为默认上限，limits 为生效上限。目录属性扫描 scan、缩略图生成 thumbnails、阅读转码 transcodes、预览和封面请求 previews 均为 1 至 threads 的整数，scan 最高 16。"
+	limits := object{"scan": 8, "background": 4, "transcodes": 8, "previews": 8}
+	concurrency := object{"threads": 16, "defaults": limits, "limits": limits, "maximum": object{"scan": 16, "background": 16, "transcodes": 16, "previews": 16}}
+	description := "threads 为可用逻辑线程数，defaults 为默认值，limits 为生效值，maximum 为可调上限。后台图片处理 background（搜图索引、内页补齐、封面预热和作品比对）默认占四分之一线程；目录属性扫描 scan、阅读转码 transcodes、预览和封面请求 previews 默认各占一半，均向上取整。范围 1 至 threads，scan 最高 16。前台缩略图生成自动调度，优先于后台任务。"
 	g.add("GET admin/concurrency", adminOnly, "读取并发设置", "", nil, 200, description).example(concurrency)
 	g.add("PUT admin/concurrency", adminOnly, "调整并发上限", "", limits, 200, description+"四项必填。保存后对新任务和下一批扫描生效，不中断在途任务。").example(concurrency)
-	g.add("GET admin/image-cache", adminOnly, "查询图片缓存使用情况", "", nil, 200, "全库统计：covers（封面与书卡）、previews（内页预览）、reading（阅读转码）分别返回 count、bytes、hits 和 misses；fileBytes 是磁盘占用，另含预热状态 warm。")
-	g.add("POST admin/image-cache/clear", adminOnly, "清理图片缓存", "", object{"kind": "previews", "library": "LIBRARY_ID"}, 204, "kind 可取 covers、previews、reading 或 all。省略 library 操作全部书库")
-	g.add("POST admin/image-cache/warm", adminOnly, "预热封面缓存", "", object{"library": "LIBRARY_ID"}, 204, "已加入预热队列，空对象表示全部书库")
+	cache := g.add("GET admin/image-cache", adminOnly, "查询图片缓存使用情况", "", nil, 200, "全库统计：covers（封面与书卡）、previews（内页预览，含搜图建库保留的缩略图）、reading（阅读转码）分别返回 count、bytes、hits 和 misses；fileBytes 是图片缓存的磁盘占用，不含搜图索引。warm 为封面预热状态。previewWarm 中 enabled 表示已启用以图搜漫，running 表示正在补齐内页，total、checked、failed 分别为总卷数、已检查卷数和失败卷数，lowSpace 表示本次补齐因磁盘空间不足停止。")
+	cache.example(object{
+		"fileBytes":   int64(8388608),
+		"covers":      object{"count": 10, "bytes": int64(1048576), "hits": 6, "misses": 2},
+		"previews":    object{"count": 90, "bytes": int64(4194304), "hits": 4, "misses": 0},
+		"reading":     object{"count": 0, "bytes": int64(0), "hits": 0, "misses": 0},
+		"warm":        object{"running": false, "total": 10, "checked": 10, "ready": 8, "failed": 0},
+		"previewWarm": object{"enabled": true, "lowSpace": false, "running": true, "total": 10, "checked": 4, "failed": 0},
+	})
+	clearCache := g.add("POST admin/image-cache/clear", adminOnly, "清理图片缓存", "", object{"kind": "previews", "library": "LIBRARY_ID"}, 204, "kind 可取 covers、previews、reading 或 all。省略 library 操作全部书库。previews 和 all 会清理搜图建库保留的缩略图，不删除搜索索引。")
+	clearCache["responses"].(object)["404"] = object{"description": "书库不存在"}
+	warm := g.add("POST admin/image-cache/warm", adminOnly, "预热封面或补齐内页", "", object{"kind": "previews", "library": "LIBRARY_ID"}, 204, "已加入队列。省略 library 操作全部书库。省略 kind 预热封面，{} 即预热全部封面。仅在启用以图搜漫后可传 kind=previews 手动补齐缺失的正文缩略图，会读取原文件并额外占用磁盘。")
+	warm["responses"].(object)["404"] = object{"description": "书库不存在"}
+	warm["responses"].(object)["409"] = object{"description": "以图搜漫未启用或内页补齐任务忙"}
 	g = apiGroup{paths, "读者管理"}
 	created := g.add("POST users", adminOnly, "创建读者账号", "", object{"email": "reader@example.org", "password": "PASSWORD"}, 201, "仅创建普通读者。返回用户 id，用于查询账号、修改权限或删除读者。密码为 8–72 字节")
 	created.responseExample("201", object{"id": 2})

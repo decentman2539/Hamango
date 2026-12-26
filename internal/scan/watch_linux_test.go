@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-func TestWatcherSubmitsBothMoveDirectories(t *testing.T) {
+func TestWatcherSubmitsBothMovePaths(t *testing.T) {
 	root := t.TempDir()
 	for _, name := range []string{"old", "new"} {
 		if err := os.Mkdir(filepath.Join(root, name), 0700); err != nil {
@@ -31,7 +31,7 @@ func TestWatcherSubmitsBothMoveDirectories(t *testing.T) {
 			case <-ctx.Done():
 			}
 			return nil
-		}, ready, false)
+		}, ready, false, nil)
 	}()
 	defer func() {
 		cancel()
@@ -49,8 +49,8 @@ func TestWatcherSubmitsBothMoveDirectories(t *testing.T) {
 	}
 	select {
 	case dirs := <-batches:
-		if !reflect.DeepEqual(dirs, []string{"new", "old"}) {
-			t.Fatalf("move directories = %v", dirs)
+		if !reflect.DeepEqual(dirs, []string{"new/one.cbz", "old/one.cbz"}) {
+			t.Fatalf("move paths = %v", dirs)
 		}
 	case <-ctx.Done():
 		t.Fatal("move did not submit a batch")
@@ -68,7 +68,7 @@ func TestWatcherRecoversUnavailableRoot(t *testing.T) {
 		done <- watchDirectory(ctx, root, func(dirs []string) error {
 			batches <- dirs
 			return nil
-		}, ready, false)
+		}, ready, false, nil)
 	}()
 	select {
 	case err := <-done:
@@ -94,7 +94,7 @@ func TestWatcherRecoversUnavailableRoot(t *testing.T) {
 		}
 		select {
 		case dirs := <-batches:
-			if !reflect.DeepEqual(dirs, []string{"series"}) {
+			if !reflect.DeepEqual(dirs, []string{"series/one.cbz"}) {
 				t.Fatalf("change batch = %v", dirs)
 			}
 		case <-ctx.Done():
@@ -126,7 +126,7 @@ func TestWatcherIgnoresTemporaryFileCreation(t *testing.T) {
 			case <-ctx.Done():
 			}
 			return nil
-		}, ready, false)
+		}, ready, false, nil)
 	}()
 	defer func() {
 		cancel()
@@ -152,7 +152,7 @@ func TestWatcherIgnoresTemporaryFileCreation(t *testing.T) {
 	}
 	select {
 	case dirs := <-batches:
-		if !reflect.DeepEqual(dirs, []string{"."}) {
+		if !reflect.DeepEqual(dirs, []string{"series.cbz"}) {
 			t.Fatalf("new directory batch = %v", dirs)
 		}
 	case <-ctx.Done():
@@ -163,10 +163,135 @@ func TestWatcherIgnoresTemporaryFileCreation(t *testing.T) {
 	}
 	select {
 	case dirs := <-batches:
-		if !reflect.DeepEqual(dirs, []string{"series.cbz"}) {
+		if !reflect.DeepEqual(dirs, []string{"series.cbz/one.cbz"}) {
 			t.Fatalf("archive batch = %v", dirs)
 		}
 	case <-ctx.Done():
 		t.Fatal("directory with archive suffix was not watched")
+	}
+}
+
+func TestWatcherFollowsMovedAndReplacedSubtrees(t *testing.T) {
+	root := t.TempDir()
+	old := filepath.Join(root, "old")
+	moved := filepath.Join(root, "moved")
+	out := filepath.Join(t.TempDir(), "outside")
+	if err := os.MkdirAll(filepath.Join(old, "nested"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	ready := make(chan struct{})
+	done := make(chan error, 1)
+	batches := make(chan []string, 4)
+	go func() {
+		done <- watchDirectory(ctx, root, func(names []string) error {
+			select {
+			case batches <- names:
+			case <-ctx.Done():
+			}
+			return nil
+		}, ready, false, nil)
+	}()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		t.Fatal("watcher did not start")
+	}
+	expect := func(want ...string) {
+		t.Helper()
+		select {
+		case got := <-batches:
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("watch paths = %v, want %v", got, want)
+			}
+		case <-ctx.Done():
+			t.Fatalf("missed %v", want)
+		}
+	}
+	write := func(dir, name string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("page"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Rename(old, moved); err != nil {
+		t.Fatal(err)
+	}
+	expect("moved", "old")
+	write(moved, "one.cbz")
+	write(moved, "nested/two.cbz")
+	expect("moved/nested/two.cbz", "moved/one.cbz")
+	if err := os.Rename(moved, out); err != nil {
+		t.Fatal(err)
+	}
+	expect("moved")
+	write(out, "nested/stale.cbz")
+	write(root, "probe.cbz")
+	expect("probe.cbz")
+	if err := os.MkdirAll(filepath.Join(moved, "nested"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	expect("moved")
+	write(moved, "nested/fresh.cbz")
+	expect("moved/nested/fresh.cbz")
+}
+
+func TestScheduledNotificationsKeepIndividualPaths(t *testing.T) {
+	root := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	paths := make(chan string, 100)
+	done := make(chan error, 1)
+	go func() {
+		done <- WatchLibrary(ctx, root, false, nil, func(name string) { paths <- name })
+	}()
+	wait := func(name string) {
+		t.Helper()
+		for {
+			select {
+			case p := <-paths:
+				if p == name {
+					return
+				}
+				if p == "." {
+					t.Fatal("unexpected full walk", name)
+				}
+			case <-ctx.Done():
+				t.Fatal("missed", name)
+			case err := <-done:
+				t.Fatal(err)
+			}
+		}
+	}
+	wait(".")
+	for _, name := range []string{"one.cbz", "new", "new/page.cbz"} {
+		file := filepath.Join(root, name)
+		if name == "new" {
+			if err := os.Mkdir(file, 0700); err != nil {
+				t.Fatal(err)
+			}
+		} else if err := os.WriteFile(file, []byte("a"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		wait(name)
+	}
+	if err := os.Rename(filepath.Join(root, "one.cbz"), filepath.Join(root, "new", "two.cbz")); err != nil {
+		t.Fatal(err)
+	}
+	wait("one.cbz")
+	wait("new/two.cbz")
+	if err := os.RemoveAll(filepath.Join(root, "new")); err != nil {
+		t.Fatal(err)
+	}
+	wait("new")
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }

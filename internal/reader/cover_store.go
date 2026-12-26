@@ -5,9 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"time"
 
+	"hamango/internal/archive"
 	obs "hamango/internal/observability"
 )
 
@@ -81,6 +85,44 @@ func (c *Covers) FirstPreview(ctx context.Context, id, path, version string) ([]
 	return data, err
 }
 
+// Resolve the selection, optional opening sample and preview stamp from
+// the same catalog snapshot. EPUB artwork is not a page preview.
+func (c *Covers) coverPages(k coverKey, path string, total, sample int) (int, []int, string) {
+	page := max(1, k.page)
+	if c.current == nil {
+		if page > total {
+			page = 1
+		}
+		var pages []int
+		for i := 1; i <= min(total, sample); i++ {
+			pages = append(pages, i)
+		}
+		return page, pages, ""
+	}
+	src, version, _, physical, pages, stamp := c.current(k.id, page, sample)
+	if src != path || coverVersion(src, version) != k.version || strings.EqualFold(filepath.Ext(path), ".epub") {
+		stamp = ""
+	}
+	return physical, pages, stamp
+}
+
+func (c *Covers) cachedCoverPage(ctx context.Context, k coverKey, path string, page int, stamp string) []byte {
+	// Automatic PDF openings use a higher resolution than regular pages.
+	if stamp == "" || k.page == 1 && page == 1 && archive.IsPDF(path) {
+		return nil
+	}
+	data, err := c.cachedPreview(ctx, PageValidator(k.id, path, page, stamp, ThumbnailVariant))
+	if err != nil || len(data) == 0 || ctx.Err() != nil {
+		return nil
+	}
+	// The archive may have changed before its next scan. Check only hits.
+	info, err := os.Stat(path)
+	if err != nil || !info.Mode().IsRegular() || archive.FileVersion(info) != stamp {
+		return nil
+	}
+	return data
+}
+
 func (c *Covers) cover(ctx context.Context, id, path, version string, total int, card bool, priority renderPriority) ([]byte, error) {
 	epoch := c.epoch.Load()
 	page, candidate, err := c.choice(ctx, id)
@@ -124,24 +166,27 @@ func (c *Covers) cover(ctx context.Context, id, path, version string, total int,
 		}
 		// An automatic cover starting on visible page 2 must stay distinct
 		// from a user explicitly choosing that same page.
-		page = max(1, k.page)
-		if c.current != nil {
-			_, _, _, page, _ = c.current(id, page, 0)
-		} else if page > total {
-			page = 1
-		}
+		page, _, stamp := c.coverPages(k, path, total, 0)
 		var first []byte
 		var preview *[]byte
 		if k.page == 1 && page == 1 {
 			preview = &first
 		}
-		image, err := c.budget.thumbnail(ctx, path, page, priority, thumbnailOptions{firstPreview: preview}, nil, hooks)
-		if err != nil {
-			return nil, false, err
+		// A spread or jacket needs more pixels than the full-page preview
+		// contains. Only an ordinary portrait can skip opening detection.
+		image := c.cachedCoverPage(ctx, k, path, page, stamp)
+		if len(image) == 0 || preview != nil && !portraitCover(image) {
+			var err error
+			image, err = c.budget.thumbnail(ctx, path, page, priority, thumbnailOptions{firstPreview: preview}, nil, hooks)
+			if err != nil {
+				return nil, false, err
+			}
+		} else if preview != nil {
+			first = []byte{} // The full cover is also the complete first page.
 		}
 		// A banner cropped like a spread looks portrait. Keep its full preview.
 		if k.page == 1 && total > 1 && (page != 1 || first != nil) && (len(first) > 0 || !portraitCover(image)) {
-			if replacement := c.stripCover(ctx, id, path, total, priority, hooks); replacement != nil {
+			if replacement := c.stripCover(ctx, k, path, total, priority, hooks); replacement != nil {
 				if page == 1 && len(first) == 0 {
 					first = image
 				}
@@ -175,7 +220,7 @@ func (c *Covers) cover(ctx context.Context, id, path, version string, total int,
 	return small, nil
 }
 
-type coverSource func(id string, selected, sample int) (path, version string, total, page int, body []int)
+type coverSource func(id string, selected, sample int) (path, version string, total, page int, body []int, stamp string)
 
 // BindCoverSource installs the immutable catalog lookup before serving requests.
 // Recheck it after decoding so a scan or removal cannot publish stale pixels.
@@ -214,7 +259,7 @@ func (c *Covers) publish(ctx context.Context, k coverKey, priority renderPriorit
 	}
 	defer tx.Rollback()
 	if c.current != nil {
-		path, version, _, _, _ := c.current(k.id, k.page, 0)
+		path, version, _, _, _, _ := c.current(k.id, k.page, 0)
 		if path == "" || coverVersion(path, version) != k.version {
 			return nil
 		}

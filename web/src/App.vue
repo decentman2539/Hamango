@@ -328,6 +328,7 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
           title="退出全屏" aria-label="退出全屏" @click="exitFullscreen"><Minimize :size="18"/></button>
         <ThemeSwitch v-if="user && !sidebarOpen"/>
       </header>
+      <div id="image-search-panel"></div>
 
       <div role="status" v-if="message" class="notice"><span>{{message}}</span> <button @click="message=''">关闭</button></div>
       <p v-if="user && startup === 'ready' && libraryLoadFailed" role="alert" class="notice">

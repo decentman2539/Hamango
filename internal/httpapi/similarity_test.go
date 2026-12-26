@@ -26,11 +26,6 @@ func TestPageSimilarity(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	tags, err := catalog.OpenTags(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tags.Close()
 	covers, err := reader.NewCovers(db)
 	if err != nil {
 		t.Fatal(err)
@@ -96,7 +91,7 @@ func TestPageSimilarity(t *testing.T) {
 	}
 	defer obs.Start(io.Discard, "debug")()
 	mux := obs.NewMux()
-	registerSimilarity(mux, lib, tags, covers)
+	registerSimilarity(mux, lib, covers)
 	request := func(id, query string, admin bool, want int) []byte {
 		t.Helper()
 		req := httptest.NewRequest("GET", "/api/books/"+id+"/similarity?"+query, nil)

@@ -89,6 +89,8 @@ func run() int {
 		return failed("catalog", err)
 	}
 	lib.Scanner.Limit = covers.ScanLimit
+	lib.BackgroundLimit = covers.BackgroundLimit
+	lib.ConfigureImageSearch(*state + ".search")
 	covers.BindCoverSource(lib.CoverSource)
 	if err := tags.EnableShelfRevisions(); err != nil {
 		return failed("revisions", err)
@@ -140,6 +142,18 @@ func run() int {
 		warmCovers(stopping, lib, covers)
 	}()
 	indexesDone := make(chan struct{})
+	preview := func(b catalog.Book, stamp string) catalog.WorkPreviews {
+		return covers.IndexPreviews(b.ID, b.Path, b.CoverVersion(b.FileVersion()), stamp)
+	}
+	searchDone := make(chan struct{})
+	go func() {
+		defer close(searchDone)
+		select {
+		case <-startupDone:
+			lib.RunImageSearch(stopping, preview)
+		case <-stopping.Done():
+		}
+	}()
 	go func() {
 		defer close(indexesDone)
 		// Warm the restored catalog while the filesystem scan runs. Wait
@@ -152,9 +166,7 @@ func run() int {
 			case <-stopping.Done():
 				return
 			}
-			tags.RunWorkMatching(stopping, lib, func(b catalog.Book, stamp string) catalog.WorkPreviews {
-				return covers.IndexPreviews(b.ID, b.Path, b.CoverVersion(b.FileVersion()), stamp)
-			})
+			tags.RunWorkMatching(stopping, lib, preview)
 		}()
 		tags.RunIndexes(stopping, lib, nil)
 		<-matchesDone
@@ -176,39 +188,7 @@ func run() int {
 		}
 		ticker := time.NewTicker(time.Second)
 		defer ticker.Stop()
-		runScanSchedule(stopping, lib, jobs, ticker.C)
-	}()
-	watcherDone := make(chan struct{})
-	go func() {
-		defer close(watcherDone)
-		if !*watch {
-			return
-		}
-		select {
-		case <-startupDone:
-		case <-stopping.Done():
-			return
-		}
-		ticker := time.NewTicker(2 * time.Second)
-		defer ticker.Stop()
-		watchSources(stopping, ticker.C, lib.Sources, func(ctx context.Context, source catalog.Source, reconcile bool) {
-			scope := scan.Scope{LibraryID: source.ID, LibraryName: source.Name}
-			watchStart := time.Now()
-			err := scan.WatchDirectory(ctx, source.Path, reconcile, func(dirs []string) error {
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				if len(dirs) == 1 && dirs[0] == "." {
-					_, err := jobs.StartReconcile(scope)
-					return err
-				}
-				_, err := jobs.StartDirectories(scope, dirs)
-				return err
-			})
-			if err != nil {
-				obs.Event(ctx, "scan.watch", watchStart, err, slog.String("library_id", source.ID))
-			}
-		})
+		runScanSchedule(stopping, lib, jobs, ticker.C, *watch)
 	}()
 
 	select {
@@ -220,11 +200,11 @@ func run() int {
 			obs.Event(stopping, "service.shutdown", time.Now(), err)
 		}
 		<-schedulerDone
-		<-watcherDone
 		jobs.Wait()
 		<-backfilled
 		<-coversDone
 		<-indexesDone
+		<-searchDone
 	}
 	obs.Event(stopping, "service.stop", boot, nil)
 	return 0
@@ -238,41 +218,6 @@ func warmCovers(ctx context.Context, lib *catalog.Library, covers *reader.Covers
 			return
 		case ids := <-changes:
 			covers.WarmBatch(ctx, ids)
-		}
-	}
-}
-
-func runScanSchedule(ctx context.Context, lib *catalog.Library, jobs *scan.Jobs, ticks <-chan time.Time) {
-	var schedule scan.Schedule
-	for ctx.Err() == nil {
-		var now time.Time
-		select {
-		case tick, ok := <-ticks:
-			if !ok {
-				return
-			}
-			now = tick
-		case <-ctx.Done():
-			return
-		}
-		sources, err := lib.Sources()
-		if err != nil {
-			obs.Event(ctx, "scan.schedule_read", time.Now(), err)
-		} else {
-			targets := make([]scan.ScheduledLibrary, 0, len(sources))
-			for _, source := range sources {
-				targets = append(targets, scan.ScheduledLibrary{Scope: scan.Scope{LibraryID: source.ID, LibraryName: source.Name}, Interval: time.Duration(source.ScanHours) * time.Hour})
-			}
-			schedule.Check(now, targets, func(scope scan.Scope) bool {
-				if ctx.Err() != nil {
-					return false
-				}
-				_, err := jobs.Start(scope, false)
-				if err != nil && err != scan.ErrBusy {
-					obs.Event(ctx, "scan.schedule_start", time.Now(), err, slog.String("library_id", scope.LibraryID))
-				}
-				return err == nil
-			})
 		}
 	}
 }

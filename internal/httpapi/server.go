@@ -53,7 +53,8 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 	checkStamp := sharePageStamps(pageStamp)
 	registerCovers(mux, lib, covers, checkStamp)
 	registerAdPages(mux, lib, tags)
-	registerSimilarity(mux, lib, tags, covers)
+	registerSimilarity(mux, lib, covers)
+	registerImageSearch(mux, lib, accounts)
 	registerImageCache(mux, lib, covers)
 	registerServerDashboard(mux, lib, tags, jobs, covers, accounts)
 	registerSeriesCover(mux, lib, tags, covers)
@@ -282,30 +283,37 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			encodeJSON(w, book)
 		}
 	})
-	mux.HandleFunc("PUT /api/libraries/{id}/scan-schedule", func(w http.ResponseWriter, r *http.Request) {
-		if !currentUser(r).Admin {
-			http.Error(w, "需要管理员权限", 403)
-			return
-		}
-		id := r.PathValue("id")
-		var input struct {
-			ScanHours *int `json:"scanHours"`
-		}
-		if !catalog.ValidLibraryID(id) || json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil || input.ScanHours == nil {
-			http.Error(w, "无效的扫描频率", 400)
-			return
-		}
-		switch err := lib.SetLibraryScanHours(id, *input.ScanHours); {
-		case errors.Is(err, sql.ErrNoRows):
-			http.NotFound(w, r)
-		case errors.Is(err, catalog.ErrScanHours):
-			http.Error(w, err.Error(), 400)
-		case err != nil:
-			obs.Fail(w, err, "无法保存扫描频率", 500)
-		default:
+	for _, method := range []string{"GET", "PUT"} {
+		mux.HandleFunc(method+" /api/admin/scan-schedule", func(w http.ResponseWriter, r *http.Request) {
+			if !currentUser(r).Admin {
+				http.Error(w, "需要管理员权限", 403)
+				return
+			}
+			if r.Method != http.MethodPut {
+				plan, err := lib.ScanSchedule()
+				if err != nil {
+					obs.Fail(w, err, "无法读取扫描计划", 500)
+					return
+				}
+				w.Header().Set("Cache-Control", "private, no-store")
+				writeJSON(w, r, plan, false)
+				return
+			}
+			var plan scan.Plan
+			dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+			if dec.Decode(&plan) != nil || dec.Decode(new(any)) != io.EOF {
+				http.Error(w, scan.ErrPlan.Error(), 400)
+				return
+			}
+			start := time.Now()
+			if err := lib.SetScanSchedule(plan); err != nil {
+				obs.Fail(w, err, "无法保存扫描计划", 500)
+				return
+			}
+			obs.Event(r.Context(), "library.scan_schedule", start, nil, slog.String("mode", plan.Mode))
 			w.WriteHeader(http.StatusNoContent)
-		}
-	})
+		})
+	}
 	mux.HandleFunc("PATCH /api/libraries/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		var input catalog.LibraryPatch

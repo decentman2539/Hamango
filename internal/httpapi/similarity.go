@@ -13,7 +13,7 @@ import (
 	"hamango/internal/reader"
 )
 
-func registerSimilarity(mux routes, lib *catalog.Library, tags *catalog.Tags, covers *reader.Covers) {
+func registerSimilarity(mux routes, lib *catalog.Library, covers *reader.Covers) {
 	// Limit long-lived requests independently of the per-image decode budget.
 	slots := make(chan struct{}, 2)
 	mux.HandleFunc("GET /api/books/{id}/similarity", func(w http.ResponseWriter, r *http.Request) {
@@ -43,7 +43,7 @@ func registerSimilarity(mux routes, lib *catalog.Library, tags *catalog.Tags, co
 		}
 		ctx := r.Context()
 		start := time.Now()
-		result, err := tags.ComparePages(ctx, a, b, func(book catalog.Book, stamp string) catalog.WorkPreviews {
+		result, err := lib.ComparePages(ctx, a, b, func(book catalog.Book, stamp string) catalog.WorkPreviews {
 			return covers.IndexPreviews(book.ID, book.Path, book.CoverVersion(book.FileVersion()), stamp)
 		})
 		// Page numbering and access can change while we wait for slow archives.

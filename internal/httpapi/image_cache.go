@@ -21,6 +21,11 @@ func registerImageCache(mux routes, lib *catalog.Library, covers *reader.Covers)
 				http.Error(w, "需要管理员权限", 403)
 				return
 			}
+			// A rejected representation must not persist new limits.
+			useGzip, ok := negotiateJSON(w, r, false)
+			if !ok {
+				return
+			}
 			if r.Method == http.MethodPut {
 				start := time.Now()
 				var l reader.Limits
@@ -38,9 +43,9 @@ func registerImageCache(mux routes, lib *catalog.Library, covers *reader.Covers)
 					obs.Fail(w, err, "无法保存并发设置", 500)
 					return
 				}
-				obs.Event(r.Context(), "library.concurrency", start, nil, slog.Int("scan", l.Scan), slog.Int("thumbnails", l.Thumbnails), slog.Int("transcodes", l.Transcodes), slog.Int("previews", l.Previews))
+				obs.Event(r.Context(), "library.concurrency", start, nil, slog.Int("scan", l.Scan), slog.Int("background", l.Background), slog.Int("transcodes", l.Transcodes), slog.Int("previews", l.Previews))
 			}
-			writeJSON(w, r, covers.Concurrency(), false)
+			writeNegotiatedJSON(w, r, covers.Concurrency(), useGzip)
 		})
 	}
 	mux.HandleFunc("GET /api/admin/image-cache", func(w http.ResponseWriter, r *http.Request) {
@@ -54,7 +59,10 @@ func registerImageCache(mux routes, lib *catalog.Library, covers *reader.Covers)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
-		encodeJSON(w, stats)
+		encodeJSON(w, struct {
+			reader.CacheStats
+			PreviewWarm catalog.PreviewWarmStatus `json:"previewWarm"`
+		}{stats, lib.PreviewWarmStatus()})
 	})
 	// withAccounts already restricts both mutations to administrators.
 	for _, action := range []string{"clear", "warm"} {
@@ -65,7 +73,7 @@ func registerImageCache(mux routes, lib *catalog.Library, covers *reader.Covers)
 				http.Error(w, "无效的缓存类型或书库", http.StatusBadRequest)
 				return
 			}
-			// QueueCoverWarm verifies the source under the scan lock.
+			// Warm jobs validate the library when enqueuing.
 			if action == "clear" && library != "" {
 				allowed, err := visibleLibraries(lib, r, library)
 				if err != nil {
@@ -82,12 +90,16 @@ func registerImageCache(mux routes, lib *catalog.Library, covers *reader.Covers)
 			var err error
 			if action == "clear" {
 				err = covers.ClearCache(r.Context(), kind, library)
+			} else if kind == "previews" {
+				err = lib.QueuePreviewWarm(library)
 			} else {
 				err = lib.QueueCoverWarm(library)
 			}
 			switch {
 			case errors.Is(err, sql.ErrNoRows):
 				http.NotFound(w, r)
+			case errors.Is(err, catalog.ErrPreviewWarmUnavailable):
+				http.Error(w, "以图搜漫未启用或已有内页补齐任务在运行", http.StatusConflict)
 			case err != nil:
 				obs.Fail(w, err, "无法维护图片缓存", http.StatusInternalServerError)
 			default:
@@ -118,7 +130,7 @@ func cacheRequest(body io.Reader, action string) (kind, library string, ok bool)
 			}
 			library = value
 		case "kind":
-			if kind != "" || action != "clear" {
+			if kind != "" || action == "warm" && value != "previews" {
 				return "", "", false
 			}
 			switch value {

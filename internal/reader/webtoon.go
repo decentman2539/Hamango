@@ -76,15 +76,8 @@ func portraitCover(data []byte) bool {
 	return err == nil && portrait(float64(cfg.Width), float64(cfg.Height))
 }
 
-func (c *Covers) stripCover(ctx context.Context, id, path string, total int, priority renderPriority, hooks previewHooks) []byte {
-	var pages []int
-	if c.current != nil {
-		_, _, _, _, pages = c.current(id, 1, StripSample)
-	} else {
-		for i := 1; i <= min(total, StripSample); i++ {
-			pages = append(pages, i)
-		}
-	}
+func (c *Covers) stripCover(ctx context.Context, k coverKey, path string, total int, priority renderPriority, hooks previewHooks) []byte {
+	_, pages, stamp := c.coverPages(k, path, total, StripSample)
 	if len(pages) < 2 {
 		return nil
 	}
@@ -96,9 +89,13 @@ func (c *Covers) stripCover(ctx context.Context, id, path string, total int, pri
 		if !portrait(sizes[i].Width, sizes[i].Height) {
 			continue
 		}
-		data, err := c.budget.thumbnail(ctx, path, pages[i], priority, thumbnailOptions{}, nil, hooks)
-		if err != nil || !portraitCover(data) {
-			continue
+		data := c.cachedCoverPage(ctx, k, path, pages[i], stamp)
+		if len(data) == 0 || !portraitCover(data) {
+			var err error
+			data, err = c.budget.thumbnail(ctx, path, pages[i], priority, thumbnailOptions{}, nil, hooks)
+			if err != nil || !portraitCover(data) {
+				continue
+			}
 		}
 		obs.Note(ctx, slog.Int("cover_page", pages[i]))
 		return data

@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"hamango/internal/archive"
 	obs "hamango/internal/observability"
@@ -217,6 +218,83 @@ func TestLargeWebPPreview(t *testing.T) {
 	cfg, err := jpeg.DecodeConfig(bytes.NewReader(got))
 	if err != nil || cfg.Width != 320 || cfg.Height != 250 {
 		t.Fatalf("preview %dx%d: %v", cfg.Width, cfg.Height, err)
+	}
+}
+
+func TestLargeLosslessWebPPreview(t *testing.T) {
+	// cwebp -lossless -m 0 on a solid 4500x7200 YUV420 plane.
+	data, err := base64.StdEncoding.DecodeString("UklGRh4AAABXRUJQVlA4TBEAAAAvk9EHBwfQjvbWoP+BiOh/AAA=")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := webpBook(t, data)
+	c := testCovers(t)
+	ctx := context.Background()
+	if _, err := c.UploadThumbnail(ctx, data); !errors.Is(err, ErrInvalidCover) {
+		t.Fatal("accepted oversized upload", err)
+	}
+	if _, err := c.PNGPage(ctx, path, 1, "png"); !errors.Is(err, ErrPageConversion) {
+		t.Fatal("accepted full-size conversion", err)
+	}
+	// A render can usually run alone over budget, but a large lossless
+	// frame must fit even when it has the entire budget to itself.
+	c.budget.memory.limit = 128 << 20
+	if _, _, err := c.Preview(ctx, path, 1, "p"); !errors.Is(err, archive.ErrFullFrameLimit) || c.budget.memory.used != 0 {
+		t.Fatal("expected bounded rejection", err, c.budget.memory.used)
+	}
+	c.budget.memory.limit = 256 << 20
+	window := c.IndexPreviews("id", path, "v", "stamp")
+	defer window.Close()
+	index, err := window.Page(ctx, 1)
+	if archive.MaxScaledPagePixels == archive.MaxThumbnailPixels {
+		if !errors.Is(err, archive.ErrFullFrameLimit) {
+			t.Fatal("portable decoder attempted large lossless frame", err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	// These bounds apply even with an idle renderer and a large budget.
+	reject := archive.DecodeOptions{LargeWebP: func() error {
+		t.Fatal("admitted an oversized frame")
+		return nil
+	}}
+	if _, err := archive.DecodeWebP(bytes.NewReader(data), 1801, 1200, reject); !errors.Is(err, archive.ErrFullFrameLimit) {
+		t.Fatal("accepted a large output", err)
+	}
+	big := bytes.Clone(data)
+	binary.LittleEndian.PutUint32(big[21:], (8192-1)|((8192-1)<<14))
+	if _, err := archive.DecodeWebP(bytes.NewReader(big), 320, 320, reject); !errors.Is(err, archive.ErrFullFrameLimit) {
+		t.Fatal("accepted an oversized lossless source", err)
+	}
+	img, err := jpeg.Decode(bytes.NewReader(index))
+	if err != nil || img.Bounds().Size() != image.Pt(300, 480) {
+		t.Fatal("expected a reduced index preview", err)
+	}
+	r, g, b, _ := img.At(150, 240).RGBA()
+	if r < 35000 || g > 16000 || b > 16000 {
+		t.Fatal("unexpected scaled color", r, g, b)
+	}
+	c.budget.memory.limit = 0
+	// An abandoned request must leave the next preview able to proceed.
+	c.budget.largeWebP.used = 1
+	waiting, cancel := context.WithTimeout(ctx, 50*time.Millisecond)
+	defer cancel()
+	if _, _, err := c.Preview(waiting, path, 1, "p"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("preview did not wait for the lossless decoder", err)
+	}
+	c.budget.largeWebP.release(1)
+	page, _, err := c.Preview(ctx, path, 1, "p")
+	if err != nil || !bytes.Equal(index, page) || c.budget.largeWebP.used != 0 {
+		t.Fatal("foreground and background differ", err)
+	}
+	if _, err := c.Image(ctx, "id", path, "v", 1); err != nil {
+		t.Fatal(err)
+	}
+	first, err := c.FirstPreview(ctx, "id", path, "v")
+	if err != nil || !bytes.Equal(first, page) {
+		t.Fatal("cover did not preserve the reduced page", err)
 	}
 }
 

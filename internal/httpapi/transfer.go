@@ -137,28 +137,36 @@ func encodeJSON(w http.ResponseWriter, data any) {
 }
 
 func negotiateJSON(w http.ResponseWriter, r *http.Request, compress bool) (useGzip, ok bool) {
-	w.Header().Set("Content-Type", "application/json")
 	w.Header().Add("Vary", "Accept-Encoding")
 	accept := strings.Join(r.Header.Values("Accept-Encoding"), ",")
 	plain, gz := encodingWeight(accept, "identity"), encodingWeight(accept, "gzip")
 	if plain == 0 && gz == 0 {
+		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusNotAcceptable)
 		return false, false
 	}
-	if plain > gz || (plain == gz && !compress) {
-		return false, true
+	return gz > plain || gz == plain && compress, true
+}
+
+// Delay representation headers until the operation succeeds. A mutation
+// may fail after negotiation and still need a plain text error response.
+func jsonHeaders(w http.ResponseWriter, useGzip bool) {
+	w.Header().Set("Content-Type", "application/json")
+	if useGzip {
+		w.Header().Set("Content-Encoding", "gzip")
 	}
-	w.Header().Set("Content-Encoding", "gzip")
-	return true, true
 }
 
 func writeJSON(w http.ResponseWriter, r *http.Request, data any, compress bool) {
+	if useGzip, ok := negotiateJSON(w, r, compress); ok {
+		writeNegotiatedJSON(w, r, data, useGzip)
+	}
+}
+
+func writeNegotiatedJSON(w http.ResponseWriter, r *http.Request, data any, useGzip bool) {
 	started := time.Now()
 	defer func() { obs.Note(r.Context(), obs.Elapsed("json_ms", started)) }()
-	useGzip, ok := negotiateJSON(w, r, compress)
-	if !ok {
-		return
-	}
+	jsonHeaders(w, useGzip)
 	if !useGzip {
 		encodeJSON(w, data)
 		return

@@ -83,7 +83,7 @@ router.beforeEach((to,from)=>{
   // On Back/Forward the browser has already switched to the destination.
   readingDetailEntry = isDetail(from) && history.state?.current === from.fullPath ? history.state.position : undefined
  }
- if (from.meta.volumeShelf && to.query.shelf === from.fullPath && isDetail(to)) {
+ if (from.meta.volumeShelf && to.query.shelf === from.fullPath && (isDetail(to) || to.name === 'reader')) {
   readingShelfPosition = captureShelfPosition(from.fullPath, shelfEntry)
  }
 })

@@ -141,6 +141,8 @@ func (b *renderBudget) renderThumbnail(ctx context.Context, path string, page in
 type thumbnailOptions struct {
 	firstPreview *[]byte
 	strip        bool
+	index        bool
+	transcode    bool
 }
 
 type previewHooks struct {
@@ -153,17 +155,34 @@ func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, pri
 		return nil, err
 	}
 	if archive.IsPDF(path) {
+		var ordinary []byte
 		if thumb.firstPreview == nil && !thumb.strip {
-			return archive.RenderPDF(ctx, path, page, 320)
+			data, err := archive.RenderPDF(ctx, path, page, 320)
+			if err != nil || !thumb.index {
+				return data, err
+			}
+			// Keep the exact ordinary PDF raster and avoid a second Poppler
+			// pass except on long pages. Width may round up by one pixel.
+			cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+			if err != nil || cfg.Height+2 < 3*cfg.Width {
+				return data, err
+			}
+			ordinary = data
 		}
 		// Rasterize enough pixels for both panels, then use the same rule as archives.
 		size := 640
-		if thumb.strip {
+		if thumb.strip || thumb.index {
 			size = stripMaxHeight
 		}
 		data, err := archive.RenderPDF(ctx, path, page, size)
 		if err != nil {
 			return nil, err
+		}
+		if ordinary != nil {
+			cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+			if err != nil || cfg.Height < 3*cfg.Width {
+				return ordinary, err
+			}
 		}
 		return b.withDecode(ctx, priority, uint64(len(data)), 0, func(opts archive.DecodeOptions) ([]byte, error) {
 			return b.decodeImage(func() (io.ReadCloser, error) {
@@ -352,6 +371,23 @@ func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadClos
 func (b *renderBudget) withDecode(ctx context.Context, priority renderPriority, size uint64, window int64, decode func(archive.DecodeOptions) ([]byte, error)) ([]byte, error) {
 	opts := archive.DecodeOptions{Context: ctx, Size: size}
 	if b.memory.limit == 0 {
+		// Without a container budget, serialize only large lossless WebP.
+		// The codec requests this slot after identifying the actual frame.
+		var acquired bool
+		opts.LargeWebP = func() error {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			err := b.largeWebP.acquire(ctx, &b.mu, priority, 1)
+			acquired = err == nil
+			return err
+		}
+		defer func() {
+			if acquired {
+				b.mu.Lock()
+				b.largeWebP.release(1)
+				b.mu.Unlock()
+			}
+		}()
 		return decode(opts)
 	}
 
@@ -359,6 +395,14 @@ func (b *renderBudget) withDecode(ctx context.Context, priority renderPriority, 
 	// discover larger requirements after reading headers or coefficients.
 	// Never wait while retaining a partial grant and an open decoder.
 	var held, retry int64
+	opts.LargeWebP = func() error {
+		// The general queue allows an oversized job to run alone. Do not
+		// use that exception for VP8L history, even for a tiny output.
+		if held == 0 || held > b.memory.limit {
+			return archive.ErrFullFrameLimit
+		}
+		return ctx.Err()
+	}
 	defer func() {
 		if held != 0 {
 			b.releaseDecode(held)
@@ -507,8 +551,8 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 	case "webp":
 		source, err = archive.DecodeWebP(pixels, w, h, opts)
 	case "jpeg", "png":
-		if reading && format == "jpeg" && orientation == 1 && !profile.Gray() {
-			if size >= minReadingBytes {
+		if (reading || thumb.transcode) && format == "jpeg" && orientation == 1 && !profile.Gray() {
+			if reading && size >= minReadingBytes {
 				opts.MaxJPEGBytes = readingByteLimit(size)
 			}
 			stage = "transcode"
@@ -558,7 +602,7 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 			return nil, ctx.Err()
 		}
 	}
-	if thumb.strip {
+	if thumb.strip && !thumb.index {
 		target = stripThumbnail(target)
 	}
 	firstPreview := thumb.firstPreview
@@ -651,8 +695,8 @@ func (thumb thumbnailOptions) size(w, h, orientation int) (int, int, coverLayout
 	}
 	layout := singlePage
 	maxWidth, maxHeight := 320.0, 480.0
-	if thumb.strip && h >= 3*w {
-		maxWidth, maxHeight = 168, stripMaxHeight
+	if (thumb.strip || thumb.index) && h >= 3*w {
+		maxWidth, maxHeight = stripMaxWidth, stripMaxHeight
 	}
 	if thumb.firstPreview != nil && w*5 >= h*6 && w <= 3*h {
 		if w*5 <= h*9 {
@@ -662,8 +706,16 @@ func (thumb thumbnailOptions) size(w, h, orientation int) (int, int, coverLayout
 			layout, maxWidth = jacketCover, 3*480
 		}
 	}
-	scale := min(1.0, maxWidth/float64(w), maxHeight/float64(h))
-	w, h = max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))
+	if (thumb.index || thumb.transcode) && h >= 3*w {
+		// Multiply before dividing: a rounded scale can turn an exact
+		// 3:1 strip into a regular page or shorten a 480px preview.
+		width, height := float64(w), float64(h)
+		w = max(1, int(min(width, maxWidth, width*maxHeight/height)))
+		h = max(1, int(min(height, maxHeight, height*maxWidth/width)))
+	} else {
+		scale := min(1.0, maxWidth/float64(w), maxHeight/float64(h))
+		w, h = max(1, int(float64(w)*scale)), max(1, int(float64(h)*scale))
+	}
 	if rotated {
 		return h, w, layout
 	}

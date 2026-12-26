@@ -12,35 +12,40 @@ import (
 	"hamango/internal/archive"
 )
 
-// WatchDirectory batches notifications for a library until ctx is canceled.
-func WatchDirectory(ctx context.Context, root string, reconcile bool, submit func([]string) error) error {
-	return watchDirectory(ctx, root, submit, nil, reconcile)
+// WatchLibrary shares one OS subscription between live scanning (submit)
+// and scheduled scanning (changed). "." starts a new baseline whenever
+// monitoring is established or continuity is lost.
+func WatchLibrary(ctx context.Context, root string, reconcile bool, submit func([]string) error, changed func(string)) error {
+	return watchDirectory(ctx, root, submit, nil, reconcile, changed)
 }
 
-func watchDirectory(ctx context.Context, root string, submit func([]string) error, ready chan<- struct{}, reconcile bool) error {
+func watchDirectory(ctx context.Context, root string, submit func([]string) error, ready chan<- struct{}, reconcile bool, changed func(string)) error {
 	root, err := filepath.Abs(root)
 	if err != nil {
 		return err
 	}
 	recovering := reconcile
 	for {
-		err := watchTree(ctx, root, submit, &ready, recovering)
+		err := watchTree(ctx, root, submit, &ready, recovering, changed)
 		if ctx.Err() != nil {
 			return nil
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
+		if changed != nil && !recovering {
+			changed(".")
+		}
 		recovering = true
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-time.After(250 * time.Millisecond):
+		case <-time.After(time.Second):
 		}
 	}
 }
 
-func watchTree(ctx context.Context, path string, submit func([]string) error, ready *chan<- struct{}, recovering bool) error {
+func watchTree(ctx context.Context, path string, submit func([]string) error, ready *chan<- struct{}, recovering bool, changed func(string)) error {
 	root, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		return err
@@ -50,8 +55,16 @@ func watchTree(ctx context.Context, path string, submit func([]string) error, re
 		return err
 	}
 	defer watcher.Close()
-	addTree := func(root string) error {
-		return filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
+	trees := make(map[string]bool)
+	addTree := func(start string) error {
+		return filepath.WalkDir(start, func(path string, entry fs.DirEntry, err error) error {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			// A disappearing child must not stop registration of its siblings.
+			if path != root && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
 			if err != nil {
 				return err
 			}
@@ -61,7 +74,14 @@ func watchTree(ctx context.Context, path string, submit func([]string) error, re
 			if archive.FilesystemMetadata(entry.Name()) && path != root {
 				return filepath.SkipDir
 			}
-			return watcher.Add(path)
+			if err := watcher.Add(path); err != nil {
+				if path != root && errors.Is(err, fs.ErrNotExist) {
+					return filepath.SkipDir
+				}
+				return err
+			}
+			trees[path] = true
+			return nil
 		})
 	}
 	rootInfo, err := os.Stat(root)
@@ -74,14 +94,59 @@ func watchTree(ctx context.Context, path string, submit func([]string) error, re
 	if err := addTree(root); err != nil {
 		return err
 	}
+	if changed != nil {
+		changed(".")
+	}
 	if *ready != nil {
 		close(*ready)
 		*ready = nil
 	}
-	ticker := time.NewTicker(250 * time.Millisecond)
+	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	const quietPeriod = 250 * time.Millisecond
-	var batch DirectoryBatch
+	var batch, pendingTrees ChangeBatch
+	var detach bool
+	notify := func(name string) {
+		if changed != nil {
+			changed(name)
+		}
+		if submit != nil {
+			batch.Add(name)
+		}
+	}
+	// Wait for the rename sequence (including MOVE_SELF) to settle before
+	// installing watches at the new location. Otherwise the old watch can
+	// remove the new one because they refer to the same inode.
+	rebind := func(names []string) error {
+		changes, err := ChangedPaths(names)
+		if err != nil {
+			return err
+		}
+		if detach {
+			for dir := range trees {
+				relative, err := filepath.Rel(root, dir)
+				if err != nil {
+					return err
+				}
+				if changes.Includes(filepath.ToSlash(relative)) {
+					// fsnotify may already have discarded the watch itself.
+					_ = watcher.Remove(dir)
+					delete(trees, dir)
+				}
+			}
+			detach = false
+		}
+		for name := range changes {
+			if err := addTree(filepath.Join(root, filepath.FromSlash(name))); err != nil {
+				return err
+			}
+		}
+		// Publishing only after registration covers writes during the walk.
+		for name := range changes {
+			notify(name)
+		}
+		return nil
+	}
 	var flush *time.Timer
 	var flushAt <-chan time.Time
 	defer func() {
@@ -105,7 +170,7 @@ func watchTree(ctx context.Context, path string, submit func([]string) error, re
 		current, err := os.Stat(path)
 		return err == nil && os.SameFile(rootInfo, current)
 	}
-	if recovering {
+	if recovering && submit != nil {
 		batch.Reconcile()
 		scheduleFlush()
 	}
@@ -123,37 +188,49 @@ func watchTree(ctx context.Context, path string, submit func([]string) error, re
 			if archive.FilesystemMetadata(filepath.Base(event.Name)) {
 				continue
 			}
+			treeChanged := trees[event.Name] && (event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename))
 			supported := archive.Supported(event.Name)
-			treeChanged := !supported && (event.Has(fsnotify.Remove) || event.Has(fsnotify.Rename))
+			if !treeChanged && !supported && !event.Has(fsnotify.Create) {
+				continue
+			}
+			relative, err := filepath.Rel(root, event.Name)
+			if err != nil {
+				return err
+			}
+			name := filepath.ToSlash(relative)
+			// Descendant events may still arrive under the old name after a
+			// move. The pending subtree will be reconciled as a whole.
+			if len(pendingTrees.paths) > 0 && pendingTrees.paths.Includes(name) {
+				continue
+			}
 			if event.Has(fsnotify.Create) {
 				info, err := os.Lstat(event.Name)
-				if err == nil {
-					treeChanged = treeChanged || info.IsDir()
-				} else if !supported {
+				if err == nil && info.IsDir() {
 					treeChanged = true
+				} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
+					return err
 				}
 			}
 			if treeChanged {
+				detach = detach || trees[event.Name]
+				pendingTrees.Add(name)
+				if pendingTrees.full {
+					return fsnotify.ErrEventOverflow
+				}
 				scheduleFlush()
-				batch.Reconcile()
-				_ = addTree(root)
-				continue
-			}
-			if supported {
-				scheduleFlush()
-				if relative, err := filepath.Rel(root, event.Name); err == nil {
-					batch.Add(filepath.ToSlash(relative))
-				} else {
-					batch.Reconcile()
+			} else if supported {
+				notify(name)
+				if submit != nil && len(pendingTrees.paths) == 0 {
+					scheduleFlush()
 				}
 			}
-		case _, ok := <-watcher.Errors:
+		case err, ok := <-watcher.Errors:
 			if !ok {
 				return nil
 			}
-			batch.Reconcile()
-			scheduleFlush()
-			_ = addTree(root)
+			// A fresh subscription publishes a baseline after its entire tree
+			// is installed, including directories missed during an overflow.
+			return err
 		case <-ticker.C:
 			if !checkRoot() {
 				return fs.ErrNotExist
@@ -162,6 +239,9 @@ func watchTree(ctx context.Context, path string, submit func([]string) error, re
 			flushAt = nil
 			if !checkRoot() {
 				return fs.ErrNotExist
+			}
+			if err := pendingTrees.Submit(rebind); err != nil {
+				return err
 			}
 			if err := batch.Submit(submit); err != nil {
 				scheduleFlush()

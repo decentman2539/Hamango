@@ -26,7 +26,14 @@ export interface Book extends VolumeMetadata {
   bytes: number
   tags: string[]
 }
-export interface LibrarySource { id:string; primary:boolean; name:string; scanHours:number; autoCollections:boolean }
+export type ScanSchedule =
+  | {mode:'off'}
+  | {mode:'interval'; minutes:number}
+  | {mode:'daily'; time:string}
+  | {mode:'weekly'; time:string; weekdays:number[]}
+  | {mode:'monthly'; time:string; day:number}
+  | {mode:'monthly'; time:string; week:number; weekday:number}
+export interface LibrarySource { id:string; primary:boolean; name:string; autoCollections:boolean }
 export interface CacheStatus {
  fileBytes: number
  warm: {running:boolean; total:number; checked:number; ready:number; failed:number}

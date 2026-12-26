@@ -89,15 +89,15 @@ func (b Book) IsAd(n int) bool {
 }
 
 // CoverSource resolves the selected page against the same snapshot as the file version.
-func (lib *Library) CoverSource(id string, selected, sample int) (path, version string, total, page int, body []int) {
+func (lib *Library) CoverSource(id string, selected, sample int) (path, version string, total, page int, body []int, stamp string) {
 	b, ok := lib.Lookup(id)
 	if !ok {
-		return "", "", 0, selected, nil
+		return "", "", 0, selected, nil, ""
 	}
 	if sample > 0 {
 		body, _ = b.BodyPages(0, sample)
 	}
-	return b.Path, b.CoverVersion(b.FileVersion()), b.Pages, b.coverPage(selected), body
+	return b.Path, b.CoverVersion(b.FileVersion()), b.Pages, b.coverPage(selected), body, b.version.Stamp
 }
 
 // The automatic choice depends on the visible opening, even if page 1 stays visible.
@@ -220,6 +220,7 @@ func (lib *Library) SetAdPages(ctx context.Context, id, version string, previous
 	lib.bookPayloadBytes += mask.payloadBytes() - book.ads.payloadBytes()
 	book.ads = mask
 	lib.version = strconv.FormatInt(time.Now().UnixNano(), 36)
+	lib.imageSearch.notify()
 	lib.booksChanged(id)
 	lib.mu.Unlock()
 	return nil

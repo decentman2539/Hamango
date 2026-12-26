@@ -1,12 +1,21 @@
 <script setup lang="ts">
 import SizeRing from './SizeRing.vue'
+import ImageCachePanel from './ImageCachePanel.vue'
 import {computed, ref} from 'vue'
-import {ChevronRight, Images} from '@lucide/vue'
+import {ChevronDown, ChevronRight, Images} from '@lucide/vue'
 import {formatBytes, libraryPath} from './library'
 import {number, share, type LibraryStats} from './serverDashboard'
 
 const props = defineProps<{libraries:LibraryStats[]; totalBytes:number; cacheBytes:number}>()
-defineEmits<{openCache:[]}>()
+defineEmits<{cacheChanged:[]}>()
+const expanded = ref(false)
+const cacheTrigger = ref<HTMLButtonElement>()
+const cache = ref<InstanceType<typeof ImageCachePanel>>()
+function closeCache() {
+  if (cache.value?.busy) return
+  expanded.value = false
+  cacheTrigger.value?.focus()
+}
 const colors = ['var(--accent-hover)','var(--success)','var(--purple)','var(--info)','var(--favorite)','var(--chart-gold)','var(--chart-cyan)']
 const focus = ref('')
 const rows = computed(() => {
@@ -27,12 +36,14 @@ const rows = computed(() => {
     <div class="distribution-body">
       <div class="storage">
         <SizeRing v-model:focus="focus" :items="rows" :total="totalBytes" label="全部书库" :aria-label="'占用合计 '+formatBytes(totalBytes)"/>
-        <button type="button" class="cache-link" aria-label="图片缓存" title="查看与管理图片缓存" aria-haspopup="dialog"
-                @click="$emit('openCache')">
-          <Images :size="16" aria-hidden="true"/>图片缓存 <b>{{ formatBytes(cacheBytes) }}</b>
+        <button type="button" ref="cacheTrigger" class="cache-link" aria-label="图片缓存" title="查看与管理图片缓存"
+                aria-controls="image-cache" :aria-expanded="expanded" :disabled="cache?.busy"
+                @click="expanded = !expanded" @keydown.esc="expanded && closeCache()">
+          <Images :size="16" aria-hidden="true"/>图片缓存 <b>{{ formatBytes(cacheBytes) }}</b><ChevronDown :size="14" aria-hidden="true"/>
         </button>
       </div>
-      <div class="libraries">
+      <ImageCachePanel v-if="expanded" id="image-cache" ref="cache" @dismiss="closeCache" @changed="$emit('cacheChanged')"/>
+      <div v-show="!expanded" class="libraries">
         <RouterLink v-for="l in rows" :key="l.id" :to="libraryPath(l.id)"
                     :style="{'--color':l.color}" :class="{highlight:focus===l.id}"
                     @mouseenter="focus=l.id" @mouseleave="focus=''" @focus="focus=l.id" @blur="focus=''">
@@ -58,7 +69,8 @@ const rows = computed(() => {
 .ring {width:100%}
 .storage .cache-link {max-width:100%; flex-wrap:wrap; gap:4px 6px; padding:8px; font-size:12px; color:var(--accent-hover); background:var(--accent-soft); border:0}
 .storage .cache-link b {color:var(--text-primary); white-space:nowrap}
-.storage .cache-link:hover {box-shadow:inset 0 0 0 1px var(--accent)}
+.storage .cache-link:hover,.storage .cache-link[aria-expanded=true] {box-shadow:inset 0 0 0 1px var(--accent)}
+.cache-link[aria-expanded=true] svg:last-child {transform:rotate(180deg)}
 .libraries {flex:1; min-width:0; max-height:355px; overflow:auto;}
 .libraries a {display:grid; grid-template-columns:9px minmax(0,1fr) auto 55px; align-items:center; padding:14px 6px; gap:5px 9px;}
 .libraries a + a {border-top:1px solid var(--line);}

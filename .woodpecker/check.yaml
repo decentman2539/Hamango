@@ -50,6 +50,7 @@ steps:
       - sh scripts/ci-install-deps.sh chromium fonts-noto-cjk fonts-dejavu-core poppler-utils python3-pil debianutils libavif16 libwebp7 libjpeg62-turbo liblcms2-2
       - npm install --prefer-offline --no-fund --prefix /tmp/reader-js playwright@1.62.1
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --mixed-search
+      - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --image-search
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-layout
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --reader-turns
       - NODE_PATH=/tmp/reader-js/node_modules node scripts/check-reader.cjs --detail-previews
@@ -118,6 +119,7 @@ steps:
         docker build --label "io.hamango.pipeline=$CI_PIPELINE_NUMBER" --target checked-application
         --build-arg RUNTIME_IMAGE=docker.m.daocloud.io/library/debian:trixie-slim
         --build-arg RUNTIME_APT_MIRROR=http://mirrors.ustc.edu.cn
+        --build-arg RUNTIME_TIMEZONE=Asia/Shanghai
         --build-arg "VERSION=$(cat VERSION)" --build-arg "REVISION=$CI_COMMIT_SHA"
         -t "hamango:sha-$CI_COMMIT_SHA" .
       - sh scripts/promote-local.sh

@@ -140,31 +140,6 @@ func (opts DecodeOptions) DecodeAVIF(r io.Reader, width, height, threads int) (i
 	return img, err
 }
 
-func readEncodedImage(r io.Reader, size uint64) ([]byte, error) {
-	if size > MaxEncodedImageBytes {
-		return nil, errors.New("encoded image too large")
-	}
-	if size > 0 {
-		// Leave room for the final read. ZIP verifies the CRC at EOF, even
-		// when the preceding read has already returned the declared length.
-		var buf bytes.Buffer
-		buf.Grow(int(size) + bytes.MinRead)
-		n, err := buf.ReadFrom(io.LimitReader(r, int64(size)+1))
-		if err != nil {
-			return nil, err
-		}
-		if uint64(n) != size {
-			return nil, errors.New("encoded image size mismatch")
-		}
-		return buf.Bytes(), nil
-	}
-	data, err := io.ReadAll(io.LimitReader(r, MaxEncodedImageBytes+1))
-	if err == nil && (len(data) == 0 || len(data) > MaxEncodedImageBytes) {
-		return nil, errors.New("invalid encoded image size")
-	}
-	return data, err
-}
-
 func (opts DecodeOptions) readAVIF(r io.Reader, configOnly bool, width, height, threads int) (image.Image, image.Config, error) {
 	var cfg image.Config
 	data, err := readEncodedImage(r, opts.Size)

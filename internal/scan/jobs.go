@@ -14,6 +14,9 @@ import (
 )
 
 type Report struct {
+	// Internal recovery hints. Archive warnings alone do not invalidate a baseline.
+	WalkFailed  bool           `json:"-"`
+	RetryPaths  []string       `json:"-"`
 	RunID       string         `json:"-"`
 	OpenReasons map[string]int `json:"openReasons,omitempty"`
 	Directories int            `json:"directories,omitempty"`
@@ -143,17 +146,9 @@ func (j *Jobs) Start(scope Scope, retryFailed bool) (int64, error) {
 		if scope.Kind != Scan || scope.LibraryID == "" || j.refresh == nil {
 			return 0, errors.New("无效的目录扫描任务")
 		}
-		return j.start(scope, retryFailed, true, []string{scope.Directory})
+		return j.start(scope, retryFailed, true, []string{scope.Directory}, nil)
 	}
-	return j.start(scope, retryFailed, false, nil)
-}
-
-// StartDirectories runs a directory batch and reconciles the full library if the batch fails.
-func (j *Jobs) StartDirectories(scope Scope, directories []string) (int64, error) {
-	if scope.Kind != Scan || scope.LibraryID == "" || len(directories) == 0 || scope.Directory != "" || j.refresh == nil {
-		return 0, errors.New("无效的目录扫描任务")
-	}
-	return j.start(scope, false, true, directories)
+	return j.start(scope, retryFailed, false, nil, nil)
 }
 
 // StartReconcile requires a fresh scan because the active scan may have missed the change.
@@ -161,10 +156,23 @@ func (j *Jobs) StartReconcile(scope Scope) (int64, error) {
 	if scope.Kind != Scan || scope.LibraryID == "" || scope.Directory != "" || j.refresh == nil {
 		return 0, errors.New("无效的书库核对任务")
 	}
-	return j.start(scope, false, true, nil)
+	return j.start(scope, false, true, nil, nil)
 }
 
-func (j *Jobs) start(scope Scope, retryFailed, exclusive bool, directories []string) (int64, error) {
+// A due change set must not coalesce with a scan already past its paths.
+func (j *Jobs) StartChanges(scope Scope, scheduled bool, run func(func(Progress)) (Report, error)) (int64, error) {
+	if scope.Kind != Scan || scope.LibraryID == "" || scope.Directory != "" || run == nil {
+		return 0, errors.New("无效的增量扫描任务")
+	}
+	return j.start(scope, false, true, nil, &changeJob{scheduled, run})
+}
+
+type changeJob struct {
+	scheduled bool
+	run       func(func(Progress)) (Report, error)
+}
+
+func (j *Jobs) start(scope Scope, retryFailed, exclusive bool, directories []string, changes *changeJob) (int64, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if scope.Kind != Scan && j.maintenance[scope.Kind] == nil {
@@ -193,14 +201,14 @@ func (j *Jobs) start(scope Scope, retryFailed, exclusive bool, directories []str
 	j.activeExclusive = exclusive
 	j.retryRequested = retryFailed
 	j.workers.Add(1)
-	go j.run(id, scope, retryFailed, directories)
+	go j.run(id, scope, retryFailed, directories, changes)
 	return id, nil
 }
 
-func (j *Jobs) run(id int64, scope Scope, retryFailed bool, directories []string) {
+func (j *Jobs) run(id int64, scope Scope, retryFailed bool, directories []string, changes *changeJob) {
 	defer j.workers.Done()
 	started := time.Now()
-	obs.Event(context.Background(), "scan.start", started, nil, slog.Int64("job_id", id), slog.String("library_id", scope.LibraryID), slog.String("kind", scope.kindName()), slog.Bool("retry_failed", retryFailed), slog.Bool("directory_batch", len(directories) != 0), slog.Bool("explicit_directory", scope.Directory != ""))
+	obs.Event(context.Background(), "scan.start", started, nil, slog.Int64("job_id", id), slog.String("library_id", scope.LibraryID), slog.String("kind", scope.kindName()), slog.Bool("retry_failed", retryFailed), slog.Bool("directory_batch", len(directories) != 0), slog.Bool("explicit_directory", scope.Directory != ""), slog.Bool("scheduled", changes != nil && changes.scheduled))
 	last := started
 	update := func(progress Progress) {
 		j.live.Store(&liveProgress{id, progress})
@@ -211,13 +219,15 @@ func (j *Jobs) run(id int64, scope Scope, retryFailed bool, directories []string
 	}
 	var report Report
 	var err error
-	if scope.Kind == Scan {
-		report, err = j.refresh(scope.LibraryID, retryFailed, update, directories...)
-		// Only a watcher batch may broaden its scope to recover lost events.
-		if err != nil && len(directories) > 0 && scope.Directory == "" {
+	if changes != nil {
+		report, err = changes.run(update)
+		// A live notification has no future deadline to recover missed events.
+		if err != nil && !changes.scheduled {
 			obs.Event(context.Background(), "scan.reconcile", started, err, slog.Int64("job_id", id))
 			report, err = j.refresh(scope.LibraryID, false, update)
 		}
+	} else if scope.Kind == Scan {
+		report, err = j.refresh(scope.LibraryID, retryFailed, update, directories...)
 	} else {
 		report, err = j.maintenance[scope.Kind](scope.LibraryID)
 	}

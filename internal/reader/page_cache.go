@@ -5,67 +5,12 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"time"
 
 	"hamango/internal/archive"
 	obs "hamango/internal/observability"
 )
-
-// Entries are immutable. Keeping the payload length before the BLOB lets
-// eviction read just the oldest sizes, without materializing image data.
-// Each insert can exceed the count by one, but a single large image may
-// displace several small ones. Delete that prefix in the same transaction.
-const pageCacheSchema = `
-CREATE TABLE IF NOT EXISTS page_cache_stats (
- name TEXT PRIMARY KEY, entries INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0,
- max_entries INTEGER NOT NULL, max_bytes INTEGER NOT NULL
-) WITHOUT ROWID;
-INSERT OR IGNORE INTO page_cache_stats(name,max_entries,max_bytes)
- VALUES ('page_previews',2048,96<<20),('reading_images',64,48<<20);
-CREATE TABLE IF NOT EXISTS page_previews (
- version TEXT UNIQUE NOT NULL, book_id TEXT NOT NULL,
- size INTEGER AS (length(thumbnail)) STORED, thumbnail BLOB NOT NULL CHECK(size>0)
-);
-CREATE INDEX IF NOT EXISTS page_previews_book ON page_previews(book_id);
-CREATE TABLE IF NOT EXISTS reading_images (
- version TEXT UNIQUE NOT NULL, book_id TEXT NOT NULL,
- size INTEGER AS (length(image)) STORED, image BLOB NOT NULL CHECK(size BETWEEN 1 AND 1048576)
-);
-CREATE INDEX IF NOT EXISTS reading_images_book ON reading_images(book_id);
--- If a payload or stats table had to be recreated, repair only the
--- affected counters. The normal startup check uses the compact indexes.
-UPDATE page_cache_stats SET (entries,bytes)=(SELECT count(*),coalesce(sum(size),0) FROM page_previews)
- WHERE name='page_previews' AND entries<>(SELECT count(*) FROM page_previews);
-UPDATE page_cache_stats SET (entries,bytes)=(SELECT count(*),coalesce(sum(size),0) FROM reading_images)
- WHERE name='reading_images' AND entries<>(SELECT count(*) FROM reading_images);
-CREATE TRIGGER IF NOT EXISTS preview_added AFTER INSERT ON page_previews BEGIN
- UPDATE page_cache_stats SET entries=entries+1,bytes=bytes+NEW.size WHERE name='page_previews';
- DELETE FROM page_previews WHERE rowid<=(
-  SELECT CASE WHEN entries>max_entries OR bytes>max_bytes THEN (
-   SELECT id FROM (
-    SELECT rowid AS id,sum(size) OVER (ORDER BY rowid ROWS UNBOUNDED PRECEDING) AS freed
-    FROM page_previews ORDER BY rowid
-   ) WHERE freed>=bytes-max_bytes LIMIT 1
-  ) END FROM page_cache_stats WHERE name='page_previews'
- );
-END;
-CREATE TRIGGER IF NOT EXISTS preview_removed AFTER DELETE ON page_previews BEGIN
- UPDATE page_cache_stats SET entries=entries-1,bytes=bytes-OLD.size WHERE name='page_previews';
-END;
-CREATE TRIGGER IF NOT EXISTS reading_added AFTER INSERT ON reading_images BEGIN
- UPDATE page_cache_stats SET entries=entries+1,bytes=bytes+NEW.size WHERE name='reading_images';
- DELETE FROM reading_images WHERE rowid<=(
-  SELECT CASE WHEN entries>max_entries OR bytes>max_bytes THEN (
-   SELECT id FROM (
-    SELECT rowid AS id,sum(size) OVER (ORDER BY rowid ROWS UNBOUNDED PRECEDING) AS freed
-    FROM reading_images ORDER BY rowid
-   ) WHERE freed>=bytes-max_bytes LIMIT 1
-  ) END FROM page_cache_stats WHERE name='reading_images'
- );
-END;
-CREATE TRIGGER IF NOT EXISTS reading_removed AFTER DELETE ON reading_images BEGIN
- UPDATE page_cache_stats SET entries=entries-1,bytes=bytes-OLD.size WHERE name='reading_images';
-END;`
 
 func (c *Covers) pageStats(ctx context.Context, table string) (count, bytes int64, err error) {
 	err = c.reads.QueryRowContext(ctx, "SELECT entries,bytes FROM page_cache_stats WHERE name=?", table).Scan(&count, &bytes)
@@ -102,6 +47,7 @@ type IndexWindow struct {
 	c                        *Covers
 	id, path, version, stamp string
 	volume                   *archive.Volume
+	batch                    *indexPreviewBatch
 }
 
 func (c *Covers) IndexPreviews(id, path, version, stamp string) *IndexWindow {
@@ -115,19 +61,9 @@ func (w *IndexWindow) Close() {
 	}
 }
 
-func (w *IndexWindow) Page(ctx context.Context, page int) ([]byte, error) {
-	if page == 1 {
-		if data, err := w.c.FirstPreview(ctx, w.id, w.path, w.version); err != nil || len(data) > 0 {
-			return data, err
-		}
-	}
-	data, _, err := w.c.preview(ctx, w.path, page, PageValidator(w.id, w.path, page, w.stamp, ThumbnailVariant), backfill, w, false)
-	return data, err
-}
-
 // Preview returns a provisional flag for images that must not be cached by clients.
 func (c *Covers) Preview(ctx context.Context, path string, page int, version string) ([]byte, bool, error) {
-	return c.preview(ctx, path, page, version, foreground, nil, false)
+	return c.preview(ctx, path, page, version, foreground, false)
 }
 
 func (c *Covers) StripPreview(ctx context.Context, path string, page int, version string, warm bool) ([]byte, bool, error) {
@@ -135,7 +71,7 @@ func (c *Covers) StripPreview(ctx context.Context, path string, page int, versio
 	if warm {
 		priority = speculative
 	}
-	return c.preview(ctx, path, page, version, priority, nil, true)
+	return c.preview(ctx, path, page, version, priority, true)
 }
 
 // WarmPreview never waits behind a foreground render or transfers the JPEG.
@@ -143,34 +79,56 @@ func (c *Covers) WarmPreview(ctx context.Context, path string, page int, version
 	if version == "" {
 		return nil
 	}
-	_, _, err := c.preview(ctx, path, page, version, speculative, nil, false)
+	_, _, err := c.preview(ctx, path, page, version, speculative, false)
 	return err
 }
 
-func (c *Covers) preview(ctx context.Context, path string, page int, version string, priority renderPriority, window *IndexWindow, strip bool) ([]byte, bool, error) {
-	epoch := c.epoch.Load()
-	cached := func() ([]byte, error) {
-		if version == "" {
-			return nil, ctx.Err()
-		}
-		start := time.Now()
-		var data []byte
-		err := c.reads.QueryRowContext(ctx, "SELECT thumbnail FROM page_previews WHERE version=?", version).Scan(&data)
-		obs.AddElapsed(ctx, "preview_read_ms", start)
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, nil
-		}
-		if err != nil {
-			obs.Event(ctx, "cache.preview_read", start, err)
-		}
-		return data, err
+func (c *Covers) cachedPreview(ctx context.Context, version string) ([]byte, error) {
+	if version == "" {
+		return nil, ctx.Err()
 	}
+	start := time.Now()
+	var data []byte
+	err := c.reads.QueryRowContext(ctx, `SELECT thumbnail FROM page_previews WHERE version=?1
+ UNION ALL SELECT thumbnail FROM index_previews WHERE version=?1 LIMIT 1`, version).Scan(&data)
+	obs.AddElapsed(ctx, "preview_read_ms", start)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		obs.Event(ctx, "cache.preview_read", start, err)
+	} else if _, invalid := indexPreviewConfig(ctx, data); invalid != nil {
+		c.discardPreview(ctx, version, data)
+		return nil, ctx.Err()
+	}
+	return data, err
+}
+
+// A bad row would win every subsequent INSERT OR IGNORE. Match its
+// payload too: another reader might already have replaced it. Deleting
+// through the normal triggers keeps both pools' counters accurate.
+func (c *Covers) discardPreview(ctx context.Context, key string, data []byte) {
+	if ctx.Err() != nil || !c.cacheMu.TryRLock() {
+		return
+	}
+	defer c.cacheMu.RUnlock()
+	start := time.Now()
+	_, err := c.cache.ExecContext(ctx, `DELETE FROM page_previews WHERE version=? AND thumbnail=?;
+ DELETE FROM index_previews WHERE version IN (?,?) AND thumbnail=?`, key, data, key, longSource+key, data)
+	if err != nil {
+		obs.Event(ctx, "cache.preview_write", start, err)
+	}
+}
+
+func (c *Covers) preview(ctx context.Context, path string, page int, version string, priority renderPriority, strip bool) ([]byte, bool, error) {
+	epoch := c.epoch.Load()
 	var readErr error
 	if priority == speculative {
 		// Adjacent windows overlap. An index lookup avoids loading cached JPEGs.
 		var ready bool
 		start := time.Now()
-		err := c.reads.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM page_previews WHERE version=?)", version).Scan(&ready)
+		err := c.reads.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM page_previews WHERE version=?1)
+ OR EXISTS(SELECT 1 FROM index_previews WHERE version=?1)`, version).Scan(&ready)
 		obs.AddElapsed(ctx, "preview_read_ms", start)
 		if err != nil {
 			obs.Event(ctx, "cache.preview_read", start, err)
@@ -180,7 +138,7 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 		}
 	} else {
 		var hit []byte
-		hit, readErr = cached()
+		hit, readErr = c.cachedPreview(ctx, version)
 		if ctx.Err() != nil {
 			return nil, false, ctx.Err()
 		}
@@ -195,10 +153,27 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 	return c.budget.runImage(ctx, version, priority, func(hooks previewHooks) ([]byte, bool, error) {
 		if readErr == nil {
 			// Another request may have finished while we waited for a CPU slot.
-			hit, err := cached()
+			hit, err := c.cachedPreview(ctx, version)
 			if hit != nil || (err != nil && (priority == speculative || ctx.Err() != nil)) {
 				return hit, false, err
 			}
+		}
+		if src, key := c.previewSource(ctx, version, strip); len(src) != 0 {
+			if hooks.rowThreads != nil {
+				hooks.rowThreads(false)
+			}
+			data, err := c.budget.fromIndexPreview(ctx, src, strip, priority)
+			if err == nil {
+				obs.Note(ctx, slog.String("preview_source", "index"))
+				if len(data) > 0 && &data[0] != &src[0] {
+					c.storePreview(ctx, version, epoch, data, false)
+				}
+				return data, false, ctx.Err()
+			}
+			if ctx.Err() != nil || errors.Is(err, errBusy) {
+				return nil, false, err
+			}
+			c.discardPreview(ctx, key, src)
 		}
 		var provisional bool
 		if priority == foreground && version != "" {
@@ -214,8 +189,8 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 				return c.checks.verify(ctx, key, page, check, false)
 			}
 		}
-		data, err := c.budget.thumbnail(ctx, path, page, priority, thumbnailOptions{strip: strip}, window, hooks)
-		if !provisional && err == nil && version != "" && priority != backfill {
+		data, err := c.budget.thumbnail(ctx, path, page, priority, thumbnailOptions{strip: strip}, nil, hooks)
+		if !provisional && err == nil && version != "" {
 			c.storePreview(ctx, version, epoch, data, false)
 			err = ctx.Err()
 		}
@@ -232,8 +207,10 @@ func (c *Covers) storePreview(ctx context.Context, version string, epoch uint64,
 		return
 	}
 	start := time.Now()
+	// An index batch may have committed since the last cache lookup,
+	// especially while a foreground JPEG was being verified.
 	_, err := c.cache.ExecContext(ctx, `INSERT OR IGNORE INTO page_previews(version,book_id,thumbnail)
- VALUES(?,?,?)`, version, cacheBook(ctx), data)
+ SELECT ?1,?2,?3 WHERE NOT EXISTS(SELECT 1 FROM index_previews WHERE version=?1)`, version, cacheBook(ctx), data)
 	// Deferred verification retains the request ID but must not mutate its trace.
 	if !background {
 		obs.AddElapsed(ctx, "preview_write_ms", start)

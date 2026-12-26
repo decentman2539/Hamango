@@ -83,8 +83,11 @@ class TextLibraryMigration(unittest.TestCase):
         db = self.db
         self.assertTrue(migrate(db))
         keys = dict(db.execute("SELECT name,id FROM library_roots"))
-        self.assertEqual(db.execute("SELECT id,scan_hours FROM library_roots WHERE is_primary").fetchone(),
-                         ("A1234567", 24))
+        self.assertEqual(db.execute("SELECT id FROM library_roots WHERE is_primary").fetchone(), ("A1234567",))
+        columns = {row[1] for row in db.execute("PRAGMA table_info(library_roots)")}
+        self.assertFalse(columns & {"scan_hours", "scan_schedule"})
+        self.assertEqual([json.loads(row[0]) for row in db.execute("SELECT plan FROM scan_schedule")],
+                         [{"mode": "weekly", "time": "03:00", "weekdays": [7]}])
         self.assertEqual(dict(db.execute("SELECT id,library_id FROM shelf")), keys)
         self.assertEqual(dict(db.execute("SELECT * FROM shelf_totals")), dict.fromkeys(keys.values(), 1))
         jobs = [row[0] for row in db.execute("SELECT library_id FROM scan_jobs ORDER BY id")]

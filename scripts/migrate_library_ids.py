@@ -60,10 +60,10 @@ def migrate(db):
     with db:
         db.execute("BEGIN IMMEDIATE")
         tables = dict(db.execute("SELECT name,sql FROM sqlite_master WHERE type='table'"))
-        hours = "scan_hours" if "scan_hours" in columns else "0"
+        auto = "auto_collections" if "auto_collections" in columns else "1"
         public = "id" if text else ("public_id" if "public_id" in columns else "NULL")
         primary = "is_primary" if text else "id=1"
-        roots = db.execute(f"SELECT id,name,path,{hours},{public},{primary} AS main "
+        roots = db.execute(f"SELECT id,name,path,{auto},{public},{primary} AS main "
                            "FROM library_roots ORDER BY main DESC,id").fetchall()
         if sum(row[5] for row in roots) != 1:
             raise ValueError("expected one primary library")
@@ -74,8 +74,8 @@ def migrate(db):
         for statement in schema.read_text().strip().split(";"):
             if statement.strip():
                 db.execute(statement)
-        db.executemany("INSERT INTO library_roots(id,name,path,scan_hours,is_primary) VALUES(?,?,?,?,?)",
-                       ((keys[n], name, path, interval, main) for n, name, path, interval, _, main in roots))
+        db.executemany("INSERT INTO library_roots(id,name,path,auto_collections,is_primary) VALUES(?,?,?,?,?)",
+                       ((keys[n], name, path, enabled, main) for n, name, path, enabled, _, main in roots))
         db.execute("DROP TABLE IF EXISTS library_id_sequence")
 
         # Only scan history and stale collection entries may refer to removed libraries.

@@ -25,7 +25,7 @@ var nativeSpec = sync.OnceValue(func() specContent {
 	describeAdministration(paths)
 	doc := object{
 		"openapi": "3.0.3",
-		"info":    object{"title": "Hamango API", "version": "1.4.0", "description": "原生接口。分页从 1 开始，书卡列表默认每页 24 条，支持 pageSize 的接口可按需调整；正文列表每页 24 条。读取范围由当前账号决定。多值筛选重复传参。"},
+		"info":    object{"title": "Hamango API", "version": "1.6.0", "description": "原生接口。分页从 1 开始，书卡列表默认每页 24 条，支持 pageSize 的接口可按需调整；正文列表每页 24 条。读取范围由当前账号决定。多值筛选重复传参。"},
 		"components": object{"securitySchemes": object{
 			"apiKey":  object{"type": "apiKey", "in": "header", "name": "X-API-Key"},
 			"session": object{"type": "apiKey", "in": "cookie", "name": sessionCookieName},
@@ -56,6 +56,7 @@ func serveOpenAPI(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	jsonHeaders(w, useGzip)
 	spec := nativeSpec()
 	body := spec.plain
 	if useGzip {
@@ -261,7 +262,9 @@ func (g apiGroup) add(route, access, title, query string, body any, status int, 
 	if strings.Contains(path, "{") {
 		responses["404"] = object{"description": "资源不存在或不可见"}
 	}
-	if method == "GET" && (path == "/api/tasks" || path == "/api/admin/dashboard" || path == "/api/openapi.json" || path == "/api/libraries/{id}/removed") {
+	switch route {
+	case "GET tasks", "GET admin/dashboard", "GET openapi.json", "GET libraries/{id}/removed",
+		"GET admin/concurrency", "PUT admin/concurrency", "GET admin/scan-schedule", "GET books/{id}/similarity":
 		responses["406"] = object{"description": "不接受 gzip 或 identity 编码"}
 	}
 	if method == "GET" && (path == "/api/books" || path == "/api/series" || strings.HasSuffix(path, "/pages/{page}")) {

@@ -8,19 +8,17 @@ import (
 	"encoding/binary"
 	"errors"
 	"image"
-	"image/color"
 	"image/jpeg"
 	"log/slog"
 	"math/bits"
-	"runtime"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
 	"hamango/internal/archive"
 	obs "hamango/internal/observability"
+	"hamango/internal/visual"
 )
 
 const workPrintSchema = `
@@ -60,36 +58,46 @@ func migrateWorkPrints(db *sql.DB) error {
 	return tx.Commit()
 }
 
-// Average luminance in equal-area cells. Only comparisons against the page
-// mean are retained. This tolerates brightness changes and local overprinting.
 func fingerprint(data []byte) (pagePrint, error) {
 	img, err := jpeg.Decode(bytes.NewReader(data))
 	if err != nil {
 		return pagePrint{}, err
 	}
+	return fingerprintImage(img), nil
+}
+
+// Average luminance in equal-area cells. Only comparisons against the page
+// mean are retained. This tolerates brightness changes and local overprinting.
+func fingerprintImage(img image.Image) pagePrint {
 	w, h := img.Bounds().Dx(), img.Bounds().Dy()
 	if min(w, h) < 16 {
-		return pagePrint{}, nil
+		return pagePrint{}
 	}
-	var sums, counts [256]int
-	for y := 0; y < h; y++ {
-		row := y * 16 / h * 16
-		for x := 0; x < w; x++ {
-			i := row + x*16/w
-			// The preview decoder exposes luminance directly for grayscale and YCbCr.
-			sums[i] += int(luminance(img, x, y))
-			counts[i]++
+	plane, stride := visual.Luminance(img)
+	var values [256]int
+	var mean int
+	// Pixel x belongs to floor(x*16/w), so column i starts at ceil(i*w/16).
+	// Round each cell's mean before averaging the 256 equally weighted cells.
+	for y := range 16 {
+		top, bottom := (y*h+15)/16, ((y+1)*h+15)/16
+		for x := range 16 {
+			left, right := (x*w+15)/16, ((x+1)*w+15)/16
+			sum := 0
+			for row := top; row < bottom; row++ {
+				start := row * stride
+				for _, v := range plane[start+left : start+right] {
+					sum += int(v)
+				}
+			}
+			v := sum / ((right - left) * (bottom - top))
+			values[y*16+x] = v
+			mean += v
 		}
 	}
-	var mean int
-	for i := range sums {
-		sums[i] /= counts[i]
-		mean += sums[i]
-	}
-	mean /= len(sums)
+	mean /= len(values)
 	var out pagePrint
 	variance, light := 0, 0
-	for i, v := range sums {
+	for i, v := range values {
 		variance += (v - mean) * (v - mean)
 		if v > mean {
 			out[i/8] |= 1 << (i % 8)
@@ -98,9 +106,9 @@ func fingerprint(data []byte) (pagePrint, error) {
 	}
 	// Skip blank scans, sparse credits and near-uniform separators.
 	if variance < 256*10*10 || min(light, 256-light) < 28 {
-		return pagePrint{}, nil
+		return pagePrint{}
 	}
-	return out, nil
+	return out
 }
 
 func distance(a, b pagePrint) int { return pageDistance(&a, &b) }
@@ -164,9 +172,19 @@ func variantOpening(a, b *indexedBook, x, y *workPrint) bool {
 
 // WorkPreviews owns one sequential sample window. Implementations must
 // yield the decoding budget between pages and release the archive on Close.
+// DecodePage may call the JPEG decoder again after a corrupt cache hit.
 type WorkPreviews interface {
-	Page(context.Context, int) ([]byte, error)
+	DecodePage(context.Context, int, func([]byte) error) error
 	Close()
+}
+
+func previewPrint(ctx context.Context, pages WorkPreviews, n int) (p pagePrint, err error) {
+	err = pages.DecodePage(ctx, n, func(data []byte) error {
+		var decodeErr error
+		p, decodeErr = fingerprint(data)
+		return decodeErr
+	})
+	return
 }
 
 type workPreview func(Book, string) WorkPreviews
@@ -501,6 +519,7 @@ func linkWitnesses(links []workLink, group []*indexedBook, eligible func(*indexe
 }
 
 type windowReader struct {
+	limit  func() int
 	sample func(*indexedBook, int) (*workPrint, error)
 	save   func([]workWindow, []*workPrint) error
 }
@@ -525,29 +544,16 @@ func readWindows(queue []workWindow, read windowReader, stale func() bool, accep
 			return nil
 		}
 		results := make([]*workPrint, len(batch))
-		var wg sync.WaitGroup
-		var next atomic.Int64
 		var failure atomic.Pointer[error]
-		for range min(len(batch), max(1, runtime.GOMAXPROCS(0)/2)) {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				for failure.Load() == nil {
-					i := int(next.Add(1) - 1)
-					if i >= len(batch) || stale() {
-						return
-					}
-					w := batch[i]
-					p, err := read.sample(w.book, w.first)
-					if err != nil {
-						failure.CompareAndSwap(nil, &err)
-						return
-					}
-					results[i] = p
-				}
-			}()
-		}
-		wg.Wait()
+		imageWorkers(len(batch), read.limit, func() bool { return failure.Load() != nil || stale() }, func(i int) {
+			w := batch[i]
+			p, err := read.sample(w.book, w.first)
+			if err != nil {
+				failure.CompareAndSwap(nil, &err)
+				return
+			}
+			results[i] = p
+		})
 		if err := failure.Load(); err != nil {
 			return *err
 		}
@@ -641,9 +647,9 @@ func (s *Tags) matchWorks(ctx context.Context, lib *Library, preview workPreview
 			recordFailure(start, b.ads.physical(first), err)
 			return nil, nil
 		}
-		pages := preview(book, stamp)
-		defer pages.Close()
 		var p workPrint
+		var pages WorkPreviews
+		var indexed []pagePrint
 		retry := false
 		for i := 0; i < min(len(p), b.pages-first+1); i++ {
 			// Body and extended samples can straddle a previously read
@@ -655,12 +661,24 @@ func (s *Tags) matchWorks(ctx context.Context, lib *Library, preview workPreview
 					continue
 				}
 			}
+			// Look up the full body only once and only for a window not
+			// already covered. Blank pages keep their zero-valued slot.
+			if indexed == nil && pages == nil {
+				indexed = lib.indexedPagePrints(book)
+				if indexed == nil {
+					pages = preview(book, stamp)
+					defer pages.Close()
+				}
+			}
+			if indexed != nil {
+				p[i] = indexed[first+i-1]
+				reusedPages.Add(1)
+				continue
+			}
 			pageStart := time.Now()
 			physical := b.ads.physical(first + i)
-			data, err := pages.Page(ctx, physical)
-			if err == nil {
-				p[i], err = fingerprint(data)
-			}
+			var err error
+			p[i], err = previewPrint(ctx, pages, physical)
 			if err != nil {
 				if ctx.Err() != nil {
 					return nil, ctx.Err()
@@ -687,7 +705,7 @@ func (s *Tags) matchWorks(ctx context.Context, lib *Library, preview workPreview
 	started := time.Now()
 	last := started
 	checked := 0
-	read := windowReader{sample: sample, save: func(batch []workWindow, prints []*workPrint) error {
+	read := windowReader{limit: lib.BackgroundLimit, sample: sample, save: func(batch []workWindow, prints []*workPrint) error {
 		if err := s.storePrints(ctx, batch, prints); err != nil {
 			return err
 		}
@@ -842,17 +860,6 @@ func (s *Tags) matchAliases(ctx context.Context, revision uint64, groups map[str
 		windows[workWindow{candidates[id], 1}] = p
 	}
 	return ctx.Err()
-}
-
-func luminance(img image.Image, x, y int) byte {
-	switch im := img.(type) {
-	case *image.Gray:
-		return im.GrayAt(x, y).Y
-	case *image.YCbCr:
-		return im.Y[im.YOffset(x, y)]
-	default:
-		return color.GrayModel.Convert(img.At(x, y)).(color.Gray).Y
-	}
 }
 
 // Keys arrive in book order. Stable counting passes over just the fragment

@@ -52,6 +52,10 @@ import (
 
 const CanEncodeWebP = true
 
+// At six bytes per source pixel this allows up to 384 MB of decoder
+// workspace, in addition to the compressed input and archive window.
+const maxLosslessWebPPixels = 64_000_000
+
 // EncodeWebP preserves the alpha channel of a downscaled static page.
 func EncodeWebP(img *image.NRGBA) ([]byte, error) {
 	w, h := img.Rect.Dx(), img.Rect.Dy()
@@ -72,26 +76,36 @@ func decodeWebPStill(r io.Reader, width, height int, opts DecodeOptions) (image.
 	if err != nil {
 		return nil, err
 	}
-	return decodeWebPFrame(data, width, height, opts.RowThreads)
+	return decodeWebPFrame(data, width, height, opts)
 }
 
-func decodeWebPFrame(data []byte, width, height int, rowThreads func(bool) int) (image.Image, error) {
+func decodeWebPFrame(data []byte, width, height int, opts DecodeOptions) (image.Image, error) {
 	src, size := (*C.uint8_t)(&data[0]), C.size_t(len(data))
 	var info C.WebPBitstreamFeatures
 	if C.WebPGetFeatures(src, size, &info) != C.VP8_STATUS_OK || info.has_animation != 0 || info.width < 1 || info.height < 1 {
 		return nil, errors.New("invalid WebP frame")
 	}
-	// VP8X can contain either codec. Only opaque VP8 can shrink by rows;
-	// VP8L and separate alpha planes may allocate the whole source.
+	// VP8X can contain either codec. Only opaque VP8 can shrink by rows.
 	w, h := int(info.width), int(info.height)
-	rows := info.format == 1 && info.has_alpha == 0 && width <= 1800 && height <= 1800 && width <= w && height <= h
-	if w > MaxScaledPagePixels/h || !rows && w > MaxThumbnailPixels/h {
+	small := width <= 1800 && height <= 1800 && width <= w && height <= h
+	rows := info.format == 1 && info.has_alpha == 0 && small
+	if w > MaxScaledPagePixels/h {
 		return nil, ErrFullFrameLimit
 	}
+	if !rows && w > MaxThumbnailPixels/h {
+		// VP8L writes directly to the small output, but its internal history
+		// can still scale with source area. Bound that workspace separately.
+		if !small || info.format != 2 || w > maxLosslessWebPPixels/h || opts.LargeWebP == nil {
+			return nil, ErrFullFrameLimit
+		}
+		if err := opts.LargeWebP(); err != nil {
+			return nil, err
+		}
+	}
 	var parallel C.int
-	if rows && rowThreads != nil && (width < w || height < h) {
+	if rows && opts.RowThreads != nil && (width < w || height < h) {
 		// libwebp only splits VP8 work at source widths of at least 512.
-		if rowThreads(w >= 512) > 1 {
+		if opts.RowThreads(w >= 512) > 1 {
 			parallel = 1
 		}
 	}

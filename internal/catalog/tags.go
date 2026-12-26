@@ -39,7 +39,6 @@ func init() {
 type Tags struct {
 	db, reads       *sql.DB
 	recommendations recommendationIndex
-	comparisons     comparisonCache
 	filter          atomic.Pointer[tagIndex]
 }
 

@@ -226,7 +226,8 @@ func (c *Covers) CacheStats(ctx context.Context) (s CacheStats, err error) {
 	s.Reading.Hits, s.Reading.Misses = c.readingCounts.hits.Load(), c.readingCounts.misses.Load()
 	err = c.reads.QueryRowContext(ctx, "SELECT count(*),coalesce(sum(thumbnail+coalesce(card,0)+coalesce(first_preview,0)),0) FROM cover_state").Scan(&s.Covers.Count, &s.Covers.Bytes)
 	if err == nil {
-		s.Previews.Count, s.Previews.Bytes, err = c.pageStats(ctx, "page_previews")
+		err = c.reads.QueryRowContext(ctx, `SELECT sum(entries),sum(bytes) FROM page_cache_stats
+ WHERE name IN ('page_previews','index_previews')`).Scan(&s.Previews.Count, &s.Previews.Bytes)
 	}
 	if err == nil {
 		s.Reading.Count, s.Reading.Bytes, err = c.pageStats(ctx, "reading_images")
@@ -263,7 +264,12 @@ func (c *Covers) clearIDs(ctx context.Context, kind, ids string) error {
 		return err
 	}
 	defer tx.Rollback()
-	for _, entry := range []struct{ kind, table string }{{"covers", "cover_state"}, {"previews", "page_previews"}, {"reading", "reading_images"}} {
+	for _, entry := range []struct{ kind, table string }{
+		{"covers", "cover_state"},
+		{"previews", "page_previews"},
+		{"previews", "index_previews"},
+		{"reading", "reading_images"},
+	} {
 		if kind != "all" && kind != entry.kind {
 			continue
 		}

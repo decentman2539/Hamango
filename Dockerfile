@@ -43,6 +43,11 @@ RUN set -eu; \
 WORKDIR /app
 
 FROM runtime AS configured
+ARG RUNTIME_TIMEZONE
+RUN if [ -n "${RUNTIME_TIMEZONE:-}" ]; then \
+      test -f "/usr/share/zoneinfo/$RUNTIME_TIMEZONE" && \
+      ln -snf "/usr/share/zoneinfo/$RUNTIME_TIMEZONE" /etc/localtime; \
+    fi
 COPY LICENSE /usr/share/doc/hamango/LICENSE
 # Keep small codec allocations in two reusable arenas as Go moves work
 # between threads. Return large buffers to the OS between pages.

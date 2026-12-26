@@ -1,14 +1,65 @@
 package reader
 
 import (
+	"bytes"
+	"context"
 	"image"
 	"image/draw"
+	"image/jpeg"
+	"io"
 	"math"
+	"time"
+
+	"hamango/internal/archive"
 )
 
 // Bound both the decoded working image and the time spent choosing crops.
 // The native scanline decoders support reductions up to 1800 pixels per side.
-const stripMaxHeight = 1800
+const (
+	stripMaxWidth  = 168
+	stripMaxHeight = 1800
+)
+
+// Check on-disk JPEGs before feature extraction or preview conversion.
+func indexPreviewConfig(ctx context.Context, data []byte) (image.Config, error) {
+	if err := ctx.Err(); err != nil {
+		return image.Config{}, err
+	}
+	started := time.Now()
+	cfg, err := jpeg.DecodeConfig(pageInput{ctx, bytes.NewReader(data)})
+	w, h := cfg.Width, cfg.Height
+	if err == nil {
+		switch {
+		case !bytes.HasSuffix(data, []byte{0xff, 0xd9}):
+			err = archive.ErrIncompleteImage
+		case w < 1 || h < 1 || w > 320 || h > stripMaxHeight || (h > 480 && (w > stripMaxWidth || h < 3*w)):
+			err = archive.ErrFullFrameLimit
+		}
+	}
+	if err != nil {
+		codecResult(ctx, started, err, "jpeg", "index_header", cfg, uint64(len(data)), 0, 0, 0)
+		return image.Config{}, err
+	}
+	return cfg, ctx.Err()
+}
+
+// The caller holds the image slot. Reserve decode memory only if the
+// retained JPEG cannot be served directly.
+func (b *renderBudget) fromIndexPreview(ctx context.Context, data []byte, strip bool, priority renderPriority) ([]byte, error) {
+	cfg, err := indexPreviewConfig(ctx, data)
+	if err != nil {
+		return nil, err
+	}
+	w, h := cfg.Width, cfg.Height
+	if (!strip && h <= 480) || (strip && (h < 3*w || w < 4)) {
+		return data, ctx.Err()
+	}
+	return b.withDecode(ctx, priority, uint64(len(data)), 0, func(opts archive.DecodeOptions) ([]byte, error) {
+		return b.decodeImage(func() (io.ReadCloser, error) {
+			return io.NopCloser(bytes.NewReader(data)), nil
+		}, archive.MaxThumbnailPixels, priority, opts, thumbnailOptions{strip: strip, transcode: !strip})
+	})
+}
 
 func stripThumbnail(src image.Image) image.Image {
 	w, h := src.Bounds().Dx(), src.Bounds().Dy()

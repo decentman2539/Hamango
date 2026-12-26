@@ -55,9 +55,9 @@ func TestStripCoverAfterHiddenFirst(t *testing.T) {
 	c := testCovers(t)
 	ctx := context.Background()
 	path := stripBook(t, 150, 90, 132, 400, 400, 400)
-	c.BindCoverSource(func(id string, selected, limit int) (string, string, int, int, []int) {
+	c.BindCoverSource(func(id string, selected, limit int) (string, string, int, int, []int, string) {
 		body := []int{2, 3, 4, 5, 6}
-		return path, "masked", 6, max(selected, 2), body[:min(limit, len(body))]
+		return path, "masked", 6, max(selected, 2), body[:min(limit, len(body))], ""
 	})
 	check := func(want int) {
 		t.Helper()
@@ -89,6 +89,41 @@ func TestStripCoverAfterHiddenFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(132)
+}
+
+func TestStripCoverUsesCachedPortrait(t *testing.T) {
+	for _, tc := range []struct {
+		name, variant       string
+		third, cached, want int
+	}{
+		{"full preview", ThumbnailVariant, -132, 132, 132},
+		{"strip preview ignored", StripVariant, -132, 132, 145},
+		{"invalid portrait falls back to source", ThumbnailVariant, 132, 70, 132},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := testCovers(t)
+			ctx := context.Background()
+			// Page 1 is hidden. Page 2 is a banner. Only the header of
+			// page 3 needs to be readable when its full preview is cached.
+			path := stripBook(t, 150, 90, tc.third, 145, 400, 400, 400)
+			stamp := coverTestStamp(t, path)
+			c.BindCoverSource(func(id string, selected, limit int) (string, string, int, int, []int, string) {
+				body := []int{2, 3, 4, 5, 6, 7}
+				return path, "masked", 7, max(2, selected), body[:min(limit, len(body))], stamp
+			})
+			key := PageValidator("book", path, 3, stamp, tc.variant)
+			if _, _, err := c.Preview(ctx, stripBook(t, tc.cached), 1, key); err != nil {
+				t.Fatal(err)
+			}
+			got, err := c.Image(ctx, "book", path, "masked", 7)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cfg, err := jpeg.DecodeConfig(bytes.NewReader(got)); err != nil || cfg.Height != tc.want {
+				t.Fatalf("got height %d, want %d: %v", cfg.Height, tc.want, err)
+			}
+		})
+	}
 }
 
 func TestStripCoverAndPreview(t *testing.T) {

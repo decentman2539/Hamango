@@ -1177,7 +1177,7 @@ func TestStartupSnapshotRejectsChangedRoot(t *testing.T) {
 	}
 }
 
-func TestLibraryScanIntervalPersists(t *testing.T) {
+func TestLibraryScanSchedulePersists(t *testing.T) {
 	root := t.TempDir()
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "schedule.db"))
 	if err != nil {
@@ -1188,23 +1188,29 @@ func TestLibraryScanIntervalPersists(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sources, err := lib.Sources()
-	if err != nil || len(sources) != 1 || sources[0].ScanHours != 0 {
-		t.Fatalf("default: %#v, %v", sources, err)
+	want := scan.Plan{Mode: "weekly", Time: "03:00", Weekdays: scan.Weekdays{7}}
+	if got, err := lib.ScanSchedule(); err != nil || got != want {
+		t.Fatalf("default: %+v, %v", got, err)
 	}
-	if err := lib.SetLibraryScanHours(lib.primaryID, 24); err != nil {
-		t.Fatal(err)
-	}
-	if err := lib.SetLibraryScanHours(lib.primaryID, 2); err == nil {
-		t.Fatal("invalid interval accepted")
-	}
-	lib, err = Open(root, db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sources, err = lib.Sources()
-	if err != nil || len(sources) != 1 || sources[0].ScanHours != 24 {
-		t.Fatalf("saved: %#v, %v", sources, err)
+	for _, plan := range []scan.Plan{
+		{Mode: "weekly", Time: "23:55", Weekdays: scan.Weekdays{1, 5, 7}},
+		{Mode: "monthly", Time: "08:05", Week: 2, Weekday: 2},
+		{Mode: "monthly", Time: "03:00", Week: -1, Weekday: 7},
+		{Mode: "off"},
+	} {
+		if err := lib.SetScanSchedule(plan); err != nil {
+			t.Fatal(err)
+		}
+		if err := lib.SetScanSchedule(scan.Plan{Mode: "interval", Minutes: -2}); err == nil {
+			t.Fatal("invalid interval accepted")
+		}
+		lib, err = Open(root, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := lib.ScanSchedule(); err != nil || got != plan {
+			t.Fatalf("reopened: %+v, %v; want %+v", got, err, plan)
+		}
 	}
 }
 

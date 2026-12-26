@@ -2,9 +2,11 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -127,6 +129,26 @@ func TestPageStampReplacementAndRecovery(t *testing.T) {
 		t.Fatal("missing preview validator")
 	}
 	get(tag, 304)
+	list := httptest.NewRequest("GET", prefix+"/pages", nil)
+	list.Header.Set("X-API-Key", key)
+	w := httptest.NewRecorder()
+	app.ServeHTTP(w, list)
+	var pages struct{ FileVersion string }
+	if err := json.Unmarshal(w.Body.Bytes(), &pages); err != nil || pages.FileVersion == "" {
+		t.Fatalf("missing page list version: %d, %v", w.Code, err)
+	}
+	selectCover := func(page string, want int) {
+		t.Helper()
+		r := httptest.NewRequest("PUT", prefix+"/cover?exact=true&fileVersion="+pages.FileVersion, strings.NewReader(page))
+		r.Header.Set("X-API-Key", key)
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, r)
+		if w.Code != want {
+			t.Fatalf("select cover page %s: status %d, want %d", page, w.Code, want)
+		}
+	}
+	selectCover("2", 204)
 	// Restore size and mtime so that only the file identity distinguishes it.
 	next := path + ".new"
 	if err := os.WriteFile(next, data, 0600); err != nil {
@@ -140,6 +162,13 @@ func TestPageStampReplacementAndRecovery(t *testing.T) {
 	}
 	if replacement := get(tag, 200); replacement == tag || replacement == "" {
 		t.Fatal("replacement did not invalidate cached preview")
+	}
+	// The catalog has not been rescanned. A stale selection must not overwrite
+	// the last saved page, even though the supplied version still matches it.
+	selectCover("3", 409)
+	var selected int
+	if err := db.QueryRow("SELECT page FROM cover_choices").Scan(&selected); err != nil || selected != 2 {
+		t.Fatalf("stale selection changed cover: page %d, %v", selected, err)
 	}
 	if err := os.Rename(path, next); err != nil {
 		t.Fatal(err)

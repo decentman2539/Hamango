@@ -21,7 +21,14 @@ import (
 type samplePages func(context.Context, int) ([]byte, error)
 
 func (p samplePages) Page(ctx context.Context, n int) ([]byte, error) { return p(ctx, n) }
-func (p samplePages) Close()                                          {}
+func (p samplePages) DecodePage(ctx context.Context, n int, decode func([]byte) error) error {
+	data, err := p(ctx, n)
+	if err != nil {
+		return err
+	}
+	return decode(data)
+}
+func (p samplePages) Close() {}
 func testWorkPages(preview func(context.Context, Book, int) ([]byte, error)) workPreview {
 	return func(b Book, _ string) WorkPreviews {
 		return samplePages(func(ctx context.Context, n int) ([]byte, error) { return preview(ctx, b, n) })
@@ -76,6 +83,61 @@ func touchSampleFile(t *testing.T, b *Book) {
 	}
 	b.version.Modified = info.ModTime()
 	b.version.Stamp = archive.FileVersion(info)
+}
+
+func TestWorkReusesIndexedBodyWindows(t *testing.T) {
+	s, lib, _, a, b := recommendationFixture(t)
+	ctx := context.Background()
+	for i := range lib.books {
+		book := &lib.books[i]
+		book.Title = "Orbit 1"
+		book.Pages = 9
+		book.ads, _ = newMask([]int{2, 5}, book.Pages)
+	}
+	var blank bytes.Buffer
+	if err := jpeg.Encode(&blank, image.NewGray(image.Rect(0, 0, 64, 64)), nil); err != nil {
+		t.Fatal(err)
+	}
+	preview := testWorkPages(func(_ context.Context, book Book, n int) ([]byte, error) {
+		if book.IsAd(n) {
+			t.Errorf("read ad page %d", n)
+		}
+		if n == 6 {
+			return blank.Bytes(), nil
+		}
+		return workImage(37*n, 4, false), nil
+	})
+	stop := startImageSearch(t, lib, t.TempDir(), preview)
+	if err := lib.EnableImageSearch(ctx); err != nil {
+		t.Fatal(err)
+	}
+	awaitIndex(t, func() bool { return lib.ImageSearchStatus(func(string) bool { return true }).Indexed == 2 })
+	stop()
+
+	if err := s.WarmRecommendations(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	var cache workCache
+	if err := s.matchWorks(ctx, lib, func(book Book, stamp string) WorkPreviews {
+		t.Error("opened an indexed volume", book.ID)
+		return preview(book, stamp)
+	}, &cache); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{a, b} {
+		book := s.recommendations.books[id]
+		// Windows are in body order. A blank page keeps its slot in the
+		// opening; the short final window is padded with three zero prints.
+		for i, n := range []int{1, 3, 4, 0, 7, 8, 9, 0, 0, 0} {
+			var want pagePrint
+			if n != 0 {
+				want, _ = fingerprint(workImage(37*n, 4, false))
+			}
+			if got, ok := cache.windows.page(book, i+1); !ok || got != want {
+				t.Fatalf("body position %d: got %x (present %t), want %x", i+1, got, ok, want)
+			}
+		}
+	}
 }
 
 func TestWorkAliasRefresh(t *testing.T) {

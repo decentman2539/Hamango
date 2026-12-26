@@ -33,6 +33,44 @@ func TestCacheStatusWithoutImageQueries(t *testing.T) {
 	}
 }
 
+func TestIndexPreviewsShareCleanupAndStats(t *testing.T) {
+	c := testCovers(t)
+	ctx := context.Background()
+	if _, err := c.db.Exec(`CREATE TABLE volume_identity(id TEXT,library_id TEXT);
+ INSERT INTO volume_identity VALUES('a','one'),('b','two')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.cache.Exec(`
+ INSERT INTO page_previews(version,book_id,thumbnail) VALUES('p1','a',zeroblob(2)),('p2','b',zeroblob(3));
+ INSERT INTO index_previews(version,book_id,thumbnail) VALUES('i1','a',zeroblob(5)),('i2','b',zeroblob(7));
+ INSERT INTO reading_images(version,book_id,image) VALUES('r1','a',zeroblob(11))`); err != nil {
+		t.Fatal(err)
+	}
+	check := func(count, size, reading int64) {
+		t.Helper()
+		stats, err := c.CacheStats(ctx)
+		if err != nil || stats.Previews.Count != count || stats.Previews.Bytes != size || stats.Reading.Bytes != reading {
+			t.Fatalf("cache stats: %+v, %v; want %d previews (%d bytes), %d reading bytes", stats, err, count, size, reading)
+		}
+	}
+	check(4, 17, 11)
+	if err := c.ClearCache(ctx, "previews", "one"); err != nil {
+		t.Fatal(err)
+	}
+	check(2, 10, 11)
+	if err := c.ClearCache(ctx, "all", "two"); err != nil {
+		t.Fatal(err)
+	}
+	check(0, 0, 11)
+	if _, err := c.cache.Exec("INSERT INTO index_previews(version,book_id,thumbnail) VALUES('i3','a',x'01')"); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.ClearCache(ctx, "all", ""); err != nil {
+		t.Fatal(err)
+	}
+	check(0, 0, 0)
+}
+
 func TestCacheClearAndRecovery(t *testing.T) {
 	c := testCovers(t)
 	const src = "testdata/jpeg-orientation.cbz"
@@ -123,7 +161,9 @@ func TestWarmBatchSkipsHitsAndRejectsStaleWrites(t *testing.T) {
 	c := testCovers(t)
 	ctx := context.Background()
 	const src = "testdata/jpeg-orientation.cbz"
-	c.BindCoverSource(func(id string, page, limit int) (string, string, int, int, []int) { return src, "v2", 8, page, nil })
+	c.BindCoverSource(func(id string, page, limit int) (string, string, int, int, []int, string) {
+		return src, "v2", 8, page, nil, ""
+	})
 	if err := c.Select("pick", 2, 8); err != nil {
 		t.Fatal(err)
 	}

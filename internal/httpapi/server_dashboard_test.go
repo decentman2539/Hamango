@@ -166,14 +166,15 @@ func TestServerDashboard(t *testing.T) {
 			t.Fatalf("PUT %s: got %d want %d", path, w.Code, status)
 		}
 	}
-	const one = `{"scan":1,"thumbnails":1,"transcodes":1,"previews":1}`
+	const one = `{"scan":1,"background":1,"transcodes":1,"previews":1}`
 	put(limitsPath, keys[2], one, 403)
 	put(limitsPath, keys[1], one, 200)
-	put(limitsPath, keys[1], `{"scan":1,"transcodes":1,"thumbnails":1}`, 400)
-	put(limitsPath, keys[1], `{"scan":17,"previews":1,"transcodes":1,"thumbnails":1}`, 400)
+	put(limitsPath, keys[1], `{"scan":1,"thumbnails":1,"transcodes":1,"previews":1}`, 400)
+	put(limitsPath, keys[1], `{"scan":1,"transcodes":1,"background":1}`, 400)
+	put(limitsPath, keys[1], `{"scan":17,"previews":1,"transcodes":1,"background":1}`, 400)
 	put(limitsPath, keys[1], one+one, 400)
 	var config reader.Concurrency
-	if err := json.Unmarshal(request(limitsPath, keys[1], 200).Body.Bytes(), &config); err != nil || config.Threads < 1 || config.Limits != (reader.Limits{Scan: 1, Thumbnails: 1, Transcodes: 1, Previews: 1}) {
+	if err := json.Unmarshal(request(limitsPath, keys[1], 200).Body.Bytes(), &config); err != nil || config.Threads < 1 || config.Maximum.Background != config.Threads || config.Defaults.Background != (config.Threads+3)/4 || config.Limits != (reader.Limits{Scan: 1, Background: 1, Transcodes: 1, Previews: 1}) {
 		t.Fatal(config, err)
 	}
 	put("/api/me/avatar", keys[1], "invalid", 401)

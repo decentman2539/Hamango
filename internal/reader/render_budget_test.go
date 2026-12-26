@@ -87,8 +87,52 @@ func TestRenderBudget(t *testing.T) {
 	wg.Wait()
 }
 
+func TestBackgroundLimits(t *testing.T) {
+	for _, tc := range []struct {
+		cores int
+		want  Limits
+	}{
+		{1, Limits{1, 1, 1, 1}}, {3, Limits{2, 1, 2, 2}},
+		{16, Limits{8, 4, 8, 8}}, {48, Limits{16, 12, 24, 24}},
+	} {
+		if got := defaults(tc.cores); got != tc.want {
+			t.Errorf("%d threads: defaults=%+v want %+v", tc.cores, got, tc.want)
+		}
+	}
+	b := newRenderBudget(8)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	b.applyLimits(Limits{1, 1, 1, 1})
+	// Low background limits must not consume foreground thumbnail capacity.
+	if _, err := b.run(ctx, "", backfill, func() ([]byte, error) {
+		return b.run(ctx, "", foreground, func() ([]byte, error) { return nil, nil })
+	}); err != nil {
+		t.Fatal("preview queued behind background images", err)
+	}
+}
+
+func TestBackgroundUsesIdleCores(t *testing.T) {
+	b := newRenderBudget(8)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	b.applyLimits(Limits{1, 8, 1, 1})
+	var start func() ([]byte, error)
+	entered := 0
+	start = func() ([]byte, error) {
+		entered++
+		if entered == 8 {
+			return nil, nil
+		}
+		return b.run(ctx, "", backfill, start)
+	}
+	if _, err := b.run(ctx, "", backfill, start); err != nil {
+		t.Fatalf("only %d of 8 idle cores used: %v", entered, err)
+	}
+}
+
 func TestIndexBackfillYieldsToReading(t *testing.T) {
 	b := newRenderBudget(8)
+	b.applyLimits(Limits{Background: 4})
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	started := make(chan renderPriority, 4)
@@ -114,13 +158,89 @@ func TestIndexBackfillYieldsToReading(t *testing.T) {
 			t.Fatalf("unused slots for priority %d", p)
 		}
 	}
-	start(backfill)
-	start(backfill)
+	for range 3 {
+		start(backfill)
+	}
+	// With three of eight slots occupied, a fourth single-threaded
+	// decoder can start but a fifth would exceed the background share.
+	assertBlocked := func() {
+		t.Helper()
+		short, release := context.WithTimeout(ctx, 30*time.Millisecond)
+		defer release()
+		if _, err := b.run(short, "", backfill, func() ([]byte, error) { return nil, nil }); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal("unexpected index admission", err)
+		}
+	}
+	if _, err := b.run(ctx, "", backfill, func() ([]byte, error) {
+		assertBlocked()
+		return nil, nil
+	}); err != nil {
+		t.Fatal("unused background slot", err)
+	}
 	start(readingPage)
-	short, release := context.WithTimeout(ctx, 30*time.Millisecond)
-	defer release()
-	if _, err := b.run(short, "", backfill, func() ([]byte, error) { return nil, nil }); !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatal("index work passed the reader", err)
+	assertBlocked()
+}
+
+func TestIndexBackfillLeavesPreviewRoom(t *testing.T) {
+	b := newRenderBudget(8)
+	b.applyLimits(defaults(8))
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	render := func() ([]byte, error) { return nil, nil }
+	_, err := b.run(ctx, "", backfill, func() ([]byte, error) {
+		b.applyLimits(Limits{Background: 1})
+		short, stop := context.WithTimeout(ctx, 30*time.Millisecond)
+		defer stop()
+		if _, err := b.run(short, "", backfill, render); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatal("exceeded reduced background limit", err)
+		}
+		return b.run(ctx, "", foreground, render)
+	})
+	if err != nil {
+		t.Fatal("foreground preview could not start", err)
+	}
+}
+
+func TestIndexBackfillSingleSlot(t *testing.T) {
+	b := newRenderBudget(1)
+	b.applyLimits(defaults(1))
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	var previewed atomic.Bool
+	done := make(chan error, 1)
+	_, err := b.run(ctx, "", backfill, func() ([]byte, error) {
+		go func() {
+			_, err := b.run(ctx, "", foreground, func() ([]byte, error) {
+				previewed.Store(true)
+				return nil, nil
+			})
+			done <- err
+		}()
+		for {
+			b.mu.Lock()
+			waiting := b.cpu.previews.Len() > 0
+			b.mu.Unlock()
+			if waiting || ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			time.Sleep(time.Millisecond)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The index loops straight to its next page. The waiting preview
+	// must get the single job first, even before it wakes up.
+	if _, err := b.run(ctx, "", backfill, func() ([]byte, error) {
+		if !previewed.Load() {
+			t.Error("index passed a waiting preview")
+		}
+		return nil, nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -401,7 +521,7 @@ func TestLiveConcurrency(t *testing.T) {
 	c := testCovers(t)
 	c.budget = newRenderBudget(4)
 	ctx := context.Background()
-	l := Limits{Scan: 1, Thumbnails: 1, Transcodes: 1, Previews: 1}
+	l := Limits{Scan: 1, Background: 1, Transcodes: 1, Previews: 1}
 	if err := c.SetLimits(ctx, l); err != nil {
 		t.Fatal(err)
 	}
@@ -417,7 +537,7 @@ func TestLiveConcurrency(t *testing.T) {
 	if err := c.AcquirePreview(held); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal(err)
 	}
-	for _, p := range []renderPriority{foreground, readingPage} {
+	for _, p := range []renderPriority{backfill, readingPage} {
 		_, err := c.budget.run(ctx, "first", p, func() ([]byte, error) {
 			waiting, cancel := context.WithTimeout(ctx, 30*time.Millisecond)
 			defer cancel()
@@ -426,6 +546,11 @@ func TestLiveConcurrency(t *testing.T) {
 		if !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatal(p, err)
 		}
+	}
+	resume, stop := context.WithTimeout(ctx, time.Second)
+	defer stop()
+	if _, err := c.budget.run(resume, "index", backfill, func() ([]byte, error) { return nil, nil }); err != nil {
+		t.Fatal("canceled waiters blocked indexing", err)
 	}
 	l.Previews = 2
 	done := make(chan error, 1)
@@ -443,7 +568,7 @@ func TestLiveConcurrency(t *testing.T) {
 		t.Fatal("new limit did not wake waiter")
 	}
 	bad := l
-	bad.Thumbnails = 5
+	bad.Background = 5
 	if err := c.SetLimits(ctx, bad); !errors.Is(err, ErrLimits) {
 		t.Fatal(err)
 	}
@@ -459,5 +584,53 @@ func TestLiveConcurrency(t *testing.T) {
 	}
 	if got.Limits != l {
 		t.Fatal(got)
+	}
+}
+
+func TestMigrateBackgroundLimits(t *testing.T) {
+	c := testCovers(t)
+	c.budget = newRenderBudget(16)
+	if _, err := c.db.Exec(`DROP TABLE concurrency_limits;
+ CREATE TABLE concurrency_limits (id INTEGER PRIMARY KEY, scan INTEGER NOT NULL, thumbnails INTEGER NOT NULL, transcodes INTEGER NOT NULL, previews INTEGER NOT NULL);
+ INSERT INTO concurrency_limits VALUES(1,6,11,7,3)`); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := c.loadLimits(); err != nil {
+			t.Fatal(err)
+		}
+		cfg := c.Concurrency()
+		if cfg.Limits != (Limits{6, 11, 7, 3}) || cfg.Maximum != (Limits{16, 16, 16, 16}) || cfg.Defaults != (Limits{8, 4, 8, 8}) {
+			t.Fatal(cfg)
+		}
+	}
+	if err := c.SetLimits(context.Background(), c.Concurrency().Defaults); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.loadLimits(); err != nil || c.Concurrency().Limits != defaults(16) {
+		t.Fatal(err, c.Concurrency())
+	}
+}
+func TestWarmBatchParallel(t *testing.T) {
+	c := testCovers(t)
+	c.budget = newRenderBudget(8)
+	c.budget.applyLimits(Limits{Background: 3})
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	var entered atomic.Int32
+	three := make(chan struct{})
+	c.BindCoverSource(func(string, int, int) (string, string, int, int, []int, string) {
+		if entered.Add(1) == 3 {
+			close(three)
+		}
+		select {
+		case <-three:
+		case <-ctx.Done():
+		}
+		return "", "", 0, 0, nil, ""
+	})
+	c.WarmBatch(ctx, map[string]struct{}{"a": {}, "b": {}, "c": {}})
+	if ctx.Err() != nil || entered.Load() != 3 {
+		t.Fatal("cover preheating is still serial", entered.Load())
 	}
 }

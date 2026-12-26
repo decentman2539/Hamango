@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"encoding/base32"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -14,6 +15,8 @@ import (
 	"strings"
 
 	"github.com/mattn/go-sqlite3"
+
+	"hamango/internal/scan"
 )
 
 //go:embed library_roots.sql
@@ -45,12 +48,35 @@ func openPrimaryLibrary(db *sql.DB, root string) (string, error) {
 	if _, err := db.Exec(librarySchema); err != nil {
 		return "", fmt.Errorf("初始化书库失败，旧库需先运行 scripts/migrate_library_ids.py: %w", err)
 	}
-	var hasAutoCollections bool
-	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('library_roots') WHERE name='auto_collections')").Scan(&hasAutoCollections); err != nil {
+	var hasAutoCollections, hasHours, hasSchedule bool
+	if err := db.QueryRow(`SELECT max(name='auto_collections'),max(name='scan_hours'),max(name='scan_schedule')
+ FROM pragma_table_info('library_roots')`).Scan(&hasAutoCollections, &hasHours, &hasSchedule); err != nil {
 		return "", err
 	}
-	if !hasAutoCollections {
-		if _, err := db.Exec("ALTER TABLE library_roots ADD COLUMN auto_collections INTEGER NOT NULL DEFAULT 1 CHECK(auto_collections IN (0,1))"); err != nil {
+	// The initial global schedule is independent of all old per-library plans.
+	// Reopening a catalog must preserve an explicit global opt-out.
+	if hasHours || hasSchedule || !hasAutoCollections {
+		tx, err := db.Begin()
+		if err != nil {
+			return "", err
+		}
+		defer tx.Rollback()
+		if hasHours {
+			if _, err := tx.Exec("ALTER TABLE library_roots DROP COLUMN scan_hours"); err != nil {
+				return "", err
+			}
+		}
+		if hasSchedule {
+			if _, err := tx.Exec("ALTER TABLE library_roots DROP COLUMN scan_schedule"); err != nil {
+				return "", err
+			}
+		}
+		if !hasAutoCollections {
+			if _, err := tx.Exec("ALTER TABLE library_roots ADD COLUMN auto_collections INTEGER NOT NULL DEFAULT 1 CHECK(auto_collections IN (0,1))"); err != nil {
+				return "", err
+			}
+		}
+		if err := tx.Commit(); err != nil {
 			return "", err
 		}
 	}
@@ -77,20 +103,27 @@ type Source struct {
 	ID              string `json:"id"`
 	Name            string `json:"name"`
 	Path            string `json:"-"`
-	ScanHours       int    `json:"scanHours"`
 	AutoCollections bool   `json:"autoCollections"`
+}
+
+const sourceColumns = "id,name,path,is_primary,auto_collections"
+
+func readSource(row interface{ Scan(...any) error }) (Source, error) {
+	var s Source
+	err := row.Scan(&s.ID, &s.Name, &s.Path, &s.Primary, &s.AutoCollections)
+	return s, err
 }
 
 func (lib *Library) Sources() ([]Source, error) {
 	sources := []Source{}
-	rows, err := lib.sourceReader.Query("SELECT id,name,path,scan_hours,is_primary,auto_collections FROM library_roots ORDER BY is_primary DESC,name")
+	rows, err := lib.sourceReader.Query("SELECT " + sourceColumns + " FROM library_roots ORDER BY is_primary DESC,name")
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var s Source
-		if err := rows.Scan(&s.ID, &s.Name, &s.Path, &s.ScanHours, &s.Primary, &s.AutoCollections); err != nil {
+		s, err := readSource(rows)
+		if err != nil {
 			return nil, err
 		}
 		sources = append(sources, s)
@@ -218,10 +251,8 @@ func (lib *Library) UpdateLibrary(id string, patch LibraryPatch) (Source, error)
 	// Serialize changes to the source list and its published eligibility.
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
-	var source Source
-	err := lib.db.QueryRow(`UPDATE library_roots SET name=coalesce(?,name), auto_collections=coalesce(?,auto_collections)
-        WHERE id=? RETURNING id,name,path,scan_hours,is_primary,auto_collections`, patch.Name, patch.AutoCollections, id).
-		Scan(&source.ID, &source.Name, &source.Path, &source.ScanHours, &source.Primary, &source.AutoCollections)
+	source, err := readSource(lib.db.QueryRow(`UPDATE library_roots SET name=coalesce(?,name), auto_collections=coalesce(?,auto_collections)
+        WHERE id=? RETURNING `+sourceColumns, patch.Name, patch.AutoCollections, id))
 	var constraint sqlite3.Error
 	if errors.As(err, &constraint) && constraint.ExtendedCode == sqlite3.ErrConstraintUnique {
 		return Source{}, ErrDuplicateLibraryName
@@ -248,21 +279,22 @@ func (lib *Library) setWorkParticipation(source Source) {
 	}
 }
 
-var ErrScanHours = errors.New("无效的扫描频率")
-
-func (lib *Library) SetLibraryScanHours(id string, hours int) error {
-	switch hours {
-	case 0, 1, 24, 168:
-	default:
-		return ErrScanHours
+func (lib *Library) ScanSchedule() (scan.Plan, error) {
+	var raw []byte
+	if err := lib.sourceReader.QueryRow("SELECT plan FROM scan_schedule WHERE id=1").Scan(&raw); err != nil {
+		return scan.Plan{}, err
 	}
-	result, err := lib.db.Exec("UPDATE library_roots SET scan_hours=? WHERE id=?", hours, id)
+	var plan scan.Plan
+	err := json.Unmarshal(raw, &plan)
+	return plan, err
+}
+
+func (lib *Library) SetScanSchedule(plan scan.Plan) error {
+	raw, err := json.Marshal(plan)
 	if err != nil {
 		return err
 	}
-	changed, err := result.RowsAffected()
-	if err == nil && changed == 0 {
-		return sql.ErrNoRows
-	}
+	_, err = lib.db.Exec(`INSERT INTO scan_schedule(id,plan) VALUES(1,?)
+ ON CONFLICT(id) DO UPDATE SET plan=excluded.plan`, string(raw))
 	return err
 }

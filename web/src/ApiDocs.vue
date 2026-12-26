@@ -14,6 +14,7 @@ interface Parameter {
 }
 interface Operation {
   summary:string
+  description?:string
   tags:string[]
   parameters:Parameter[]
   requestBody?:{content:Record<string,{example?:unknown}>}
@@ -47,7 +48,7 @@ async function load() {
       const method=verb.toUpperCase()
       const key=method+' '+path
       const group=op.tags[0]
-      const keywords=[key,group,op.summary,op['x-access'],...op.parameters.map(p=>p.name+' '+p.description),
+      const keywords=[key,group,op.summary,op.description,op['x-access'],...op.parameters.map(p=>p.name+' '+p.description),
         ...Object.values(op.responses).map(r=>r.description), JSON.stringify(op.requestBody?.content)].join(' ').toLowerCase()
       return {...op,method,path,key,group,keywords}
     })).sort((a,b)=>a['x-order']-b['x-order'])
@@ -144,6 +145,7 @@ function curl(op:Endpoint) {
         <section ref="detail" class="operation" aria-label="接口详情">
           <div class="operation-title"><h3>{{active.summary}}</h3><span>{{active['x-access']}}</span></div>
           <div class="path"><span class="verb" :data-verb="active.method">{{active.method}}</span><code>{{active.path}}</code><CopyButton :text="active.path" label="复制路径" compact/></div>
+          <p v-if="active.description">{{active.description}}</p>
           <p v-if="!active.security">将密钥设为环境变量 <code>HAMANGO_API_KEY</code>，通过 <code>X-API-Key</code> 请求头发送。</p>
           <p v-else-if="active.security.length">仅接受登录会话。示例中的 <code>HAMANGO_SESSION</code> 为会话 Cookie 的值。</p>
           <div class="example">

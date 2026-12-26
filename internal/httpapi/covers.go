@@ -184,9 +184,23 @@ func registerCovers(mux routes, lib *catalog.Library, covers *reader.Covers, che
 			http.Error(w, "无效页码", 400)
 			return
 		}
-		if q.Has("fileVersion") && q.Get("fileVersion") != book.FileVersion() {
-			http.Error(w, "文件已更新，请刷新后重新选页", 409)
-			return
+		obs.Note(r.Context(), slog.String("book_id", book.ID), slog.Int("page", page), slog.Bool("exact", exact))
+		if q.Has("fileVersion") {
+			current := q.Get("fileVersion") == book.FileVersion()
+			if current {
+				// The picker can see a replacement before the next catalog scan.
+				start := time.Now()
+				_, err := book.CheckedStamp()
+				obs.Note(r.Context(), obs.Elapsed("file_check_ms", start))
+				if r.Context().Err() != nil {
+					return
+				}
+				current = err == nil
+			}
+			if !current {
+				http.Error(w, "文件已更新，请刷新后重新选页", 409)
+				return
+			}
 		}
 		// Without exact, page 1 restores the automatic choice for existing clients.
 		if (exact || page != 1) && book.IsAd(page) {
@@ -197,7 +211,6 @@ func registerCovers(mux routes, lib *catalog.Library, covers *reader.Covers, che
 		if exact {
 			selectCover = covers.SelectPage
 		}
-		obs.Note(r.Context(), slog.String("book_id", book.ID), slog.Int("page", page), slog.Bool("exact", exact))
 		if err := selectCover(book.ID, page, book.Pages); err != nil {
 			obs.Fail(w, err, "无法保存封面", 500)
 			return

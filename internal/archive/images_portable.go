@@ -79,7 +79,7 @@ func decodeWebPStill(r io.Reader, _, _ int, _ DecodeOptions) (image.Image, error
 	return webp.Decode(r)
 }
 
-func decodeWebPFrame(data []byte, _, _ int, _ func(bool) int) (image.Image, error) {
+func decodeWebPFrame(data []byte, _, _ int, _ DecodeOptions) (image.Image, error) {
 	return webp.Decode(bytes.NewReader(data))
 }
 

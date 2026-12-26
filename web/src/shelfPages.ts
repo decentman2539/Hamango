@@ -6,6 +6,11 @@ export type ShelfCard = Pick<Book,'id'|'libraryId'|'series'|'title'|'pages'|'mod
 export interface SeriesCard { sortValue?:string; libraryId:string; series:string; coverId:string; modified:string; volumes:number; bookId?:string; title?:string; pages?:number; completed?:boolean }
 interface Page<T> { items:T[]; total:number; seriesTotal?:number; bookTotal?:number }
 
+export function seriesCounts(page:Page<SeriesCard>) {
+  const series = page.seriesTotal ?? page.total
+  return [series && series + ' 个系列', page.bookTotal && '散本 ' + page.bookTotal + ' 本'].filter(Boolean).join(' · ')
+}
+
 export class ShelfFilterError extends Error {}
 
 function pageLoader<T>(endpoint:string) {

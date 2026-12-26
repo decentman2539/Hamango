@@ -33,8 +33,9 @@ func (c *Covers) WarmCover(ctx context.Context, id, path, version string, total 
 		return false, err
 	}
 	physical := page
-	if err == nil && !first && c.current != nil {
-		_, _, _, physical, _ = c.current(id, page, 0)
+	var stamp string
+	if err == nil && !first && page == 1 {
+		physical, _, stamp = c.coverPages(key, path, total, 0)
 	}
 	missingFirst := err == nil && !first && needsFirstPreview(page, physical, key.version)
 	if card && !missingFirst {
@@ -48,6 +49,9 @@ func (c *Covers) WarmCover(ctx context.Context, id, path, version string, total 
 	}
 	if missingFirst {
 		// Old thumbnails may be cropped. Recover the full first page once.
+		if data := c.cachedCoverPage(ctx, key, path, 1, stamp); len(data) > 0 {
+			return false, c.publish(ctx, key, backfill, coverFirst, data, nil)
+		}
 		_, err = c.budget.run(ctx, "", backfill, func() ([]byte, error) {
 			var first []byte
 			if _, err := c.budget.renderThumbnail(ctx, path, 1, backfill, &first); err != nil {
@@ -89,26 +93,48 @@ func (c *Covers) WarmBatch(ctx context.Context, ids map[string]struct{}) {
 			return
 		}
 	}
-	for id := range ids {
-		if ctx.Err() != nil || c.epoch.Load() != epoch {
-			return
-		}
-		path, version, pages, _, _ := c.current(id, 1, 0)
+	// Only this dispatcher mutates progress or selects the first error.
+	// Drain jobs already running on cancellation or cache invalidation.
+	type result struct {
+		id  string
+		hit bool
+		err error
+	}
+	done := make(chan result)
+	active := 0
+	finish := func() {
+		r := <-done
+		active--
 		state.Checked++
-		if pages == 0 {
-			continue
-		}
-		hit, err := c.WarmCover(ctx, id, path, version, pages)
-		if err != nil {
+		if r.err != nil {
 			if firstErr == nil {
-				firstErr = err
-				firstBook = id
+				firstErr, firstBook = r.err, r.id
 			}
 			state.Failed++
-		} else if hit {
+		} else if r.hit {
 			state.Ready++
 		}
 		update()
+	}
+	for id := range ids {
+		for active >= max(1, c.BackgroundLimit()) {
+			finish()
+		}
+		if ctx.Err() != nil || c.epoch.Load() != epoch {
+			break
+		}
+		active++
+		go func() {
+			path, version, pages, _, _, _ := c.current(id, 1, 0)
+			r := result{id: id}
+			if pages > 0 && c.epoch.Load() == epoch {
+				r.hit, r.err = c.WarmCover(ctx, id, path, version, pages)
+			}
+			done <- r
+		}()
+	}
+	for active > 0 {
+		finish()
 	}
 }
 
@@ -169,8 +195,8 @@ func (c *Covers) skipReady(ctx context.Context, ids map[string]struct{}) error {
 		if manual, ok := selected[id]; ok {
 			want = manualCoverKey(manual)
 		}
-		path, stamp, _, physical, _ := c.current(id, want, 0)
-		if want == page && version == coverVersion(path, stamp) && (first || !needsFirstPreview(page, physical, version)) {
+		path, revision, _, physical, _, _ := c.current(id, want, 0)
+		if want == page && version == coverVersion(path, revision) && (first || !needsFirstPreview(page, physical, version)) {
 			delete(ids, id)
 		}
 	}

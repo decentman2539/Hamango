@@ -19,7 +19,7 @@ import {useShelfRevision,completedScan,coverURL,seriesCoverURL,libraries,seriesP
 import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
 import {vNearbyCover} from './nearbyCover'
 import {user} from './session'
-import {randomSeriesSort,loadSeriesPage,ShelfFilterError,type SeriesCard} from './shelfPages'
+import {randomSeriesSort,loadSeriesPage,seriesCounts,ShelfFilterError,type SeriesCard} from './shelfPages'
 const route=useRoute(), router=useRouter()
 const items=ref<SeriesCard[]>([]), total=ref(0), loading=ref(true), error=ref<Error>(), retry=ref(0)
 const library=computed(()=>String(route.params.library || ''))
@@ -96,8 +96,7 @@ watch([requestQuery,userId,retry,scanRevision],async ([params,owner],_,cleanup)=
     selected.value = selected.value.filter(id=>visible.has(id))
     displayedPage.value = {query: params, userId: owner}
     total.value=data.total
-    counts.value = [data.seriesTotal ?? data.total, data.bookTotal].map((n,i) =>
-      n ? (i ? '散本 ' + n + ' 本' : n + ' 个系列') : '').filter(Boolean).join(' · ')
+    counts.value = seriesCounts(data)
     const last=pages.value
     if(requestedPage>last)await router.replace({query:{...route.query,page:String(last)}})
   } catch (cause) {

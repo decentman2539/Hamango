@@ -45,6 +45,14 @@ export function pageOrder(total:number, hidden:number[] = []) {
   }
 }
 
+function pageURL(id:string, page:number, version:string) {
+  return '/api/books/'+encodeURIComponent(id)+'/pages/'+page+'?v='+version
+}
+
+export function pagePreviewURL(id:string, page:number, version='', strip=false) {
+  return pageURL(id,page,version) + (strip ? '&thumbnail=strip' : '&thumbnail=1')
+}
+
 export function useBookDetail(overview = false) {
   const route = useRoute()
   const detail = ref<Detail>()
@@ -88,8 +96,8 @@ export function useBookDetail(overview = false) {
   const book = computed(() => detail.value?.book)
   const isEpub = computed(() => detail.value?.format === 'epub')
   const fileVersion = computed(() => encodeURIComponent(detail.value?.fileVersion ?? ''))
-  const imageURL = (page:number) => '/api/books/'+book.value?.id+'/pages/'+page+'?v='+fileVersion.value
-  const previewURL = (page:number) => imageURL(page) + (detail.value?.webtoon ? '&thumbnail=strip' : '&thumbnail=1')
+  const imageURL = (page:number) => pageURL(book.value?.id ?? '',page,fileVersion.value)
+  const previewURL = (page:number) => pagePreviewURL(book.value?.id ?? '',page,fileVersion.value,detail.value?.webtoon)
   const body = computed(()=>pageOrder(book.value?.pages ?? 0,detail.value?.adPages))
   return {detail, book, body, isEpub, fileVersion, imageURL, previewURL, error, refresh}
 }

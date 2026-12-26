@@ -15,7 +15,7 @@ import (
 
 func requestUser(accounts *access.Accounts, r *http.Request) (access.User, error) {
 	start := time.Now()
-	defer func() { obs.Note(r.Context(), obs.Elapsed("auth_ms", start)) }()
+	defer obs.AddElapsed(r.Context(), "auth_ms", start)
 	if key := r.Header.Get("X-API-Key"); key != "" {
 		return keyUser(accounts, r, key, "")
 	}

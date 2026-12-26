@@ -30,20 +30,39 @@ func DecodeWebP(r io.Reader, width, height int, opts DecodeOptions) (image.Image
 	if err != nil {
 		return nil, err
 	}
-	if string(header[12:16]) != "VP8X" || header[20]&2 == 0 {
-		if opts.Profile != nil && string(header[12:16]) == "VP8X" && header[20]&0x20 != 0 {
-			br = opts.Profile.webPHeader(br)
-		}
+	length := uint64(binary.LittleEndian.Uint32(header[4:])) + 8
+	if length > MaxEncodedImageBytes || (size != 0 && length > size) {
+		return nil, errors.New("invalid WebP length")
+	}
+	switch string(header[12:16]) {
+	case "VP8 ", "VP8L":
 		return decodeWebPStill(br, width, height, opts)
+	case "VP8X":
+	default:
+		return nil, errors.New("invalid WebP header")
 	}
 	header, err = br.Peek(30)
 	if err != nil {
 		return nil, err
 	}
-	length := uint64(binary.LittleEndian.Uint32(header[4:])) + 8
 	canvas := image.Pt(webpUint24(header[24:])+1, webpUint24(header[27:])+1)
-	if string(header[:4]) != "RIFF" || string(header[8:12]) != "WEBP" || binary.LittleEndian.Uint32(header[16:]) != 10 ||
-		length > MaxEncodedImageBytes || (size != 0 && length > size) || canvas.X > MaxThumbnailPixels/canvas.Y {
+	if string(header[:4]) != "RIFF" || string(header[8:12]) != "WEBP" || binary.LittleEndian.Uint32(header[16:]) != 10 {
+		return nil, errors.New("invalid WebP header")
+	}
+	if header[20]&2 == 0 {
+		if opts.Profile != nil && header[20]&0x20 != 0 {
+			br = opts.Profile.webPHeader(br)
+		}
+		data, err := readEncodedImage(br, size)
+		if err != nil {
+			return nil, err
+		}
+		if uint64(len(data)) < length || !webPFrameMatches(data, canvas) {
+			return nil, errors.New("invalid WebP frame dimensions")
+		}
+		return decodeWebPFrame(data, width, height, opts)
+	}
+	if canvas.X > MaxThumbnailPixels/canvas.Y {
 		return nil, errWebPAnimation
 	}
 	input := &io.LimitedReader{R: br, N: MaxEncodedImageBytes + 1}
@@ -61,7 +80,7 @@ func DecodeWebP(r io.Reader, width, height int, opts DecodeOptions) (image.Image
 		return nil, errors.New("encoded image size mismatch")
 	}
 	if rect.Size() == canvas {
-		return decodeWebPFrame(data, width, height, nil)
+		return decodeWebPFrame(data, width, height, DecodeOptions{})
 	}
 
 	// Frame coordinates are relative to the canvas, not to the thumbnail.
@@ -71,7 +90,7 @@ func DecodeWebP(r io.Reader, width, height int, opts DecodeOptions) (image.Image
 		scale(rect.Max.X, width, canvas.X), scale(rect.Max.Y, height, canvas.Y))
 	dst.Max.X = max(dst.Min.X+1, dst.Max.X)
 	dst.Max.Y = max(dst.Min.Y+1, dst.Max.Y)
-	frame, err := decodeWebPFrame(data, dst.Dx(), dst.Dy(), nil)
+	frame, err := decodeWebPFrame(data, dst.Dx(), dst.Dy(), DecodeOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -142,20 +161,38 @@ func wrapWebPFrame(data []byte, dims image.Point, encodedDims []byte) ([]byte, e
 	if string(pixels[:4]) != "VP8 " && (alpha || string(pixels[:4]) != "VP8L") {
 		return nil, errWebPAnimation
 	}
-	// Check the actual VP8/VP8L dimensions without VP8X. Otherwise a forged
-	// frame header could bypass the canvas budget in the portable decoder.
+	if alpha {
+		copy(data[12:], "VP8X\x0a\x00\x00\x00\x10")
+		copy(data[24:], encodedDims)
+	} else {
+		data = data[18:]
+	}
 	copy(data, "RIFF\x00\x00\x00\x00WEBP")
-	binary.LittleEndian.PutUint32(data[4:], uint32(4+len(pixels)))
-	cfg, err := webp.DecodeConfig(io.MultiReader(bytes.NewReader(data[:12]), bytes.NewReader(pixels)))
-	if err != nil || image.Pt(cfg.Width, cfg.Height) != dims {
+	binary.LittleEndian.PutUint32(data[4:], uint32(len(data)-8))
+	if !webPFrameMatches(data, dims) {
 		return nil, errWebPAnimation
 	}
-	if !alpha {
-		copy(data[18:30], data[:12])
-		return data[18:], nil
-	}
-	binary.LittleEndian.PutUint32(data[4:], uint32(len(data)-8))
-	copy(data[12:], "VP8X\x0a\x00\x00\x00\x10")
-	copy(data[24:], encodedDims)
 	return data, nil
+}
+
+// DecodeConfig stops at VP8X. Check the encoded frame without that canvas
+// header before the portable decoder allocates pixels for a still or ANMF.
+func webPFrameMatches(data []byte, dims image.Point) bool {
+	src := bytes.NewReader(data)
+	_, chunks, err := riff.NewReader(src)
+	if err != nil {
+		return false
+	}
+	for {
+		tag, _, _, err := chunks.Next()
+		if err != nil {
+			return false
+		}
+		if string(tag[:]) == "VP8 " || string(tag[:]) == "VP8L" {
+			// Next consumed the eight-byte chunk header, not its payload.
+			pixels := data[len(data)-src.Len()-8:]
+			cfg, err := webp.DecodeConfig(io.MultiReader(bytes.NewReader(data[:12]), bytes.NewReader(pixels)))
+			return err == nil && image.Pt(cfg.Width, cfg.Height) == dims
+		}
+	}
 }

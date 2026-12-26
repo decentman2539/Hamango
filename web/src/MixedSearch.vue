@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import {computed, nextTick, ref, watch} from 'vue'
+import {computed, defineAsyncComponent, nextTick, ref, shallowRef, watch} from 'vue'
 import {useRoute, useRouter, type LocationQueryRaw} from 'vue-router'
-import {Search, Tag, X} from '@lucide/vue'
+import {ScanSearch, Search, Tag, X} from '@lucide/vue'
 import {filterValues, loadTagPage, tagScope, toggleTag} from './shelfFilters'
 
 const props = defineProps<{collections?:boolean; label?:string; placeholder?:string}>()
@@ -25,6 +25,37 @@ const choices = ref<{name:string; alias?:string; count:number}[]>([])
 const options = computed(() => choices.value.filter(item => !chips.value.some(chip => chip.name === item.name)))
 const match = ref('')
 const remaining = ref('')
+const ImageSearch = defineAsyncComponent(()=>import('./ImageSearch.vue'))
+// undefined collapses the panel; null shows the picker without a query.
+const picture = shallowRef<File | null>()
+const pictureButton = ref<HTMLButtonElement>()
+let returnFocus:HTMLElement | undefined
+let returnTop = 0
+function showPicture(file:File | null) {
+  if (picture.value === undefined) {
+    returnFocus = file ? input.value : pictureButton.value
+    returnTop = window.scrollY
+  }
+  editing.value = false
+  picture.value = file
+  window.scrollTo(0,0)
+}
+function dismissPicture(focus = true) {
+  if (picture.value === undefined) return
+  picture.value = undefined
+  if (focus) returnFocus?.focus({preventScroll:true})
+  editing.value = false
+  // Let Vue remove the panel before the browser anchors the shelf.
+  nextTick(()=>window.scrollTo(0,returnTop))
+}
+function paste(event:ClipboardEvent) {
+  if (props.collections || !event.clipboardData) return
+  const file = Array.from(event.clipboardData.files).find(file=>file.type.startsWith('image/'))
+  if (!file) return
+  event.preventDefault()
+  showPicture(file)
+}
+watch(()=>route.fullPath,()=>{ picture.value = undefined })
 
 watch([() => route.path, title], () => {
   if (props.collections && editing.value && draft.value.trim() === title.value) return
@@ -83,6 +114,7 @@ function apply(next: LocationQueryRaw, text: string) {
 }
 function submit() {
   if (composing.value) return
+  dismissPicture(false)
   const text = draft.value.trim()
   if (text || title.value) return apply(query.value,text)
 }
@@ -111,6 +143,7 @@ async function onKey(event: KeyboardEvent) {
     event.preventDefault()
     await choose(choice.name)
   } else if (event.key === 'Escape') {
+    dismissPicture()
     editing.value = false
   } else if (event.key === 'Backspace' && !draft.value && chips.value.length && !event.repeat) {
     event.preventDefault()
@@ -126,7 +159,7 @@ async function onKey(event: KeyboardEvent) {
 </script>
 
 <template>
-  <form class="mixed-search" :class="collections ? 'collection-search' : 'topbar-search'" role="search" @submit.prevent="submit">
+  <form class="mixed-search" :class="collections ? 'collection-search' : 'topbar-search'" role="search" @submit.prevent="submit" @paste="paste">
     <button type="submit" aria-label="搜索" title="搜索"><Search :size="17"/></button>
     <div v-if="chips.length" class="tokens" ref="chipList">
       <button v-for="chip in chips" :key="chip.key+chip.name" type="button" :title="chip.name"
@@ -139,9 +172,14 @@ async function onKey(event: KeyboardEvent) {
       :placeholder="placeholder ?? (collections ? '合集名称或标签' : chips.length ? '标题或标签' : '搜索系列、卷册、标签…')"
       :aria-expanded="!!options.length" :aria-controls="options.length ? optionId+'options' : undefined"
       :aria-activedescendant="options[active] ? optionId+'option-'+active : undefined"
-      @input="editing=true" @focus="editing=draft!==title" @blur="onBlur" @keydown="onKey"
+      @input="dismissPicture(false); editing=true" @focus="editing=picture===undefined && draft!==title" @blur="onBlur" @keydown="onKey"
       @compositionstart="composing=true" @compositionend="composing=false; editing=true">
     <button v-if="draft || title" type="button" :aria-label="'清除搜索词 '+(draft || title)" @click="clear"><X :size="16"/></button>
+    <button v-if="!collections" ref="pictureButton" type="button" aria-label="以图搜漫" title="以图搜漫 · 可直接粘贴截图"
+      :aria-expanded="picture!==undefined" aria-controls="image-search-panel" @keydown.esc="dismissPicture()"
+      @click="picture===undefined ? showPicture(null) : dismissPicture()">
+      <ScanSearch :size="18"/>
+    </button>
     <div v-if="options.length" :id="optionId+'options'" class="suggestions" role="listbox" aria-label="标签建议" @mousedown.prevent>
       <div v-for="(item,i) in options" :key="item.name" role="option" :id="optionId+'option-'+i" :aria-selected="i===active"
         @click="choose(item.name)">
@@ -156,6 +194,9 @@ async function onKey(event: KeyboardEvent) {
     </div>
     <div v-else-if="failed" class="suggestions error" role="status">标签建议加载失败</div>
   </form>
+  <Teleport v-if="picture!==undefined" to="#image-search-panel">
+    <ImageSearch :picture="picture" @paste="paste" @select="showPicture" @dismiss="dismissPicture()"/>
+  </Teleport>
 </template>
 
 <style scoped>
@@ -169,6 +210,7 @@ async function onKey(event: KeyboardEvent) {
 .mixed-search button {flex:none; padding:0; background:none; border:none; color:var(--text-secondary); display:inline-flex; justify-content:center; align-items:center}
 .mixed-search > button {height:30px; width:30px}
 .mixed-search button:hover {background:var(--bg-hover); color:var(--text-primary)}
+.mixed-search button[aria-expanded=true] {background:var(--accent-soft); color:var(--accent-hover)}
 .tokens {display:flex; gap:4px; max-width:55%; overflow-x:auto; scrollbar-width:thin; scrollbar-color:var(--border-subtle) transparent}
 .tokens button {padding:4px 7px; gap:4px; background:var(--accent-soft); color:var(--accent-hover); font-size:13px; border-radius:6px; max-width:100%}
 .tokens button.excluded {background:rgb(239 68 68 / 14%); color:var(--error)}
@@ -192,5 +234,6 @@ mark {color:var(--accent-hover); background:none; font-weight:700}
   .suggestions {left:-42px}
   .mixed-search input {font-size:16px}
   .tokens {max-width:47%}
+  .topbar-search .tokens {max-width:min(47%, max(40px, 100% - 150px))}
 }
 </style>

@@ -216,7 +216,7 @@ func TestRecentShowsLiveScanProgress(t *testing.T) {
 	}
 }
 
-func TestDirectoryJobFallsBackAndDoesNotAbsorbManualScan(t *testing.T) {
+func TestChangeJobFallsBackAndDoesNotAbsorbManualScan(t *testing.T) {
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "jobs.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -225,10 +225,6 @@ func TestDirectoryJobFallsBackAndDoesNotAbsorbManualScan(t *testing.T) {
 	fallback := 0
 	release := make(chan struct{})
 	jobs, err := NewJobs(db, db, func(id string, _ bool, _ func(Progress), dirs ...string) (Report, error) {
-		if len(dirs) != 0 {
-			<-release
-			return Report{}, errors.New("directory disappeared")
-		}
 		fallback++
 		if id != "A0000001" {
 			t.Errorf("unexpected library %s", id)
@@ -238,7 +234,10 @@ func TestDirectoryJobFallsBackAndDoesNotAbsorbManualScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id, err := jobs.StartDirectories(Scope{LibraryID: "A0000001"}, []string{"changed"})
+	id, err := jobs.StartChanges(Scope{LibraryID: "A0000001"}, false, func(func(Progress)) (Report, error) {
+		<-release
+		return Report{}, errors.New("directory disappeared")
+	})
 	if err != nil {
 		close(release)
 		t.Fatal(err)

@@ -54,6 +54,7 @@ type Book struct {
 
 type Library struct {
 	Scanner           scan.Walker
+	BackgroundLimit   func() int // Bound before startup; reads the live image limit.
 	primaryID         string
 	imported          map[string]*SourceMetadata    // Loaded once, keyed by stable volume identity.
 	invalidZIP        map[string]scan.File          // Previous scan, guarded by scanMu.
@@ -70,6 +71,8 @@ type Library struct {
 	documentListBytes int64
 	byID              map[string]int
 	fileChanges       chan map[string]struct{} // Single producer under scanMu.
+	imageSearch       imageSearchIndex
+	comparisons       comparisonCache
 	version           string
 	excludedFromWorks map[string]bool // Guarded by mu, published with the book revision.
 	bookRevision      uint64          // Changes requiring full snapshot comparison.
@@ -223,15 +226,25 @@ func (lib *Library) ScanLibrary(libraryID string, retryFailed bool) (scan.Report
 }
 
 func (lib *Library) ScanLibraryWithProgress(libraryID string, retryFailed bool, update func(scan.Progress), directories ...string) (scan.Report, error) {
-	return lib.scanLibrary(libraryID, retryFailed, false, update, directories...)
+	return lib.scanLibrary(libraryID, retryFailed, false, update, nil, directories...)
 }
 
 func (lib *Library) DeepScanLibrary(libraryID string) (scan.Report, error) {
-	return lib.scanLibrary(libraryID, true, true, nil)
+	return lib.scanLibrary(libraryID, true, true, nil, nil)
 }
 
-func (lib *Library) scanLibrary(libraryID string, retryFailed, force bool, update func(scan.Progress), directories ...string) (scan.Report, error) {
-	if len(directories) > 0 && libraryID == "" {
+// ScanChanges reconciles event paths through the same identity and publication
+// pipeline as a manual scan, without opening unaffected directories.
+func (lib *Library) ScanChanges(libraryID string, update func(scan.Progress), paths []string) (scan.Report, error) {
+	changes, err := scan.ChangedPaths(paths)
+	if err != nil {
+		return scan.Report{}, err
+	}
+	return lib.scanLibrary(libraryID, false, false, update, &scanTarget{changes: changes})
+}
+
+func (lib *Library) scanLibrary(libraryID string, retryFailed, force bool, update func(scan.Progress), target *scanTarget, directories ...string) (scan.Report, error) {
+	if (len(directories) > 0 || target != nil) && libraryID == "" {
 		return scan.Report{}, errors.New("目录扫描须指定书库")
 	}
 	for _, dir := range directories {
@@ -248,7 +261,7 @@ func (lib *Library) scanLibrary(libraryID string, retryFailed, force bool, updat
 	if libraryID != "" {
 		for _, source := range sources {
 			if source.ID == libraryID {
-				return lib.refresh([]Source{source}, retryFailed, force, nil, true, nil, update, directories...)
+				return lib.refresh([]Source{source}, retryFailed, force, nil, true, target, update, directories...)
 			}
 		}
 		return scan.Report{}, sql.ErrNoRows
@@ -266,6 +279,7 @@ func inScanDirectories(path string, directories []string) bool {
 }
 
 type scanTarget struct {
+	changes   scan.Changes
 	restoreID string
 	validate  func([]Book) error
 }
@@ -279,8 +293,17 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 	var edits map[string]MetadataEdit
 	var excluded map[volumePath]string
 	var restoreID string
+	var changes scan.Changes
 	if target != nil {
 		restoreID = target.restoreID
+		changes = target.changes
+	}
+	partial := len(directories) > 0 || changes != nil
+	selected := func(name string) bool {
+		if changes != nil {
+			return changes.Includes(name)
+		}
+		return inScanDirectories(name, directories)
 	}
 	if newSource == nil {
 		removed, err := lib.RemovedBooks(context.Background(), "")
@@ -309,7 +332,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 		}
 	}
 	books := []Book{}
-	if len(directories) != 0 {
+	if partial {
 		books = make([]Book, 0, len(lib.books)+min(24, len(lib.books)))
 	}
 	invalidZIP := make(map[string]scan.File)
@@ -323,11 +346,11 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 				if !containsLibraryPath(source.Path, path) {
 					return false
 				}
-				if len(directories) == 0 {
+				if !partial {
 					return true
 				}
 				rel, err := filepath.Rel(source.Path, path)
-				return err == nil && inScanDirectories(filepath.ToSlash(rel), directories)
+				return err == nil && selected(filepath.ToSlash(rel))
 			}) {
 				invalidZIP[path] = version
 			}
@@ -336,7 +359,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 	var primaryScanErr error
 	var readableSource bool
 	previousCounts := make(map[string]int, len(sources))
-	if newSource == nil {
+	if newSource == nil && !partial {
 		for i := range lib.books {
 			previousCounts[lib.books[i].LibraryID]++
 		}
@@ -354,7 +377,9 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 		var files []scan.File
 		var count int
 		var err error
-		if len(directories) == 0 {
+		if changes != nil {
+			files, count, err = lib.filesChanged(source, changes)
+		} else if !partial {
 			files, count, err = lib.Scanner.FilesInDirectory(source.Path, ".", previousCounts[source.ID])
 		} else {
 			visited := make(map[string]bool)
@@ -375,10 +400,11 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 				files = append(files, found...)
 			}
 		}
-		obs.Event(context.Background(), "scan.walk", walkStart, err, slog.String("run_id", report.RunID), slog.String("library_id", source.ID), slog.Int("directories", count), slog.Int("files", len(files)))
+		obs.Event(context.Background(), "scan.walk", walkStart, err, slog.String("run_id", report.RunID), slog.String("library_id", source.ID), slog.Int("directories", count), slog.Int("files", len(files)), slog.Int("changed_paths", len(changes)))
 		report.Directories += count
 		if err != nil {
-			if newSource != nil || len(directories) > 0 {
+			report.WalkFailed = true
+			if newSource != nil || partial {
 				return report, err
 			}
 			// A failed walk cannot establish which files have changed or disappeared.
@@ -410,7 +436,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 		}
 		// A complete scan of one root can reuse the published snapshot.
 		// Imports still need validation, even when the file list matches.
-		if !force && newSource == nil && target == nil && len(directories) == 0 && len(sources) == 1 &&
+		if !force && newSource == nil && target == nil && !partial && len(sources) == 1 &&
 			lib.documents != nil && lib.restoredIndex == nil && len(lib.invalidZIP) == len(invalidZIP) &&
 			len(files) == previousCounts[source.ID] && (scoped || len(files) == len(lib.books)) && lib.matchesScan(source, files, edits) {
 			report.Books = len(files)
@@ -514,6 +540,8 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 				if err != nil {
 					if errors.Is(err, zip.ErrFormat) {
 						invalidZIP[path] = file
+					} else if scoped && (unstable || errors.Is(err, fs.ErrPermission) || errors.Is(err, exec.ErrNotFound)) {
+						report.RetryPaths = append(report.RetryPaths, file.Relative)
 					}
 					addWarning(file.Relative, err)
 					if exists && (unstable || errors.Is(err, fs.ErrPermission) || errors.Is(err, exec.ErrNotFound)) {
@@ -582,9 +610,9 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 		return report, nil
 	}
 	bookCount := len(books)
-	if len(directories) != 0 {
+	if partial {
 		for _, book := range lib.books {
-			if book.LibraryID != sources[0].ID || !inScanDirectories(book.Source, directories) {
+			if book.LibraryID != sources[0].ID || !selected(book.Source) {
 				books = append(books, book)
 			}
 		}
@@ -598,7 +626,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 	if err := lib.assignIdentities(books, edits, newSource); err != nil {
 		return report, err
 	}
-	if scoped && len(directories) == 0 {
+	if scoped && !partial {
 		for _, book := range lib.books {
 			if !slices.ContainsFunc(sources, func(source Source) bool { return book.LibraryID == source.ID }) {
 				books = append(books, book)
@@ -615,7 +643,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 	for i, b := range books {
 		byID[b.ID] = i + offset
 	}
-	if target != nil {
+	if target != nil && target.validate != nil {
 		if err := target.validate(books); err != nil {
 			return report, err
 		}
@@ -716,6 +744,7 @@ func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChang
 	lib.mu.Lock()
 	if changed {
 		lib.bookPayloadBytes = bookPayloadBytes
+		lib.imageSearch.notify()
 		lib.booksChanged("")
 		lib.version = strconv.FormatInt(time.Now().UnixNano(), 36)
 	}
@@ -752,14 +781,19 @@ func (lib *Library) FileChanges() <-chan map[string]struct{} {
 func (lib *Library) QueueCoverWarm(library string) error {
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
-	if library != "" {
-		var id string
-		if err := lib.sourceReader.QueryRow("SELECT id FROM library_roots WHERE id=?", library).Scan(&id); err != nil {
-			return err
-		}
+	if err := lib.checkWarmScope(library); err != nil {
+		return err
 	}
 	lib.queueWarm(library)
 	return nil
+}
+
+func (lib *Library) checkWarmScope(library string) error {
+	if library == "" {
+		return nil
+	}
+	var id string
+	return lib.sourceReader.QueryRow("SELECT id FROM library_roots WHERE id=?", library).Scan(&id)
 }
 
 // All producers hold scanMu. A manual request can race the initial subscription.

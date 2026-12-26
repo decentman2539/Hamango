@@ -36,15 +36,16 @@ type renderJob struct {
 }
 
 type renderBudget struct {
-	limits                       Limits
-	thumbnailJobs, transcodeJobs int
-	previewLoads                 renderQueue
-	mu                           sync.Mutex
-	cpu                          renderQueue
-	memory                       renderQueue
-	jobs                         map[string]*renderJob
-	pending, background          int
-	changed                      chan struct{}
+	limits              Limits
+	transcodeJobs       int
+	previewLoads        renderQueue
+	mu                  sync.Mutex
+	cpu                 renderQueue
+	memory              renderQueue
+	largeWebP           renderQueue
+	jobs                map[string]*renderJob
+	pending, background int
+	changed             chan struct{}
 }
 
 // CPU slots and decode bytes use the same priority and cancellation rules.
@@ -75,7 +76,9 @@ func renderCores() int {
 func newRenderBudget(cores int) *renderBudget {
 	b := &renderBudget{jobs: make(map[string]*renderJob)}
 	b.cpu.limit = int64(cores)
+	b.limits.Background = defaults(cores).Background
 	b.memory.limit = decodeBudget()
+	b.largeWebP.limit = 1 // fallback for large VP8L when no byte budget is configured
 	// Leave room for an arriving page when we can still run two previews.
 	if b.cpu.limit > 2*b.slots(foreground) {
 		b.cpu.previewReserve = 1
@@ -150,9 +153,10 @@ func (b *renderBudget) growDecode(current, next int64) bool {
 	return true
 }
 
-// Preview slots cover a possible second decoder or JPEG verification worker.
+// Interactive previews may use a second decoder or JPEG verification
+// worker. Backfill always runs the codec and verification inline.
 func (b *renderBudget) slots(priority renderPriority) int64 {
-	if b.cpu.limit >= 4 && priority != readingPage {
+	if b.cpu.limit >= 4 && priority != readingPage && priority != backfill {
 		return 2
 	}
 	return 1
@@ -162,9 +166,9 @@ func (b *renderBudget) acquireSlot(ctx context.Context, priority renderPriority)
 	return b.cpu.acquire(ctx, &b.mu, priority, b.slots(priority))
 }
 
-func (q *renderQueue) grant(cost int64, reading bool) bool {
+func (q *renderQueue) grant(cost int64, allowReserve bool) bool {
 	free := q.limit - q.used
-	if !reading {
+	if !allowReserve {
 		free -= q.previewReserve
 	}
 	// An image larger than the decode budget may proceed alone.
@@ -212,7 +216,9 @@ func (q *renderQueue) acquire(ctx context.Context, mu *sync.Mutex, priority rend
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if q.previews.Len() == 0 && q.readers.Len() == 0 && q.grant(cost, priority == readingPage) {
+	// New backfills are admitted only when idle. They can borrow the
+	// reserve on immediate grants, never while a reader is waiting.
+	if q.previews.Len() == 0 && q.readers.Len() == 0 && q.grant(cost, priority == readingPage || priority == backfill) {
 		return nil
 	}
 	queue := &q.previews
@@ -241,8 +247,19 @@ func (q *renderQueue) acquire(ctx context.Context, mu *sync.Mutex, priority rend
 	return nil
 }
 
-// Background renders share at most half the CPU slots (at least one job).
-// Stop admitting them as soon as any interactive work arrives.
+// A reader or preview, including one still waiting for a slot, prevents
+// new background work. Lowering the cap never interrupts an active decode.
+func (b *renderBudget) canStart(priority renderPriority) bool {
+	switch priority {
+	case backfill:
+		return b.pending == b.background && b.background < max(1, b.limits.Background)
+	case readingPage:
+		return b.limits.Transcodes == 0 || b.transcodeJobs < b.limits.Transcodes
+	default:
+		return true
+	}
+}
+
 func (b *renderBudget) run(ctx context.Context, key string, priority renderPriority, generate func() ([]byte, error)) ([]byte, error) {
 	data, _, err := b.runImage(ctx, key, priority, func(previewHooks) ([]byte, bool, error) {
 		data, err := generate()
@@ -265,22 +282,31 @@ func (b *renderBudget) runImage(ctx context.Context, key string, priority render
 		}
 		// Cap jobs before they take CPU or memory. A shared key still joins
 		// its existing job even when there is no room for a new one.
-		active, limit := &b.thumbnailJobs, b.limits.Thumbnails
-		if priority == readingPage {
-			active, limit = &b.transcodeJobs, b.limits.Transcodes
-		}
-		full := limit > 0 && *active >= limit && b.jobs[key] == nil
-		if full || priority == backfill && (b.pending > b.background || b.background >= max(1, int(b.cpu.limit/(2*b.slots(backfill))))) {
+		for b.jobs[key] == nil && !b.canStart(priority) {
 			if b.changed == nil {
 				b.changed = make(chan struct{})
 			}
 			changed := b.changed
+			// A waiting reader must win the next job even if the index
+			// asks for another page before the reader wakes up.
+			if priority != backfill {
+				b.pending++
+			}
 			b.mu.Unlock()
 			select {
 			case <-ctx.Done():
-				return nil, false, ctx.Err()
 			case <-changed:
-				continue
+			}
+			b.mu.Lock()
+			if priority != backfill {
+				b.pending--
+			}
+			if err := ctx.Err(); err != nil {
+				if priority != backfill {
+					b.notify()
+				}
+				b.mu.Unlock()
+				return nil, false, err
 			}
 		}
 		if j := b.jobs[key]; j != nil {
@@ -305,7 +331,9 @@ func (b *renderBudget) runImage(ctx context.Context, key string, priority render
 		if priority == backfill {
 			b.background++
 		}
-		*active++
+		if priority == readingPage {
+			b.transcodeJobs++
+		}
 		b.pending++
 		job.err = b.acquireSlot(ctx, priority)
 		acquired := job.err == nil
@@ -321,7 +349,9 @@ func (b *renderBudget) runImage(ctx context.Context, key string, priority render
 			if priority == backfill {
 				b.background--
 			}
-			*active--
+			if priority == readingPage {
+				b.transcodeJobs--
+			}
 			b.notify()
 			b.mu.Unlock()
 		}()
