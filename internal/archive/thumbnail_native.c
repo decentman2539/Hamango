@@ -175,8 +175,8 @@ static inline void average_pixel(uint8_t *out, const uint8_t *a, const uint8_t *
 #endif
 }
 
-// With 1..6 opaque samples, imaging.Box's 255/n weights are exact
-// integers or half-integers. Round once per axis. For n >= 3, multiplying
+// With 1..6 opaque samples, imaging.Box's 255/n weights are all exact
+// multiples of 1/4. Round once per axis. For n >= 3, multiplying
 // by ceil(65536/n) gives exact integer division: the largest rounded sum
 // is 1533 and the error before truncation is less than 1/6.
 _Static_assert(JPEG_BOX_SAMPLES == 6, "review box rounding");

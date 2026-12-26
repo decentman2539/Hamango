@@ -11,7 +11,7 @@ static const uint8_t zigzag[64] = {
 enum {
     lookup_bits = 10, band_bits = 12, band_entries = 1 << band_bits,
     narrow_bits = 10, narrow_width = 5,
-    refine_bits = 7, refine_slots = 6, refine_entries = 1 << (refine_bits + refine_slots),
+    refine_bits = 8, refine_slots = 4, refine_entries = 1 << (refine_bits + refine_slots + 1),
     band_table_min_bits = 4096*8
 };
 typedef union {
@@ -323,11 +323,13 @@ static inline uint64_t skip_slots(uint64_t vacant, unsigned n) {
     return vacant;
 }
 
-// A run counts vacancies, not slots. Index by seven input bits and six
-// vacancy flags. Only the earlier insertions have to fit in those flags:
-// look up the last insertion by rank in the full block at decode time.
-// Each entry holds that rank (or remaining EOB run), the number of
-// non-correction bits minus one, earlier insertions and an EOB flag.
+// A run counts vacancies, not slots. Index by eight input bits, four
+// vacancy flags and one bit saying the block extends past those slots.
+// That last bit permits another symbol, even if all later slots need
+// corrections. It is never recorded as an insertion: consuming it ends
+// the loop and the last target is always found in the real block.
+// Each entry holds the wire length, vacancy rank or EOB run, earlier
+// insertions and an EOB flag. A zero entry requires a full lookup.
 static void refine_prefixes(ac_scan *r) {
     for (unsigned i = 0; i < refine_entries; ++i) {
         unsigned vacant = i >> refine_bits;
@@ -343,16 +345,16 @@ static void refine_prefixes(ac_scan *r) {
                 if (zeros <= 4 && used + len + zeros <= refine_bits) {
                     unsigned run = (1u << zeros) + (zeros ? (bits << (used+len)) >> (64-zeros) : 0);
                     wire += len + zeros;
-                    batch = 0x8000 | (add << 8) | ((run-1) << 3) | (wire-1);
+                    batch = 0x8000 | (add << 9) | (run << 4) | wire;
                 }
                 break;
             }
             // Each preceding insertion consumed a vacancy too. At most
-            // six prior vacancies plus fifteen zeros, and eight wire bits
+            // four prior vacancies plus fifteen zeros, and nine wire bits
             // including the final sign (which can lie past the prefix).
             wire += len + 1;
             rank += zeros;
-            batch = (add << 8) | (rank << 3) | (wire-1);
+            batch = (add << 9) | (rank << 4) | wire;
             vacant = skip_slots(vacant, zeros);
             if (!vacant) break;
             unsigned target = __builtin_ctz(vacant);
@@ -385,48 +387,42 @@ int refine_step(refinement *c, uint64_t *masks, unsigned end, int keep,
     }
     if (x < end) {
         if (bit >= r->limit) return 0;
-        uint64_t old = masks[x], vacant = ~old >> k;
+        uint64_t old = masks[x];
         unsigned batch = 0;
         if (r->prefixes) {
-            unsigned key = (vacant & ((1u << refine_slots)-1)) << refine_bits;
-            key |= peek_bits(r, bit) >> (64-refine_bits);
+            unsigned flags = (~old >> k) & ((1u << refine_slots)-1);
+            flags |= (k < 64-refine_slots) << refine_slots;
+            unsigned key = (flags << refine_bits) | (peek_bits(r, bit) >> (64-refine_bits));
             batch = r->prefixes->refine[key];
         }
+        unsigned rank;
+        uint64_t add = 0;
+        int sign = 0;
         if (__builtin_expect(batch != 0, 1)) {
-            unsigned wire = (batch & 7) + 1, rank = (batch >> 3) & 31;
-            uint64_t add = (batch >> 8) & 63;
-            if (batch & 0x8000) {
-                run = rank;
-                bit += wire + __builtin_popcountll(old >> k);
-                if (keep) masks[x] = old | (add << k);
-                k = 64;
-            } else {
-                uint64_t slot = skip(vacant, rank);
-                if (!slot) return 0;
-                unsigned target = __builtin_ctzll(slot);
-                // All slots before the target except the skipped
-                // vacancies require exactly one correction bit each.
-                bit += wire + target - rank;
-                if (keep) masks[x] = old | ((add | (slot & -slot)) << k);
-                k += target + 1;
-            }
+            bit += batch & 15;
+            rank = (batch >> 4) & 31;
+            add = (batch >> 9) & ((1u << refine_slots)-1);
+            run = (batch & 0x8000) ? rank : 0;
+            sign = 1; // Only a single-symbol ZRL leaves its target vacant.
         } else {
-            int sign = 0;
             int n = refinement_symbol(r, &bit, &run, &sign);
             if (n < 0) return 0;
-            if (run) {
-                bit += __builtin_popcountll(old >> k);
-                --run;
-                k = 64;
-            } else {
-                vacant = skip(vacant, n);
-                if (!vacant) return 0;
-                unsigned target = __builtin_ctzll(vacant);
-                bit += target - n;
-                k += target;
-                if (keep && sign) masks[x] = old | (UINT64_C(1) << k);
-                ++k;
-            }
+            rank = n;
+        }
+        if (run) {
+            bit += __builtin_popcountll(old >> k);
+            if (keep) masks[x] = old | (add << k);
+            --run;
+            k = 64;
+        } else {
+            uint64_t slot = skip(~old & (UINT64_MAX << k), rank);
+            if (!slot) return 0;
+            unsigned target = __builtin_ctzll(slot);
+            // Of the slots in [k, target), only the skipped vacancies
+            // (including earlier insertions) have no correction bit.
+            bit += target - k - rank;
+            if (keep) masks[x] = old | (add << k) | ((uint64_t)(sign != 0) << target);
+            k = target + 1;
         }
         if (k == 64) {
             ++x;

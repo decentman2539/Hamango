@@ -1676,14 +1676,16 @@ func TestProgressiveRefinementDistantSlots(t *testing.T) {
 		t.Fatal("unexpected refinement layout")
 	}
 	blocks := ((cfg.Width + 7) / 8) * ((cfg.Height + 7) / 8)
-	// 0 = next vacancy, 10 = seventh vacancy, 1100 = EOB. Four
-	// pairs of 01 101 set slots 1, 8, 9, 16, 17, 24, 25 and 32.
-	header := []byte{0xff, 0xc4, 0, 22, 0x10, 1, 1, 0, 1}
+	// 0 = next vacancy, 10 = seventh vacancy, 1100 = ZRL, 1101 = EOB.
+	// Four pairs of 01 101 set slots 1, 8, 9, 16, 17, 24, 25 and 32.
+	// The ZRL skips slots 33..48 without creating a ninth coefficient
+	// to correct in the next scan. Two 28-bit blocks fit in seven bytes.
+	header := []byte{0xff, 0xc4, 0, 23, 0x10, 1, 1, 0, 2}
 	header = append(header, make([]byte, 12)...)
-	header = append(header, 1, 0x61, 0)
+	header = append(header, 1, 0x61, 0xf0, 0)
 	input := append(bytes.Clone(data[:first-23]), header...)
 	input = append(input, data[first:first+10]...)
-	input = append(input, bytes.Repeat([]byte{0x6b, 0x5a, 0xdc}, blocks)...)
+	input = append(input, bytes.Repeat([]byte{0x6b, 0x5a, 0xdc, 0xd6, 0xb5, 0xad, 0xcd}, blocks/2)...)
 	input = append(input, data[first+15:last]...)
 	// Each ZRL (0) skips 16 vacancies, consuming 5, 3 and 0
 	// correction bits respectively. 1000 + sign fills slot 63.
