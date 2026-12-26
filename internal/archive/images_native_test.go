@@ -1166,6 +1166,53 @@ func TestRestartRowZeroRuns(t *testing.T) {
 	}
 }
 
+func TestProgressiveCoverYieldsDuringRead(t *testing.T) {
+	data, err := os.ReadFile("testdata/rows-420.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, h := cfg.Width/8, cfg.Height/8
+	want, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, w, h, DecodeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Padding after EOI is part of the ZIP entry. A complete image at
+	// the start must not hide a short read or checksum error in the tail.
+	data = append(data, make([]byte, 5<<20)...)
+	for _, fail := range []error{nil, zip.ErrChecksum, context.Canceled} {
+		src := bytes.NewReader(data)
+		var input io.Reader = src
+		if fail != nil {
+			input = io.MultiReader(io.LimitReader(src, 3<<20), iotest.ErrReader(fail))
+		}
+		yielded := false
+		opts := DecodeOptions{Size: uint64(len(data)), RowThreads: func(parallel bool) int {
+			if yielded {
+				t.Error("requested a worker after yielding it")
+			}
+			if parallel && src.Len() > 0 && src.Len() < len(data) {
+				yielded = true
+			}
+			return 1
+		}}
+		got, err := DecodeThumbnail(input, "jpeg", cfg, w, h, opts)
+		if !yielded {
+			t.Fatal("a waiting reader could not take the idle worker during a large ZIP read")
+		}
+		if fail != nil {
+			if got != nil || !errors.Is(err, fail) {
+				t.Fatalf("expected %v without pixels, got %v", fail, err)
+			}
+		} else if err != nil || src.Len() != 0 || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) {
+			t.Fatalf("cover after yielding: %d unread bytes, %v", src.Len(), err)
+		}
+	}
+}
+
 func TestSubsampledProgressiveWorkers(t *testing.T) {
 	data, err := os.ReadFile("testdata/rows-420.jpg")
 	if err != nil {

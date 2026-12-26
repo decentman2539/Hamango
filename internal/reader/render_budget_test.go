@@ -482,6 +482,11 @@ func TestPreviewRowWorkers(t *testing.T) {
 			if hooks.rowThreads(true) != 1 {
 				t.Error("retry used a slot that had already been returned")
 			}
+			// A strip cover can try another page in the same job after
+			// returning a worker during the opening JPEG.
+			if b.avifThreads(foreground, 2048*1536, hooks.rowThreads) != 1 {
+				t.Error("AVIF replacement used the opening page's returned slot")
+			}
 			return nil, false, err
 		})
 	})
@@ -511,7 +516,7 @@ func TestAVIFWorkerLimit(t *testing.T) {
 		{4, "", backfill, 28000000, 1},
 	} {
 		b := newRenderBudget(availableCores(tc.procs, tc.quota))
-		if got := b.avifThreads(tc.priority, tc.pixels); got != tc.want {
+		if got := b.avifThreads(tc.priority, tc.pixels, nil); got != tc.want {
 			t.Errorf("%+v: got %d workers", tc, got)
 		}
 	}

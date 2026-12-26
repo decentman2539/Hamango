@@ -52,7 +52,7 @@ type DecodeOptions struct {
 	Size         uint64
 	Reserve      func(int64) error
 	LargeWebP    func() error            // admit a large lossless source only for a reduced preview
-	RowThreads   func(parallel bool) int // negotiate workers once a bounded row path is certain
+	RowThreads   func(parallel bool) int // recheck idle capacity during input and before starting row workers
 	MaxJPEGBytes uint64                  // inclusive limit for row transcoding, zero means unlimited
 	Deferred     **JPEGCheck             // optional output for first-scan previews only
 	Profile      *ColorProfile           // optional colour information for rendering

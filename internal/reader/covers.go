@@ -555,7 +555,8 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 	decodeStart := time.Now()
 	switch format {
 	case "avif":
-		source, err = opts.DecodeAVIF(pixels, w, h, b.avifThreads(priority, config.Width*config.Height))
+		threads := b.avifThreads(priority, config.Width*config.Height, opts.RowThreads)
+		source, err = opts.DecodeAVIF(pixels, w, h, threads)
 	case "webp":
 		source, err = archive.DecodeWebP(pixels, w, h, opts)
 	case "jpeg", "png":

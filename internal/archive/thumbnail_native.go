@@ -102,6 +102,7 @@ func mgJPEGSingleThread(input C.uintptr_t) {
 	in := cgo.Handle(input).Value().(*thumbnailInput)
 	if !in.resize && in.opts.RowThreads != nil {
 		in.opts.RowThreads(false)
+		in.opts.RowThreads = nil
 	}
 }
 
@@ -171,8 +172,26 @@ func mgImageActive(input C.uintptr_t) C.int {
 //export mgReadImage
 func mgReadImage(input C.uintptr_t, buf *C.uint8_t, size C.size_t) C.size_t {
 	r := cgo.Handle(input).Value().(io.Reader)
-	n, _ := io.ReadFull(r, unsafe.Slice((*byte)(unsafe.Pointer(buf)), int(size)))
-	return C.size_t(n)
+	dst := unsafe.Slice((*byte)(unsafe.Pointer(buf)), int(size))
+	// Inflating a progressive cover's scan buffer can take tens of
+	// milliseconds. Let a waiting page take the idle worker before
+	// mgStartLuma, unless we need it for resizing or verification.
+	const chunk = 2 << 20
+	if in, ok := r.(*thumbnailInput); ok && !in.resize && in.luma == nil && in.opts.Deferred == nil && in.opts.RowThreads != nil {
+		for len(dst) > chunk {
+			n, err := io.ReadFull(in, dst[:chunk])
+			dst = dst[n:]
+			if err != nil || in.readErr != nil {
+				return size - C.size_t(len(dst))
+			}
+			if in.opts.RowThreads(true) < 2 {
+				in.opts.RowThreads = nil
+				break
+			}
+		}
+	}
+	n, _ := io.ReadFull(r, dst)
+	return size - C.size_t(len(dst)-n)
 }
 
 // MaxScaledPagePixels bounds JPEG with full-frame coefficients and opaque lossy WebP.

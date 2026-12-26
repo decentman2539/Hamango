@@ -99,8 +99,12 @@ func availableCores(procs int, quota string) int {
 }
 
 // A typical 1024x1536 AVIF already benefits from the second worker.
-func (b *renderBudget) avifThreads(priority renderPriority, pixels int) int {
+func (b *renderBudget) avifThreads(priority renderPriority, pixels int, workers func(bool) int) int {
 	if priority == foreground && b.slots(priority) == 2 && pixels >= 1_500_000 {
+		// A previous cover candidate may have already returned a slot.
+		if workers != nil && workers(true) < 2 {
+			return 1
+		}
 		return 2
 	}
 	return 1
