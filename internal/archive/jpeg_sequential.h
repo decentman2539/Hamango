@@ -123,11 +123,11 @@ static inline int skip_sequential_ac(const ac_scan *r, const ac_scan *row, unsig
         if (bit >= row->limit) return 0;
         uint64_t bits = peek_bits(row, bit);
         unsigned batch = r->prefixes->batch[bits >> (64-band_bits)];
-        unsigned next = k + ((batch >> 8) & 127);
-        if (batch && next < 64) {
-            bit += batch & 255;
+        unsigned next = k + ((batch >> 5) & 63);
+        if (batch && next <= 64) {
+            bit += batch & 31;
             k = next;
-            if (batch & 0x8000) break;
+            if (batch >> 11) break;
         } else {
             unsigned entry = huffman_code(r, bits);
             unsigned len = entry >> 8, size = entry & 15, run = (entry >> 4) & 15;

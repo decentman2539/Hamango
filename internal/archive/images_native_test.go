@@ -971,6 +971,27 @@ func TestProgressiveBandDamage(t *testing.T) {
 		}
 		check(bad, damage)
 	}
+	// First and last runs cover three blocks (01). The intervening
+	// two-block runs (00) straddle even-sized validation windows.
+	header[last+21] = 0x10
+	runs := append(bytes.Clone(header), make([]byte, 4522)...)
+	runs[len(header)] = 0x40
+	runs = append(runs, 0x7f, 0xff, 0xd9) // 3 + 18087*2 + 3 blocks
+	check(runs, "")
+	runs[len(runs)-4] = 0x01
+	check(runs, "one excess block in the last short run")
+
+	// Huffman 0 + sign fills a slot; 1000 ends a block. Repeating
+	// 58 coefficients and an EOB fills one block and leaves one empty.
+	// A lookup starting near slot 63 can see both blocks at once.
+	header[last+6], header[last+8] = 0, 1
+	header[last+21], header[last+22] = 1, 0
+	pair := append(bytes.Repeat([]byte{0x55}, 14), 0x58)
+	dense := append(bytes.Clone(header), bytes.Repeat(pair, 36180/2)...)
+	dense = append(dense, 0xff, 0xd9)
+	check(dense, "")
+	dense[len(dense)-3] = 0x55
+	check(dense, "unterminated second block")
 }
 
 // jpegtran -restart 1, so the two inputs have identical coefficients.

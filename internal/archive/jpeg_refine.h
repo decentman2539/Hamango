@@ -108,90 +108,120 @@ static inline uint64_t peek_bits(const ac_scan *r, unsigned bit) {
     return word << (bit % 8);
 }
 
-// Pack consecutive ordinary symbols as (coefficient positions, bits).
-// The last amplitude can extend beyond the prefix, but all codes must fit.
-// If another scan needs the positions, also record a 16-slot pattern.
-// Sequential scans can also batch a terminating EOB (top bit) and
-// 16-zero runs. Never let a run cross the end of a block.
+// A batch stores bits consumed (5), positions advanced (6)
+// and an optional EOB run (5). Count the EOB as requiring one slot:
+// after a full block a following EOB belongs to the next block.
+// The final amplitude may extend beyond the prefix. Sequential scans
+// allow only single-block EOB; longer progressive runs decode singly.
 static void band_prefixes(const ac_scan *r, uint16_t *table, uint16_t *occupied, int sequential) {
     unsigned width = sequential ? 63 : r->end - r->start + 1;
     if (occupied && width > 16) width = 16;
     for (unsigned i = 0; i < band_entries; ++i) {
         uint64_t bits = (uint64_t)i << (64-band_bits);
-        unsigned positions = 0, used = 0, mask = 0;
-        while (used < band_bits) {
+        unsigned positions = 0, used = 0, mask = 0, eob = 0;
+        while (used < band_bits && positions < width) {
             unsigned entry = huffman_code(r, bits << used);
-            unsigned len = entry >> 8, size = entry & 15, count = 1 + ((entry >> 4) & 15);
+            unsigned len = entry >> 8, size = entry & 15, zeros = (entry >> 4) & 15;
             if (!len || used + len > band_bits || size > 10) break;
-            if (sequential && !size && count == 1) {
-                positions |= 128;
+            if (!size && zeros < 15) {
+                if (zeros > (sequential ? 0 : 4) || used + len + zeros > band_bits) break;
                 used += len;
+                eob = (1u << zeros) + (zeros ? (bits << used) >> (64-zeros) : 0);
+                used += zeros;
+                ++positions;
                 break;
             }
-            if ((!size && !(sequential && count == 16)) || positions + count > width) break;
-            positions += count;
-            if (occupied) mask |= 1u << (positions-1);
+            if (positions + zeros >= width) break;
+            positions += zeros + 1;
+            if (occupied && size) mask |= 1u << (positions-1);
             used += len + size;
         }
         if (occupied) occupied[i] = mask;
-        table[i] = (positions << 8) | used;
+        table[i] = (eob << 11) | (positions << 5) | used;
     }
 }
 
-// Decode an initial band into the current row. For a 1x1 IDCT, keep
-// only the positions needed by later refinements, or just validate.
-// EOB runs include the current block and may extend into the next row.
-static inline int band_blocks(ac_scan *r, JBLOCKROW blocks,
-                              unsigned count, const uint16_t *table, uint64_t *masks) {
-    if (masks && r->prefixes) table = r->prefixes->batch;
-    unsigned first = r->start, last = r->end;
-    unsigned bit = r->bit, run = r->run;
-    for (unsigned x = 0; x < count; ++x) {
-        if (run) {
-            --run;
-            continue;
-        }
-        unsigned k = first;
-        while (k <= last) {
-            if (bit >= r->limit) return 0;
-            uint64_t bits = peek_bits(r, bit);
-            if (table) {
-                unsigned index = bits >> (64-band_bits);
-                unsigned batch = table[index];
-                if (batch && k + (batch >> 8) <= last + 1) {
-                    if (masks) masks[x] |= (uint64_t)r->prefixes->occupied[index] << k;
-                    k += batch >> 8;
-                    bit += batch & 255;
-                    continue;
-                }
-            }
-            unsigned entry = huffman_code(r, bits);
-            unsigned len = entry >> 8, size = entry & 15, n = (entry >> 4) & 15;
-            if (!len || size > 10) return 0;
-            bits <<= len;
-            bit += len;
-            if (!size && n < 15) {
-                run = (1u << n) + (n ? bits >> (64-n) : 0) - 1;
-                bit += n;
-                break;
-            }
-            k += n;
-            if (k > last) return 0;
-            // ZRL skips 16 zeros. For a nonzero coefficient, extend
-            // the JPEG amplitude to a signed value (T.81, F.2.2.1).
-            if (masks && size) masks[x] |= UINT64_C(1) << k;
+typedef struct {
+    ac_scan *scan;
+    const uint16_t *table;
+    unsigned bit, block, offset, width;
+} band_cursor;
+
+static inline band_cursor start_band(ac_scan *r, const uint16_t *table) {
+    if (r->prefixes) table = r->prefixes->batch;
+    return (band_cursor){r, table, r->bit, r->run, 0, r->end - r->start + 1};
+}
+
+// Decode one group of symbols. Only full blocks need signed values.
+// For a 1x1 IDCT, keep the positions for later refinements, if any.
+static inline __attribute__((always_inline))
+int band_step(band_cursor *c, JBLOCKROW blocks, uint64_t *masks) {
+    ac_scan *r = c->scan;
+    if (c->bit >= r->limit) return 0;
+    uint64_t bits = peek_bits(r, c->bit);
+    unsigned index = bits >> (64-band_bits);
+    unsigned batch = c->table ? c->table[index] : 0;
+    unsigned len = batch & 31, count = (batch >> 5) & 63, eob = batch >> 11;
+    if (__builtin_expect(batch && c->offset+count <= c->width, 1)) {
+        if (masks) masks[c->block] |= (uint64_t)r->prefixes->occupied[index] << (r->start+c->offset);
+    } else {
+        unsigned entry = huffman_code(r, bits);
+        len = entry >> 8;
+        unsigned size = entry & 15, zeros = (entry >> 4) & 15;
+        if (!len || size > 10) return 0;
+        bits <<= len;
+        if (!size && zeros < 15) {
+            eob = (1u << zeros) + (zeros ? bits >> (64-zeros) : 0);
+            len += zeros;
+            count = 0;
+        } else {
+            // A ZRL advances 16 slots but never sets a coefficient.
+            count = zeros + 1;
+            if (c->offset + count > c->width) return 0;
+            len += size;
+            eob = 0;
+            unsigned k = r->start + c->offset + zeros;
+            if (masks && size) masks[c->block] |= UINT64_C(1) << k;
             if (blocks && size) {
                 int value = bits >> (64-size);
                 if (value < (1 << (size-1))) value += 1 - (1 << size);
-                blocks[x][zigzag[k]] = value;
+                blocks[c->block][zigzag[k]] = value;
             }
-            ++k;
-            bit += size;
         }
     }
-    r->bit = bit;
-    r->run = run;
-    return bit <= r->limit;
+    c->bit += len;
+    c->offset += count;
+    unsigned full = c->offset == c->width;
+    c->block += eob ? eob : full;
+    if (full || eob) c->offset = 0;
+    return 1;
+}
+
+static inline __attribute__((always_inline))
+int finish_band(band_cursor *c, unsigned count, JBLOCKROW blocks, uint64_t *masks) {
+    while (c->block < count)
+        if (!band_step(c, blocks, masks)) return 0;
+    c->scan->bit = c->bit;
+    c->scan->run = c->block - count;
+    return c->bit <= c->scan->limit;
+}
+
+static inline __attribute__((always_inline))
+int band_blocks(ac_scan *r, JBLOCKROW blocks, unsigned count,
+                const uint16_t *table, uint64_t *masks) {
+    band_cursor c = start_band(r, table);
+    if (blocks) c.table = NULL; // amplitudes are not in the prefix table
+    return finish_band(&c, count, blocks, masks);
+}
+
+// Advance independent bands together so the next prefix lookup can
+// execute while the other cursor waits for the preceding result.
+static inline __attribute__((always_inline))
+int band_pair(ac_scan *a, ac_scan *b, unsigned count, uint64_t *masks) {
+    band_cursor x = start_band(a, NULL), y = start_band(b, NULL);
+    while (x.block < count && y.block < count)
+        if (!band_step(&x, NULL, masks) || !band_step(&y, NULL, masks)) return 0;
+    return finish_band(&x, count, NULL, masks) && finish_band(&y, count, NULL, masks);
 }
 
 static int ac_complete(const ac_scan *r) {

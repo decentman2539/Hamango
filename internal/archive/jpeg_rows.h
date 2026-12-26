@@ -1,7 +1,7 @@
 // Give each progressive scan its own buffered libjpeg input, sharing
 // a single iMCU row across them. Bound the number of decoder contexts.
 // The first scan drives output. Once it has written the DC coefficients,
-// consume the same row of every required scan before the first IDCT.
+// consume the same row of each scan needed for reconstruction before IDCT.
 #include "jpeg_refine.h"
 enum { max_row_scans = 16, max_row_tables = 4096, max_row_sos = 8 + 2*3 };
 // All pointers in these scans refer to the same allocation. Nothing
@@ -14,7 +14,6 @@ typedef struct {
 
 typedef struct {
     JBLOCKARRAY blocks;
-    uint64_t *masks;
     JDIMENSION width, height;
 } row_plane;
 
@@ -22,29 +21,42 @@ typedef struct {
 // but not on the DC coefficients or the other components. The worker
 // uses a private window and never calls libjpeg or touches its pools.
 typedef struct {
-    unsigned count, refinements;
+    unsigned count, initial;
     ac_scan *scans[max_row_scans-1];
-} luma_bands;
+} mask_group;
 
-int mgCheckLuma(void *ptr, uintptr_t input) {
-    luma_bands *job = ptr;
+static int check_group(mask_group *job, uintptr_t input) {
+    enum { window = 2048 };
+    uint64_t positions[window];
+    uint64_t *masks = job->count > job->initial ? positions : NULL;
     unsigned left = job->scans[0]->blocks;
-    uint64_t masks[512];
     while (left) {
         if (!mgImageActive(input)) return 0;
-        unsigned n = left < 512 ? left : 512;
-        memset(masks, 0, n * sizeof(*masks));
-        for (unsigned j = 0; j < job->count; ++j) {
-            ac_scan *r = job->scans[j];
-            int ok = (job->refinements & (1u << j)) ? refine_masks(r, masks, n)
-                                                       : band_blocks(r, NULL, n, NULL, masks);
-            if (!ok) return 0;
+        unsigned n = left < window ? left : window;
+        if (masks) memset(masks, 0, n * sizeof(*masks));
+        // Partial refinements never use this path. check_scan guarantees
+        // disjoint initial bands followed by whole-band refinements.
+        unsigned j = 0;
+        if (job->initial >= 2) {
+            // Specialize the inner loops: a final band never writes masks.
+            if (masks) {
+                if (!band_pair(job->scans[0], job->scans[1], n, positions)) return 0;
+            } else if (!band_pair(job->scans[0], job->scans[1], n, NULL)) return 0;
+            j = 2;
         }
+        for (; j < job->initial; ++j)
+            if (!band_blocks(job->scans[j], NULL, n, NULL, masks)) return 0;
+        for (; j < job->count; ++j)
+            if (!refine_masks(job->scans[j], masks, n)) return 0;
         left -= n;
     }
     for (unsigned j = 0; j < job->count; ++j)
         if (!ac_complete(job->scans[j])) return 0;
     return 1;
+}
+
+int mgCheckLuma(void *ptr, uintptr_t input) {
+    return check_group(ptr, input);
 }
 
 typedef struct {
@@ -57,8 +69,9 @@ typedef struct {
     int plane, created;
     int may_defer;
     pending_bands *pending;
-    luma_bands luma;
-    unsigned parallel;
+    mask_group groups[3];
+    unsigned mask_scans;
+    int parallel;
 } row_scans;
 
 static void free_scans(row_scans *s) {
@@ -92,14 +105,13 @@ static JBLOCKARRAY access_row(j_common_ptr common, jvirt_barray_ptr plane,
     row_plane *p = (row_plane *)plane;
     if (count != p->height || row != s->row*count) ERREXIT(common, JERR_BAD_VIRTUAL_ACCESS);
     if (write && d->Ss == 0 && d->Ah == 0) {
-        if (p->masks) memset(p->masks, 0, sizeof(*p->masks) * p->width * p->height);
         for (JDIMENSION y = 0; y < count; ++y)
             memset(p->blocks[y], 0, sizeof(JBLOCK) * p->width);
     } else if (!write && p == s->planes) {
         if (s->row % 16 == 0 && !mgImageActive(s->input)) jpeg_fail(common);
         int expected = s->row+1 == d->total_iMCU_rows ? JPEG_SCAN_COMPLETED : JPEG_ROW_COMPLETED;
         for (int i = 0; i < s->created; ++i) {
-            if (s->parallel & (1u << i)) continue;
+            if (s->mask_scans & (1u << i)) continue;
             j_decompress_ptr scan = &s->later[i];
             ac_scan *r = s->ac[i];
             if (r) {
@@ -109,15 +121,8 @@ static JBLOCKARRAY access_row(j_common_ptr common, jvirt_barray_ptr plane,
                 for (JDIMENSION y = 0; y < ac->height && s->row*ac->height+y < c->height_in_blocks; ++y) {
                     JBLOCKROW blocks = ac->blocks[y];
                     unsigned width = c->width_in_blocks;
-                    int ok;
-                    if (ac->masks) {
-                        uint64_t *row = ac->masks + y * ac->width;
-                        ok = scan->Ah ? refine_masks(r, row, width)
-                                      : band_blocks(r, NULL, width, NULL, row);
-                    } else {
-                        ok = scan->Ah ? refine_row(s->order, r, blocks, width, 1 << scan->Al)
-                                      : band_blocks(r, blocks, width, NULL, NULL);
-                    }
+                    int ok = scan->Ah ? refine_row(s->order, r, blocks, width, 1 << scan->Al)
+                                        : band_blocks(r, blocks, width, NULL, NULL);
                     if (!ok) jpeg_fail(common);
                 }
             } else if (jpeg_consume_input(scan) != expected) jpeg_fail(common);
@@ -303,20 +308,12 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
     for (int i = 0; i < count-1; ++i) ends[i][1] = JPEG_EOI;
     d->src->bytes_in_buffer = ends[0] - starts[0] + 2;
     start_row_scan(d, s);
-    // Scans are per component. Keep both luminance block rows in a 4:2:0
-    // iMCU, even when a partial last row omits some of the actual blocks.
-    if (!dc_only && d->scale_denom == 8) {
-        for (int i = 0; i < d->num_components; ++i) {
-            if ((partial & (1u << i)) || !dc_idct(&d->comp_info[i])) continue;
-            row_plane *p = &s->planes[i];
-            p->masks = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, p->width * p->height * sizeof(*p->masks));
-        }
-    }
     for (int i = 0; i < s->created; ++i) {
         j_decompress_ptr child = &s->later[i];
         start_row_scan(child, s);
         if (!child->Ss) continue;
-        int masks_only = s->planes[child->cur_comp_info[0]->component_index].masks != NULL;
+        int comp = child->cur_comp_info[0]->component_index;
+        int masks_only = d->scale_denom == 8 && !(partial & (1u << comp)) && dc_idct(&d->comp_info[comp]);
         int refine = full_ac_refinement(child);
         if (!masks_only && !full_ac_band(child) && !refine) continue;
         if (refine && !masks_only && !s->order) s->order = prepare_order(d);
@@ -331,9 +328,15 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
             if (masks_only && r->limit > band_table_min_bits) {
                 r->prefixes = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, sizeof(*r->prefixes));
                 if (child->Ah) refine_prefixes(r);
-                else band_prefixes(r, r->prefixes->batch, r->prefixes->occupied, 0);
+                else band_prefixes(r, r->prefixes->batch,
+                                   child->Al ? r->prefixes->occupied : NULL, 0);
             }
-            s->ac[i] = r;
+            if (masks_only) {
+                mask_group *job = &s->groups[comp];
+                job->scans[job->count++] = r;
+                if (!child->Ah) ++job->initial;
+                s->mask_scans |= 1u << i;
+            } else s->ac[i] = r;
         }
     }
     // Independent AC scans have been checked or detached for validation.
@@ -349,24 +352,16 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
         }
     }
     if (!jpeg_start_output(d, 1)) jpeg_fail((j_common_ptr)d);
-    if (output_bytes && !released && size >= 65536 && s->planes[0].masks &&
+    if (output_bytes && !released && size >= 65536 && s->groups[0].count &&
         d->num_components == 3 && !dc_idct(&d->comp_info[1])) {
-        unsigned parallel = 0;
-        for (int i = 0; i < s->created; ++i) {
-            j_decompress_ptr child = &s->later[i];
-            if (!s->ac[i] || child->cur_comp_info[0]->component_index != 0) continue;
-            unsigned j = s->luma.count++;
-            s->luma.scans[j] = s->ac[i];
-            if (child->Ah) s->luma.refinements |= 1u << j;
-            parallel |= 1u << i;
-        }
-        if (parallel) {
-            if (mgStartLuma(s->input, &s->luma)) s->parallel = parallel;
-            return 1;
-        }
-    }
-    // Other layouts need the scan directory to rule out a pending AC check.
-    if (output_bytes && !released && (!s->pending || !s->pending->count))
+        s->parallel = mgStartLuma(s->input, &s->groups[0]);
+    } else if (output_bytes && !released && (!s->pending || !s->pending->count)) {
         mgJPEGSingleThread(s->input);
+    }
+    // Check every remaining DC-only component here, including luma
+    // when the caller could not grant a second slot.
+    for (int i = s->parallel ? 1 : 0; i < d->num_components; ++i) {
+        if (s->groups[i].count && !check_group(&s->groups[i], s->input)) jpeg_fail((j_common_ptr)d);
+    }
     return 1;
 }
