@@ -72,8 +72,8 @@ static ac_scan *prepare_ac(j_decompress_ptr d, JOCTET *p, JOCTET *end) {
 
 // index_scans has already checked that every FF is followed by 00.
 // Compact only when consuming the scan, off the request path if deferred.
-static void unstuff_ac(ac_scan *r) {
-    JOCTET *p = r->data, *end = p + r->limit/8;
+static unsigned unstuff_bits(JOCTET *data, size_t bytes) {
+    JOCTET *p = data, *end = data + bytes;
     JOCTET *out = p;
     while (p < end) {
         JOCTET *ff = memchr(p, 0xff, end-p);
@@ -83,7 +83,7 @@ static void unstuff_ac(ac_scan *r) {
         if (!ff) break;
         p = ff+2;
     }
-    r->limit = (out-r->data)*8;
+    return (out-data)*8;
 }
 
 static inline unsigned huffman_code(const ac_scan *r, uint64_t bits) {
@@ -229,7 +229,7 @@ static int ac_complete(const ac_scan *r) {
 }
 
 static int validate_band(ac_scan *r, uintptr_t input) {
-    unstuff_ac(r);
+    r->limit = unstuff_bits(r->data, r->limit/8);
     unsigned blocks = r->blocks;
     uint16_t table[band_entries] = {0};
     if (r->limit > band_table_min_bits) band_prefixes(r, table, NULL, 0);

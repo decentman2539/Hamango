@@ -66,6 +66,7 @@ typedef struct {
     struct jpeg_decompress_struct later[max_row_scans-1];
     scan_order *order;
     ac_scan *ac[max_row_scans-1];
+    const JOCTET *dc[max_row_scans-1];
     row_plane planes[3];
     uintptr_t input;
     JDIMENSION row;
@@ -101,6 +102,35 @@ static jvirt_barray_ptr request_row(j_common_ptr common, int pool, boolean zero,
     return (jvirt_barray_ptr)p;
 }
 
+// Interleaved DC refinements have exactly one low bit per block in
+// MCU order, including dummy blocks. DC uses two's-complement bits,
+// unlike the magnitude updates of an AC refinement.
+static int interleaved_dc(j_decompress_ptr d) {
+    if (d->Ss || !d->Ah || d->comps_in_scan != 3) return 0;
+    for (int i = 0; i < 3; ++i)
+        if (d->cur_comp_info[i] != &d->comp_info[i]) return 0;
+    return 1;
+}
+
+static void refine_dc(const JOCTET *data, row_plane *p, unsigned row, j_decompress_ptr scan) {
+    unsigned h = scan->max_h_samp_factor, v = scan->max_v_samp_factor;
+    unsigned low = scan->Al;
+    unsigned width = p[1].width, count = h*v + 2;
+    unsigned bit = row * width * count;
+    for (unsigned x = 0; x < width; ++x) {
+        // At most six bits, with the shared input padded past its end.
+        unsigned word = ((unsigned)data[bit/8] << 8) | data[bit/8+1];
+        unsigned bits = word >> (16 - count - (bit & 7));
+        bit += count;
+        unsigned k = count;
+        for (unsigned y = 0; y < v; ++y)
+            for (unsigned i = 0; i < h; ++i)
+                p[0].blocks[y][x*h+i][0] |= ((bits >> --k) & 1) << low;
+        p[1].blocks[0][x][0] |= ((bits >> 1) & 1) << low;
+        p[2].blocks[0][x][0] |= (bits & 1) << low;
+    }
+}
+
 static JBLOCKARRAY access_row(j_common_ptr common, jvirt_barray_ptr plane,
                               JDIMENSION row, JDIMENSION count, boolean write) {
     row_scans *s = common->client_data;
@@ -117,7 +147,9 @@ static JBLOCKARRAY access_row(j_common_ptr common, jvirt_barray_ptr plane,
             if (s->mask_scans & (1u << i)) continue;
             j_decompress_ptr scan = &s->later[i];
             ac_scan *r = s->ac[i];
-            if (r) {
+            if (s->dc[i]) {
+                refine_dc(s->dc[i], s->planes, s->row, scan);
+            } else if (r) {
                 jpeg_component_info *c = scan->cur_comp_info[0];
                 row_plane *ac = &s->planes[c->component_index];
                 // Non-interleaved scans omit dummy blocks at both edges.
@@ -314,7 +346,19 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
     for (int i = 0; i < s->created; ++i) {
         j_decompress_ptr child = &s->later[i];
         start_row_scan(child, s);
-        if (!child->Ss) continue;
+        if (!child->Ss) {
+            if (interleaved_dc(child)) {
+                JOCTET *p = starts[i+1];
+                unsigned bits = unstuff_bits(p, ends[i+1] - p);
+                // The fixed bit count lets us validate the entire scan
+                // here and address any row directly during reconstruction.
+                size_t blocks = (size_t)child->MCUs_per_row * child->total_iMCU_rows *
+                                child->blocks_in_MCU;
+                if (blocks > bits || bits - blocks > 7) jpeg_fail((j_common_ptr)d);
+                s->dc[i] = p;
+            }
+            continue;
+        }
         int comp = child->cur_comp_info[0]->component_index;
         int masks_only = d->scale_denom == 8 && !(partial & (1u << comp)) && dc_idct(&d->comp_info[comp]);
         int refine = full_ac_refinement(child);
@@ -325,7 +369,7 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
             if (s->pending) s->pending->scans[s->pending->count++] = *r;
             else if (!validate_band(r, s->input)) jpeg_fail((j_common_ptr)d);
         } else {
-            unstuff_ac(r);
+            r->limit = unstuff_bits(r->data, r->limit/8);
             // At most one 16 KiB table per AC scan, within the
             // fixed 1 MiB workspace above. Deferred scans never own one.
             if (masks_only && r->limit > band_table_min_bits) {

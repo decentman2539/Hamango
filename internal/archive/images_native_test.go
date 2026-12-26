@@ -774,10 +774,20 @@ func TestProgressiveLayouts(t *testing.T) {
 	}
 }
 
-func TestSubsampledProgressiveBandLength(t *testing.T) {
-	for _, sampling := range []string{"420", "422"} {
-		t.Run(sampling, func(t *testing.T) {
-			data, err := os.ReadFile("testdata/rows-" + sampling + ".jpg")
+func TestProgressiveBandLength(t *testing.T) {
+	// The first luminance AC band omits dummy blocks. The interleaved
+	// DC refinement includes them, even at a partially filled edge.
+	ac := []byte{0xff, 0xda, 0, 8, 1, 1, 0, 1}
+	dc := []byte{0xff, 0xda, 0, 12, 3, 1, 0, 2, 0, 3, 0, 0, 0, 0x10}
+	for _, tc := range []struct {
+		name, sampling string
+		sos            []byte
+	}{
+		{"AC420", "420", ac}, {"AC422", "422", ac},
+		{"DC420", "420", dc}, {"DC444", "444", dc},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			data, err := os.ReadFile("testdata/rows-" + tc.sampling + ".jpg")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -785,20 +795,29 @@ func TestSubsampledProgressiveBandLength(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// Insert a whole byte of excess data before the next Huffman
-			// table, keeping the remaining scans and end marker intact.
-			i := bytes.Index(data, []byte{0xff, 0xda, 0, 8, 1, 1, 0, 1})
-			if i < 0 {
-				t.Fatal("missing first luminance AC band")
+			start := bytes.Index(data, tc.sos)
+			if start < 0 {
+				t.Fatal("missing scan")
 			}
-			end := bytes.Index(data[i:], []byte{0xff, 0xc4})
-			if end < 0 {
-				t.Fatal("missing next table")
+			end := start + bytes.Index(data[start:], []byte{0xff, 0xc4})
+			if end < start+len(tc.sos)+2 {
+				t.Fatal("short scan")
 			}
-			bad := slices.Insert(data, i+end, 0)
-			opts := DecodeOptions{Size: uint64(len(bad))}
-			if got, err := DecodeThumbnail(bytes.NewReader(bad), "jpeg", cfg, cfg.Width/8, cfg.Height/8, opts); err == nil || got != nil {
-				t.Fatal("accepted excess luminance data")
+			// Remove a whole entropy byte (FF 00 in the DC420 case)
+			// or insert one, retaining all subsequent scans and EOI.
+			last := end - 1
+			if data[last-1] == 0xff {
+				last--
+			}
+			for _, bad := range [][]byte{
+				slices.Delete(bytes.Clone(data), last, end),
+				slices.Insert(bytes.Clone(data), end, 0),
+			} {
+				opts := DecodeOptions{Size: uint64(len(bad))}
+				got, err := DecodeThumbnail(bytes.NewReader(bad), "jpeg", cfg, cfg.Width/8, cfg.Height/8, opts)
+				if err == nil || got != nil {
+					t.Errorf("accepted scan size change of %+d byte(s)", len(bad)-len(data))
+				}
 			}
 		})
 	}

@@ -295,7 +295,7 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
     if (rows) {
         if (scans->row != d->total_iMCU_rows || !jpeg_finish_output(d)) return 0;
         for (int i = 0; i < scans->created; ++i) {
-            if (scans->mask_scans & (1u << i)) continue;
+            if (scans->dc[i] || (scans->mask_scans & (1u << i))) continue;
             ac_scan *r = scans->ac[i];
             if (r) {
                 if (!ac_complete(r)) return 0;
