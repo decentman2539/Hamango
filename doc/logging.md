@@ -73,7 +73,7 @@ ZIP/CBZ 检出 RAR 签名时在线读取标 `archive_format=rar`，结合 `scan.
 
 查等待先看 `preview_wait_ms`（封面和预览请求排队，含缓存命中），再看 `queue_ms`（渲染名额或正在生成的同图），再看 `archive_ms`（ZIP 文件与目录获取，含等待目录、失败和取消）。其中 `archive_open_ms` 是尝试打开并核对文件的耗时，不能与外层耗时相加。`archive_hit` 表示命中目录索引，`archive_reused=true` 表示本次请求至少借用过一次同版本的活动文件。请求总耗时从服务端接收开始计算，无法据此判断客户端何时断开。
 
-实际进入编解码时，`http.request` 同时带上最近一次 `image.codec` 的 `format`、`codec_ms`、`decode_us` 和 `encode_us`，包括慢取消。后两项是微秒，已包含在编解码总耗时内。解码可能含读取、解压和内存等待，合并转码整体计入解码。缓存成品直接命中不产生编解码字段。成品未命中但从索引整页缩图生成预览时，`cache=miss`、`preview_source=index`；条漫看 `strip=true`，另核对 `preview_read_ms` 和 `preview_write_ms`。工作图头校验失败看 `stage=index_header`。搜图或比对解码发现坏图时查 `cache.preview_read`，丢弃对应坏缓存后尝试从原书重取一次。按分钟查看 `stage.summary` 时，微秒字段为该组累计值。
+实际进入编解码时，`http.request` 同时带上最近一次 `image.codec` 的 `format`、`codec_ms`、`decode_us` 和 `encode_us`，包括慢取消。后两项是微秒，已包含在编解码总耗时内。解码可能含读取、解压和内存等待，合并转码整体计入解码。JPEG 在解码器内逐行完成的 Box 缩放计入 `decode_us`，返回中间图后由 reader 完成的缩放只计入 `codec_ms`。跨版本对比优先看总耗时。缓存成品直接命中不产生编解码字段。成品未命中但从索引整页缩图生成预览时，`cache=miss`、`preview_source=index`；条漫看 `strip=true`，另核对 `preview_read_ms` 和 `preview_write_ms`。工作图头校验失败看 `stage=index_header`。搜图或比对解码发现坏图时查 `cache.preview_read`，丢弃对应坏缓存后尝试从原书重取一次。按分钟查看 `stage.summary` 时，微秒字段为该组累计值。
 
 `system.summary` 每约一分钟记录一次。按 `duration_ms` 和时间对齐慢请求，核对 `cpu_percent`（单核为 100%）、`rss_bytes`、`heap_bytes`、`goroutines`、进程存储层读写增量 `read_bytes` 和 `write_bytes`。Linux 的 `host_iowait_percent` 来自 /proc/stat，反映主机整体等待，不能单独归因给服务。主库读写连接池分别给出 `db_read_waits`、`db_read_wait_ms`、`db_write_waits` 和 `db_write_wait_ms` 的区间增量，只反映等待取连接。不可用或倒退的计数省略。多条接口一起变慢时结合 `auth_ms`、任务的 `query_ms` 或 `history_ms` 分辨共用阶段。
 

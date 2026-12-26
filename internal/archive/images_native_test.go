@@ -203,15 +203,16 @@ func TestLargeProgressiveJPEG(t *testing.T) {
 	}
 	var peak int64
 	denied := errors.New("excessive progressive workspace")
-	opts := DecodeOptions{Size: uint64(len(data)), Reserve: func(n int64) error {
+	opts := DecodeOptions{Size: uint64(len(data)), JPEGBox: true, Reserve: func(n int64) error {
 		peak = max(peak, n)
-		if n > 16<<20 {
+		// Enough for the input and a 320x320 result, not the 1504x1504 IDCT frame.
+		if n > 6<<20 {
 			return denied
 		}
 		return nil
 	}}
 	img, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, 320, 320, opts)
-	if err != nil || img.At(1, 1) != (color.RGBA{128, 128, 128, 255}) {
+	if err != nil || img.Bounds().Size() != image.Pt(320, 320) || img.At(1, 1) != (color.RGBA{128, 128, 128, 255}) {
 		t.Fatalf("large progressive preview: %v", err)
 	}
 	if peak < int64(len(data)) {
@@ -588,6 +589,45 @@ func TestJPEGFinalResize(t *testing.T) {
 		if err != nil || got.Bounds().Size() != size || !bytes.Equal(got.(*image.RGBA).Pix, want.Pix) {
 			t.Fatalf("wrong streamed pixels at %v: %v", size, err)
 		}
+	}
+}
+
+func TestJPEGWideBox(t *testing.T) {
+	data, err := os.ReadFile("testdata/rows-420.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// At 1/8 the odd source dimensions give 201x181. Include shared
+	// boundaries (201/67), mixed widths and both ends of the ring.
+	for _, size := range []image.Point{{67, 59}, {34, 31}, {71, 180}, {200, 37}, {98, 89}} {
+		opts := DecodeOptions{Size: uint64(len(data))}
+		ref, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, size.X, size.Y, opts)
+		if err != nil || ref.Bounds().Size() != image.Pt(201, 181) {
+			t.Fatalf("expected original IDCT frame for %v: %v", size, err)
+		}
+		want := imaging.Resize(ref, size.X, size.Y, imaging.Box)
+		opts.JPEGBox = true
+		var frame int64
+		opts.Reserve = func(n int64) error {
+			if frame == 0 {
+				frame = n
+			}
+			return nil
+		}
+		got, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, size.X, size.Y, opts)
+		if err != nil || frame != int64(size.X*size.Y*4) || got.Bounds().Size() != size ||
+			!bytes.Equal(got.(*image.RGBA).Pix, want.Pix) {
+			t.Fatalf("wrong box reduction at %v, reserved %d: %v", size, frame, err)
+		}
+	}
+	// A wider box may have inexact weights; let the caller finish both axes.
+	got, err := DecodeThumbnail(bytes.NewReader(data), "jpeg", cfg, 33, 31, DecodeOptions{JPEGBox: true})
+	if err != nil || got.Bounds().Size() != image.Pt(201, 181) {
+		t.Fatalf("expected caller resize above 6:1: %v", err)
 	}
 }
 
@@ -1250,6 +1290,21 @@ func TestProgressiveCoverYieldsDuringRead(t *testing.T) {
 		} else if err != nil || src.Len() != 0 || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) {
 			t.Fatalf("cover after yielding: %d unread bytes, %v", src.Len(), err)
 		}
+	}
+	// Wider reductions used to need the second slot for the caller's
+	// resize. Let the smaller cover yield first, but still renegotiate
+	// before starting luma when the wide box is now handled in rows.
+	src := bytes.NewReader(data)
+	checked := false
+	opts := DecodeOptions{Size: uint64(len(data)), JPEGBox: true, RowThreads: func(parallel bool) int {
+		if parallel && src.Len() == 0 {
+			checked = true
+		}
+		return 1
+	}}
+	got, err := DecodeThumbnail(src, "jpeg", cfg, 67, 59, opts)
+	if err != nil || !checked || got.Bounds().Size() != image.Pt(67, 59) {
+		t.Fatalf("wide cover did not check for a waiting reader before luma: %v", err)
 	}
 }
 

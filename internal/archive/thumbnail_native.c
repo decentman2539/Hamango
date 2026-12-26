@@ -114,16 +114,21 @@ static int read_rgba(j_decompress_ptr d, JSAMPROW row) {
     return 1;
 }
 
-// For a reduction of at most 2:1, a box covers one or two pixel centers
-// per axis. Include exact boundary ties, as in imaging.Box.
+// Include pixel centers exactly on either boundary, as in imaging.Box.
 typedef struct { int first, last; } span;
 
 static span contributors(int dst, double scale, int size) {
     double center = (dst + 0.5) * scale - 0.5;
     int left = (int)center;
     int right = left + 1;
-    if ((center - left) / scale > 0.5) left++;
-    if (right == size || (right - center) / scale > 0.5) right--;
+    if (scale > 2) {
+        left -= JPEG_BOX_SAMPLES / 2;
+        right += JPEG_BOX_SAMPLES / 2;
+        if (left < 0) left = 0;
+        if (right >= size) right = size-1;
+    } else if (right == size) right--;
+    while ((center - left) / scale > 0.5) left++;
+    while ((right - center) / scale > 0.5) right--;
     return (span){left, right};
 }
 
@@ -170,29 +175,86 @@ static inline void average_pixel(uint8_t *out, const uint8_t *a, const uint8_t *
 #endif
 }
 
-// JPEG output is opaque. Round after each axis to match the two-pass
-// filter, keeping just the two horizontal rows used by this output row.
+// With 1..6 opaque samples, imaging.Box's 255/n weights are exact
+// integers or half-integers. Round once per axis. For n >= 3, multiplying
+// by ceil(65536/n) gives exact integer division: the largest rounded sum
+// is 1533 and the error before truncation is less than 1/6.
+_Static_assert(JPEG_BOX_SAMPLES == 6, "review box rounding");
+static inline void reduce_pixel(uint8_t *out, const uint8_t *p, unsigned n) {
+    unsigned inv = (65535u+n)/n;
+#ifdef __SSE2__
+    __m128i sum = _mm_set1_epi16(n/2);
+    for (unsigned j = 0; j < n; ++j) {
+        int x;
+        memcpy(&x, p+j*4, 4);
+        sum = _mm_add_epi16(sum, _mm_unpacklo_epi8(_mm_cvtsi32_si128(x), _mm_setzero_si128()));
+    }
+    sum = _mm_mulhi_epu16(sum, _mm_set1_epi16(inv));
+    int result = _mm_cvtsi128_si32(_mm_packus_epi16(sum, sum));
+    memcpy(out, &result, 4);
+#else
+    for (int i = 0; i < 4; ++i) {
+        unsigned sum = n/2;
+        for (unsigned j = 0; j < n; ++j) sum += p[j*4+i];
+        out[i] = (sum*inv) >> 16;
+    }
+#endif
+}
+
+static void reduce_rows(uint8_t *out, JSAMPROW *rows, unsigned n, int length) {
+    unsigned inv = (65535u+n)/n;
+    int i = 0;
+#ifdef __SSE2__
+    __m128i factor = _mm_set1_epi16(inv), zero = _mm_setzero_si128();
+    for (; i+16 <= length; i += 16) {
+        __m128i lo = _mm_set1_epi16(n/2), hi = lo;
+        for (unsigned j = 0; j < n; ++j) {
+            __m128i v = _mm_loadu_si128((const __m128i *)(rows[j]+i));
+            lo = _mm_add_epi16(lo, _mm_unpacklo_epi8(v, zero));
+            hi = _mm_add_epi16(hi, _mm_unpackhi_epi8(v, zero));
+        }
+        __m128i avg = _mm_packus_epi16(_mm_mulhi_epu16(lo, factor), _mm_mulhi_epu16(hi, factor));
+        _mm_storeu_si128((__m128i *)(out+i), avg);
+    }
+#endif
+    for (; i < length; ++i) {
+        unsigned sum = n/2;
+        for (unsigned j = 0; j < n; ++j) sum += rows[j][i];
+        out[i] = (sum*inv) >> 16;
+    }
+}
+
+// Share the boundary row of adjacent boxes without retaining an IDCT frame.
 static int resize_jpeg(j_decompress_ptr d, j_compress_ptr c, uint8_t *pixels, int width, int height) {
     int sw = d->output_width, sh = d->output_height;
-    if (sw < width || sh < height || sw > 2*width || sh > 2*height) return 0;
+    if (sw < width || sh < height || sw > JPEG_BOX_SAMPLES*width || sh > JPEG_BOX_SAMPLES*height) return 0;
     j_common_ptr common = (j_common_ptr)d;
-    JSAMPARRAY rows = d->mem->alloc_sarray(common, JPOOL_IMAGE, sw * 4, 3);
+    unsigned capacity = sh > 2*height ? JPEG_BOX_SAMPLES : 2;
+    JSAMPARRAY rows = d->mem->alloc_sarray(common, JPOOL_IMAGE, sw * 4, capacity+1);
+    JSAMPROW input = rows[capacity];
     span *cols = d->mem->alloc_large(common, JPOOL_IMAGE, width * sizeof(span));
     for (int x = 0; x < width; ++x) cols[x] = contributors(x, (double)sw / width, sw);
     for (int y = 0; y < height; ++y) {
         span ys = contributors(y, (double)sh / height, sh);
         while (d->output_scanline <= ys.last) {
-            JSAMPROW out = rows[d->output_scanline % 2];
-            if (!read_rgba(d, rows[2])) return 0;
+            JSAMPROW out = rows[d->output_scanline % capacity];
+            if (!read_rgba(d, input)) return 0;
             for (int x = 0; x < width; ++x) {
-                const uint8_t *a = rows[2] + cols[x].first * 4;
-                const uint8_t *b = rows[2] + cols[x].last * 4;
-                average_pixel(out + x*4, a, b);
+                const uint8_t *a = input + cols[x].first * 4;
+                unsigned n = cols[x].last - cols[x].first + 1;
+                if (n <= 2) average_pixel(out + x*4, a, input + cols[x].last * 4);
+                else reduce_pixel(out + x*4, a, n);
             }
         }
-        JSAMPROW a = rows[ys.first % 2], b = rows[ys.last % 2];
-        JSAMPROW dst = c ? rows[2] : pixels + (size_t)y * width * 4;
-        if (a == b) {
+        JSAMPROW a = rows[ys.first % capacity], b = rows[ys.last % capacity];
+        JSAMPROW dst = c ? input : pixels + (size_t)y * width * 4;
+        unsigned n = ys.last - ys.first + 1;
+        if (n > 2) {
+            JSAMPROW window[JPEG_BOX_SAMPLES];
+            if (n > capacity) return 0;
+            for (unsigned j = 0; j < n; ++j) window[j] = rows[(ys.first+j) % capacity];
+            reduce_rows(dst, window, n, width*4);
+        } else if (a == b) {
             if (c) dst = a;
             else memcpy(dst, a, width*4);
         } else {

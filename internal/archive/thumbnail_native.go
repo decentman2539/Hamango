@@ -7,6 +7,7 @@ package archive
 #include <stdint.h>
 #include <stdlib.h>
 #include <jmorecfg.h>
+#define JPEG_BOX_SAMPLES 6
 int mgJPEGDimensions(uintptr_t input, int *w, int *h);
 unsigned long mgEncodeJPEG(uint8_t *pixels, int w, int h, int stride, int quality, uint8_t **output);
 unsigned long mgJPEG(uintptr_t input, uint64_t size, uint8_t *pixels, int w, int h, int width, int height, int denom, int rowsOnly, int quality, uint8_t **output, uint64_t limit, void **pending);
@@ -36,6 +37,7 @@ type thumbnailInput struct {
 	err       error
 	readErr   error
 	readBytes uint64
+	wide      bool // IDCT frame still needs more than a 2:1 box reduction
 	resize    bool
 	luma      chan bool
 	stopLuma  context.CancelFunc
@@ -175,10 +177,11 @@ func mgReadImage(input C.uintptr_t, buf *C.uint8_t, size C.size_t) C.size_t {
 	r := cgo.Handle(input).Value().(io.Reader)
 	dst := unsafe.Slice((*byte)(unsafe.Pointer(buf)), int(size))
 	// Inflating a progressive cover's scan buffer can take tens of
-	// milliseconds. Let a waiting page take the idle worker before
-	// mgStartLuma, unless we need it for resizing or verification.
+	// milliseconds. Let the smaller covers yield first. A wider
+	// reduction still checks for waiting readers at mgStartLuma,
+	// even when the codec can now finish the resize in rows.
 	const chunk = 2 << 20
-	if in, ok := r.(*thumbnailInput); ok && !in.resize && in.luma == nil && in.opts.Deferred == nil && in.opts.RowThreads != nil {
+	if in, ok := r.(*thumbnailInput); ok && !in.wide && in.luma == nil && in.opts.Deferred == nil && in.opts.RowThreads != nil {
 		for len(dst) > chunk {
 			n, err := io.ReadFull(in, dst[:chunk])
 			dst = dst[n:]
@@ -306,7 +309,7 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 		}
 	}
 	var interlaced C.int
-	var resize bool
+	var wide, resize bool
 	denom := 1
 	switch format {
 	case "jpeg":
@@ -320,7 +323,8 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 		}
 		var sw, sh int
 		denom, sw, sh = jpegScale(w, h, width, height)
-		if sw > 2*width || sh > 2*height {
+		wide = sw > 2*width || sh > 2*height
+		if wide && (!opts.JPEGBox || sw > C.JPEG_BOX_SAMPLES*width || sh > C.JPEG_BOX_SAMPLES*height) {
 			width, height = sw, sh
 			resize = true // keep the slot for the caller's parallel resize
 		}
@@ -371,7 +375,7 @@ func DecodeThumbnail(r io.Reader, format string, cfg image.Config, width, height
 		return nil, errors.New("unsupported thumbnail format")
 	}
 	out := image.NewRGBA(image.Rect(0, 0, width, height))
-	in := &thumbnailInput{Reader: r, opts: opts, resize: resize}
+	in := &thumbnailInput{Reader: r, opts: opts, wide: wide, resize: resize}
 	input := cgo.NewHandle(in)
 	defer input.Delete()
 	pixels := (*C.uint8_t)(&out.Pix[0])

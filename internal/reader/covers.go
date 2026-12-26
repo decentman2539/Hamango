@@ -575,6 +575,7 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 		}
 		if err == nil && encoded == nil {
 			stage = "decode"
+			opts.JPEGBox = true // use the same box filter as the resize below
 			source, err = archive.DecodeThumbnail(pixels, format, config, w, h, opts)
 		}
 	default:
