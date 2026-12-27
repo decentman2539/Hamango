@@ -386,6 +386,11 @@ func (b *renderBudget) runImage(ctx context.Context, key string, priority render
 				}
 			}
 			job.data, job.provisional, job.err = generate(hooks)
+			if job.err != nil {
+				// Publication may be canceled after encoding. Neither the
+				// caller nor a waiter should receive a failed job's bytes.
+				job.data, job.provisional = nil, false
+			}
 		}
 		return job.data, job.provisional, job.err
 	}

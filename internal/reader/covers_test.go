@@ -534,6 +534,34 @@ func TestCardBackfillFromStoredCover(t *testing.T) {
 	}
 }
 
+func TestCoverCanceledDuringPublish(t *testing.T) {
+	c := testCovers(t)
+	path := stripBook(t, 150)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	lookups := 0
+	c.BindCoverSource(func(_ string, page, _ int) (string, string, int, int, []int, string) {
+		lookups++
+		// The second lookup rechecks the source inside the write
+		// transaction, after the JPEG has already been encoded.
+		if lookups == 2 {
+			cancel()
+		}
+		return path, "v", 1, page, nil, ""
+	})
+	data, err := c.Image(ctx, "book", path, "v", 1)
+	if !errors.Is(err, context.Canceled) || data != nil {
+		t.Fatalf("canceled publish returned %d bytes, error %v", len(data), err)
+	}
+	var stored int
+	if err := c.reads.QueryRow("SELECT count(*) FROM cover_state").Scan(&stored); err != nil || stored != 0 {
+		t.Fatalf("stored %d covers after cancellation: %v", stored, err)
+	}
+	if got, err := c.Image(context.Background(), "book", path, "v", 1); err != nil || len(got) == 0 {
+		t.Fatalf("retry returned %d bytes, error %v", len(got), err)
+	}
+}
+
 func TestCoverSelectionAndCache(t *testing.T) {
 	db, err := sql.Open("sqlite3", ":memory:")
 	if err != nil {
