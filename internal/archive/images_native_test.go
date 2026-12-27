@@ -1345,6 +1345,88 @@ func TestSubsampledProgressiveWorkers(t *testing.T) {
 	checkProgressiveWorkers(t, data, true)
 }
 
+func TestProgressiveChromaPair(t *testing.T) {
+	data, err := os.ReadFile("testdata/rows-420.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, h := cfg.Width/8, cfg.Height/8
+	want, err := TranscodeJPEG(bytes.NewReader(data), cfg, w, h, 85, DecodeOptions{})
+	if err != nil || len(want) == 0 {
+		t.Fatalf("full-frame reference: %v", err)
+	}
+	transcode := func(src []byte) ([]byte, error) {
+		return TranscodeJPEG(bytes.NewReader(src), cfg, w, h, 85, DecodeOptions{Size: uint64(len(src))})
+	}
+	if got, err := transcode(data); err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("changed subsampled chroma: %v", err)
+	}
+	var flat []byte
+	var tails []int
+	offset := 0
+	// The initial and final AC scans are separated by other components
+	// and a DC refinement. Preserve all markers and damage only one scan.
+	for _, component := range []byte{2, 3} {
+		for _, bits := range []byte{1, 0x10} {
+			start := bytes.Index(data, []byte{0xff, 0xda, 0, 8, 1, component, 1, 1, 63, bits})
+			if start < 0 {
+				t.Fatal("missing chroma scan")
+			}
+			length := bytes.Index(data[start:], []byte{0xff, 0xc4})
+			if length < 20 {
+				t.Fatal("missing next table")
+			}
+			end := start + length
+			if component == 3 {
+				// Replace both Cr scans with one EOB run per scan.
+				// Code 0, 13 extra bits: 8192 + 999 = 101 * 91 blocks.
+				table := bytes.LastIndex(data[:start], []byte{0xff, 0xc4})
+				if table < offset {
+					t.Fatal("missing Cr table")
+				}
+				flat = append(flat, data[offset:table]...)
+				flat = append(flat, 0xff, 0xc4, 0, 20, 0x11, 1)
+				flat = append(flat, make([]byte, 15)...)
+				flat = append(flat, 0xd0)
+				flat = append(flat, data[start:start+10]...)
+				flat = append(flat, 0x0f, 0x9f)
+				tails = append(tails, len(flat)-1)
+				offset = end
+			}
+			for _, bad := range [][]byte{
+				slices.Delete(bytes.Clone(data), end-8, end),
+				slices.Insert(bytes.Clone(data), end, 0),
+				slices.Insert(bytes.Clone(data), end, 0xff, 0),
+			} {
+				if got, err := transcode(bad); got != nil || err == nil {
+					t.Errorf("accepted chroma %d Ah/Al %02x with %+d bytes", component, bits, len(bad)-len(data))
+				}
+			}
+		}
+	}
+	flat = append(flat, data[offset:]...)
+	want, err = TranscodeJPEG(bytes.NewReader(flat), cfg, w, h, 85, DecodeOptions{})
+	if err != nil || len(want) == 0 {
+		t.Fatalf("long EOB reference: %v", err)
+	}
+	if got, err := transcode(flat); err != nil || !bytes.Equal(got, want) {
+		t.Fatalf("changed long EOB output: %v", err)
+	}
+	for _, tail := range tails {
+		for _, last := range []byte{0x9b, 0xa3} { // one block short or long
+			bad := bytes.Clone(flat)
+			bad[tail] = last
+			if got, err := transcode(bad); got != nil || err == nil {
+				t.Errorf("accepted incorrect EOB length at byte %d: %02x", tail, last)
+			}
+		}
+	}
+}
+
 func TestProgressiveCoverWorkers444(t *testing.T) {
 	// Full-precision DC, then two independent Y bands and one per
 	// chroma component. The final band alone exceeds 1 MiB.

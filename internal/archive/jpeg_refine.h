@@ -18,6 +18,7 @@ typedef union {
     struct { uint16_t batch[band_entries], occupied[band_entries]; };
     uint16_t narrow[narrow_width << narrow_bits];
     uint16_t refine[refine_entries];
+    uint32_t paired[1 << lookup_bits];
 } mask_prefixes;
 
 typedef struct {
@@ -108,6 +109,18 @@ static inline uint64_t peek_bits(const ac_scan *r, unsigned bit) {
     word = __builtin_bswap64(word);
 #endif
     return word << (bit % 8);
+}
+
+// AC amplitudes use the complement of the positive value for negatives.
+// size is nonzero and bits starts immediately after the Huffman code.
+static inline int ac_amplitude(uint64_t bits, unsigned size) {
+    int value = bits >> (64-size);
+    if (value < (1 << (size-1))) value += 1 - (1 << size);
+    return value;
+}
+
+static inline unsigned eob_run(uint64_t bits, unsigned n) {
+    return (1u << n) + (n ? bits >> (64-n) : 0);
 }
 
 // A batch stores bits consumed (5), positions advanced (6)
@@ -218,7 +231,7 @@ int band_step(band_cursor *c, JBLOCKROW blocks, uint64_t *masks) {
         if (!len || size > 10) return 0;
         bits <<= len;
         if (!size && zeros < 15) {
-            eob = (1u << zeros) + (zeros ? bits >> (64-zeros) : 0);
+            eob = eob_run(bits, zeros);
             len += zeros;
             count = 0;
         } else {
@@ -229,11 +242,7 @@ int band_step(band_cursor *c, JBLOCKROW blocks, uint64_t *masks) {
             eob = 0;
             unsigned k = r->start + c->offset + zeros;
             if (masks && size) masks[c->block] |= UINT64_C(1) << k;
-            if (blocks && size) {
-                int value = bits >> (64-size);
-                if (value < (1 << (size-1))) value += 1 - (1 << size);
-                blocks[c->block][zigzag[k]] = value;
-            }
+            if (blocks && size) blocks[c->block][zigzag[k]] = ac_amplitude(bits, size);
         }
     }
     c->bit += len;
@@ -302,7 +311,7 @@ static inline int refinement_symbol(const ac_scan *r, unsigned *bit, unsigned *r
         *sign = (bits >> 63) ? 1 : -1;
         ++*bit;
     } else if (n < 15) {
-        *run = (1u << n) + (n ? bits >> (64-n) : 0);
+        *run = eob_run(bits, n);
         *bit += n;
         return 64;
     }
@@ -549,4 +558,119 @@ static int refine_row(const scan_order *order, ac_scan *r, JBLOCKROW blocks, uns
     r->bit = bit;
     r->run = run;
     return bit <= r->limit;
+}
+
+// Whole-band Al=1 followed by one final refinement. Keep just the
+// next nonzero of the first scan, in zigzag order, until its correction
+// bit arrives. Unlike the general refine_row path, this writes each
+// signed coefficient once and needs no block-to-zigzag mask conversion.
+//
+// A token holds consumed bits (5), distance (1..16 or 64 for EOB),
+// then a biased amplitude (zero for ZRL) or the EOB run length.
+enum { ac_bias = 1024, ac_eob = 64 };
+static inline unsigned pair_symbol(const ac_scan *r, uint64_t bits, int refine) {
+    unsigned entry = huffman_code(r, bits);
+    unsigned len = entry >> 8, size = entry & 15, zeros = (entry >> 4) & 15;
+    if (!len || size > (refine ? 1u : 10u)) return 0;
+    bits <<= len;
+    if (!size && zeros < 15)
+        return (eob_run(bits, zeros) << 12) | (ac_eob << 5) | (len + zeros);
+    int value = size ? ac_amplitude(bits, size) : 0;
+    return ((value + ac_bias) << 12) | ((zeros + 1) << 5) | (len + size);
+}
+
+static void pair_prefixes(ac_scan *r, int refine) {
+    for (unsigned i = 0; i < (1u << lookup_bits); ++i) {
+        unsigned token = pair_symbol(r, (uint64_t)i << (64-lookup_bits), refine);
+        r->prefixes->paired[i] = (token & 31) <= lookup_bits ? token : 0;
+    }
+}
+
+typedef struct {
+    ac_scan *scan;
+    unsigned bit, run, base;
+    uint64_t word;
+} pair_cursor;
+
+static inline unsigned pair_token(pair_cursor *c, int refine) {
+    ac_scan *r = c->scan;
+    unsigned bit = c->bit;
+    if (bit >= r->limit) return 0;
+    uint64_t bits;
+    if (refine) {
+        // Refinement codes are often only one or two bits. Reuse a
+        // word across them, refetching the full lookahead for long codes.
+        if (bit - c->base > 64-lookup_bits) {
+            c->base = bit & ~7u;
+            c->word = peek_bits(r, c->base);
+        }
+        bits = c->word << (bit - c->base);
+    } else bits = peek_bits(r, bit);
+    unsigned token = r->prefixes->paired[bits >> (64-lookup_bits)];
+    if (!token) token = pair_symbol(r, peek_bits(r, bit), refine);
+    c->bit += token & 31;
+    return token;
+}
+
+static inline int next_nonzero(pair_cursor *c, unsigned *pos, int *value) {
+    while (*pos < 63) {
+        unsigned token = pair_token(c, 0);
+        if (!token) return 0;
+        unsigned step = (token >> 5) & 127;
+        if (step == ac_eob) {
+            c->run = (token >> 12) - 1;
+            break;
+        }
+        *pos += step;
+        if (*pos > 63) return 0;
+        *value = (int)(token >> 12) - ac_bias;
+        if (*value) return 1; // ZRL has no correction bit.
+    }
+    *pos = ~0u;
+    return 1;
+}
+
+static int paired_row(ac_scan *first, ac_scan *last, JBLOCKROW blocks, unsigned width) {
+    pair_cursor a = {first, first->bit, first->run, 0, 0};
+    pair_cursor b = {last, last->bit, last->run, last->bit - 64, 0};
+    for (unsigned x = 0; x < width; ++x) {
+        JCOEF *block = blocks[x];
+        unsigned old = 0, k = 0;
+        int value = 0;
+        if (a.run) {
+            --a.run;
+            old = ~0u;
+        } else if (!next_nonzero(&a, &old, &value)) return 0;
+        do {
+            unsigned token = 0, target = ac_eob;
+            if (!b.run) {
+                token = pair_token(&b, 1);
+                if (!token) return 0;
+                target = k + ((token >> 5) & 127);
+            }
+            // Runs count vacant slots. Each old coefficient passed on
+            // the way to a new one consumes a bit and moves the target.
+            while (old <= target) {
+                if (b.bit >= last->limit) return 0;
+                int up = (last->data[b.bit/8] >> (7-b.bit%8)) & 1;
+                block[zigzag[old]] = 2*value + (value < 0 ? -up : up);
+                ++b.bit;
+                ++target;
+                if (!next_nonzero(&a, &old, &value)) return 0;
+            }
+            if (target >= 64) {
+                if (token & (ac_eob << 5)) b.run = token >> 12;
+                if (!b.run) return 0; // Non-EOB exceeded the block.
+                --b.run;
+                break;
+            }
+            block[zigzag[target]] = (int)(token >> 12) - ac_bias;
+            k = target;
+        } while (k < 63);
+    }
+    first->bit = a.bit;
+    first->run = a.run;
+    last->bit = b.bit;
+    last->run = b.run;
+    return a.bit <= first->limit && b.bit <= last->limit;
 }

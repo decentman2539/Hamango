@@ -65,6 +65,7 @@ int mgCheckLuma(void *ptr, uintptr_t input) {
 typedef struct {
     struct jpeg_decompress_struct later[max_row_scans-1];
     scan_order *order;
+    ac_scan *paired[3];
     ac_scan *ac[max_row_scans-1];
     const JOCTET *dc[max_row_scans-1];
     row_plane planes[3];
@@ -152,12 +153,16 @@ static JBLOCKARRAY access_row(j_common_ptr common, jvirt_barray_ptr plane,
             } else if (r) {
                 jpeg_component_info *c = scan->cur_comp_info[0];
                 row_plane *ac = &s->planes[c->component_index];
+                ac_scan *first = s->paired[c->component_index];
+                if (first == r) continue; // Read both from the final scan below.
                 // Non-interleaved scans omit dummy blocks at both edges.
                 for (JDIMENSION y = 0; y < ac->height && s->row*ac->height+y < c->height_in_blocks; ++y) {
                     JBLOCKROW blocks = ac->blocks[y];
                     unsigned width = c->width_in_blocks;
-                    int ok = scan->Ah ? refine_row(s->order, r, blocks, width, 1 << scan->Al)
-                                        : band_blocks(r, blocks, width, NULL, NULL);
+                    int ok;
+                    if (first) ok = paired_row(first, r, blocks, width);
+                    else if (scan->Ah) ok = refine_row(s->order, r, blocks, width, 1 << scan->Al);
+                    else ok = band_blocks(r, blocks, width, NULL, NULL);
                     if (!ok) jpeg_fail(common);
                 }
             } else if (jpeg_consume_input(scan) != expected) jpeg_fail(common);
@@ -364,20 +369,27 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
             continue;
         }
         int comp = child->cur_comp_info[0]->component_index;
-        int masks_only = d->scale_denom == 8 && !(partial & (1u << comp)) && dc_idct(&d->comp_info[comp]);
+        int whole = d->scale_denom == 8 && !(partial & (1u << comp));
+        int masks_only = whole && dc_idct(&d->comp_info[comp]);
         int refine = full_ac_refinement(child);
-        if (!masks_only && !full_ac_band(child) && !refine) continue;
-        if (refine && !masks_only && !s->order) s->order = prepare_order(d);
+        // check_scan requires all bits down to zero. Without partial
+        // refinements this initial scan has exactly one whole-band partner.
+        int pair = whole && !masks_only &&
+                   child->Ss == 1 && child->Se == 63 && !child->Ah && child->Al == 1;
+        if (!masks_only && !pair && !full_ac_band(child) && !refine) continue;
+        if (refine && !masks_only && !s->paired[comp] && !s->order) s->order = prepare_order(d);
         ac_scan *r = prepare_ac(child, starts[i+1], ends[i+1]);
+        if (pair) s->paired[comp] = r;
         if (detached) {
             s->pending->scans[s->pending->count++] = *r;
         } else {
             r->limit = unstuff_bits(r->data, r->limit/8);
             // At most one 16 KiB table per AC scan, within the
             // fixed 1 MiB workspace above. Deferred scans never own one.
-            if (masks_only && r->limit > band_table_min_bits) {
+            if (s->paired[comp] || (masks_only && r->limit > band_table_min_bits)) {
                 r->prefixes = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, sizeof(*r->prefixes));
-                if (child->Ah) refine_prefixes(r);
+                if (s->paired[comp]) pair_prefixes(r, refine);
+                else if (child->Ah) refine_prefixes(r);
                 else band_prefixes(r, r->prefixes->batch,
                                    child->Al ? r->prefixes->occupied : NULL, 0);
             }
