@@ -352,8 +352,11 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
     row_index index = {0};
 #ifdef JPEG_PREVIEW_420
     luma_probe probe = {0};
+    // With 1x1 transforms on all three components the Y masks can be
+    // resumed independently of the 4:2:0 reconstruction kernel.
     if (output_bytes && !s->may_defer && share_luma && length >= (4u << 20) &&
-        d->Al <= 1 && layout_420(d) && saturating_2x2()) {
+        d->Al <= 1 && ((can_mask && d->comps_in_scan == 3) ||
+                       (layout_420(d) && saturating_2x2()))) {
         probe.d = d;
         probe.header = stream->buffer;
         probe.first = first;
@@ -475,7 +478,7 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
     }
 #ifdef JPEG_PREVIEW_420
     if (output_bytes) stream->preview = prepare_420(d, s, starts[0], ends[0], share_luma);
-    if (stream->preview) resume_luma(&s->groups[0], &probe);
+    if (stream->preview || can_mask) resume_luma(&s->groups[0], &probe);
 #endif
     if (!stream->preview && !jpeg_start_output(d, 1)) jpeg_fail((j_common_ptr)d);
     if (output_bytes && share_luma && s->groups[0].count) {

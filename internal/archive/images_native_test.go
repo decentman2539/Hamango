@@ -1608,13 +1608,17 @@ func TestProgressiveChromaPair(t *testing.T) {
 }
 
 func TestProgressiveCoverWorkers444(t *testing.T) {
-	// Full-precision DC, then two independent Y bands and one per
-	// chroma component. The final band alone exceeds 1 MiB.
-	const side = 2816
-	const blocks = side * side / 64
+	checkProgressiveWorkers(t, progressiveBands444(2816, false), false)
+}
+
+// Full-precision DC, two independent Y bands and one or two per chroma
+// component. Use sides divisible by 64 so the scans end on whole bytes.
+func progressiveBands444(side int, splitChroma bool) []byte {
+	blocks := side * side / 64
 	data := []byte{0xff, 0xd8, 0xff, 0xdb, 0, 67, 0}
 	data = append(data, bytes.Repeat([]byte{1}, 64)...)
-	data = append(data, 0xff, 0xc2, 0, 17, 8, side>>8, side&255, side>>8, side&255, 3, 1, 17, 0, 2, 17, 0, 3, 17, 0)
+	hi, lo := byte(side>>8), byte(side)
+	data = append(data, 0xff, 0xc2, 0, 17, 8, hi, lo, hi, lo, 3, 1, 17, 0, 2, 17, 0, 3, 17, 0)
 	data = append(data, 0xff, 0xc4, 0, 20, 0, 1)
 	data = append(data, make([]byte, 16)...)
 	data = append(data, 0xff, 0xda, 0, 12, 3, 1, 0, 2, 0, 3, 0, 0, 0, 0)
@@ -1625,16 +1629,53 @@ func TestProgressiveCoverWorkers444(t *testing.T) {
 	data = append(data, 1, 0)
 	for _, comp := range []byte{2, 3, 1} {
 		end := byte(63)
-		if comp == 1 {
+		if comp == 1 || splitChroma {
 			end = 5
 		}
 		data = append(data, 0xff, 0xda, 0, 8, 1, comp, 0, 1, end, 0)
 		data = append(data, bytes.Repeat([]byte{0xaa}, blocks/4)...)
+		if comp != 1 && splitChroma {
+			data = append(data, 0xff, 0xda, 0, 8, 1, comp, 0, 6, 63, 0)
+			data = append(data, bytes.Repeat([]byte{0xaa}, blocks/4)...)
+		}
 	}
 	data = append(data, 0xff, 0xda, 0, 8, 1, 1, 0, 6, 63, 0)
 	data = append(data, bytes.Repeat([]byte{0x55}, blocks*58/4)...)
-	data = append(data, 0xff, 0xd9)
-	checkProgressiveWorkers(t, data, false)
+	return append(data, 0xff, 0xd9)
+}
+
+func TestProgressiveCoverRead444(t *testing.T) {
+	// The seven-scan image ends in more than 4 MiB of Y data. Even
+	// after a successful prefix, a short final scan must fail.
+	const side = 4352
+	data := progressiveBands444(side, true)
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decode := func(b []byte, opts DecodeOptions) (image.Image, error) {
+		return DecodeThumbnail(bytes.NewReader(b), "jpeg", cfg, side/8, side/8, opts)
+	}
+	want, err := decode(data, DecodeOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bad := slices.Delete(bytes.Clone(data), len(data)-18, len(data)-2)
+	for _, slots := range []int{1, 2} {
+		opts := DecodeOptions{
+			Size:          uint64(len(data)),
+			HasReadWorker: func() bool { return true },
+			RowThreads:    func(bool) int { return slots },
+		}
+		got, err := decode(data, opts)
+		if err != nil || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) {
+			t.Fatalf("%d worker(s) after input: inconsistent cover, error %v", slots, err)
+		}
+		opts.Size = uint64(len(bad))
+		if img, err := decode(bad, opts); err == nil || img != nil {
+			t.Fatalf("%d worker(s) after input: accepted truncated Y scan", slots)
+		}
+	}
 }
 
 func checkProgressiveWorkers(t *testing.T, data []byte, preview bool, damaged ...[]byte) {
