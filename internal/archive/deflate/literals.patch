@@ -1,7 +1,7 @@
-Hamango: decode dense Deflate literal runs in the private zlib-ng 2.3.3 build.
+Hamango: decode Deflate literal runs in the private zlib-ng 2.3.3 build.
 --- a/inffast_tpl.h
 +++ b/inffast_tpl.h
-@@ -142,1 +142,13 @@
+@@ -142,1 +142,28 @@
 +#if defined(__x86_64__) && defined(__AVX2__)
 +    _Static_assert(sizeof(code) == 4 && INFLATE_FAST_MIN_HAVE >= 15 &&
 +                   INFLATE_FAST_MIN_LEFT >= 260,
@@ -9,13 +9,28 @@ Hamango: decode dense Deflate literal runs in the private zlib-ng 2.3.3 build.
 +    /* Canonical 8-bit literals are contiguous in code order. Test
 +       codes 32 and 239 (bit-reversed for Deflate), recheck every
 +       emitted symbol and use the original decoder for non-literals. */
-+    const int dense_literals = !state->wrap && !extra_safe &&
-+        lmask >= 255 && lmask <= 1023 &&
++    const int batch_literals = !state->wrap && !extra_safe &&
++        lmask >= 255 && lmask <= 1023;
++    const int dense_literals = batch_literals &&
 +        lcode[4].bits == 8 && !lcode[4].op &&
 +        lcode[247].bits == 8 && !lcode[247].op;
++    /* For dynamic trees with a narrower band of 8-bit literals (codes
++       96 through 128), predict 7/8/9 bits from the low six stream bits.
++       Sample just one representative per prefix. Check every prediction
++       against the full table before consuming any bits. */
++    const int mixed_literals = batch_literals && !dense_literals &&
++        lcode == state->codes && lcode[6].bits == 8 && lcode[1].bits == 8;
++    uint64_t longer = 0, shorter = 0;
++    if (mixed_literals) {
++        for (unsigned j = 0; j < 64; ++j) {
++            unsigned len = lcode[64+j].bits;
++            longer |= (uint64_t)(len > 8) << j;
++            shorter |= (uint64_t)(len < 8) << j;
++        }
++    }
 +#endif
  #define REFILL() do { \
-@@ -151,2 +163,48 @@
+@@ -151,3 +178,74 @@
      do {
 +#if defined(__x86_64__) && defined(__AVX2__)
 +        /* Enter only when all buffered bits are part of THIS input
@@ -64,3 +79,29 @@ Hamango: decode dense Deflate literal runs in the private zlib-ng 2.3.3 build.
 +        }
 +#endif
          REFILL();
++#if defined(__x86_64__) && defined(__AVX2__)
++        if (mixed_literals) {
++            /* REFILL guarantees >=56 bits: the last lookup needs at
++               most 5*9+10. BT on registers uses the low six bits. SBB
++               and ADC compute 8 - shorter[prefix] + longer[prefix]
++               independently of the load of the actual table entry. */
++            unsigned count;
++#pragma GCC unroll 6
++            for (count = 0; count < 6; count++) {
++                unsigned item = zng_memread_4(lcode + (hold & lmask));
++                unsigned len;
++                __asm__("btq %1, %2\n\tsbbl %0, %0\n\t"
++                        "btq %1, %3\n\tadcl $8, %0"
++                        : "=&r"(len) : "r"(hold), "r"(shorter), "r"(longer) : "cc");
++                /* Reject non-literals as well as wrong lengths. */
++                if ((item & 0xffff) != (len << 8)) break;
++                out[count] = (unsigned char)(item >> 16);
++                DROPBITS(len);
++            }
++            if (count) {
++                out += count;
++                continue;
++            }
++        }
++#endif
+         here = lcode + (hold & lmask);

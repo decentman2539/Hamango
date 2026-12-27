@@ -52,13 +52,18 @@ func TestInflatePage(t *testing.T) {
 }
 
 func TestDeflateLiteralRuns(t *testing.T) {
-	// Bias incompressible bytes slightly so the dynamic tables have long
-	// runs of eight-bit literals. End runs with rare values and matches.
+	t.Run("dense", func(t *testing.T) { testLiteralRuns(t, 244) })
+	t.Run("mixed", func(t *testing.T) { testLiteralRuns(t, 216) })
+}
+
+func testLiteralRuns(t *testing.T, alphabet byte) {
+	// With a smaller alphabet more symbols get seven-bit codes.
+	// Keep rare values and matches to interrupt runs at different offsets.
 	data := make([]byte, 256<<10)
 	rand.New(rand.NewSource(148)).Read(data)
 	for i, b := range data {
 		if i%16 != 0 {
-			data[i] = b % 244
+			data[i] = b % alphabet
 		}
 		if i >= 4096 && i%1024 < 16 {
 			data[i] = data[i-4096]
