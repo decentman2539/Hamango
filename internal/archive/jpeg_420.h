@@ -1,4 +1,4 @@
-// For 1:8 RGBA output from the ten-scan 4:2:0 progression, one MCU
+// For 1:8 RGBA output from common 4:2:0 progressions, one MCU
 // gives four pixels. Read its six DC values together, and keep the
 // signed AC coefficients only for the two 2x2 chroma transforms.
 #if defined(__linux__) && defined(__x86_64__) && defined(WITH_SIMD) && BITS_IN_JSAMPLE == 8 && \
@@ -23,7 +23,7 @@ typedef struct {
 typedef struct preview_420 {
     dc_table *dc[3];
     unsigned predictor[3];
-    ac_scan *last[2];
+    ac_scan *first[2], *last[2];
     const JOCTET *low;
     JSAMPROW odd;
     luma_queue queue;
@@ -134,7 +134,7 @@ static dc_table *prepare_dc(j_decompress_ptr d, int id) {
 }
 
 static inline int read_dc(const dc_table *t, const ac_scan *r, unsigned *bit,
-                          unsigned *predictor, unsigned low, JCOEF *out) {
+                          unsigned *predictor, unsigned low, unsigned shift, JCOEF *out) {
     if (*bit >= r->limit) return 0;
     uint64_t bits = peek_bits(r, *bit);
     unsigned value = t->prefix[bits >> (64-dc_bits)];
@@ -147,38 +147,46 @@ static inline int read_dc(const dc_table *t, const ac_scan *r, unsigned *bit,
         if (n) *predictor += ac_amplitude(bits << len, n);
         *bit += len + n;
     }
-    *out = (*predictor << 1) | (low & 1);
+    // Only double the predictor when the DC refinement supplies bit 0.
+    // The running difference always stays in the first scan's units.
+    *out = *predictor + (*predictor & -shift) + (low & 1);
     return 1;
 }
 
 static preview_420 *prepare_420(j_decompress_ptr d, row_scans *s, JOCTET *start,
                                 JOCTET *end, int share_luma) {
     mask_group *y = &s->groups[0];
-    if (s->created != 9 || d->comps_in_scan != 3 || d->Al != 1 ||
+    int full = !d->Al && s->created == 6 && y->initial == 2 && y->count == 2;
+    int paired = d->Al == 1 && s->created == 9 && y->initial == 2 && y->count == 4 &&
+                 s->paired[1] && s->paired[2];
+    if ((!full && !paired) || d->comps_in_scan != 3 ||
         d->scale_denom != 8 || d->data_precision != 8 || d->image_width < 1536 ||
         d->max_h_samp_factor != 2 || d->max_v_samp_factor != 2 ||
         d->blocks_in_MCU != 6 ||
-        !s->paired[1] || !s->paired[2] || y->initial != 2 || y->count != 4 ||
         d->output_width != (d->image_width+7)/8 || d->output_height != (d->image_height+7)/8) return NULL;
     for (int i = 0; i < 3; ++i) {
         jpeg_component_info *c = &d->comp_info[i];
         if (d->cur_comp_info[i] != c || !square_idct(c, i ? 2 : 1)) return NULL;
     }
+    // Each chroma component has either two complete, disjoint bands
+    // or the initial and refinement scans of a single full band.
+    ac_scan *first[2] = {0}, *last[2] = {0};
     const JOCTET *low = NULL;
-    ac_scan *last[2] = {0};
     for (int i = 0; i < s->created; ++i) {
         if (s->dc[i]) low = s->dc[i];
-        if (s->ac[i] && s->later[i].Ah) {
-            int comp = s->later[i].cur_comp_info[0]->component_index;
-            if (comp != 1 && comp != 2) return NULL;
-            last[comp-1] = s->ac[i];
-        }
+        if (!s->ac[i]) continue;
+        j_decompress_ptr scan = &s->later[i];
+        int k = scan->cur_comp_info[0]->component_index - 1;
+        if (k < 0 || k > 1 || (full && (scan->Ah || scan->Al))) return NULL;
+        if (!first[k]) first[k] = s->ac[i];
+        else last[k] = s->ac[i];
     }
-    if (!low || !last[0] || !last[1] || !saturating_2x2()) return NULL;
+    if (paired != (low != NULL) || !last[0] || !last[1] || !saturating_2x2()) return NULL;
 
     preview_420 *p = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, sizeof(*p));
     memset(p, 0, sizeof(*p));
     p->low = low;
+    memcpy(p->first, first, sizeof(first));
     memcpy(p->last, last, sizeof(last));
     for (int i = 0; i < 3; ++i) {
         int id = d->comp_info[i].dc_tbl_no;
@@ -196,7 +204,7 @@ static preview_420 *prepare_420(j_decompress_ptr d, row_scans *s, JOCTET *start,
     row_plane *plane = &s->planes[0];
     p->odd = (JSAMPROW)plane->blocks[0] + d->MCUs_per_row * 4 * sizeof(JCOEF);
     void *storage = plane->blocks[1];
-    if (share_luma && y->scans[0]->blocks >= 32768 &&
+    if (paired && share_luma && y->scans[0]->blocks >= 32768 &&
         plane->width * sizeof(JBLOCK) >= 2 * luma_window * sizeof(uint64_t) &&
         (uintptr_t)storage % _Alignof(uint64_t) == 0 && !pthread_mutex_init(&p->queue.lock, NULL)) {
         p->queue.buffers[0] = storage;
@@ -293,17 +301,21 @@ static int read_420(j_decompress_ptr d, preview_420 *p, JSAMPROW dst) {
     memset(cr, 0, width * sizeof(JBLOCK));
     ac_scan *r = p->dc[0]->codes;
     unsigned bit = r->bit;
+    unsigned shift = p->low != NULL;
     unsigned index = s->row * width * 6;
     for (unsigned x = 0; x < width; ++x, index += 6) {
         // Interleaved lowest bits include dummy blocks at both edges.
-        const JOCTET *lo = p->low + index/8;
-        unsigned low = (((unsigned)lo[0] << 8) | lo[1]) >> (10 - (index & 7));
+        unsigned low = 0;
+        if (shift) {
+            const JOCTET *lo = p->low + index/8;
+            low = (((unsigned)lo[0] << 8) | lo[1]) >> (10 - (index & 7));
+        }
         JCOEF *dc = luma_dc(y, x);
 #pragma GCC unroll 4
         for (unsigned j = 0; j < 4; ++j)
-            if (!read_dc(p->dc[0], r, &bit, &p->predictor[0], low >> (5-j), dc+j)) return 0;
-        if (!read_dc(p->dc[1], r, &bit, &p->predictor[1], low >> 1, cb[x]) ||
-            !read_dc(p->dc[2], r, &bit, &p->predictor[2], low, cr[x])) return 0;
+            if (!read_dc(p->dc[0], r, &bit, &p->predictor[0], low >> (5-j), shift, dc+j)) return 0;
+        if (!read_dc(p->dc[1], r, &bit, &p->predictor[1], low >> 1, shift, cb[x]) ||
+            !read_dc(p->dc[2], r, &bit, &p->predictor[2], low, shift, cr[x])) return 0;
     }
     r->bit = bit;
     if (bit > r->limit || (s->row+1 == d->total_iMCU_rows && !ac_complete(r))) return 0;
@@ -311,8 +323,12 @@ static int read_420(j_decompress_ptr d, preview_420 *p, JSAMPROW dst) {
     mask_group *job = &s->groups[0];
     unsigned limit = s->row * 2 * d->comp_info[0].width_in_blocks;
     if (s->parallel && job->queue && !initial_luma(job, NULL, limit)) return 0;
-    for (int i = 1; i <= 2; ++i) {
-        if (!paired_row(s->paired[i], p->last[i-1], s->planes[i].blocks[0], width)) return 0;
+    for (int i = 0; i < 2; ++i) {
+        JBLOCKROW row = s->planes[i+1].blocks[0];
+        if (p->low) {
+            if (!paired_row(p->first[i], p->last[i], row, width)) return 0;
+        } else if (!band_blocks(p->first[i], row, width, NULL, NULL) ||
+                   !band_blocks(p->last[i], row, width, NULL, NULL)) return 0;
         if (s->parallel && job->queue && !initial_luma(job, NULL, limit)) return 0;
     }
     ++s->row;

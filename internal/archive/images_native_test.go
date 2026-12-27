@@ -1372,6 +1372,50 @@ func TestSubsampledProgressiveWorkers(t *testing.T) {
 	}
 }
 
+func TestSubsampledProgressiveBands(t *testing.T) {
+	// A full DC scan, then two disjoint bands per component. Both image
+	// edges fall halfway through the last reduced MCU.
+	const w, h = 1655, 1527
+	const mcus = ((w + 15) / 16) * ((h + 15) / 16)
+	data := []byte{0xff, 0xd8, 0xff, 0xdb, 0, 67, 0}
+	data = append(data, bytes.Repeat([]byte{32}, 64)...)
+	data = append(data, 0xff, 0xc2, 0, 17, 8, h>>8, h&255, w>>8, w&255, 3, 1, 0x22, 0, 2, 0x11, 0, 3, 0x11, 0)
+	data = append(data, 0xff, 0xc4, 0, 20, 0, 1)
+	data = append(data, make([]byte, 15)...)
+	data = append(data, 1, 0xff, 0xda, 0, 12, 3, 1, 0, 2, 0, 3, 0, 0, 0, 0)
+	// A one-bit DC amplitude: +1 in each block of the first MCU,
+	// -1 in each block of the second. Predictors return to zero.
+	data = append(data, bytes.Repeat([]byte{0x55, 0x50, 0}, mcus/2)...)
+	data = append(data, 0xff, 0xc4, 0, 21, 0x10, 1, 1)
+	data = append(data, make([]byte, 14)...)
+	data = append(data, 1, 0)
+	var ends []int
+	for _, component := range []byte{2, 3, 1} {
+		blocks := mcus
+		if component == 1 {
+			// Non-interleaved AC scans omit the padded Y blocks.
+			blocks = ((w + 7) / 8) * ((h + 7) / 8)
+		}
+		// Transmit the high band first. 0010 = -1, EOB; 0110 = +1, EOB.
+		for _, band := range [][3]byte{{6, 63, 0x22}, {1, 5, 0x66}} {
+			data = append(data, 0xff, 0xda, 0, 8, 1, component, 0, band[0], band[1], 0)
+			data = append(data, bytes.Repeat([]byte{band[2]}, blocks/2)...)
+			if blocks%2 != 0 {
+				data = append(data, band[2]|0x0f)
+			}
+			if component == 2 {
+				ends = append(ends, len(data))
+			}
+		}
+	}
+	data = append(data, 0xff, 0xd9)
+	var damaged [][]byte
+	for _, end := range ends {
+		damaged = append(damaged, slices.Delete(bytes.Clone(data), end-8, end))
+	}
+	checkProgressiveWorkers(t, data, true, damaged...)
+}
+
 func TestProgressiveChromaPair(t *testing.T) {
 	data, err := os.ReadFile("testdata/rows-420.jpg")
 	if err != nil {
