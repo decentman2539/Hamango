@@ -272,6 +272,34 @@ func (b *renderBudget) run(ctx context.Context, key string, priority renderPrior
 	return data, err
 }
 
+// The read worker may observe queue pressure while it owns the slot.
+// Only rowThreads can release it, after the decoder has joined the worker.
+func (b *renderBudget) previewHooks(priority renderPriority, job *renderJob) previewHooks {
+	if priority != foreground || job.slots <= 1 {
+		return previewHooks{}
+	}
+	return previewHooks{
+		hasReadWorker: func() bool {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			return job.slots > 1 && b.cpu.readers.Len() == 0 && b.cpu.previews.Len() == 0
+		},
+		rowThreads: func(parallel bool) int {
+			b.mu.Lock()
+			defer b.mu.Unlock()
+			// Always yield to readers. Starting another preview cannot
+			// help if one is already stuck on memory. A returned slot
+			// stays returned across memory retries.
+			waiting := b.cpu.readers.Len() > 0 || (b.cpu.previews.Len() > 0 && b.memory.previews.Len() == 0)
+			if job.slots > 1 && (!parallel || waiting) {
+				job.slots--
+				b.cpu.release(1)
+			}
+			return int(job.slots)
+		},
+	}
+}
+
 // Requests sharing a render must also share its cacheability decision.
 func (b *renderBudget) runImage(ctx context.Context, key string, priority renderPriority, generate func(previewHooks) ([]byte, bool, error)) ([]byte, bool, error) {
 	started := time.Now()
@@ -361,31 +389,7 @@ func (b *renderBudget) runImage(ctx context.Context, key string, priority render
 		}()
 		obs.Note(ctx, obs.Elapsed("queue_ms", started))
 		if acquired {
-			var hooks previewHooks
-			if priority == foreground && job.slots > 1 {
-				// A JPEG can use an idle slot while inflating. Only
-				// renegotiate after the read worker has been joined.
-				hooks.hasReadWorker = func() bool {
-					b.mu.Lock()
-					defer b.mu.Unlock()
-					return job.slots > 1 && b.cpu.readers.Len() == 0 && b.cpu.previews.Len() == 0
-				}
-				// Prefer another waiting page over a second worker. Once
-				// returned, a slot stays returned across memory retries.
-				hooks.rowThreads = func(parallel bool) int {
-					b.mu.Lock()
-					defer b.mu.Unlock()
-					// Starting another preview cannot help if one is
-					// already stuck on memory. Always yield to readers.
-					waiting := b.cpu.readers.Len() > 0 || (b.cpu.previews.Len() > 0 && b.memory.previews.Len() == 0)
-					if job.slots > 1 && (!parallel || waiting) {
-						job.slots--
-						b.cpu.release(1)
-					}
-					return int(job.slots)
-				}
-			}
-			job.data, job.provisional, job.err = generate(hooks)
+			job.data, job.provisional, job.err = generate(b.previewHooks(priority, job))
 			if job.err != nil {
 				// Publication may be canceled after encoding. Neither the
 				// caller nor a waiter should receive a failed job's bytes.

@@ -78,8 +78,7 @@ static int probe_headers(luma_probe *p) {
             if (!r->blocks || (k && r->blocks != p->marks[0].blocks)) return 0;
             r->data = s->bytes;
             r->prefixes = &s->codes;
-            if (c->Ah) refine_prefixes(r);
-            else band_prefixes(r, s->codes.batch, c->Al ? s->codes.occupied : NULL, 0);
+            prepare_mask_table(r, c);
             p->marks[k] = (probe_mark){s->next, 0, 0, r->blocks, r->start, r->end, r->table};
             ++p->count;
         }
@@ -167,6 +166,18 @@ int mgProbeJPEG(void *ptr, size_t published) {
         p->done += probe_blocks;
     }
     return 0;
+}
+
+// mgReadPipeline joins the probe before returning. Only a complete
+// header index and committed marks may survive into the final decoder.
+static void read_with_probe(luma_probe *p, uintptr_t input) {
+    p->cursor = p->data;
+    atomic_init(&p->stop, 0);
+    size_t remaining = p->length - p->have;
+    size_t got = mgReadPipeline(input, p->data + p->have, remaining, p);
+    free(p->work);
+    if (got != remaining) jpeg_fail((j_common_ptr)p->d);
+    if (!p->indexed) memset(p->index, 0, sizeof(*p->index));
 }
 
 // The final layout and entropy lengths are known only after the read.

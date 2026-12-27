@@ -65,6 +65,10 @@ static inline void ycbcr_rgba(JSAMPROW out, const int sample[3]) {
     out[3] = 255;
 }
 
+// Keep the scan kernels in one translation unit for inlining.
+// Sequential and progressive readers share the entropy primitives.
+#include "jpeg_entropy.h"
+#include "jpeg_refine.h"
 #include "jpeg_rows.h"
 
 static void jpeg_skip(j_decompress_ptr d, long n) {
@@ -379,22 +383,7 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
             }
         }
     }
-    if (rows) {
-        if (scans->row != d->total_iMCU_rows || (!s.preview && !jpeg_finish_output(d))) return 0;
-        for (int i = 0; i < scans->created; ++i) {
-            if (scans->dc[i] || (scans->mask_scans & (1u << i))) continue;
-            ac_scan *r = scans->ac[i];
-            if (r) {
-                if (!ac_complete(r)) return 0;
-            } else if (!jpeg_finish_decompress(&scans->later[i])) return 0;
-        }
-        // jpeg_finish_decompress releases the shared JPOOL_IMAGE. Join
-        // before that call, not just before jpeg_destroy_decompress.
-        if (scans->parallel) {
-            scans->parallel = 0;
-            if (!mgJoinLuma(input, 1)) return 0;
-        }
-    }
+    if (rows && !finish_rows(d, scans, &s)) return 0;
     // The direct readers checked all scans and the final marker without
     // starting libjpeg's output pass. mgJPEG destroys its pool on return.
     if (s.scan || s.preview) return d->output_scanline == d->output_height;
