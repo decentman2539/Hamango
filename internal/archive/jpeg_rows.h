@@ -344,10 +344,13 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
         if (s->pending) s->pending->count = 0;
     }
     int detached = s->pending != NULL;
-    // At 1/8, 4:4:4 has less work to overlap than subsampled color.
-    // Keep the second slot only for large scans or a possible verifier.
-    int share_luma = d->num_components == 3 && size >= 65536 &&
-                     (!square_idct(&d->comp_info[1], 1) || size >= (1 << 20));
+    // Gray and 4:4:4 have less work to overlap than subsampled color.
+    // A synchronous gray preview can check AC while libjpeg renders DC.
+    int share_luma = size >= (1 << 20);
+    if (d->num_components == 1)
+        share_luma = share_luma && can_mask && !s->may_defer;
+    else if (!square_idct(&d->comp_info[1], 1))
+        share_luma = size >= 65536;
     int released = output_bytes && can_mask && !detached && !share_luma;
     if (released) mgJPEGSingleThread(s->input);
     JOCTET *data = s->pending ? s->pending->data :

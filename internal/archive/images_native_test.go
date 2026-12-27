@@ -1608,15 +1608,23 @@ func TestProgressiveChromaPair(t *testing.T) {
 }
 
 func TestProgressiveCoverWorkers444(t *testing.T) {
-	checkProgressiveWorkers(t, progressiveBands444(2816, 5), false)
+	checkProgressiveWorkers(t, progressiveBands(2816, 5), false)
 }
 
-// Use sides divisible by 64 so the scans end on whole bytes. Five and
-// seven scans carry full precision. Ten scans add one DC and two Y refinements.
-func progressiveBands444(side, scans int) []byte {
-	splitChroma := scans != 5
+func TestProgressiveGrayCoverWorkers(t *testing.T) {
+	// Keep each entry between 1 and 2 MiB so the sole negotiation
+	// comes from the scan group rather than a partial ZIP read.
+	t.Run("full", func(t *testing.T) { checkProgressiveWorkers(t, progressiveBands(2240, 3), false) })
+	t.Run("refined", func(t *testing.T) { checkProgressiveWorkers(t, progressiveBands(1920, 6), false) })
+}
+
+// Use sides divisible by 64 so the scans end on whole bytes.
+// Gray has three or six scans, 4:4:4 has five, seven or ten.
+// Six and ten add one DC and two Y refinements.
+func progressiveBands(side, scans int) []byte {
+	gray := scans == 3 || scans == 6
 	var dcLow, yLow byte
-	if scans == 10 {
+	if scans == 6 || scans == 10 {
 		dcLow, yLow = 1, 2
 	}
 	blocks := side * side / 64
@@ -1624,16 +1632,31 @@ func progressiveBands444(side, scans int) []byte {
 	data = append(data, bytes.Repeat([]byte{1}, 64)...)
 	data[7] = 16 // Make a single DC refinement bit visible after rounding.
 	hi, lo := byte(side>>8), byte(side)
-	data = append(data, 0xff, 0xc2, 0, 17, 8, hi, lo, hi, lo, 3, 1, 17, 0, 2, 17, 0, 3, 17, 0)
+	frame := []byte{1, 17, 0, 2, 17, 0, 3, 17, 0}
+	dc := []byte{1, 0, 2, 0, 3, 0}
+	ac := []byte{2, 3, 1}
+	lowBits := []byte{0x54, 0x69, 0x9a}
+	if gray {
+		frame, dc, ac, lowBits = frame[:3], dc[:2], ac[2:], lowBits[:1]
+	}
+	n := byte(len(ac))
+	data = append(data, 0xff, 0xc2, 0, 8+3*n, 8, hi, lo, hi, lo, n)
+	data = append(data, frame...)
 	data = append(data, 0xff, 0xc4, 0, 20, 0, 1)
 	data = append(data, make([]byte, 16)...)
-	data = append(data, 0xff, 0xda, 0, 12, 3, 1, 0, 2, 0, 3, 0, 0, 0, dcLow)
-	data = append(data, make([]byte, 3*blocks/8)...)
+	appendDC := func(bits byte) {
+		data = append(data, 0xff, 0xda, 0, 6+2*n, n)
+		data = append(data, dc...)
+		data = append(data, 0, 0, bits)
+	}
+	appendDC(dcLow)
+	data = append(data, make([]byte, int(n)*blocks/8)...)
 	// AC: 0 followed by 1 encodes +1, 10 is EOB.
 	data = append(data, 0xff, 0xc4, 0, 21, 0x10, 1, 1)
 	data = append(data, make([]byte, 14)...)
 	data = append(data, 1, 0)
-	for _, comp := range []byte{2, 3, 1} {
+	splitChroma := scans != 5
+	for _, comp := range ac {
 		end := byte(63)
 		if comp == 1 || splitChroma {
 			end = 5
@@ -1651,9 +1674,9 @@ func progressiveBands444(side, scans int) []byte {
 	}
 	data = append(data, 0xff, 0xda, 0, 8, 1, 1, 0, 6, 63, yLow)
 	data = append(data, bytes.Repeat([]byte{0x55}, blocks*58/4)...)
-	if scans == 10 {
-		data = append(data, 0xff, 0xda, 0, 12, 3, 1, 0, 2, 0, 3, 0, 0, 0, 0x10)
-		data = append(data, bytes.Repeat([]byte{0x54, 0x69, 0x9a}, blocks/8)...)
+	if dcLow != 0 {
+		appendDC(0x10)
+		data = append(data, bytes.Repeat(lowBits, blocks/8)...)
 		// EOB (10) plus 58 correction bits per block: two blocks in 15 bytes.
 		pair := [15]byte{0: 0x80, 7: 0x08}
 		for _, bits := range []byte{0x21, 0x10} {
@@ -1671,7 +1694,7 @@ func TestProgressiveCoverRead444(t *testing.T) {
 }
 
 func checkCoverRead444(t *testing.T, side, scans int) {
-	data := progressiveBands444(side, scans)
+	data := progressiveBands(side, scans)
 	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
