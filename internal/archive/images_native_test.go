@@ -1342,7 +1342,34 @@ func TestSubsampledProgressiveWorkers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkProgressiveWorkers(t, data, true)
+	// Preserve the scan headers and EOI. Either thread can be the one
+	// decoding an initial luma band when it encounters a short input.
+	var damaged [][]byte
+	for _, band := range [][2]byte{{1, 5}, {6, 63}} {
+		start := bytes.Index(data, []byte{0xff, 0xda, 0, 8, 1, 1, 0, band[0], band[1], 2})
+		if start < 0 {
+			t.Fatal("missing initial luma band")
+		}
+		n := bytes.Index(data[start:], []byte{0xff, 0xc4})
+		if n < 32 {
+			t.Fatal("short initial luma band")
+		}
+		damaged = append(damaged, slices.Delete(bytes.Clone(data), start+n-16, start+n))
+	}
+	checkProgressiveWorkers(t, data, true, damaged...)
+
+	// Exercise the range table for 1x1 luma and the intermediate
+	// rounding and saturation of the two chroma 2x2 transforms.
+	for _, id := range []byte{0, 1} {
+		start := bytes.Index(data, []byte{0xff, 0xdb, 0, 67, id})
+		if start < 0 || start+69 > len(data) {
+			t.Fatal("missing quantization table")
+		}
+		for i := start + 5; i < start+69; i++ {
+			data[i] = 255
+		}
+		checkProgressiveWorkers(t, data, true)
+	}
 }
 
 func TestProgressiveChromaPair(t *testing.T) {
@@ -1457,7 +1484,7 @@ func TestProgressiveCoverWorkers444(t *testing.T) {
 	checkProgressiveWorkers(t, data, false)
 }
 
-func checkProgressiveWorkers(t *testing.T, data []byte, preview bool) {
+func checkProgressiveWorkers(t *testing.T, data []byte, preview bool, damaged ...[]byte) {
 	t.Helper()
 	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
@@ -1480,6 +1507,7 @@ func checkProgressiveWorkers(t *testing.T, data []byte, preview bool) {
 	}
 	shortDC := slices.Delete(bytes.Clone(data), first+end-16, first+end)
 	shortAC := append(bytes.Clone(data[:len(data)-10]), 0xff, 0xd9)
+	damaged = append(damaged, shortAC, shortDC)
 	for _, slots := range []int{1, 2} {
 		calls := 0
 		var pending *JPEGCheck
@@ -1497,7 +1525,7 @@ func checkProgressiveWorkers(t *testing.T, data []byte, preview bool) {
 		if err != nil || calls != 1 || pending != nil || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) {
 			t.Fatalf("%d worker(s): negotiation %d, pending %v, error %v", slots, calls, pending != nil, err)
 		}
-		for _, bad := range [][]byte{shortAC, shortDC} {
+		for _, bad := range damaged {
 			calls = 0
 			opts.Size = uint64(len(bad))
 			if img, err := DecodeThumbnail(bytes.NewReader(bad), "jpeg", cfg, w, h, opts); calls != 1 || err == nil || img != nil || pending != nil {

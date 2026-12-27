@@ -19,6 +19,7 @@ typedef struct {
     uintptr_t input;
     int fills;
     struct sequential_scan *scan;
+    struct preview_420 *preview;
     cmsHTRANSFORM cmyk;
     JOCTET buffer[2 * jpeg_chunk];
 } jpeg_stream;
@@ -99,6 +100,9 @@ int mgJPEGDimensions(uintptr_t input, int *w, int *h) {
 
 static int read_rgba(j_decompress_ptr d, JSAMPROW row) {
     jpeg_stream *stream = (jpeg_stream *)d->src;
+#ifdef JPEG_PREVIEW_420
+    if (stream->preview) return read_420(d, stream->preview, row);
+#endif
     if (stream->scan) return sequential_rgba(d, stream->scan, row);
     if (jpeg_read_scanlines(d, &row, 1) != 1) return 0;
     if (d->out_color_space == JCS_CMYK) {
@@ -360,7 +364,7 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
         }
     }
     if (rows) {
-        if (scans->row != d->total_iMCU_rows || !jpeg_finish_output(d)) return 0;
+        if (scans->row != d->total_iMCU_rows || (!s.preview && !jpeg_finish_output(d))) return 0;
         for (int i = 0; i < scans->created; ++i) {
             if (scans->dc[i] || (scans->mask_scans & (1u << i))) continue;
             ac_scan *r = scans->ac[i];
@@ -375,9 +379,9 @@ static int read_jpeg(struct jpeg_decompress_struct *d, row_scans *scans,
             if (!mgJoinLuma(input, 1)) return 0;
         }
     }
-    // sequential_rgba consumed and checked the final marker. libjpeg's
-    // scan decoder has not run; mgJPEG destroys its pool on return.
-    if (s.scan) return d->output_scanline == d->output_height;
+    // The direct readers checked all scans and the final marker without
+    // starting libjpeg's output pass. mgJPEG destroys its pool on return.
+    if (s.scan || s.preview) return d->output_scanline == d->output_height;
     if (!jpeg_finish_decompress(d)) return 0;
     if (c) jpeg_finish_compress(c);
     return 1;
@@ -395,6 +399,9 @@ unsigned long mgJPEG(uintptr_t input, uint64_t size, uint8_t *pixels, int w, int
     int ok = read_jpeg(&d, &scans, input, size, pixels, w, h, width, height, denom, rowsOnly,
                        &cmyk, output ? &c : NULL, quality, output, &length, limit);
     if (scans.parallel) mgJoinLuma(input, 0); // early return or longjmp
+#ifdef JPEG_PREVIEW_420
+    close_luma_queue(&scans.groups[0]);
+#endif
     if (cmyk) cmsDeleteTransform(cmyk);
     if (output) {
         // Only the growing destination can have replaced the output pointer.

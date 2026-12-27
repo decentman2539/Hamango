@@ -19,48 +19,12 @@ typedef struct {
 
 // A 1x1 transform uses only DC. Its AC scans depend on one another,
 // but not on the DC coefficients or the other components. The worker
-// uses a private window and never calls libjpeg or touches its pools.
+// uses bounded windows and never calls libjpeg.
 typedef struct {
     unsigned count, initial;
     ac_scan *scans[max_row_scans-1];
+    struct luma_queue *queue;
 } mask_group;
-
-static int check_group(mask_group *job, uintptr_t input) {
-    enum { window = 2048 };
-    uint64_t positions[window];
-    uint64_t *masks = job->count > job->initial ? positions : NULL;
-    unsigned left = job->scans[0]->blocks;
-    while (left) {
-        if (!mgImageActive(input)) return 0;
-        unsigned n = left < window ? left : window;
-        if (masks) memset(masks, 0, n * sizeof(*masks));
-        // Partial refinements never use this path. check_scan guarantees
-        // disjoint initial bands followed by whole-band refinements.
-        unsigned j = 0;
-        if (job->initial >= 2) {
-            // Specialize the inner loops: a final band never writes masks.
-            if (masks) {
-                if (!band_pair(job->scans[0], job->scans[1], n, positions)) return 0;
-            } else if (!band_pair(job->scans[0], job->scans[1], n, NULL)) return 0;
-            j = 2;
-        }
-        for (; j < job->initial; ++j)
-            if (!band_blocks(job->scans[j], NULL, n, NULL, masks)) return 0;
-        while (j < job->count) {
-            ac_scan *r = job->scans[j++];
-            ac_scan *next = j+1 == job->count ? job->scans[j++] : NULL;
-            if (!refine_masks(r, next, masks, n)) return 0;
-        }
-        left -= n;
-    }
-    for (unsigned j = 0; j < job->count; ++j)
-        if (!ac_complete(job->scans[j])) return 0;
-    return 1;
-}
-
-int mgCheckLuma(void *ptr, uintptr_t input) {
-    return check_group(ptr, input);
-}
 
 typedef struct {
     struct jpeg_decompress_struct later[max_row_scans-1];
@@ -170,6 +134,55 @@ static JBLOCKARRAY access_row(j_common_ptr common, jvirt_barray_ptr plane,
     }
     if (!write && p == &s->planes[d->num_components-1]) ++s->row;
     return p->blocks;
+}
+
+#include "jpeg_420.h"
+
+static int check_group(mask_group *job, uintptr_t input) {
+    enum { window = 2048 };
+    uint64_t positions[window];
+    unsigned cap = window;
+#ifdef JPEG_PREVIEW_420
+    if (job->queue) cap = luma_window;
+#endif
+    uint64_t *masks = job->count > job->initial ? positions : NULL;
+    unsigned left = job->scans[0]->blocks;
+    while (left) {
+        if (!mgImageActive(input)) return 0;
+        unsigned n = left < cap ? left : cap;
+        if (masks && !job->queue) memset(masks, 0, n * sizeof(*masks));
+        // Partial refinements never use this path. check_scan guarantees
+        // disjoint initial bands followed by whole-band refinements.
+        unsigned j = 0;
+#ifdef JPEG_PREVIEW_420
+        if (job->queue) {
+            if (!initial_luma(job, &masks, n)) return 0;
+            j = 2;
+        } else
+#endif
+        if (job->initial >= 2) {
+            // Specialize the inner loops: a final band never writes masks.
+            if (masks) {
+                if (!band_pair(job->scans[0], job->scans[1], n, positions)) return 0;
+            } else if (!band_pair(job->scans[0], job->scans[1], n, NULL)) return 0;
+            j = 2;
+        }
+        for (; j < job->initial; ++j)
+            if (!band_blocks(job->scans[j], NULL, n, NULL, masks)) return 0;
+        while (j < job->count) {
+            ac_scan *r = job->scans[j++];
+            ac_scan *next = j+1 == job->count ? job->scans[j++] : NULL;
+            if (!refine_masks(r, next, masks, n)) return 0;
+        }
+        left -= n;
+    }
+    for (unsigned j = 0; j < job->count; ++j)
+        if (!ac_complete(job->scans[j])) return 0;
+    return 1;
+}
+
+int mgCheckLuma(void *ptr, uintptr_t input) {
+    return check_group(ptr, input);
 }
 
 // Track the last transmitted bit of each coefficient. Only complete
@@ -293,7 +306,7 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
     // At 1/8, 4:4:4 has less work to overlap than subsampled color.
     // Keep the second slot only for large scans or a possible verifier.
     int share_luma = d->num_components == 3 && size >= 65536 &&
-                     (!dc_idct(&d->comp_info[1]) || size >= (1 << 20));
+                     (!square_idct(&d->comp_info[1], 1) || size >= (1 << 20));
     int released = output_bytes && can_mask && !detached && !share_luma;
     if (released) mgJPEGSingleThread(s->input);
     JOCTET *data = s->pending ? s->pending->data :
@@ -370,7 +383,7 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
         }
         int comp = child->cur_comp_info[0]->component_index;
         int whole = d->scale_denom == 8 && !(partial & (1u << comp));
-        int masks_only = whole && dc_idct(&d->comp_info[comp]);
+        int masks_only = whole && square_idct(&d->comp_info[comp], 1);
         int refine = full_ac_refinement(child);
         // check_scan requires all bits down to zero. Without partial
         // refinements this initial scan has exactly one whole-band partner.
@@ -414,9 +427,15 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
             c->quant_table = d->quant_tbl_ptrs[id];
         }
     }
-    if (!jpeg_start_output(d, 1)) jpeg_fail((j_common_ptr)d);
+#ifdef JPEG_PREVIEW_420
+    if (output_bytes) stream->preview = prepare_420(d, s, starts[0], ends[0], share_luma);
+#endif
+    if (!stream->preview && !jpeg_start_output(d, 1)) jpeg_fail((j_common_ptr)d);
     if (output_bytes && share_luma && s->groups[0].count) {
         s->parallel = mgStartLuma(s->input, &s->groups[0]);
+#ifdef JPEG_PREVIEW_420
+        if (!s->parallel) close_luma_queue(&s->groups[0]);
+#endif
     } else if (output_bytes && !released && (!s->pending || !s->pending->count)) {
         mgJPEGSingleThread(s->input);
     }
