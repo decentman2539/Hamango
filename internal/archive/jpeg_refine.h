@@ -382,25 +382,30 @@ typedef struct {
 } refinement;
 
 static inline __attribute__((always_inline))
-int refine_step(refinement *c, uint64_t *masks, unsigned end, int keep,
+unsigned refine_lookup(refinement *c, const uint64_t *masks, unsigned end, int table_known) {
+    ac_scan *r = c->scan;
+    while (c->run && c->block < end) {
+        c->bit += __builtin_popcountll(masks[c->block++]);
+        --c->run;
+    }
+    // At the window boundary there is no symbol to read. Otherwise
+    // a zero entry falls back to the bounded single-symbol decoder.
+    if (c->block == end) return 0;
+    uint64_t old = masks[c->block];
+    if ((!table_known && !r->prefixes) || c->bit >= r->limit) return 0;
+    // Never look through an insertion at the last slot of the block.
+    unsigned flags = ((~old & (UINT64_MAX >> 1)) >> c->k) & ((1u << refine_slots)-1);
+    unsigned key = (flags << refine_bits) | (peek_bits(r, c->bit) >> (64-refine_bits));
+    return r->prefixes->refine[key];
+}
+
+static inline __attribute__((always_inline))
+int refine_step(refinement *c, uint64_t *masks, unsigned end, int keep, unsigned batch,
                 uint64_t (*skip)(uint64_t, unsigned)) {
     ac_scan *r = c->scan;
     unsigned bit = c->bit, run = c->run, x = c->block, k = c->k;
-    while (run && x < end) {
-        bit += __builtin_popcountll(masks[x++]);
-        --run;
-    }
     if (x < end) {
-        if (bit >= r->limit) return 0;
         uint64_t old = masks[x];
-        unsigned batch = 0;
-        if (r->prefixes) {
-            // An insertion in slot 63 must end this batch. Hide it
-            // only from the lookahead, never from the final slot search.
-            unsigned flags = ((~old & (UINT64_MAX >> 1)) >> k) & ((1u << refine_slots)-1);
-            unsigned key = (flags << refine_bits) | (peek_bits(r, bit) >> (64-refine_bits));
-            batch = r->prefixes->refine[key];
-        }
         unsigned rank;
         uint64_t add = 0;
         int sign = 0;
@@ -457,14 +462,27 @@ int refine_mask_row(ac_scan *a, ac_scan *b, uint64_t *masks, unsigned end,
     refinement left = {a, 0, a->bit, a->run, 1};
     refinement right = {0};
     if (b) right = (refinement){b, 0, b->bit, b->run, 1};
+    if (b && a->prefixes && b->prefixes) {
+        while (left.block < end) {
+            // Start both independent lookups before locating either
+            // insertion. Freeze the boundary before advancing the writer.
+            unsigned ready = left.block;
+            unsigned first = refine_lookup(&left, masks, end, 1);
+            unsigned second = refine_lookup(&right, masks, ready, 1);
+            if (!refine_step(&left, masks, end, 1, first, skip) ||
+                !refine_step(&right, masks, ready, 0, second, skip)) return 0;
+        }
+    }
     while (left.block < end) {
-        if (!refine_step(&left, masks, end, 1, skip)) return 0;
-        if (b && right.block < left.block && !refine_step(&right, masks, left.block, 0, skip)) return 0;
+        unsigned first = refine_lookup(&left, masks, end, 0);
+        if (!refine_step(&left, masks, end, 1, first, skip)) return 0;
     }
     if (!save_refinement(&left)) return 0;
     if (!b) return 1;
-    while (right.block < end)
-        if (!refine_step(&right, masks, end, 0, skip)) return 0;
+    while (right.block < end) {
+        unsigned second = refine_lookup(&right, masks, end, 0);
+        if (!refine_step(&right, masks, end, 0, second, skip)) return 0;
+    }
     return save_refinement(&right);
 }
 
