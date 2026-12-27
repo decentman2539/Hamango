@@ -48,15 +48,16 @@ func readEncodedImage(r io.Reader, size uint64) ([]byte, error) {
 // DecodeOptions supplies the archive entry length and the reader's admission
 // and cancellation policy. Unknown lengths use the streaming decoder.
 type DecodeOptions struct {
-	Context      context.Context
-	Size         uint64
-	Reserve      func(int64) error
-	LargeWebP    func() error            // admit a large lossless source only for a reduced preview
-	RowThreads   func(parallel bool) int // recheck idle capacity during input and before starting row workers
-	JPEGBox      bool                    // allow wider row reductions when the caller uses a two-pass box filter
-	MaxJPEGBytes uint64                  // inclusive limit for row transcoding, zero means unlimited
-	Deferred     **JPEGCheck             // optional output for first-scan previews only
-	Profile      *ColorProfile           // optional colour information for rendering
+	Context       context.Context
+	Size          uint64
+	Reserve       func(int64) error
+	LargeWebP     func() error            // admit a large lossless source only for a reduced preview
+	RowThreads    func(parallel bool) int // recheck idle capacity during input and before starting row workers
+	HasReadWorker func() bool             // check the second slot during JPEG input without releasing it
+	JPEGBox       bool                    // allow wider row reductions when the caller uses a two-pass box filter
+	MaxJPEGBytes  uint64                  // inclusive limit for row transcoding, zero means unlimited
+	Deferred      **JPEGCheck             // optional output for first-scan previews only
+	Profile       *ColorProfile           // optional colour information for rendering
 }
 
 // JPEGCheck owns the remaining independent bands of a provisional preview.

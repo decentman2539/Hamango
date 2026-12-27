@@ -363,6 +363,13 @@ func (b *renderBudget) runImage(ctx context.Context, key string, priority render
 		if acquired {
 			var hooks previewHooks
 			if priority == foreground && job.slots > 1 {
+				// A JPEG can use an idle slot while inflating. Only
+				// renegotiate after the read worker has been joined.
+				hooks.hasReadWorker = func() bool {
+					b.mu.Lock()
+					defer b.mu.Unlock()
+					return job.slots > 1 && b.cpu.readers.Len() == 0 && b.cpu.previews.Len() == 0
+				}
 				// Prefer another waiting page over a second worker. Once
 				// returned, a slot stays returned across memory retries.
 				hooks.rowThreads = func(parallel bool) int {

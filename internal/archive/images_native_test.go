@@ -22,6 +22,7 @@ import (
 	"slices"
 	"testing"
 	"testing/iotest"
+	"time"
 
 	"github.com/disintegration/imaging"
 )
@@ -1275,6 +1276,88 @@ func TestRestartRowZeroRuns(t *testing.T) {
 	}
 }
 
+type jpegScanTail struct {
+	ready <-chan struct{}
+	err   error
+}
+
+func (tail jpegScanTail) Read(p []byte) (int, error) {
+	select {
+	case <-tail.ready:
+	case <-time.After(3 * time.Second):
+		return 0, errors.New("JPEG worker never saw the first scan chunk")
+	}
+	if tail.err == context.Canceled {
+		return 0, tail.err
+	}
+	clear(p)
+	return len(p), tail.err // ZIP may return a checksum error with the last bytes.
+}
+
+func TestJPEGReadPipeline(t *testing.T) {
+	// The tail waits for the worker. The worker stays busy until stop,
+	// so further notifications must not hold up the ZIP reader.
+	const part = 512 << 10
+	first := bytes.Repeat([]byte{0xa5}, part)
+	for _, fail := range []error{nil, zip.ErrChecksum, context.Canceled} {
+		ready, stop, joined := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		dst := make([]byte, 3*part+17)
+		if fail == zip.ErrChecksum {
+			dst = dst[:2*part]
+		}
+		in := &thumbnailInput{
+			Reader: io.MultiReader(bytes.NewReader(first), io.LimitReader(jpegScanTail{ready, fail}, int64(len(dst)-part))),
+			wide:   true,
+			opts:   DecodeOptions{Size: uint64(len(dst))},
+		}
+		n := in.readPipeline(dst, func(end int) bool {
+			if end != part || !bytes.Equal(dst[:end], first) {
+				t.Errorf("published incomplete JPEG input at %d", end)
+			}
+			close(ready)
+			<-stop
+			close(joined)
+			return false
+		}, func() { close(stop) })
+		select {
+		case <-joined:
+		default:
+			t.Fatal("released JPEG scan buffer before joining its worker")
+		}
+		want := len(dst)
+		if fail == context.Canceled {
+			want = part
+		}
+		if err := in.result(n == len(dst)); n != want || !errors.Is(err, fail) {
+			t.Fatalf("read %d, %v; want %d, %v", n, err, want, fail)
+		}
+	}
+}
+
+func TestJPEGReadPipelineReclaimsWorker(t *testing.T) {
+	// Simulate a reader arriving after the first notification. The
+	// verifier is still using the published prefix when the reader queues.
+	const part = 512 << 10
+	ready, stop, joined := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	dst := make([]byte, 5<<20)
+	in := &thumbnailInput{Reader: io.MultiReader(bytes.NewReader(dst[:part]), jpegScanTail{ready, nil})}
+	in.opts.HasReadWorker = func() bool { return in.readBytes <= part }
+	n := in.readPipeline(dst, func(int) bool {
+		close(ready)
+		<-stop
+		close(joined)
+		return false
+	}, func() { close(stop) })
+	if n <= part || n > 2<<20 || in.readBytes != uint64(n) {
+		t.Fatalf("read %d bytes before yielding a busy JPEG worker", n)
+	}
+	select {
+	case <-joined:
+	default:
+		t.Fatal("reclaimed a slot still checking JPEG scans")
+	}
+}
+
 func TestProgressiveCoverYieldsDuringRead(t *testing.T) {
 	data, err := os.ReadFile("testdata/rows-420.jpg")
 	if err != nil {
@@ -1308,6 +1391,7 @@ func TestProgressiveCoverYieldsDuringRead(t *testing.T) {
 			}
 			return 1
 		}}
+		opts.HasReadWorker = func() bool { return src.Len() > len(data)-(1<<20) }
 		got, err := DecodeThumbnail(input, "jpeg", cfg, w, h, opts)
 		if !yielded {
 			t.Fatal("a waiting reader could not take the idle worker during a large ZIP read")
@@ -1326,14 +1410,39 @@ func TestProgressiveCoverYieldsDuringRead(t *testing.T) {
 	src := bytes.NewReader(data)
 	checked := false
 	opts := DecodeOptions{Size: uint64(len(data)), JPEGBox: true, RowThreads: func(parallel bool) int {
-		if parallel && src.Len() == 0 {
+		if src.Len() != 0 {
+			t.Error("renegotiated a slot before reading the whole wide cover")
+		}
+		if parallel {
 			checked = true
 		}
 		return 1
 	}}
+	opts.HasReadWorker = func() bool { return false }
 	got, err := DecodeThumbnail(src, "jpeg", cfg, 67, 59, opts)
 	if err != nil || !checked || got.Bounds().Size() != image.Pt(67, 59) {
 		t.Fatalf("wide cover did not check for a waiting reader before luma: %v", err)
+	}
+	// A slot available during input can still be reclaimed before luma.
+	opts.HasReadWorker = func() bool { return true }
+	for _, fail := range []error{nil, zip.ErrChecksum, context.Canceled} {
+		src.Reset(data)
+		checked = false
+		var input io.Reader = src
+		if fail == context.Canceled {
+			input = io.LimitReader(src, 3<<20)
+		}
+		if fail != nil {
+			input = io.MultiReader(input, iotest.ErrReader(fail))
+		}
+		img, err := DecodeThumbnail(input, "jpeg", cfg, 67, 59, opts)
+		if fail != nil {
+			if img != nil || !errors.Is(err, fail) {
+				t.Fatalf("wide cover lost %v: %v", fail, err)
+			}
+		} else if err != nil || !checked || !bytes.Equal(img.(*image.RGBA).Pix, got.(*image.RGBA).Pix) {
+			t.Fatalf("wide cover changed after sharing the read: %v", err)
+		}
 	}
 }
 

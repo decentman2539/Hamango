@@ -150,8 +150,9 @@ type thumbnailOptions struct {
 }
 
 type previewHooks struct {
-	rowThreads func(parallel bool) int
-	verify     func([]byte, *archive.JPEGCheck) error
+	rowThreads    func(parallel bool) int
+	hasReadWorker func() bool
+	verify        func([]byte, *archive.JPEGCheck) error
 }
 
 func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, priority renderPriority, thumb thumbnailOptions, window *IndexWindow, hooks previewHooks) ([]byte, error) {
@@ -248,6 +249,7 @@ func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, pri
 	data, err := b.withDecode(ctx, priority, size, memory, func(opts archive.DecodeOptions) ([]byte, error) {
 		var check *archive.JPEGCheck
 		opts.RowThreads = hooks.rowThreads
+		opts.HasReadWorker = hooks.hasReadWorker
 		if hooks.verify != nil {
 			opts.Deferred = &check
 		}

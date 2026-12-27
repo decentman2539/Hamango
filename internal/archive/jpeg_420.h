@@ -153,21 +153,25 @@ static inline int read_dc(const dc_table *t, const ac_scan *r, unsigned *bit,
     return 1;
 }
 
+// Only inspect fields already available after jpeg_calc_output_dimensions.
+static int layout_420(j_decompress_ptr d) {
+    if (d->comps_in_scan != 3 || d->scale_denom != 8 || d->data_precision != 8 ||
+        d->image_width < 1536 || d->max_h_samp_factor != 2 || d->max_v_samp_factor != 2 ||
+        d->output_width != (d->image_width+7)/8 || d->output_height != (d->image_height+7)/8) return 0;
+    for (int i = 0; i < 3; ++i) {
+        jpeg_component_info *c = &d->comp_info[i];
+        if (d->cur_comp_info[i] != c || !square_idct(c, i ? 2 : 1)) return 0;
+    }
+    return 1;
+}
+
 static preview_420 *prepare_420(j_decompress_ptr d, row_scans *s, JOCTET *start,
                                 JOCTET *end, int share_luma) {
     mask_group *y = &s->groups[0];
     int full = !d->Al && s->created == 6 && y->initial == 2 && y->count == 2;
     int paired = d->Al == 1 && s->created == 9 && y->initial == 2 && y->count == 4 &&
                  s->paired[1] && s->paired[2];
-    if ((!full && !paired) || d->comps_in_scan != 3 ||
-        d->scale_denom != 8 || d->data_precision != 8 || d->image_width < 1536 ||
-        d->max_h_samp_factor != 2 || d->max_v_samp_factor != 2 ||
-        d->blocks_in_MCU != 6 ||
-        d->output_width != (d->image_width+7)/8 || d->output_height != (d->image_height+7)/8) return NULL;
-    for (int i = 0; i < 3; ++i) {
-        jpeg_component_info *c = &d->comp_info[i];
-        if (d->cur_comp_info[i] != c || !square_idct(c, i ? 2 : 1)) return NULL;
-    }
+    if ((!full && !paired) || d->blocks_in_MCU != 6 || !layout_420(d)) return NULL;
     // Each chroma component has either two complete, disjoint bands
     // or the initial and refinement scans of a single full band.
     ac_scan *first[2] = {0}, *last[2] = {0};

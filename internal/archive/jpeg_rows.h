@@ -21,7 +21,7 @@ typedef struct {
 // but not on the DC coefficients or the other components. The worker
 // uses bounded windows and never calls libjpeg.
 typedef struct {
-    unsigned count, initial;
+    unsigned count, initial, done;
     ac_scan *scans[max_row_scans-1];
     struct luma_queue *queue;
 } mask_group;
@@ -146,7 +146,7 @@ static int check_group(mask_group *job, uintptr_t input) {
     if (job->queue) cap = luma_window;
 #endif
     uint64_t *masks = job->count > job->initial ? positions : NULL;
-    unsigned left = job->scans[0]->blocks;
+    unsigned left = job->scans[0]->blocks - job->done;
     while (left) {
         if (!mgImageActive(input)) return 0;
         unsigned n = left < cap ? left : cap;
@@ -205,45 +205,84 @@ static int check_scan(j_decompress_ptr d, int8_t bits[3][64], const JOCTET *sos)
     return 1;
 }
 
-// Only Huffman tables may change between scans. On any unfamiliar
-// marker or scan layout, return zero with the input intact for libjpeg.
-// A negative result means the entire bounded input ended inside a scan.
-static int index_scans(j_decompress_ptr d, const JOCTET *first, JOCTET *data,
-                       size_t length, JOCTET **starts, JOCTET **ends) {
+typedef struct {
+    JOCTET *starts[max_row_scans], *ends[max_row_scans], *next;
     int8_t bits[3][64];
-    memset(bits, -1, sizeof(bits));
-    if (!check_scan(d, bits, first)) return 0;
-    JOCTET *p = data, *end = data + length;
-    size_t tables = 0;
-    for (int i = 0; i < max_row_scans; ++i) {
-        starts[i] = p;
-        do {
-            p = memchr(p, 0xff, end - p);
-            if (!p || end - p < 2) return -1;
-            p += 2;
-        } while (!p[-1]); // entropy-coded FF 00
-        ends[i] = p - 2;
-        if (p[-1] == JPEG_EOI) {
+    unsigned count;
+    size_t tables;
+} row_index;
+
+// Return 0 for an unfamiliar layout, -1 for incomplete entropy data.
+// During input, stop at the requested SOS (prefix > 0) and retry split
+// markers from FF. The final pass continues through the actual EOI.
+static int index_scans(j_decompress_ptr d, const JOCTET *first, JOCTET *data,
+                       JOCTET *end, row_index *v, unsigned prefix) {
+    if (!v->count) {
+        memset(v->bits, -1, sizeof(v->bits));
+        if (!check_scan(d, v->bits, first)) return 0;
+        v->next = v->starts[v->count++] = data;
+    }
+    JOCTET *p = v->next;
+    for (;;) {
+        if (v->count != prefix) {
+            do {
+                p = memchr(p, 0xff, end - p);
+                if (!p || end - p < 2) {
+                    v->next = p ? p : end;
+                    return -1;
+                }
+                p += 2;
+            } while (!p[-1]); // entropy-coded FF 00
+            p -= 2;
+            v->next = v->ends[v->count-1] = p;
+        }
+        if (v->count == prefix || p[1] == JPEG_EOI) {
             for (int c = 0; c < d->num_components; ++c)
                 for (int k = 0; k < 64; ++k)
-                    if (bits[c][k]) return 0;
-            return i+1;
+                    if (v->bits[c][k]) return 0;
+            return v->count;
         }
-        p -= 2;
+        if (v->count == max_row_scans) return 0;
+        // Only Huffman tables may change. Commit their length with
+        // the next SOS, so a short read cannot count the tables twice.
+        size_t tables = v->tables;
         while (end - p >= 4 && p[0] == 0xff && p[1] == 0xc4) {
             int n = (p[2] << 8) + p[3];
-            if (n < 2 || end - p < n+2) return 0;
+            if (n < 2) return 0;
+            if (end - p < n+2) return prefix ? -1 : 0;
             tables += n+2;
             if (tables > max_row_tables) return 0;
             p += n+2;
         }
-        if (end - p < 5 || p[0] != 0xff || p[1] != 0xda || p[2] ||
+        if (end - p < 5 || end - p < p[3]+2) return prefix ? -1 : 0;
+        if (p[0] != 0xff || p[1] != 0xda || p[2] ||
             !p[4] || p[4] > d->num_components || p[3] != 6+2*p[4] ||
-            end - p < p[3]+2 || !check_scan(d, bits, p)) return 0;
+            !check_scan(d, v->bits, p)) return 0;
+        v->tables = tables;
         p += p[3]+2;
+        v->next = v->starts[v->count++] = p;
     }
-    return 0;
 }
+
+// Reuse the first header and all intervening DHTs, replacing the SOS
+// each time. The child owns its error boundary and consumes the header
+// synchronously. Keep the original bytes untouched until all are parsed.
+static void scan_header(j_decompress_ptr d, j_decompress_ptr child, row_index *v, int i,
+                        JOCTET *header, size_t capacity, size_t *used) {
+    size_t n = v->starts[i] - v->ends[i-1];
+    if (*used + n > capacity) jpeg_fail((j_common_ptr)child);
+    memcpy(header + *used, v->ends[i-1], n);
+    jpeg_create_decompress(child);
+    jpeg_mem_src(child, header, *used+n);
+    if (jpeg_read_header(child, TRUE) != JPEG_HEADER_OK || child->src->bytes_in_buffer ||
+        child->image_width != d->image_width || child->image_height != d->image_height ||
+        child->num_components != d->num_components) jpeg_fail((j_common_ptr)child);
+    size_t sos = 8 + 2*child->comps_in_scan;
+    if (sos > n) jpeg_fail((j_common_ptr)child);
+    *used += n - sos;
+}
+
+#include "jpeg_pipeline.h"
 
 static void start_row_scan(j_decompress_ptr d, row_scans *s) {
     d->client_data = s;
@@ -264,9 +303,6 @@ static int full_ac_refinement(j_decompress_ptr d) {
     return d->Ss == 1 && d->Se == 63 && d->Ah;
 }
 
-// The first header and tables are common to all scans. Append only the
-// intervening Huffman definitions and each scan's own SOS. libjpeg consumes
-// this scratch header synchronously, then reads the original entropy bytes.
 static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
                         uint64_t size, int64_t *cost, int64_t output_bytes) {
     // jpegBufferSize passes zero for unknown or oversized compressed inputs.
@@ -313,12 +349,32 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
         d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, length+8);
     memset(data+length, 0, 8);
     memcpy(data, d->src->next_input_byte, have);
+    row_index index = {0};
+#ifdef JPEG_PREVIEW_420
+    luma_probe probe = {0};
+    if (output_bytes && !s->may_defer && share_luma && length >= (4u << 20) &&
+        d->Al <= 1 && layout_420(d) && saturating_2x2()) {
+        probe.d = d;
+        probe.header = stream->buffer;
+        probe.first = first;
+        probe.data = probe.cursor = data;
+        probe.have = have;
+        probe.length = length;
+        probe.index = &index;
+        atomic_init(&probe.stop, 0);
+        size_t got = mgReadPipeline(s->input, data+have, length-have, &probe);
+        // No worker may still be reading the compressed input here.
+        free(probe.work);
+        if (got != length-have) jpeg_fail((j_common_ptr)d);
+        if (!probe.indexed) memset(&index, 0, sizeof(index));
+    } else
+#endif
     if (have < length && mgReadImage(s->input, data+have, length-have) != length-have)
         jpeg_fail((j_common_ptr)d);
     d->src->next_input_byte = data;
     d->src->bytes_in_buffer = length;
-    JOCTET *starts[max_row_scans], *ends[max_row_scans];
-    int count = index_scans(d, first, data, length, starts, ends);
+    int count = index_scans(d, first, data, data+length, &index, 0);
+    JOCTET **starts = index.starts, **ends = index.ends;
     if (count < 0) return -1;
     if (!count) {
         // The compressed copy stays live while the fallback decoder replays
@@ -336,23 +392,13 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
     JOCTET *header = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, capacity);
     memcpy(header, stream->buffer, used);
     for (int i = 1; i < count; ++i) {
-        size_t n = starts[i] - ends[i-1];
-        if (used + n > capacity) jpeg_fail((j_common_ptr)d);
-        memcpy(header + used, ends[i-1], n);
         j_decompress_ptr child = &s->later[s->created++];
         child->err = d->err;
-        jpeg_create_decompress(child);
-        jpeg_mem_src(child, header, used+n);
-        if (jpeg_read_header(child, TRUE) != JPEG_HEADER_OK || child->src->bytes_in_buffer ||
-            child->image_width != d->image_width || child->image_height != d->image_height ||
-            child->num_components != d->num_components) jpeg_fail((j_common_ptr)d);
-        size_t sos = 8 + 2*child->comps_in_scan;
-        if (sos > n) jpeg_fail((j_common_ptr)d);
+        scan_header(d, child, &index, i, header, capacity, &used);
         if (!full_ac_band(child)) detached = 0;
         // Partial refinements still need libjpeg's signed coefficients.
         if (child->Ss && child->Ah && !full_ac_refinement(child))
             partial |= 1u << child->cur_comp_info[0]->component_index;
-        used += n - sos;
         child->scale_num = 1;
         child->scale_denom = d->scale_denom;
         // Children consume coefficients only. Skip their upsampling and
@@ -429,6 +475,7 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
     }
 #ifdef JPEG_PREVIEW_420
     if (output_bytes) stream->preview = prepare_420(d, s, starts[0], ends[0], share_luma);
+    if (stream->preview) resume_luma(&s->groups[0], &probe);
 #endif
     if (!stream->preview && !jpeg_start_output(d, 1)) jpeg_fail((j_common_ptr)d);
     if (output_bytes && share_luma && s->groups[0].count) {

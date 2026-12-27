@@ -458,6 +458,14 @@ func TestPreviewRowWorkers(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	_, _, err := b.runImage(ctx, "first", foreground, func(hooks previewHooks) ([]byte, bool, error) {
+		if !hooks.hasReadWorker() {
+			t.Fatal("idle cover cannot use its second slot during input")
+		}
+		reader := b.cpu.readers.PushBack(renderWaiter{1, make(chan struct{})})
+		if hooks.hasReadWorker() {
+			t.Error("started JPEG verifier ahead of a waiting reader")
+		}
+		b.cpu.readers.Remove(reader)
 		if got := hooks.rowThreads(true); got != 2 {
 			t.Fatalf("idle VP8 got %d workers", got)
 		}
@@ -465,6 +473,9 @@ func TestPreviewRowWorkers(t *testing.T) {
 			ready := make(chan struct{})
 			b.cpu.previews.PushBack(renderWaiter{2, ready})
 			blocked := b.memory.previews.PushBack(renderWaiter{1, make(chan struct{})})
+			if hooks.hasReadWorker() || other.hasReadWorker() {
+				t.Error("started JPEG verifier ahead of a waiting preview")
+			}
 			if hooks.rowThreads(true) != 2 {
 				t.Error("VP8 yielded to a preview that would only wait for memory")
 			}
@@ -479,6 +490,9 @@ func TestPreviewRowWorkers(t *testing.T) {
 			}
 			_, err := b.run(ctx, "reader", readingPage, func() ([]byte, error) { return nil, nil })
 			b.cpu.release(2)
+			if hooks.hasReadWorker() || other.hasReadWorker() {
+				t.Error("JPEG retry used a returned slot")
+			}
 			if hooks.rowThreads(true) != 1 {
 				t.Error("retry used a slot that had already been returned")
 			}
