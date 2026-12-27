@@ -11,7 +11,7 @@ static const uint8_t zigzag[64] = {
 enum {
     lookup_bits = 10, band_bits = 12, band_entries = 1 << band_bits,
     narrow_bits = 10, narrow_width = 5,
-    refine_bits = 8, refine_slots = 4, refine_entries = 1 << (refine_bits + refine_slots + 1),
+    refine_bits = 9, refine_slots = 4, refine_entries = 1 << (refine_bits + refine_slots),
     band_table_min_bits = 4096*8
 };
 typedef union {
@@ -332,11 +332,9 @@ static inline uint64_t skip_slots(uint64_t vacant, unsigned n) {
     return vacant;
 }
 
-// A run counts vacancies, not slots. Index by eight input bits, four
-// vacancy flags and one bit saying the block extends past those slots.
-// That last bit permits another symbol, even if all later slots need
-// corrections. It is never recorded as an insertion: consuming it ends
-// the loop and the last target is always found in the real block.
+// A run counts vacancies, not slots. Index by nine input bits and
+// four vacancies that can be followed by another symbol in this block.
+// The last target is always found in the real block, including slot 63.
 // Each entry holds the wire length, vacancy rank or EOB run, earlier
 // insertions and an EOB flag. A zero entry requires a full lookup.
 static void refine_prefixes(ac_scan *r) {
@@ -344,9 +342,7 @@ static void refine_prefixes(ac_scan *r) {
         unsigned vacant = i >> refine_bits;
         uint64_t bits = (uint64_t)i << (64-refine_bits);
         unsigned wire = 0, used = 0, rank = 0, add = 0, batch = 0;
-        // After an insertion, require proof that the block has not
-        // ended before taking another symbol (including an EOB).
-        while (used < refine_bits && (!used || vacant)) {
+        while (used < refine_bits) {
             unsigned entry = huffman_code(r, bits << used);
             unsigned len = entry >> 8, size = entry & 15, zeros = (entry >> 4) & 15;
             if (!len || used + len > refine_bits || size > 1) break;
@@ -359,7 +355,7 @@ static void refine_prefixes(ac_scan *r) {
                 break;
             }
             // Each preceding insertion consumed a vacancy too. At most
-            // four prior vacancies plus fifteen zeros, and nine wire bits
+            // four prior vacancies plus fifteen zeros, and ten wire bits
             // including the final sign (which can lie past the prefix).
             wire += len + 1;
             rank += zeros;
@@ -399,8 +395,9 @@ int refine_step(refinement *c, uint64_t *masks, unsigned end, int keep,
         uint64_t old = masks[x];
         unsigned batch = 0;
         if (r->prefixes) {
-            unsigned flags = (~old >> k) & ((1u << refine_slots)-1);
-            flags |= (k < 64-refine_slots) << refine_slots;
+            // An insertion in slot 63 must end this batch. Hide it
+            // only from the lookahead, never from the final slot search.
+            unsigned flags = ((~old & (UINT64_MAX >> 1)) >> k) & ((1u << refine_slots)-1);
             unsigned key = (flags << refine_bits) | (peek_bits(r, bit) >> (64-refine_bits));
             batch = r->prefixes->refine[key];
         }
