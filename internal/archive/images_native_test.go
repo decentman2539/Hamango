@@ -1608,20 +1608,26 @@ func TestProgressiveChromaPair(t *testing.T) {
 }
 
 func TestProgressiveCoverWorkers444(t *testing.T) {
-	checkProgressiveWorkers(t, progressiveBands444(2816, false), false)
+	checkProgressiveWorkers(t, progressiveBands444(2816, 5), false)
 }
 
-// Full-precision DC, two independent Y bands and one or two per chroma
-// component. Use sides divisible by 64 so the scans end on whole bytes.
-func progressiveBands444(side int, splitChroma bool) []byte {
+// Use sides divisible by 64 so the scans end on whole bytes. Five and
+// seven scans carry full precision. Ten scans add one DC and two Y refinements.
+func progressiveBands444(side, scans int) []byte {
+	splitChroma := scans != 5
+	var dcLow, yLow byte
+	if scans == 10 {
+		dcLow, yLow = 1, 2
+	}
 	blocks := side * side / 64
 	data := []byte{0xff, 0xd8, 0xff, 0xdb, 0, 67, 0}
 	data = append(data, bytes.Repeat([]byte{1}, 64)...)
+	data[7] = 16 // Make a single DC refinement bit visible after rounding.
 	hi, lo := byte(side>>8), byte(side)
 	data = append(data, 0xff, 0xc2, 0, 17, 8, hi, lo, hi, lo, 3, 1, 17, 0, 2, 17, 0, 3, 17, 0)
 	data = append(data, 0xff, 0xc4, 0, 20, 0, 1)
 	data = append(data, make([]byte, 16)...)
-	data = append(data, 0xff, 0xda, 0, 12, 3, 1, 0, 2, 0, 3, 0, 0, 0, 0)
+	data = append(data, 0xff, 0xda, 0, 12, 3, 1, 0, 2, 0, 3, 0, 0, 0, dcLow)
 	data = append(data, make([]byte, 3*blocks/8)...)
 	// AC: 0 followed by 1 encodes +1, 10 is EOB.
 	data = append(data, 0xff, 0xc4, 0, 21, 0x10, 1, 1)
@@ -1632,23 +1638,40 @@ func progressiveBands444(side int, splitChroma bool) []byte {
 		if comp == 1 || splitChroma {
 			end = 5
 		}
-		data = append(data, 0xff, 0xda, 0, 8, 1, comp, 0, 1, end, 0)
+		var low byte
+		if comp == 1 {
+			low = yLow
+		}
+		data = append(data, 0xff, 0xda, 0, 8, 1, comp, 0, 1, end, low)
 		data = append(data, bytes.Repeat([]byte{0xaa}, blocks/4)...)
 		if comp != 1 && splitChroma {
 			data = append(data, 0xff, 0xda, 0, 8, 1, comp, 0, 6, 63, 0)
 			data = append(data, bytes.Repeat([]byte{0xaa}, blocks/4)...)
 		}
 	}
-	data = append(data, 0xff, 0xda, 0, 8, 1, 1, 0, 6, 63, 0)
+	data = append(data, 0xff, 0xda, 0, 8, 1, 1, 0, 6, 63, yLow)
 	data = append(data, bytes.Repeat([]byte{0x55}, blocks*58/4)...)
+	if scans == 10 {
+		data = append(data, 0xff, 0xda, 0, 12, 3, 1, 0, 2, 0, 3, 0, 0, 0, 0x10)
+		data = append(data, bytes.Repeat([]byte{0x54, 0x69, 0x9a}, blocks/8)...)
+		// EOB (10) plus 58 correction bits per block: two blocks in 15 bytes.
+		pair := [15]byte{0: 0x80, 7: 0x08}
+		for _, bits := range []byte{0x21, 0x10} {
+			data = append(data, 0xff, 0xda, 0, 8, 1, 1, 0, 1, 63, bits)
+			data = append(data, bytes.Repeat(pair[:], blocks/2)...)
+		}
+	}
 	return append(data, 0xff, 0xd9)
 }
 
 func TestProgressiveCoverRead444(t *testing.T) {
-	// The seven-scan image ends in more than 4 MiB of Y data. Even
-	// after a successful prefix, a short final scan must fail.
-	const side = 4352
-	data := progressiveBands444(side, true)
+	// Exercise the input pipeline before checking the remaining entropy.
+	t.Run("full", func(t *testing.T) { checkCoverRead444(t, 4352, 7) })
+	t.Run("refined", func(t *testing.T) { checkCoverRead444(t, 3072, 10) })
+}
+
+func checkCoverRead444(t *testing.T, side, scans int) {
+	data := progressiveBands444(side, scans)
 	cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		t.Fatal(err)
@@ -1660,20 +1683,45 @@ func TestProgressiveCoverRead444(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bad := slices.Delete(bytes.Clone(data), len(data)-18, len(data)-2)
+	ends := []int{len(data) - 2}
+	if scans == 10 {
+		for _, bits := range []byte{0x21, 0x10} {
+			ends = append(ends, bytes.Index(data, []byte{0xff, 0xda, 0, 8, 1, 1, 0, 1, 63, bits}))
+		}
+	}
+	dcEnd := bytes.LastIndex(data, []byte{0xff, 0xc4})
+	shortDC := slices.Delete(bytes.Clone(data), dcEnd-1, dcEnd)
+	extraDC := slices.Insert(bytes.Clone(data), dcEnd, 0)
 	for _, slots := range []int{1, 2} {
+		shared := false
 		opts := DecodeOptions{
-			Size:          uint64(len(data)),
-			HasReadWorker: func() bool { return true },
-			RowThreads:    func(bool) int { return slots },
+			Size: uint64(len(data)),
+			HasReadWorker: func() bool {
+				shared = true
+				return true
+			},
+			RowThreads: func(bool) int { return slots },
 		}
 		got, err := decode(data, opts)
 		if err != nil || !bytes.Equal(got.(*image.RGBA).Pix, want.(*image.RGBA).Pix) {
 			t.Fatalf("%d worker(s) after input: inconsistent cover, error %v", slots, err)
 		}
-		opts.Size = uint64(len(bad))
-		if img, err := decode(bad, opts); err == nil || img != nil {
-			t.Fatalf("%d worker(s) after input: accepted truncated Y scan", slots)
+		for _, end := range ends {
+			bad := slices.Delete(bytes.Clone(data), end-1, end)
+			opts.Size = uint64(len(bad))
+			if img, err := decode(bad, opts); err == nil || img != nil {
+				t.Fatalf("%d worker(s): accepted short scan at byte %d", slots, end)
+			}
+		}
+		// Builds with the input pipeline decode the interleaved DC
+		// directly. libjpeg alone can discard whole bytes before a DHT.
+		if shared {
+			for _, b := range [][]byte{shortDC, extraDC} {
+				opts.Size = uint64(len(b))
+				if img, err := decode(b, opts); err == nil || img != nil {
+					t.Errorf("%d worker(s): accepted DC scan length change %+d", slots, len(b)-len(data))
+				}
+			}
 		}
 	}
 }

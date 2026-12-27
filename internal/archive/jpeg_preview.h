@@ -1,9 +1,8 @@
-// For 1:8 RGBA output from common 4:2:0 progressions, one MCU
-// gives four pixels. Read its six DC values together, and keep the
-// signed AC coefficients only for the two 2x2 chroma transforms.
+// At 1:8, reconstruct one RGBA pixel per 4:4:4 MCU or four per
+// 4:2:0 MCU. Only the two 2x2 chroma transforms need signed AC.
 #if defined(__linux__) && defined(__x86_64__) && defined(WITH_SIMD) && BITS_IN_JSAMPLE == 8 && \
     LIBJPEG_TURBO_VERSION_NUMBER >= 2001005 && LIBJPEG_TURBO_VERSION_NUMBER < 3003000
-#define JPEG_PREVIEW_420
+#define JPEG_ROW_PREVIEW
 #include <pthread.h>
 
 enum { luma_window = 1536, dc_bits = 11 };
@@ -20,14 +19,14 @@ typedef struct {
     uint16_t prefix[1 << dc_bits];
 } dc_table;
 
-typedef struct preview_420 {
+typedef struct row_preview {
     dc_table *dc[3];
     unsigned predictor[3];
     ac_scan *first[2], *last[2];
     const JOCTET *low;
     JSAMPROW odd;
     luma_queue queue;
-} preview_420;
+} row_preview;
 
 static void close_luma_queue(mask_group *job) {
     if (job->queue) pthread_mutex_destroy(&job->queue->lock);
@@ -165,8 +164,43 @@ static int layout_420(j_decompress_ptr d) {
     return 1;
 }
 
-static preview_420 *prepare_420(j_decompress_ptr d, row_scans *s, JOCTET *start,
-                                JOCTET *end, int share_luma) {
+// Commit to direct output only after checking the entire layout. From
+// here the first DC scan no longer has its original FF stuffing.
+static row_preview *preview_dc(j_decompress_ptr d, JOCTET *start, JOCTET *end, const JOCTET *low) {
+    row_preview *p = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, sizeof(*p));
+    memset(p, 0, sizeof(*p));
+    p->low = low;
+    for (int i = 0; i < 3; ++i) {
+        int id = d->comp_info[i].dc_tbl_no;
+        for (int j = 0; j < i; ++j)
+            if (id == d->comp_info[j].dc_tbl_no) p->dc[i] = p->dc[j];
+        if (!p->dc[i]) p->dc[i] = prepare_dc(d, id);
+    }
+    ac_scan *r = p->dc[0]->codes;
+    r->data = start;
+    r->limit = unstuff_bits(start, end-start);
+    return p;
+}
+
+// All three components use a 1x1 IDCT. The only scan allowed outside
+// the independent AC groups is one interleaved bit per DC coefficient.
+static row_preview *prepare_444(j_decompress_ptr d, row_scans *s, JOCTET *start, JOCTET *end) {
+    if (s->may_defer || d->comps_in_scan != 3 || d->data_precision != 8 ||
+        d->image_width < 1536 || d->Al > 1 || d->blocks_in_MCU != 3 ||
+        d->MCUs_per_row != d->output_width || d->total_iMCU_rows != d->output_height) return NULL;
+    for (int i = 0; i < 3; ++i)
+        if (d->cur_comp_info[i] != &d->comp_info[i] || !s->groups[i].count) return NULL;
+    const JOCTET *low = NULL;
+    for (int i = 0; i < s->created; ++i) {
+        if (s->mask_scans & (1u << i)) continue;
+        if (low || !s->dc[i]) return NULL;
+        low = s->dc[i];
+    }
+    if (d->Al != (low != NULL)) return NULL;
+    return preview_dc(d, start, end, low);
+}
+
+static row_preview *prepare_420(j_decompress_ptr d, row_scans *s, JOCTET *start, JOCTET *end) {
     mask_group *y = &s->groups[0];
     int full = !d->Al && s->created == 6 && y->initial == 2 && y->count == 2;
     int paired = d->Al == 1 && s->created == 9 && y->initial == 2 && y->count == 4 &&
@@ -187,35 +221,32 @@ static preview_420 *prepare_420(j_decompress_ptr d, row_scans *s, JOCTET *start,
     }
     if (paired != (low != NULL) || !last[0] || !last[1] || !saturating_2x2()) return NULL;
 
-    preview_420 *p = d->mem->alloc_large((j_common_ptr)d, JPOOL_IMAGE, sizeof(*p));
-    memset(p, 0, sizeof(*p));
-    p->low = low;
+    row_preview *p = preview_dc(d, start, end, low);
     memcpy(p->first, first, sizeof(first));
     memcpy(p->last, last, sizeof(last));
-    for (int i = 0; i < 3; ++i) {
-        int id = d->comp_info[i].dc_tbl_no;
-        for (int j = 0; j < i; ++j)
-            if (id == d->comp_info[j].dc_tbl_no) p->dc[i] = p->dc[j];
-        if (!p->dc[i]) p->dc[i] = prepare_dc(d, id);
-    }
-    ac_scan *r = p->dc[0]->codes;
-    r->data = start;
-    r->limit = unstuff_bits(start, end-start);
 
     // Two 128-byte Y blocks per MCU in each row. The first row needs
     // only 8 bytes of DC values and at most 8 bytes of odd-row pixels
-    // per MCU. Use the spare second row for the two luma windows.
+    // per MCU.
     row_plane *plane = &s->planes[0];
     p->odd = (JSAMPROW)plane->blocks[0] + d->MCUs_per_row * 4 * sizeof(JCOEF);
-    void *storage = plane->blocks[1];
-    if (paired && share_luma && y->scans[0]->blocks >= 32768 &&
+    return p;
+}
+
+// The single-row kernel needs no coefficient storage, the double-row
+// kernel only its first row. Borrow one unused row until the final join.
+static void share_initial_luma(row_preview *p, row_scans *s) {
+    mask_group *y = &s->groups[0];
+    if (!p->low || s->created != 9 || y->initial != 2 || y->count != 4) return;
+    row_plane *plane = &s->planes[0];
+    void *storage = plane->blocks[p->odd ? 1 : 0];
+    if (y->scans[0]->blocks >= 32768 &&
         plane->width * sizeof(JBLOCK) >= 2 * luma_window * sizeof(uint64_t) &&
         (uintptr_t)storage % _Alignof(uint64_t) == 0 && !pthread_mutex_init(&p->queue.lock, NULL)) {
         p->queue.buffers[0] = storage;
         p->queue.buffers[1] = p->queue.buffers[0] + luma_window;
         y->queue = &p->queue;
     }
-    return p;
 }
 
 // Keep Cb and Cr in separate 128-bit lanes throughout the 2x2 IDCT.
@@ -290,8 +321,43 @@ static inline JCOEF *luma_dc(JBLOCKROW y, unsigned x) {
     return y[x/16] + 4*(x%16);
 }
 
+static inline int finish_dc_row(j_decompress_ptr d, row_scans *s, ac_scan *r, unsigned bit) {
+    r->bit = bit;
+    return bit <= r->limit && (s->row+1 != d->total_iMCU_rows || ac_complete(r));
+}
+
+static int read_444(j_decompress_ptr d, row_preview *p, JSAMPROW dst) {
+    row_scans *s = d->client_data;
+    if (s->row % 16 == 0 && !mgImageActive(s->input)) return 0;
+    ac_scan *r = p->dc[0]->codes;
+    unsigned bit = r->bit, shift = p->low != NULL;
+    unsigned width = d->MCUs_per_row, index = s->row * width * 3;
+    int scale[3];
+    for (int i = 0; i < 3; ++i) scale[i] = d->comp_info[i].quant_table->quantval[0];
+    for (unsigned x = 0; x < width; ++x, index += 3) {
+        unsigned low = dc_low(p->low, index, 3);
+        int sample[3];
+#pragma GCC unroll 3
+        for (unsigned i = 0; i < 3; ++i) {
+            JCOEF dc;
+            if (!read_dc(p->dc[i], r, &bit, &p->predictor[i], low >> (2-i), shift, &dc)) return 0;
+            // Like rgba_2x2, fold the rounded value into the ten-bit
+            // range table before clipping, even with 16-bit quantizers.
+            int value = (dc * scale[i] + 4096 + 4) >> 3;
+            sample[i] = clamp_sample((value & 1023) - 384);
+        }
+        ycbcr_rgba(dst + 4*x, sample);
+    }
+    if (!finish_dc_row(d, s, r, bit)) return 0;
+    mask_group *job = &s->groups[0];
+    if (s->parallel && job->queue && !initial_luma(job, NULL, (s->row+1) * width)) return 0;
+    ++s->row;
+    ++d->output_scanline;
+    return 1;
+}
+
 __attribute__((target("avx2")))
-static int read_420(j_decompress_ptr d, preview_420 *p, JSAMPROW dst) {
+static int read_420(j_decompress_ptr d, row_preview *p, JSAMPROW dst) {
     if (d->output_scanline++ & 1) {
         memcpy(dst, p->odd, 4*d->output_width);
         return 1;
@@ -309,11 +375,7 @@ static int read_420(j_decompress_ptr d, preview_420 *p, JSAMPROW dst) {
     unsigned index = s->row * width * 6;
     for (unsigned x = 0; x < width; ++x, index += 6) {
         // Interleaved lowest bits include dummy blocks at both edges.
-        unsigned low = 0;
-        if (shift) {
-            const JOCTET *lo = p->low + index/8;
-            low = (((unsigned)lo[0] << 8) | lo[1]) >> (10 - (index & 7));
-        }
+        unsigned low = dc_low(p->low, index, 6);
         JCOEF *dc = luma_dc(y, x);
 #pragma GCC unroll 4
         for (unsigned j = 0; j < 4; ++j)
@@ -321,8 +383,7 @@ static int read_420(j_decompress_ptr d, preview_420 *p, JSAMPROW dst) {
         if (!read_dc(p->dc[1], r, &bit, &p->predictor[1], low >> 1, shift, cb[x]) ||
             !read_dc(p->dc[2], r, &bit, &p->predictor[2], low, shift, cr[x])) return 0;
     }
-    r->bit = bit;
-    if (bit > r->limit || (s->row+1 == d->total_iMCU_rows && !ac_complete(r))) return 0;
+    if (!finish_dc_row(d, s, r, bit)) return 0;
 
     mask_group *job = &s->groups[0];
     unsigned limit = s->row * 2 * d->comp_info[0].width_in_blocks;

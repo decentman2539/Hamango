@@ -19,7 +19,7 @@ typedef struct {
     uintptr_t input;
     int fills;
     struct sequential_scan *scan;
-    struct preview_420 *preview;
+    struct row_preview *preview;
     cmsHTRANSFORM cmyk;
     JOCTET buffer[2 * jpeg_chunk];
 } jpeg_stream;
@@ -50,6 +50,19 @@ static boolean jpeg_fill(j_decompress_ptr d) {
     if (!s->src.bytes_in_buffer) jpeg_fail((j_common_ptr)d);
     s->src.next_input_byte = dst;
     return TRUE;
+}
+
+static inline int clamp_sample(int x) {
+    return x < 0 ? 0 : (x > 255 ? 255 : x);
+}
+
+// Match libjpeg's fixed-point YCbCr rounding after the 1x1 IDCT.
+static inline void ycbcr_rgba(JSAMPROW out, const int sample[3]) {
+    int y = sample[0], cb = sample[1]-128, cr = sample[2]-128;
+    out[0] = clamp_sample(y + ((91881*cr + 32768) >> 16));
+    out[1] = clamp_sample(y + ((-22554*cb - 46802*cr + 32768) >> 16));
+    out[2] = clamp_sample(y + ((116130*cb + 32768) >> 16));
+    out[3] = 255;
 }
 
 #include "jpeg_rows.h"
@@ -100,8 +113,11 @@ int mgJPEGDimensions(uintptr_t input, int *w, int *h) {
 
 static int read_rgba(j_decompress_ptr d, JSAMPROW row) {
     jpeg_stream *stream = (jpeg_stream *)d->src;
-#ifdef JPEG_PREVIEW_420
-    if (stream->preview) return read_420(d, stream->preview, row);
+#ifdef JPEG_ROW_PREVIEW
+    if (stream->preview) {
+        row_preview *p = stream->preview;
+        return p->odd ? read_420(d, p, row) : read_444(d, p, row);
+    }
 #endif
     if (stream->scan) return sequential_rgba(d, stream->scan, row);
     if (jpeg_read_scanlines(d, &row, 1) != 1) return 0;
@@ -399,7 +415,7 @@ unsigned long mgJPEG(uintptr_t input, uint64_t size, uint8_t *pixels, int w, int
     int ok = read_jpeg(&d, &scans, input, size, pixels, w, h, width, height, denom, rowsOnly,
                        &cmyk, output ? &c : NULL, quality, output, &length, limit);
     if (scans.parallel) mgJoinLuma(input, 0); // early return or longjmp
-#ifdef JPEG_PREVIEW_420
+#ifdef JPEG_ROW_PREVIEW
     close_luma_queue(&scans.groups[0]);
 #endif
     if (cmyk) cmsDeleteTransform(cmyk);

@@ -1,7 +1,7 @@
 // Check complete windows of Y AC while the reader is still inflating
 // the last scan. Only the reader writes the compressed buffer, and only
 // the prefix it has published is visible to this worker.
-#ifdef JPEG_PREVIEW_420
+#ifdef JPEG_ROW_PREVIEW
 #include <stdatomic.h>
 
 enum { probe_bytes = 32768, probe_blocks = 512 };

@@ -141,10 +141,6 @@ static inline int skip_sequential_ac(const ac_scan *r, const ac_scan *row, unsig
     return k <= 64 && bit <= row->limit;
 }
 
-static inline int clamp_sample(int x) {
-    return x < 0 ? 0 : (x > 255 ? 255 : x);
-}
-
 static int sequential_rgba(j_decompress_ptr d, sequential_scan *s, JSAMPROW out) {
     jpeg_stream *stream = (jpeg_stream *)d->src;
     if (d->output_scanline % 16 == 0 && !mgImageActive(stream->input)) return 0;
@@ -193,12 +189,8 @@ static int sequential_rgba(j_decompress_ptr d, sequential_scan *s, JSAMPROW out)
             out += 4;
             continue;
         }
-        // Match libjpeg's fixed-point YCbCr rounding after the 1x1 IDCT.
-        int y = sample[0], cb = sample[1]-128, cr = sample[2]-128;
-        *out++ = clamp_sample(y + ((91881*cr + 32768) >> 16));
-        *out++ = clamp_sample(y + ((-22554*cb - 46802*cr + 32768) >> 16));
-        *out++ = clamp_sample(y + ((116130*cb + 32768) >> 16));
-        *out++ = 255;
+        ycbcr_rgba(out, sample);
+        out += 4;
     }
     if (++d->output_scanline == d->output_height) {
         int marker = end_segment(d, s);

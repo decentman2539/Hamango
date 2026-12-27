@@ -77,15 +77,20 @@ static int interleaved_dc(j_decompress_ptr d) {
     return 1;
 }
 
+// At most six bits, with the shared input padded past its end.
+static inline unsigned dc_low(const JOCTET *data, unsigned bit, unsigned count) {
+    if (!data) return 0;
+    const JOCTET *lo = data + bit/8;
+    return (((unsigned)lo[0] << 8) | lo[1]) >> (16 - count - (bit & 7));
+}
+
 static void refine_dc(const JOCTET *data, row_plane *p, unsigned row, j_decompress_ptr scan) {
     unsigned h = scan->max_h_samp_factor, v = scan->max_v_samp_factor;
     unsigned low = scan->Al;
     unsigned width = p[1].width, count = h*v + 2;
     unsigned bit = row * width * count;
     for (unsigned x = 0; x < width; ++x) {
-        // At most six bits, with the shared input padded past its end.
-        unsigned word = ((unsigned)data[bit/8] << 8) | data[bit/8+1];
-        unsigned bits = word >> (16 - count - (bit & 7));
+        unsigned bits = dc_low(data, bit, count);
         bit += count;
         unsigned k = count;
         for (unsigned y = 0; y < v; ++y)
@@ -136,13 +141,13 @@ static JBLOCKARRAY access_row(j_common_ptr common, jvirt_barray_ptr plane,
     return p->blocks;
 }
 
-#include "jpeg_420.h"
+#include "jpeg_preview.h"
 
 static int check_group(mask_group *job, uintptr_t input) {
     enum { window = 2048 };
     uint64_t positions[window];
     unsigned cap = window;
-#ifdef JPEG_PREVIEW_420
+#ifdef JPEG_ROW_PREVIEW
     if (job->queue) cap = luma_window;
 #endif
     uint64_t *masks = job->count > job->initial ? positions : NULL;
@@ -154,7 +159,7 @@ static int check_group(mask_group *job, uintptr_t input) {
         // Partial refinements never use this path. check_scan guarantees
         // disjoint initial bands followed by whole-band refinements.
         unsigned j = 0;
-#ifdef JPEG_PREVIEW_420
+#ifdef JPEG_ROW_PREVIEW
         if (job->queue) {
             if (!initial_luma(job, &masks, n)) return 0;
             j = 2;
@@ -350,11 +355,12 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
     memset(data+length, 0, 8);
     memcpy(data, d->src->next_input_byte, have);
     row_index index = {0};
-#ifdef JPEG_PREVIEW_420
+#ifdef JPEG_ROW_PREVIEW
     luma_probe probe = {0};
+    int large = length >= (4u << 20);
     // With 1x1 transforms on all three components the Y masks can be
     // resumed independently of the 4:2:0 reconstruction kernel.
-    if (output_bytes && !s->may_defer && share_luma && length >= (4u << 20) &&
+    if (output_bytes && !s->may_defer && share_luma && large &&
         d->Al <= 1 && ((can_mask && d->comps_in_scan == 3) ||
                        (layout_420(d) && saturating_2x2()))) {
         probe.d = d;
@@ -476,14 +482,19 @@ static int prepare_rows(j_decompress_ptr d, row_scans *s, jpeg_stream *stream,
             c->quant_table = d->quant_tbl_ptrs[id];
         }
     }
-#ifdef JPEG_PREVIEW_420
-    if (output_bytes) stream->preview = prepare_420(d, s, starts[0], ends[0], share_luma);
+#ifdef JPEG_ROW_PREVIEW
+    if (output_bytes) {
+        stream->preview = can_mask ? prepare_444(d, s, starts[0], ends[0])
+                                   : prepare_420(d, s, starts[0], ends[0]);
+        if (stream->preview && share_luma && (!can_mask || large))
+            share_initial_luma(stream->preview, s);
+    }
     if (stream->preview || can_mask) resume_luma(&s->groups[0], &probe);
 #endif
     if (!stream->preview && !jpeg_start_output(d, 1)) jpeg_fail((j_common_ptr)d);
     if (output_bytes && share_luma && s->groups[0].count) {
         s->parallel = mgStartLuma(s->input, &s->groups[0]);
-#ifdef JPEG_PREVIEW_420
+#ifdef JPEG_ROW_PREVIEW
         if (!s->parallel) close_luma_queue(&s->groups[0]);
 #endif
     } else if (output_bytes && !released && (!s->pending || !s->pending->count)) {
