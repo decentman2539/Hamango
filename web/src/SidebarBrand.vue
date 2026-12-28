@@ -221,7 +221,7 @@ onUnmounted(() => {
         </template>
         <template v-else>
           <span v-if="error" role="alert">{{error}}</span>
-          <span v-else>请先备份主库。{{result.mode === 'source' ? '拉取源码并构建' : '拉取镜像'}}后将重启服务。</span>
+          <span v-else>{{result.mode === 'source' ? '拉取源码并构建' : '拉取镜像'}}后将重启服务。</span>
           <ConfirmButton class="primary" confirm="确认更新并重启" @confirm="start">更新至 {{result.latest}}</ConfirmButton>
         </template>
       </footer>
