@@ -155,7 +155,8 @@ func pathParam(path, name string) parameter {
 }
 
 var queryDescriptions = map[string]string{
-	"refresh":     "1 立即重新检查正式版，不传使用缓存。不可重复",
+	"refresh":     "1 立即重新检查正式版，不传使用缓存。不可重复或与 progress 同时传入",
+	"progress":    "1 只查询本地更新状态，不访问 GitHub。不可重复或与 refresh 同时传入",
 	"exact":       "true 固定原页，选第 1 页时不裁切、不自动顺延。默认 false",
 	"fileVersion": "可传卷册详情返回的文件版本，已变化则返回 409",
 	"pages":       "用逗号分隔 1～64 个严格递增的原文件页码，从 1 开始，不可重复或越界。省略则返回全卷",
@@ -182,6 +183,8 @@ func queryParam(token string) parameter {
 	name, repeated := strings.CutSuffix(raw, "[]")
 	schema := object{"type": "string"}
 	switch name {
+	case "refresh", "progress":
+		schema["enum"] = []string{"1"}
 	case "keyId", "jobId", "before", "from", "until":
 		schema = object{"type": "integer", "format": "int64", "minimum": 1}
 	case "window":

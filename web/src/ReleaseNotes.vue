@@ -2,7 +2,7 @@
 import {computed} from 'vue'
 import {ExternalLink} from '@lucide/vue'
 
-const props = defineProps<{releases:{version:string; notes:string}[]; project:string}>()
+const props = defineProps<{releases:{version:string; notes:string}[]; project:string; current?:string}>()
 
 // Release text is remote input. Recognize our headings and lists without rendering HTML.
 function groups(notes:string) {
@@ -30,7 +30,8 @@ const history = computed(() => props.releases.map(r => ({version:r.version, sect
         <h3><a :href="project+'/releases/tag/v'+release.version" target="_blank" rel="noopener noreferrer">
           {{release.version}}<ExternalLink :size="13" aria-label="在 GitHub 查看"/>
         </a></h3>
-        <span v-if="!index">最新版</span>
+        <span v-if="release.version===current">当前版本</span>
+        <span v-else-if="!index && !current">最新版</span>
       </div>
       <template v-for="(group,i) in release.sections" :key="i">
         <h4 v-if="group.title">{{group.title}}</h4>

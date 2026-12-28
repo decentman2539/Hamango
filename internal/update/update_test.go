@@ -1,15 +1,18 @@
 package update
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 func TestOfficialRelease(t *testing.T) {
@@ -89,7 +92,7 @@ func TestCacheAndRecheckBeforeStarting(t *testing.T) {
 		fmt.Fprintf(w, `[{"tag_name":%q}]`, tag.Load())
 	}))
 	defer server.Close()
-	t.Setenv("HAMANGO_UPDATE_MODE", "")
+	t.Setenv("HAMANGO_UPDATE_DIR", "")
 	s := New()
 	s.endpoint = server.URL
 	s.status.Current = "1.6.9"
@@ -111,121 +114,86 @@ func TestCacheAndRecheckBeforeStarting(t *testing.T) {
 	if err := s.Start(ctx, "1.6.10"); !errors.Is(err, ErrDisabled) {
 		t.Fatal("manual mode", err)
 	}
-	entered := make(chan string, 2)
-	release := make(chan struct{})
-	s.apply = func(ctx context.Context, v string) error {
-		entered <- v
-		<-release
-		return errors.New("build failed")
-	}
-	tag.Store("v1.6.11")
-	if err := s.Start(ctx, "1.6.10"); !errors.Is(err, ErrConflict) {
-		t.Fatal("stale confirmation", err)
-	}
-	if err := s.Start(ctx, "1.6.11"); err != nil {
+	dir := t.TempDir()
+	t.Setenv("HAMANGO_UPDATE_DIR", dir)
+	listener, err := net.Listen("unix", filepath.Join(dir, "guard.sock"))
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got := <-entered; got != "1.6.11" {
-		t.Fatal("wrong tag", got)
-	}
-	if err := s.Start(ctx, "1.6.11"); !errors.Is(err, ErrConflict) {
-		t.Fatal("double start", err)
-	}
-	close(release)
-	deadline := time.Now().Add(time.Second)
-	for {
-		got, err := s.Check(ctx, false)
+	defer listener.Close()
+	write := func(state string) {
+		err := os.WriteFile(filepath.Join(dir, "status.json"), []byte(fmt.Sprintf(`{"state":%q,"mode":"source","target":"1.6.11","job":"test"}`, state)), 0600)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got.State == "failed" {
-			break
+	}
+	write("idle")
+	s = New()
+	s.endpoint = server.URL
+	s.status.Current = "1.6.9"
+	tag.Store("v1.6.11")
+	if err := s.Start(ctx, "1.6.10"); !errors.Is(err, ErrConflict) {
+		t.Fatal("stale target", err)
+	}
+	got := make(chan string, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("lost failure", got)
-		}
-		time.Sleep(time.Millisecond)
+		defer conn.Close()
+		v, _ := bufio.NewReader(conn).ReadString('\n')
+		got <- v
+		fmt.Fprintln(conn, "ok")
+	}()
+	if err := s.Start(ctx, "1.6.11"); err != nil {
+		t.Fatal(err)
+	}
+	if v := <-got; v != "1.6.11\n" {
+		t.Fatal("unexpected request", v)
+	}
+	write("running")
+	if err := s.Start(ctx, "1.6.11"); !errors.Is(err, ErrConflict) {
+		t.Fatal("duplicate start", err)
+	}
+	write("rolled_back")
+	restarted := New()
+	if p := restarted.Progress(); p.State != "rolled_back" || p.Target != "1.6.11" {
+		t.Fatal("lost result across restart", p)
 	}
 	tag.Store("v1.6.8")
 	if err := s.Start(ctx, "1.6.8"); !errors.Is(err, ErrConflict) {
 		t.Fatal("downgrade", err)
 	}
-	if len(entered) != 0 {
-		t.Fatal("unexpected extra update")
-	}
 }
 
-func TestWatchtowerTokenNeverRedirected(t *testing.T) {
-	redirected := false
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { redirected = true }))
-	defer target.Close()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/update" || r.Header.Get("Authorization") != "Bearer example" {
-			t.Error("wrong trigger")
-		}
-		http.Redirect(w, r, target.URL, 302)
-	}))
-	defer server.Close()
-	t.Setenv("HAMANGO_UPDATE_MODE", "watchtower")
-	t.Setenv("HAMANGO_WATCHTOWER_URL", server.URL)
-	t.Setenv("HAMANGO_WATCHTOWER_TOKEN", "example")
-	s := New()
-	if s.apply == nil || s.apply(context.Background(), "1.7.0") == nil || redirected {
-		t.Fatal("redirect should fail closed")
+func TestStartupGate(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HAMANGO_UPDATE_DIR", dir)
+	db := filepath.Join(dir, "test.db")
+	os.WriteFile(db+".update-probe", []byte("first"), 0600)
+	status := filepath.Join(dir, "status.json")
+	write := func(state string) {
+		os.WriteFile(status, []byte(`{"state":"`+state+`","job":"first","mode":"compose"}`), 0600)
 	}
-}
-
-func TestWatchtowerTriggerDoesNotMeanInstalled(t *testing.T) {
-	var hits atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/release":
-			if r.Header.Get("Authorization") != "" {
-				t.Error("updater credential sent to release feed")
-			}
-			fmt.Fprint(w, `[{"tag_name":"v1.7.1"}]`)
-		case "/v1/update":
-			hits.Add(1)
-			w.WriteHeader(http.StatusOK)
-		default:
-			http.NotFound(w, r)
-		}
-	}))
-	defer server.Close()
-	t.Setenv("HAMANGO_UPDATE_MODE", "watchtower")
-	t.Setenv("HAMANGO_WATCHTOWER_URL", server.URL)
-	t.Setenv("HAMANGO_WATCHTOWER_TOKEN", "")
-	if New().apply != nil {
-		t.Fatal("incomplete configuration must not trigger an update")
+	write("verifying")
+	handler := Guarded(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }), db)
+	call := func(path string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", path, nil)
+		r.Header.Set("X-Hamango-Probe", "1")
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, r)
+		return w
 	}
-	t.Setenv("HAMANGO_WATCHTOWER_TOKEN", "example")
-	s := New()
-	s.endpoint = server.URL + "/release"
-	s.status.Current = "1.7.0"
-	ctx := context.Background()
-	if err := s.Start(ctx, "1.7.1"); err != nil {
-		t.Fatal(err)
+	if call("/api/session").Code != 503 || call("/healthz").Header().Get("X-Hamango-Job") != "first" {
+		t.Fatal("probe or gate")
 	}
-	deadline := time.Now().Add(time.Second)
-	for {
-		state, err := s.Check(ctx, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if state.State == "restarting" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("trigger failed", state)
-		}
-		time.Sleep(time.Millisecond)
+	write("rolling_back")
+	if call("/api/session").Code != 503 {
+		t.Fatal("opened before recovery")
 	}
-	if err := s.Start(ctx, "1.7.1"); !errors.Is(err, ErrConflict) {
-		t.Fatal("duplicate restart accepted")
-	}
-	s.restartBy = time.Now().Add(-time.Second)
-	state, err := s.Check(ctx, false)
-	if err != nil || state.State != "failed" || state.Current != "1.7.0" || hits.Load() != 1 {
-		t.Fatal(state, err)
+	write("rolled_back")
+	if call("/api/session").Code != 200 {
+		t.Fatal("gate stayed closed")
 	}
 }

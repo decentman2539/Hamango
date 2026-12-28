@@ -2681,7 +2681,7 @@ with ZipFile(sys.argv[1], 'a') as book:
       const {version} = await (await admin.request.get(base+'/version')).json()
       const side = admin.locator('.sidebar')
       const trigger = admin.locator('button.program-version')
-      const dialog = admin.getByRole('dialog',{name:/发现新版本|正在更新|更新完成/})
+      const dialog = admin.getByRole('dialog',{name:/发现新版本|正在更新|更新完成|已回滚/})
       const shot = async (name, target=admin) => {
         const dir = process.env.HAMANGO_CHECK_SCREENSHOTS
         if (!dir) return
@@ -2701,23 +2701,40 @@ with ZipFile(sys.argv[1], 'a') as book:
           requests.push(route.request().postDataJSON())
           return route.fulfill({status:202})
         }
+        if (route.request().url().endsWith('?progress=1')) {
+          const rollback = requests.length===1
+          return route.fulfill({json:{target:status.latest,current:rollback ? status.current : status.latest,
+            state:rollback?'rolled_back':'succeeded',mode:'source'}})
+        }
         checks.push(new URL(route.request().url()).search)
         return fail ? route.fulfill({status:502}) : route.fulfill({json:status})
       })
       await admin.reload()
       await trigger.waitFor()
       assert((await trigger.innerText()).includes(version))
+      assert(await side.locator('.version-history').evaluate(el=>el.scrollHeight<=el.clientHeight))
       await shot('update-idle',side.locator('.sidebar-brand'))
       await trigger.getByText('有更新').waitFor()
       assert.deepEqual(checks,[''])
       assert.equal(await dialog.count(),0)
       await shot('update-closed',side.locator('.sidebar-brand'))
+      const history = admin.getByRole('dialog',{name:'历史版本'})
+      const historyButton = admin.getByRole('button',{name:'查看历史版本'})
+      await historyButton.click()
+      await history.getByText('当前版本',{exact:true}).waitFor()
+      await history.getByRole('heading',{name:/0\.1\.2/}).waitFor()
+      assert.equal(await history.getByText(/0\.1\.1 开发记录/).count(),0)
+      assert.equal(await history.getByRole('button',{name:/更新至/}).count(),0)
+      await shot('version-history')
+      await admin.keyboard.press('Escape')
+      assert(await historyButton.evaluate(btn=>document.activeElement===btn))
       await side.getByRole('separator',{name:'调整侧边栏宽度'}).press('Home')
       await admin.waitForFunction(() => document.querySelector('.sidebar').offsetWidth === 224)
       fail = true
       await trigger.click()
       await trigger.getByText('检查失败').waitFor()
-      assert(await side.evaluate(el=>el.querySelector('.program-version').getBoundingClientRect().right<=el.querySelector('.appearance').getBoundingClientRect().left))
+      await shot('update-narrow',side.locator('.sidebar-brand'))
+      assert(await side.evaluate(el=>el.querySelector('.version-history').getBoundingClientRect().right<=el.querySelector('.appearance').getBoundingClientRect().left))
       assert.equal(checks.at(-1),'?refresh=1')
       assert.equal(await dialog.count(),0)
       fail = false
@@ -2768,8 +2785,15 @@ with ZipFile(sys.argv[1], 'a') as book:
       await trigger.click()
       await dialog.getByText(/正在更新至/).waitFor()
       assert.equal(await dialog.getAttribute('aria-label'),'正在更新')
+      await dialog.getByText('更新失败，已恢复至 1.5.1。').waitFor()
+      assert.equal(await dialog.getAttribute('aria-label'),'已回滚')
+      await shot('update-rollback')
+      await install.click()
+      await dialog.getByRole('button',{name:'确认更新并重启'}).click()
+      await trigger.getByText('更新中').waitFor()
       await admin.route('**/version',route=>route.fulfill({json:{version:status.latest}}))
       await dialog.getByRole('button',{name:'刷新页面'}).waitFor()
+      assert.equal(requests.length,2)
       assert.equal(await dialog.getAttribute('aria-label'),'更新完成')
       assert((await trigger.innerText()).includes(status.latest))
       assert(admin.url().endsWith('#/library'))
@@ -2781,6 +2805,8 @@ with ZipFile(sys.argv[1], 'a') as book:
       await reader.goto(base)
       await reader.locator('.sidebar-brand').getByText(version,{exact:true}).waitFor()
       assert.equal(await reader.locator('button.program-version').count(),0)
+      await reader.getByRole('button',{name:'查看历史版本'}).click()
+      await reader.getByRole('dialog',{name:'历史版本'}).getByText('当前版本',{exact:true}).waitFor()
       return
     }
     await admin.reload()

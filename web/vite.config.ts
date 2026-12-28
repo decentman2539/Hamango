@@ -1,13 +1,19 @@
 import {defineConfig} from 'vite'
 import vue from '@vitejs/plugin-vue'
-import {writeFileSync} from 'node:fs'
+import {readFileSync, writeFileSync} from 'node:fs'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {brotliCompressSync, gzipSync} from 'node:zlib'
 
 const backend = process.env.HAMANGO_BACKEND || 'http://127.0.0.1:18082'
+const history = readFileSync(new URL('../CHANGELOG.md', import.meta.url), 'utf8')
+  .split(/^## /m).flatMap(section => {
+    const match = section.match(/^(\d+\.\d+\.\d+)\s*\n([\s\S]+)/)
+    return match ? [{version: match[1], notes: match[2].trim()}] : []
+  })
 
 export default defineConfig({
+  define: {__HAMANGO_RELEASES__: JSON.stringify(history)},
   build: {
     rollupOptions: {
       input: ['index.html','docs.html'].map(file => fileURLToPath(new URL(file, import.meta.url)))

@@ -37,13 +37,22 @@ func registerUpdate(mux routes) {
 			case errors.Is(err, update.ErrConflict):
 				http.Error(w, "版本已变化或正在更新，请重新检查", 409)
 			case err != nil:
-				obs.Fail(w, err, "暂时无法核对正式版", 502)
+				obs.Fail(w, err, "暂时无法确认更新是否受理，请重新检查", 502)
 			default:
 				w.WriteHeader(http.StatusAccepted)
 			}
 			return
 		}
 		q := r.URL.Query()
+		if q.Has("progress") {
+			if len(q["progress"]) != 1 || q.Get("progress") != "1" || q.Has("refresh") {
+				http.Error(w, "无效的检查选项", 400)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			encodeJSON(w, service.Progress())
+			return
+		}
 		if q.Has("refresh") && (len(q["refresh"]) != 1 || q.Get("refresh") != "1") {
 			http.Error(w, "无效的检查选项", 400)
 			return

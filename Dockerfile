@@ -3,6 +3,7 @@ FROM node:22-alpine AS frontend
 WORKDIR /src/web
 COPY web/package*.json ./
 RUN npm ci
+COPY CHANGELOG.md /src/
 COPY web/ ./
 RUN npm run build
 

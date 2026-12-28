@@ -1,7 +1,8 @@
+import re
 import unittest
 from pathlib import Path
 
-from release import release_notes, should_publish, validate_notes
+from release import release_notes, should_publish, validate_notes, version_key
 
 
 class ReleaseTest(unittest.TestCase):
@@ -27,10 +28,15 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaises(ValueError, msg=bad):
                 validate_notes(bad)
 
-    def test_current_release(self):
+    def test_public_history(self):
         root = Path(__file__).resolve().parents[1]
         version = (root / "VERSION").read_text().strip()
-        validate_notes(release_notes(version, (root / "CHANGELOG.md").read_text()))
+        changes = (root / "CHANGELOG.md").read_text()
+        versions = re.findall(r"^## (\S+)$", changes.partition("## 开发记录")[0], re.MULTILINE)
+        self.assertEqual(versions[0], version)
+        self.assertEqual(versions, sorted(set(versions), key=version_key, reverse=True))
+        for number in versions:
+            validate_notes(release_notes(number, changes))
 
 
 if __name__ == "__main__":

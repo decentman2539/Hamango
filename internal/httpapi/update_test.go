@@ -12,7 +12,7 @@ import (
 )
 
 func TestProgramUpdateRequiresAdminSession(t *testing.T) {
-	t.Setenv("HAMANGO_UPDATE_MODE", "")
+	t.Setenv("HAMANGO_UPDATE_DIR", "")
 	db, err := catalog.OpenDatabase(filepath.Join(t.TempDir(), "catalog.sqlite"))
 	if err != nil {
 		t.Fatal(err)
@@ -46,12 +46,17 @@ func TestProgramUpdateRequiresAdminSession(t *testing.T) {
 		want                          int
 	}{
 		{"GET", "", "", "", 401}, {"GET", sessions[1], "", "", 403}, {"GET", "", key.Secret, "", 403},
+		{"GET", sessions[0], "", "?progress=1", 200}, {"GET", sessions[0], "", "?progress=1&refresh=1", 400},
 		{"POST", "", key.Secret, `{"version":"2.0.0"}`, 403}, {"POST", sessions[1], "", "", 403},
 		{"POST", sessions[0], "", `{"version":"2.0.0","command":"example"}`, 400},
 		{"POST", sessions[0], "", `{"version":"../test"}`, 400},
 		{"POST", sessions[0], "", `{"version":"2.0.0"}`, 409},
 	} {
-		r := httptest.NewRequest(tc.method, "/api/admin/update", strings.NewReader(tc.body))
+		path := "/api/admin/update"
+		if tc.method == "GET" {
+			path += tc.body
+		}
+		r := httptest.NewRequest(tc.method, path, strings.NewReader(tc.body))
 		r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: tc.session})
 		r.Header.Set("X-API-Key", tc.apiKey)
 		r.Header.Set("Content-Type", "application/json")

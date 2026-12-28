@@ -18,6 +18,7 @@ import (
 	obs "hamango/internal/observability"
 	"hamango/internal/reader"
 	"hamango/internal/scan"
+	"hamango/internal/update"
 )
 
 func main() {
@@ -40,9 +41,8 @@ func run() int {
 	state := flag.String("database", ".local/catalog.sqlite", "SQLite application database")
 	watch := flag.Bool("watch-library", false, "scan library directories after filesystem changes")
 	flag.Parse()
-	// The active release directory changes on a source update.
-	if os.Getenv("HAMANGO_UPDATE_MODE") == "source" && (!filepath.IsAbs(*dir) || !filepath.IsAbs(*state)) {
-		return failed("source_data_paths", errors.New("source updates require absolute library and database paths"))
+	if control := os.Getenv("HAMANGO_UPDATE_DIR"); control != "" && (!filepath.IsAbs(control) || !filepath.IsAbs(*dir) || !filepath.IsAbs(*state)) {
+		return failed("update_paths", errors.New("guarded updates require absolute control, library and database paths"))
 	}
 	if _, err := os.Stat("web/dist/index.html"); err != nil {
 		obs.Event(context.Background(), "service.web_assets", boot, err)
@@ -122,7 +122,7 @@ func run() int {
 		}
 	}
 	app := httpapi.Handler(lib, tags, accounts, progress, lists, collections, jobs, covers)
-	server := &http.Server{Addr: *addr, Handler: obs.HTTP(withStatus(app, reads)), ErrorLog: obs.ServerLog()}
+	server := &http.Server{Addr: *addr, Handler: obs.HTTP(update.Guarded(withStatus(app, reads), *state)), ErrorLog: obs.ServerLog()}
 	listener, err := net.Listen("tcp", server.Addr)
 	if err != nil {
 		return failed("listen", err)

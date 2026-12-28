@@ -184,51 +184,79 @@ npm --prefix web run build
 
 ## 在线更新
 
-登录后，左上角 Hamango 下方显示当前版本。发现新正式版时，管理员会看到高亮的「有更新」。后台检查不会弹窗，结果缓存 6 小时。
+登录后，点击左上角版本号旁的「历史」即可查看历次变化。历史随程序提供，无需联网。
 
-管理员点击版本号即可重新检查 [GitHub Releases](https://github.com/decentman2539/Hamango/releases)。有新版时，弹窗从新到旧列出所有比当前版本新的正式版及更新内容，点击其中的版本号可查看对应的 GitHub 页面。没有新版或检查失败时，结果直接显示在版本号旁。普通读者只能查看当前版本，API 密钥不能检查或启动更新。
+管理员点击版本号会检查 [GitHub 正式版](https://github.com/decentman2539/Hamango/releases)。有新版时，弹窗从新到旧列出跨过的每个版本及更新内容。平时只高亮提示，检查结果缓存 6 小时。普通读者和 API 密钥不能检查或启动更新。
 
-默认手动升级。选择下方一种方式启用后，先按发行说明备份主库，点「更新至 …」，再点「确认更新并重启」。服务会短暂中断；网页核实新版已运行后才提示刷新。可在 `/version` 核对版本和提交，在 `/healthz` 确认健康状态。
+默认手动升级。配置下方任一种方式后，管理员可点击「更新至 …」，在 5 秒内再点「确认更新并重启」。点别处或按 Esc 可取消确认。重启期间服务会短暂中断，看到「更新完成」再刷新页面。
+
+**如何恢复**：独立运行的更新服务先准备好新程序或镜像，再停服、保存并校验主库快照。准备或快照失败就不切换。新版启动后，更新服务检查主库、运行版本和健康状态，连续通过 3 次才开放访问。启动失败或 2 分钟内未通过检查，会尝试恢复旧程序和主库，重新检查通过才显示「已回滚」。仅保护这次启动，验收通过后不会因后来的故障撤销读者的新进度。
 
 <details>
 <summary>源码部署（Linux，systemd 用户服务）</summary>
 
-按上方「从源码运行」准备构建环境。用专用用户将首次构建好的仓库放在 `~/hamango/initial`，执行 `ln -s initial ~/hamango/current`。漫画和数据库都要用发布目录外的绝对路径，已有安装填写原来的位置。服务需能直接运行 Git、Go、npm 和编译器。
+使用专用账号，按「从源码运行」准备 Git、Go、npm 和编译工具。首次构建放在 `~/hamango/initial`，执行 `ln -s initial ~/hamango/current`。漫画、数据库和更新服务都放在 release 目录之外。先正常启动一次，确保主库已创建。已有安装沿用原来的数据路径。
 
-将以下内容保存到 `~/.config/systemd/user/hamango.service`，按需修改路径。运行 `systemctl --user daemon-reload` 和 `systemctl --user enable --now hamango.service`。
+将仓库中的 `scripts/update_guard.py` 和 `scripts/release.py` 复制到 `~/hamango/updater/`。以下两个单元放在 `~/.config/systemd/user/`。请按实际路径修改，确保更新服务能直接调用构建工具，Python 3.10 或更高版本即可。
 
 ```ini
+# hamango-update.service
+[Service]
+ExecStart=/usr/bin/python3 %h/hamango/updater/update_guard.py --source %h/hamango --storage %h/hamango/updates --database %h/hamango/data/catalog.sqlite --url http://127.0.0.1:18082
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target
+```
+
+```ini
+# hamango.service
 [Service]
 WorkingDirectory=%h/hamango/current
-Environment=HAMANGO_UPDATE_MODE=source
-Environment=HAMANGO_UPDATE_ROOT=%h/hamango
+Environment=HAMANGO_UPDATE_DIR=%h/hamango/updates/control
 ExecStart=%h/hamango/current/.local/hamango -library %h/comics -database %h/hamango/data/catalog.sqlite
-Restart=always
+Restart=on-failure
 RestartSec=2
 
 [Install]
 WantedBy=default.target
 ```
 
-程序只从官方仓库拉取确认的正式标签，在独立目录构建网页和服务。两者就绪后才切换 `current`，正常退出并由 systemd 重启。旧目录保留，核对新版后可自行清理。若新服务无法启动，停止服务，将链接指回旧目录，必要时恢复匹配的主库备份再启动。
+执行 `systemctl --user daemon-reload`，先启用 `systemctl --user enable --now hamango-update.service`，再启用并重启 `hamango.service`。自定义应用单元名时，给更新服务加 `--unit 单元名`。更新时从官方仓库拉取已确认的正式标签，在独立目录构建网页和程序，再切换 `current`。旧目录会保留，确认不再需要后可自行清理。
 
 </details>
 
 <details>
-<summary>Docker 部署（专用 Watchtower）</summary>
+<summary>Docker Compose 部署（Linux，单实例）</summary>
 
-适用于跟随 `latest` 的实例。先按 [Watchtower HTTP API](https://containrrr.dev/watchtower/http-api-mode/) 配置只管理此 Hamango 容器的实例，例如用 `--http-api-update hamango` 限定容器名为 `hamango`，并设置 `WATCHTOWER_HTTP_API_TOKEN`。这个 API 会触发该实例管理的所有容器，不能指向共用实例。仅在内部网络提供端点；Hamango 不需要挂载 Docker 套接字。
+已有服务名须为 `hamango`，直接映射本机端口。宿主机上的独立更新服务需要 Docker Compose、Python 3.10 或更高版本，以及管理容器、读写原数据库目录和保留文件属主的权限。不要给 Hamango 挂载 Docker 套接字。禁用对该容器的其他自动更新。
 
-在 Hamango 的 Compose 服务 `environment` 下增加：
+沿用原始数据目录，先确认主库已存在。示例假定原主库位于宿主机 `/srv/hamango/data/catalog.sqlite`，容器运行账号和更新服务的 UID、GID 一致。若使用命名卷，请先确认对应的宿主机目录，不要换成空目录。将上述两个 Python 文件放入 `/srv/hamango/updater/`，像源码示例一样通过独立服务运行以下命令：
 
-```yaml
-      HAMANGO_UPDATE_MODE: watchtower
-      HAMANGO_WATCHTOWER_URL: http://watchtower:8080
-      HAMANGO_WATCHTOWER_TOKEN: ${WATCHTOWER_HTTP_API_TOKEN:?请设置专用令牌}
+```sh
+python3 /srv/hamango/updater/update_guard.py \
+  --compose /srv/hamango/compose.yaml --storage /srv/hamango/updates \
+  --database /srv/hamango/data/catalog.sqlite --url http://127.0.0.1:18082
 ```
 
-触发后由 Watchtower 检查当前镜像标签并替换容器，不能指定其他标签。固定版本请继续手动升级。自建镜像需要先完成镜像发布；使用本地镜像时由原有构建流程提供新镜像。
+更新服务启动后，向原 `compose.yaml` 的 `hamango` 服务合并以下配置并重建该容器。保留原来的端口、书库和数据卷。若容器用户不同，需保证可读状态文件、连接控制套接字并读写数据库，可用 `group_add` 加入宿主机更新服务所在组。
+
+```yaml
+services:
+  hamango:
+    labels:
+      com.centurylinklabs.watchtower.enable: "false"
+    environment:
+      HAMANGO_UPDATE_DIR: /run/hamango-update
+    volumes:
+      - /srv/hamango/updates/control:/run/hamango-update:ro
+```
+
+更新服务保留当前镜像，拉取并核对 `decentman123/hamango:X.Y.Z`，只重建 `hamango`。首次切换后，镜像选择保存在同目录的 `hamango-image.json`。日后手动重建要在该目录执行 `docker compose -f compose.yaml -f hamango-image.json up -d`，以沿用选定的版本。
 
 </details>
+
+单个更新服务只管理一套实例。更新期间不要手动重启或更换部署。存储目录中的 `before-update.sqlite` 仅保留最近一次切换前的主库，不包含漫画、图片缓存或搜图索引。若主机在切换中断电，或旧版也无法启动，需查看[更新日志](doc/logging.md)，停服核对程序和主库，必要时恢复匹配的旧版本和快照。确认恢复后才能清除异常的 `control/status.json`，依次重启更新服务和应用。
 
 [项目架构](ARCHITECTURE.md) · [更新记录](CHANGELOG.md) · [日志排障](doc/logging.md) · [AGPL-3.0-only](LICENSE)

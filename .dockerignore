@@ -1,6 +1,7 @@
 **
 !LICENSE
 !VERSION
+!CHANGELOG.md
 !version.go
 !go.mod
 !go.sum

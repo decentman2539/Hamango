@@ -4,6 +4,9 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
+
+from update_guard import Source
 
 
 class SourceUpdateTest(unittest.TestCase):
@@ -20,7 +23,6 @@ class SourceUpdateTest(unittest.TestCase):
             (repo / "VERSION").write_text("1.7.1\n")
             (repo / "scripts/build-local.sh").write_text(
                 'set -e\nmkdir -p .local\ntouch .local/hamango\nchmod +x .local/hamango\n')
-            (repo / "scripts/update-source.sh").write_text("fixture")
             def git(*args):
                 subprocess.run(["git", *args], cwd=repo, check=True, capture_output=True)
             git("init")
@@ -33,25 +35,24 @@ class SourceUpdateTest(unittest.TestCase):
                 program.write_text("#!/bin/sh\nset -eu\n" + body)
                 program.chmod(0o700)
             stub("npm", 'test "$FAIL" != build || exit 1\nmkdir -p web/dist\necho new > web/dist/index.html\n')
-            stub("systemctl", """case "$*" in
-                *MainPID*) ps -o ppid= -p "$PPID" | tr -d ' ' ;;
-                *Restart*) if test "$FAIL" = restart; then echo no; else echo always; fi ;;
-                *) exit 1 ;;
-            esac
-""")
-            env = dict(os.environ, HAMANGO_UPDATE_ROOT=tmp, PATH=tmp + os.pathsep + os.environ["PATH"],
+            stub("systemctl", 'case "$*" in *MainPID*) echo "$PPID" ;; *) exit 0 ;; esac\n')
+            env = dict(FAIL="", PATH=tmp + os.pathsep + os.environ["PATH"],
                        GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0=f"url.{repo.as_uri()}.insteadOf",
                        GIT_CONFIG_VALUE_0="https://github.com/decentman2539/Hamango.git")
-            script = Path(__file__).resolve().with_name("update-source.sh")
-            def run(version, failure=""):
-                return subprocess.run(["sh", str(script), version], cwd=old, env=dict(env, FAIL=failure),
-                                      capture_output=True, timeout=10).returncode
-            for version, failure in [("1.7.2", ""), ("1.7.1", "build"), ("1.7.1", "restart")]:
-                self.assertNotEqual(run(version, failure), 0)
+            source = Source(root, "fixture.service")
+            self.addCleanup(os.chdir, Path.cwd())
+            os.chdir(old)
+            with patch.dict(os.environ, env):
+                with self.assertRaises(ValueError):
+                    source.prepare("1.7.2")
+                with patch.dict(os.environ, FAIL="build"), self.assertRaises(subprocess.CalledProcessError):
+                    source.prepare("1.7.1")
+                self.assertFalse(list(root.glob("release-*")))
+                previous, ready = source.prepare("1.7.1")
+                self.assertEqual(previous, old)
                 self.assertEqual(link.resolve(), old)
-                self.assertFalse(list(root.glob(".build.*")))
-            self.assertEqual(run("1.7.1"), 0)
-            self.assertFalse(list(root.glob(".build.*")))
+                source.start(ready)
+            self.assertEqual(link.resolve(), ready)
             self.assertTrue((link / ".local/hamango").is_file())
             self.assertEqual((link / "web/dist/index.html").read_text().strip(), "new")
             self.assertTrue(old.is_dir())

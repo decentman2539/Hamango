@@ -14,9 +14,11 @@
 
 ## 在哪查
 
-源码更新模式出现 `service.startup` 的 `stage=source_data_paths` 时，检查 `-library` 和 `-database` 是否为绝对路径，应放在版本目录之外。
+启用独立更新服务后，若 `service.startup` 出现 `stage=update_paths`，检查 `HAMANGO_UPDATE_DIR`、`-library` 和 `-database` 是否为绝对路径。不要把数据放在源码发布目录内。
 
-程序更新先查 `GET /api/admin/update` 和 `POST /api/admin/update`。实际访问正式版列表时记录总耗时 `release_ms`、已请求页数 `release_pages` 和最近收到的 `release_status`。例如 `release_pages=2` 且 `release_status=503` 表示第二页请求失败，不返回缺少中间版本的列表；502 为无法核对，409 为未启用、目标变动或正在更新。202 只表示受理。沿请求号查 `update.trigger` 的 `mode`、目标 `version`、`result`、`duration_ms`；源码脚本的 `exit_10` 表示部署或自动重启配置不符，11–12 为拉取或版号错误，13–14 为构建失败，15 为当前目录已变化。不记录地址、凭据、发布正文或构建输出。触发返回后两分钟仍在旧进程查询会记录 `update.restart` 的 `unchanged`。以重启后的 `service.start`、`/version` 和 `/healthz` 为准，容器被替换时也要查看专用 Watchtower 日志。
+程序更新先查 `GET /api/admin/update` 和 `POST /api/admin/update`。访问正式版列表会记录总耗时 `release_ms`、已请求页数 `release_pages` 和最近的 `release_status`。例如 `release_pages=2` 且 `release_status=503` 表示第二页请求失败，不会返回缺少中间版本的列表。409 表示未启用、目标变化或正在更新；502 表示无法核对或未能确认受理；202 只表示受理。沿请求号查 `update.trigger` 的 `mode`、目标 `version`、`result`、`duration_ms`。管理员可通过 `?progress=1` 查询本地结果；重启或恢复期间可能暂时无法连接或返回 503。
+
+用 `journalctl --user -u hamango-update.service -o cat` 查看宿主机独立服务的 JSON 日志。按时间、方式和目标版找到 `update.guard`，按 `job` 关联该次更新的 `state` 和累计 `duration_ms`。失败看 `update.failure` 的 `stage`（preflight 校验实例、prepare 拉取或构建、stop 停服、snapshot 快照、switch 切换、health 启动检查）、`reason`（异常类型）及命令退出码 `code`。不记录命令参数、凭据、发布正文和构建输出。例：`health` 超时后先看是否出现 `rolling_back`，再找 `rolled_back`，最后核对旧版的 `/version` 和 `/healthz`。若出现 `update.status_error`，表示未能写入回滚中间状态，仍会尝试恢复。若出现 `update.recovery`、`recovery_failed` 或 `update.stopped`，保留更新目录和主库，按 [在线更新](../README.md#在线更新) 核对现场。网络断开或关闭弹窗不会取消已受理的任务。
 
 下面的命令在安装了 Docker 和 jq 的主机执行。Docker 读取标准错误需要合并两个输出流。使用 `fromjson?` 跳过旧版的普通文本行。查最近 30 分钟的失败、慢请求、浏览器异常和日志丢弃。
 

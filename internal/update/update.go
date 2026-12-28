@@ -9,13 +9,13 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"hamango"
 	obs "hamango/internal/observability"
 )
 
@@ -35,30 +35,28 @@ type Release struct {
 }
 
 type Status struct {
-	Current   string    `json:"current"`
+	Progress
 	Latest    string    `json:"latest"`
 	Available bool      `json:"available"`
 	Releases  []Release `json:"releases"`
-	Mode      string    `json:"mode"`
-	State     string    `json:"state"`
 }
 
 type Service struct {
 	endpoint string
-	apply    func(context.Context, string) error
+	dir      string
 
 	// Only update requests take this lock. A check includes at most one bounded
 	// release lookup; the build or image pull always runs outside the lock.
-	mu        sync.Mutex
-	status    Status
-	checked   time.Time
-	checkErr  error
-	restartBy time.Time
+	mu       sync.Mutex
+	status   Status
+	checked  time.Time
+	checkErr error
 }
 
 func New() *Service {
-	mode, apply := deployment()
-	return &Service{endpoint: releasesURL, apply: apply, status: Status{Current: hamango.Version(), Mode: mode, State: "idle"}}
+	s := &Service{endpoint: releasesURL, dir: os.Getenv("HAMANGO_UPDATE_DIR")}
+	s.status.Progress = s.Progress()
+	return s
 }
 
 func versionParts(v string) ([3]uint64, bool) {
@@ -86,12 +84,13 @@ func (s *Service) Check(ctx context.Context, refresh bool) (Status, error) {
 	start := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.expireRestart()
+	p := s.Progress()
+	s.status.State, s.status.Mode, s.status.Target = p.State, p.Mode, p.Target
 	ttl := checkInterval
 	if s.checkErr != nil {
 		ttl = time.Minute
 	}
-	if s.status.State == "running" || s.status.State == "restarting" || s.checked.After(start) || (!refresh && time.Since(s.checked) < ttl) {
+	if s.checked.After(start) || (!refresh && time.Since(s.checked) < ttl) {
 		return s.status, s.checkErr
 	}
 	err := s.refresh(ctx)
@@ -108,9 +107,6 @@ func (s *Service) refresh(ctx context.Context) error {
 	s.checked = time.Now()
 	s.checkErr = err
 	if err == nil {
-		if next.Latest != s.status.Latest {
-			next.State = "idle"
-		}
 		s.status = next
 	}
 	return err
@@ -209,45 +205,21 @@ func (s *Service) fetchPage(ctx context.Context, page int, budget *int64) ([]git
 func (s *Service) Start(ctx context.Context, target string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.apply == nil {
+	p := s.Progress()
+	if p.Mode == "manual" {
 		return ErrDisabled
 	}
-	s.expireRestart()
-	if s.status.State == "running" || s.status.State == "restarting" || !ValidVersion(target) {
+	if p.busy() || !ValidVersion(target) {
 		return ErrConflict
 	}
-	// Never act solely on a browser's cached version.
 	if err := s.refresh(ctx); err != nil {
 		return err
 	}
 	if !s.status.Available || s.status.Latest != target {
 		return ErrConflict
 	}
-	s.status.State = "running"
-	go s.run(obs.WorkerContext(context.WithoutCancel(ctx)), target, s.status.Mode)
-	return nil
-}
-
-func (s *Service) run(ctx context.Context, target, mode string) {
 	start := time.Now()
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Minute)
-	defer cancel()
-	err := s.apply(ctx, target)
-	obs.Event(ctx, "update.trigger", start, err, slog.String("mode", mode), slog.String("version", target))
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err != nil {
-		s.status.State = "failed"
-		return
-	}
-	// A successful trigger does not establish that this process was replaced.
-	s.status.State = "restarting"
-	s.restartBy = time.Now().Add(2 * time.Minute)
-}
-
-func (s *Service) expireRestart() {
-	if s.status.State == "restarting" && time.Now().After(s.restartBy) {
-		s.status.State = "failed"
-		obs.Warn(context.Background(), "update.restart", "unchanged", slog.String("version", s.status.Latest))
-	}
+	err := s.submit(ctx, target)
+	obs.Event(ctx, "update.trigger", start, err, slog.String("mode", p.Mode), slog.String("version", target))
+	return err
 }

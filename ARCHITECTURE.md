@@ -6,9 +6,11 @@ Go 服务通过 HTTP 提供书库 API 和构建后的 Vue 前端，SQLite 保存
 
 `version.go` 在编译时嵌入根目录的 `VERSION`，服务启动日志和 `GET /version` 直接使用该版本。各构建入口只单独注入提交号 `revision`，镜像版本标签与 `VERSION` 保持一致。
 
-登录初始化时 `GET /api/session?catalog=1` 返回同一来源的 `appVersion`，独立于书目和合集索引版本。`web/src/SidebarBrand.vue` 在侧栏和顶栏之间移动同一入口，经 `internal/httpapi/update.go` 的管理员会话接口调用 `internal/update`。服务端分页读取 GitHub Releases，按三段数字排序、去重，只返回比运行版新的正式版说明。每个服务实例共享一份检查缓存和更新状态，不写库。后台检查只更新版号提示；主动检查发现新版时用 AdminDialog 打开 `ReleaseNotes.vue`，将标题和条目作为纯文本排版。
+登录初始化时 `GET /api/session?catalog=1` 返回同一来源的 `appVersion`，独立于书目和合集索引版本。`web/src/SidebarBrand.vue` 在侧栏和顶栏之间移动同一入口。读者历史来自 `web/vite.config.ts` 构建时收集的 `CHANGELOG.md` 正式版章节，无需远端访问。历史和新版对比共用 AdminDialog 与 `ReleaseNotes.vue`，将标题和条目作为纯文本排版。只有管理员能检查更新，后台只提示，主动检查发现新版才弹窗。
 
-只有部署者启用后，才由 `scripts/update-source.sh` 在独立目录构建并切换源码版，或调用专用 Watchtower 触发镜像更新。接受更新不代表已生效；浏览器重连后核对运行版。
+`internal/httpapi/update.go` 仅接受管理员会话，经 `internal/update` 分页读取 GitHub Releases，按三段数字排序、去重，只返回比运行版新的正式版说明。每个服务实例共享一份检查缓存。POST 重新核对目标，仅发送版号给独立更新服务；`progress=1` 只读本地状态，浏览器在完成后还要核对实际运行版。
+
+`scripts/update_guard.py` 在宿主机独立运行，通过控制目录的 Unix 套接字接收任务并原子写入状态，不经业务数据库保存进度。源码适配器构建正式标签并通过 systemd 切换目录；Compose 适配器核对官方镜像并保留旧镜像。共用流程负责实例校验、停服、SQLite 快照、切换与启动验收；失败时恢复旧程序和主库。应用无需 Docker 套接字。`cmd/hamango` 的 `update.Guarded` 在启动验收时只放行健康和版号探针。验证时用控制目录和主库旁相同的任务标识核对服务实例，验收后普通请求不再读取状态文件。
 
 GitHub 主线由 `.github/workflows/docker.yml` 构建并验证两种架构。它在构建前和串行发布前调用只读的 `scripts/release.py`，检查主线提交、既有正式版和 `CHANGELOG.md` 中唯一的 `## X.Y.Z` 章节。正文按 `### 分组` 和 `- 变化` 组织，一条写一个用户可感知的变化，每条最多 100 字符，升级操作独立成组。只有新的主线版本发布已测镜像、附注标签和 GitHub Release；手工运行只验证构建。
 
