@@ -260,14 +260,18 @@ func describeAdministration(paths *apiPaths) {
 	op["responses"].(object)["204"] = object{"description": "没有任务或指定的任务不存在"}
 	op.example(object{"id": 3, "state": "running", "progress": object{"phase": "archives", "processed": 3, "total": 8}, "books": 0, "opened": 0, "unindexed": 0})
 	g.add("GET admin/overview", adminOnly, "获取服务器概览", "", nil, 200, "书库数（含空库）、在线卷册数、目录系列数、原始页数、文件总字节数和账号数（含停用）。支持管理员 API 密钥。").example(object{"libraries": 2, "books": 100, "series": 8, "pages": 3200, "bytes": 987654321, "users": 3})
-	check := g.add("GET admin/update", adminSession, "检查程序更新", "refresh=1", nil, 200, "current 为运行版，latest 为 GitHub 最新正式版，available 表示有新版，notes 为可选的发行说明。mode 为 manual（手动）、source（源码）或 watchtower（镜像），state 为 idle、running、restarting 或 failed。服务端缓存成功结果 6 小时，失败 1 分钟；更新期间返回当前进度。private, no-store。")
-	check.example(object{"current": "1.7.0", "latest": "1.7.1", "available": true, "notes": "修复预览", "mode": "source", "state": "idle"})
+	check := g.add("GET admin/update", adminSession, "检查程序更新", "refresh=1", nil, 200, "current 为运行版，latest 为 GitHub 最新正式版，available 表示有新版。releases 按版号从高到低列出高于当前版的全部正式版，无新版时为 []。每项包含 version 和 notes（发行说明原文，可能为空）。mode 为 manual（手动）、source（源码）或 watchtower（镜像），state 为 idle、running、restarting 或 failed。成功缓存 6 小时，失败 1 分钟；refresh=1 立即检查，更新期间只返回当前进度。private, no-store。")
+	check.example(object{"current": "1.6.0", "latest": "1.7.0", "available": true, "mode": "source", "state": "idle",
+		"releases": []object{
+			{"version": "1.7.0", "notes": "### 新增\n\n- 点击版本号检查更新。"},
+			{"version": "1.6.1", "notes": "### 性能优化\n\n- 大幅 JPEG 漫画生成封面更快。"},
+		}})
 	start := g.add("POST admin/update", adminSession, "启动程序更新", "", object{"version": "1.7.1"}, 202, "已受理，响应体为空。轮询 GET /api/admin/update，并核实重启后的实际运行版本。")
 	start["description"] = "使用 application/json，只传二次确认的最新正式版 version（X.Y.Z）。将拉取源码或触发专用 Watchtower，服务可能短暂中断。"
 	delete(start["responses"].(object)["202"].(object), "content")
 	start["responses"].(object)["409"] = object{"description": "未启用在线更新、已有更新进行中，或确认的版本不再是可升级的最新正式版"}
 	for _, operation := range []object{check, start} {
-		operation["responses"].(object)["502"] = object{"description": "无法核对 GitHub 最新正式版"}
+		operation["responses"].(object)["502"] = object{"description": "无法完整核对 GitHub 正式版本列表"}
 	}
 	dashboard := g.add("GET admin/dashboard", adminOnly, "查看服务器看板", "window from until", nil, 200,
 		"管理员快照，private, no-store。时间戳为 Unix 毫秒，容量为字节。libraries 含服务端目录 path 及已发布的卷册、目录系列、原始页数和文件大小。cache 为磁盘图片库大小与预热状态。tasks 为最近 50 项，指定子目录时含 directory，issues 是报错条数，运行中可带 progress，跨库扫描按当前书库显示进度。"+

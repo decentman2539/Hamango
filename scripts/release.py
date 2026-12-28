@@ -26,6 +26,25 @@ def release_notes(version, changelog):
     return notes[0]
 
 
+def validate_notes(notes):
+    """Keep the same short sections readable on GitHub and in the update dialog."""
+    heading = None
+    has_items = False
+    for line in notes.splitlines():
+        if not line.strip():
+            continue
+        if re.fullmatch(r"### \S.*", line):
+            if heading and not has_items:
+                raise ValueError(f"Empty release section: {heading}")
+            heading, has_items = line, False
+        elif heading and re.fullmatch(r"- \S.{0,99}", line):
+            has_items = True
+        else:
+            raise ValueError("Use '### 标题' and '- 变化' (one change per line, at most 100 characters)")
+    if not has_items:
+        raise ValueError("Expected at least one item after a release heading")
+
+
 def plan():
     version = Path("VERSION").read_text().strip()
     version_key(version)
@@ -42,6 +61,7 @@ def plan():
             publish = should_publish(version, published)
     if publish:
         notes = release_notes(version, Path("CHANGELOG.md").read_text())
+        validate_notes(notes)
         (Path(os.environ["RUNNER_TEMP"]) / "release.md").write_text(notes + "\n")
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
         print(f"version={version}", file=out)

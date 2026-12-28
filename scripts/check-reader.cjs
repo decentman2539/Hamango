@@ -2680,48 +2680,73 @@ with ZipFile(sys.argv[1], 'a') as book:
       admin.setDefaultTimeout(6500)
       const {version} = await (await admin.request.get(base+'/version')).json()
       const side = admin.locator('.sidebar')
-      const trigger = side.getByTitle('版本与更新')
-      const panel = side.getByRole('region',{name:'程序更新'})
-      const check = panel.getByRole('button',{name:'检查更新'})
-      const shot = async name => {
+      const trigger = admin.locator('button.program-version')
+      const dialog = admin.getByRole('dialog',{name:/发现新版本|正在更新|更新完成/})
+      const shot = async (name, target=admin) => {
         const dir = process.env.HAMANGO_CHECK_SCREENSHOTS
         if (!dir) return
         fs.mkdirSync(dir,{recursive:true})
-        await side.screenshot({path:path.join(dir,name+'.png'),animations:'disabled'})
+        await target.screenshot({path:path.join(dir,name+'.png'),animations:'disabled'})
       }
-      const status = {current:version, latest:'9.10.0', available:true, mode:'manual', state:'idle',
-        notes:'- 提升预览速度。\n- 优化移动端阅读。\n<img src=x>'}
-      let fail = true
-      const requests = []
+      const releases = [
+        {version:'1.7.0',notes:'### 新增\n\n- 左上角 Logo 下方显示当前版本。有新版时，管理员会看到高亮提示。\n- 点击版本号检查更新。一次跨过多个版本时，可以在同一窗口逐版查看变化。\n\n### 升级说明\n\n- 默认手动升级。管理员可为源码部署或 Docker 配置在线更新。'},
+        {version:'1.6.1',notes:'### 性能优化\n\n- 大幅 JPEG 漫画的封面和内页预览生成更快，占用的内存更少。\n- 后台同时生成多张封面时，阅读正文的等待时间更短。\n\n### 问题修复\n\n- 修复部分超大 JPEG 图片无法生成预览、以图搜漫漏页的问题。'},
+        {version:'1.6.0',notes:'- 在顶栏粘贴截图，查找漫画。\n\n### 升级说明\n\n- 备份主库。\n- <img src=x> '+ 'long'.repeat(80)}
+      ]
+      const status = {current:'1.5.1', latest:releases[0].version, releases, available:true, mode:'manual', state:'idle'}
+      let fail = false
+      const checks = [], requests = []
       await admin.route('**/api/admin/update*', route => {
         if (route.request().method() === 'POST') {
           requests.push(route.request().postDataJSON())
           return route.fulfill({status:202})
         }
+        checks.push(new URL(route.request().url()).search)
         return fail ? route.fulfill({status:502}) : route.fulfill({json:status})
       })
       await admin.reload()
-      await trigger.click()
+      await trigger.waitFor()
       assert((await trigger.innerText()).includes(version))
-      await panel.getByRole('alert').waitFor()
-      fail = false
-      await check.click()
+      await shot('update-idle',side.locator('.sidebar-brand'))
       await trigger.getByText('有更新').waitFor()
-      await panel.getByRole('link',{name:'查看配置'}).waitFor()
-      assert.equal(await panel.locator('img').count(),0)
-      await check.press('Escape')
+      assert.deepEqual(checks,[''])
+      assert.equal(await dialog.count(),0)
+      await shot('update-closed',side.locator('.sidebar-brand'))
+      await side.getByRole('separator',{name:'调整侧边栏宽度'}).press('Home')
+      await admin.waitForFunction(() => document.querySelector('.sidebar').offsetWidth === 224)
+      fail = true
+      await trigger.click()
+      await trigger.getByText('检查失败').waitFor()
+      assert(await side.evaluate(el=>el.querySelector('.program-version').getBoundingClientRect().right<=el.querySelector('.appearance').getBoundingClientRect().left))
+      assert.equal(checks.at(-1),'?refresh=1')
+      assert.equal(await dialog.count(),0)
+      fail = false
+      Object.assign(status,{latest:status.current,available:false,releases:[]})
+      await trigger.click()
+      await trigger.getByText('已是最新').waitFor()
+      assert.equal(await dialog.count(),0)
+      Object.assign(status,{latest:releases[0].version,available:true,releases})
+      await trigger.click()
+      await dialog.getByRole('link',{name:'查看配置'}).waitFor()
+      assert.deepEqual(checks,['','?refresh=1','?refresh=1','?refresh=1'])
+      assert.deepEqual(await dialog.locator('article h3').allTextContents(),releases.map(r=>r.version))
+      assert.equal(await dialog.locator('li').count(),9)
+      assert.equal(await dialog.locator('img').count(),0)
+      await dialog.getByText(/<img src=x>/).waitFor()
+      await shot('update-manual')
+      await admin.keyboard.press('Escape')
+      await dialog.waitFor({state:'detached'})
       assert(await trigger.evaluate(btn=>document.activeElement===btn))
-      assert.equal(await trigger.getAttribute('aria-expanded'),'false')
-      await shot('update-closed')
       status.mode = 'source'
-      await admin.getByRole('button',{name:'切换侧边栏'}).click()
+      const toggle = admin.getByRole('button',{name:'切换侧边栏'})
+      await toggle.click()
       await admin.locator('.topbar-brand').getByText('有更新').click()
-      await panel.waitFor()
-      assert(await trigger.evaluate(btn=>document.activeElement===btn))
-      await check.click()
-      const install = panel.getByRole('button',{name:'更新至 9.10.0'})
+      const install = dialog.getByRole('button',{name:'更新至 '+status.latest})
       await install.waitFor()
+      assert.equal(await toggle.getAttribute('aria-expanded'),'false')
       await shot('update-desktop')
+      await dialog.getByRole('button',{name:'关闭'}).click()
+      assert(await trigger.evaluate(btn=>document.activeElement===btn))
       await admin.setViewportSize({width:320,height:612})
       await admin.emulateMedia({colorScheme:'dark'})
       await openSidebar(admin)
@@ -2729,12 +2754,23 @@ with ZipFile(sys.argv[1], 'a') as book:
       await install.click()
       assert.equal(requests.length,0)
       await shot('update-confirm')
-      assert(await panel.evaluate(el=>el.scrollWidth <= el.clientWidth))
-      await panel.getByRole('button',{name:'确认更新并重启'}).click()
+      assert(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth && el.scrollHeight<=el.clientHeight))
+      const notes = dialog.getByRole('region',{name:'更新内容'})
+      assert(await notes.evaluate(el=>el.scrollHeight>el.clientHeight && el.scrollWidth<=el.clientWidth))
+      await notes.evaluate(el=>el.scrollTop=el.scrollHeight)
+      assert(await dialog.getByRole('button',{name:'确认更新并重启'}).evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight))
+      await dialog.getByRole('button',{name:'确认更新并重启'}).click()
       await trigger.getByText('更新中').waitFor()
       assert.deepEqual(requests,[{version:status.latest}])
+      await admin.keyboard.press('Escape')
+      await dialog.waitFor({state:'detached'})
+      assert.equal(await toggle.getAttribute('aria-expanded'),'true')
+      await trigger.click()
+      await dialog.getByText(/正在更新至/).waitFor()
+      assert.equal(await dialog.getAttribute('aria-label'),'正在更新')
       await admin.route('**/version',route=>route.fulfill({json:{version:status.latest}}))
-      await panel.getByRole('button',{name:'刷新页面'}).waitFor()
+      await dialog.getByRole('button',{name:'刷新页面'}).waitFor()
+      assert.equal(await dialog.getAttribute('aria-label'),'更新完成')
       assert((await trigger.innerText()).includes(status.latest))
       assert(admin.url().endsWith('#/library'))
       const credentials = {email:'reader@example.test',password:'test-reader'}
@@ -2744,7 +2780,7 @@ with ZipFile(sys.argv[1], 'a') as book:
       await skipGuide(reader,base)
       await reader.goto(base)
       await reader.locator('.sidebar-brand').getByText(version,{exact:true}).waitFor()
-      assert.equal(await reader.getByTitle('版本与更新').count(),0)
+      assert.equal(await reader.locator('button.program-version').count(),0)
       return
     }
     await admin.reload()

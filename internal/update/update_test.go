@@ -28,16 +28,55 @@ func TestOfficialRelease(t *testing.T) {
 		{"v1.7", false, false}, {"v1.7.0-beta", false, false}, {"v1.07.0", false, false},
 		{"v1.7.0;false", false, false}, {"v1.7.0/../", false, false},
 	} {
-		body = fmt.Sprintf(`{"tag_name":%q,"body":"修复"}`, tc.tag)
+		body = fmt.Sprintf(`[{"tag_name":%q,"body":"修复"}]`, tc.tag)
 		got, err := s.Check(context.Background(), true)
-		if (err == nil) != tc.valid || tc.valid && (got.Latest != tc.tag[1:] || got.Available != tc.newer || got.Notes != "修复") {
+		if (err == nil) != tc.valid || tc.valid && (got.Latest != tc.tag[1:] || got.Available != tc.newer ||
+			tc.newer && (len(got.Releases) != 1 || got.Releases[0].Notes != "修复") || !tc.newer && len(got.Releases) != 0) {
 			t.Errorf("%s: %+v, %v", tc.tag, got, err)
 		}
 	}
-	for _, body = range []string{`{"tag_name":"v2.0.0","prerelease":true}`, `{"tag_name":"v2.0.0","draft":true}`, `{}`, `{"tag_name":"v2.0.0"}{}`} {
+	for _, body = range []string{`[{"tag_name":"v2.0.0","prerelease":true}]`, `[{"tag_name":"v2.0.0","draft":true}]`, `[]`, `[{"tag_name":"v2.0.0"}]{}`} {
 		if _, err := s.Check(context.Background(), true); err == nil {
 			t.Error("accepted", body)
 		}
+	}
+}
+
+func TestInterveningReleases(t *testing.T) {
+	var fail atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("per_page") != "100" {
+			t.Error("missing page size")
+		}
+		switch r.URL.Query().Get("page") {
+		case "1":
+			w.Header().Set("Link", `<https://example.invalid/?page=2>; rel="next", <https://example.invalid/?page=2>; rel="last"`)
+			fmt.Fprint(w, `[{"tag_name":"v1.7.0","body":"多库"},{"tag_name":"v1.7.1","body":"预览"},
+				{"tag_name":"v2.0.0","draft":true},{"tag_name":"v1.8.0","prerelease":true}]`)
+		case "2":
+			if fail.Load() {
+				w.WriteHeader(503)
+				return
+			}
+			fmt.Fprint(w, `[{"tag_name":"v1.6.10","body":"缩图"},{"tag_name":"v1.6.9"},{"tag_name":"v1.6.8"},
+				{"tag_name":"v1.7.0"},{"tag_name":"nightly"}]`)
+		default:
+			w.WriteHeader(400)
+		}
+	}))
+	defer server.Close()
+	s := New()
+	s.endpoint = server.URL
+	s.status.Current = "1.6.9"
+	status, err := s.Check(context.Background(), true)
+	if err != nil || !status.Available || status.Latest != "1.7.1" || len(status.Releases) != 3 ||
+		status.Releases[0].Version != "1.7.1" || status.Releases[1].Notes != "多库" ||
+		status.Releases[2].Version != "1.6.10" || status.Releases[2].Notes != "缩图" {
+		t.Fatal(status, err)
+	}
+	fail.Store(true)
+	if _, err := s.Check(context.Background(), true); err == nil {
+		t.Fatal("accepted partial history")
 	}
 }
 
@@ -47,7 +86,7 @@ func TestCacheAndRecheckBeforeStarting(t *testing.T) {
 	tag.Store("v1.6.10")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		checks.Add(1)
-		fmt.Fprintf(w, `{"tag_name":%q}`, tag.Load())
+		fmt.Fprintf(w, `[{"tag_name":%q}]`, tag.Load())
 	}))
 	defer server.Close()
 	t.Setenv("HAMANGO_UPDATE_MODE", "")
@@ -144,7 +183,7 @@ func TestWatchtowerTriggerDoesNotMeanInstalled(t *testing.T) {
 			if r.Header.Get("Authorization") != "" {
 				t.Error("updater credential sent to release feed")
 			}
-			fmt.Fprint(w, `{"tag_name":"v1.7.1"}`)
+			fmt.Fprint(w, `[{"tag_name":"v1.7.1"}]`)
 		case "/v1/update":
 			hits.Add(1)
 			w.WriteHeader(http.StatusOK)

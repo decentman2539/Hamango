@@ -848,13 +848,14 @@ fieldset input {
 .brand-identity .brand {line-height:1.2}
 .brand-identity .brand-logo {position:absolute;left:0;top:50%;transform:translateY(-50%);width:38px;height:38px}
 .program-version {
-  display:inline-flex;align-items:center;gap:4px;min-height:21px;margin:1px 0 0 -5px;padding:0 5px;
-  border:0;background:transparent;color:var(--text-muted);font-size:12px;font-weight:500;
-  line-height:1.25;font-variant-numeric:tabular-nums;white-space:nowrap;
+  display:inline-flex;align-items:center;gap:5px;min-height:20px;margin:3px 0 0;padding:0 7px;
+  border:0;border-radius:10px;background:var(--bg-input);color:var(--text-muted);
+  font-size:12px;font-weight:600;line-height:1.25;font-variant-numeric:tabular-nums;white-space:nowrap;
 }
-.program-version.highlight, .program-version[aria-expanded=true], button.program-version:hover {color:var(--accent);background:var(--accent-soft)}
-.program-version[aria-expanded=true] svg {transform:rotate(180deg)}
-.program-version strong {font-size:11px}
+.program-version.highlight, button.program-version:hover:not(:disabled) {color:var(--accent);background:var(--accent-soft)}
+.program-version strong {font-size:11px;font-weight:600}
+.program-version strong::before {content:'';display:inline-block;width:1px;height:9px;margin-right:5px;background:currentColor;opacity:.35}
+button.program-version.failed {color:var(--error)}
 
 .brand-logo {
   width: 32px;

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,7 @@ import (
 	"testing"
 
 	"hamango/internal/catalog"
+	"hamango/internal/update"
 )
 
 type nativePatterns map[string]bool
@@ -86,5 +88,18 @@ func TestNativeContractMatchesRoutes(t *testing.T) {
 	}
 	for key := range actual {
 		t.Error("undocumented route", key)
+	}
+	var response struct {
+		Content map[string]struct{ Example json.RawMessage }
+	}
+	if err := json.Unmarshal(doc.Paths["/api/admin/update"]["get"].Responses["200"], &response); err != nil {
+		t.Fatal(err)
+	}
+	var example update.Status
+	dec := json.NewDecoder(bytes.NewReader(response.Content["application/json"].Example))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&example); err != nil || len(example.Releases) < 2 ||
+		example.Releases[0].Version != example.Latest || example.Releases[1].Notes == "" {
+		t.Errorf("invalid update history example: %+v, %v", example, err)
 	}
 }

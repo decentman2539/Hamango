@@ -13,7 +13,7 @@ import MixedSearch from './MixedSearch.vue'
 import {useRouter, useRoute} from 'vue-router'
 import AccountForm from "./AccountForm.vue"
 import {waitForLibraryWrites} from './bookEdits'
-import {appVersion, user, refreshSession} from "./session"
+import {user, refreshSession} from "./session"
 import {canOpenShelf, checkCatalogVersion, completedScan, initializeLibraries, libraries, libraryLoadFailed, load, loading, message, scan, scanning} from './library'
 
 const guide = ref<InstanceType<typeof GettingStarted>>()
@@ -35,12 +35,6 @@ function updateLayout() {
 const activeLibMenu = ref<string | number | null>(null)
 
 const sidebarTrigger = ref<HTMLButtonElement>()
-const sidebarBrand = ref<InstanceType<typeof SidebarBrand>>()
-async function showUpdates() {
-  sidebarOpen.value = true
-  await nextTick()
-  sidebarBrand.value?.open()
-}
 const sidebarNav = ref<HTMLElement>()
 async function toggleSidebar(event: MouseEvent) {
   sidebarOpen.value = !sidebarOpen.value
@@ -199,7 +193,7 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
 
     <!-- Komga-style persistent collapsible left sidebar -->
     <aside v-if="user" class="sidebar" :aria-hidden="!sidebarOpen" :inert="!sidebarOpen" @keydown.esc="dismissSidebar">
-      <SidebarBrand ref="sidebarBrand" :key="user.id" :admin="user.admin" :visible="sidebarOpen" @navigate="closeSidebarOnMobile"/>
+      <SidebarBrand :key="user.id" :admin="user.admin" :visible="sidebarOpen" @navigate="closeSidebarOnMobile"/>
 
       <nav id="sidebar-nav" ref="sidebarNav" class="sidebar-nav" aria-label="主导航">
         <div class="nav-group" data-guide="reading">
@@ -324,17 +318,7 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
           <img src="/logo.svg" alt="Hamango" class="brand-logo">
           <span class="brand-text">Hamango</span>
         </RouterLink>
-        <div v-else-if="!sidebarOpen" class="topbar-brand brand-identity">
-          <RouterLink to="/" class="brand">
-            <img src="/logo.svg" alt="" class="brand-logo">
-            <span class="brand-text">Hamango</span>
-          </RouterLink>
-          <button v-if="user.admin" class="program-version" :class="{highlight:sidebarBrand?.available}"
-            title="版本与更新" type="button" @click="showUpdates">
-            {{appVersion}}<strong v-if="sidebarBrand?.available">有更新</strong>
-          </button>
-          <span v-else class="program-version">{{appVersion}}</span>
-        </div>
+        <div v-else v-show="!sidebarOpen" id="topbar-brand" class="topbar-brand"></div>
         <MixedSearch v-if="user" :key="user.id"/>
         <button v-if="fullscreenMode === 'session' && route.name !== 'reader'" type="button" class="menu-trigger"
           title="退出全屏" aria-label="退出全屏" @click="exitFullscreen"><Minimize :size="18"/></button>

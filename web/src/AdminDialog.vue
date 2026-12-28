@@ -13,7 +13,7 @@ onBeforeUnmount(() => dialog.value?.close())
   <dialog ref="dialog" :aria-label="title" @cancel.prevent="!busy && $emit('dismiss')" @click.self="!busy && $emit('dismiss')">
     <div>
       <header>
-        <h2>{{ title }}</h2>
+        <h2><slot name="title">{{ title }}</slot></h2>
         <button type="button" aria-label="关闭" :disabled="busy" @click="$emit('dismiss')"><X :size="18" aria-hidden="true"/></button>
       </header>
       <slot/>

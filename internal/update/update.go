@@ -20,7 +20,7 @@ import (
 )
 
 const (
-	latestURL     = "https://api.github.com/repos/decentman2539/Hamango/releases/latest"
+	releasesURL   = "https://api.github.com/repos/decentman2539/Hamango/releases"
 	checkInterval = 6 * time.Hour
 )
 
@@ -29,13 +29,18 @@ var (
 	ErrConflict = errors.New("release changed or update in progress")
 )
 
+type Release struct {
+	Version string `json:"version"`
+	Notes   string `json:"notes"`
+}
+
 type Status struct {
-	Current   string `json:"current"`
-	Latest    string `json:"latest"`
-	Available bool   `json:"available"`
-	Notes     string `json:"notes,omitempty"`
-	Mode      string `json:"mode"`
-	State     string `json:"state"`
+	Current   string    `json:"current"`
+	Latest    string    `json:"latest"`
+	Available bool      `json:"available"`
+	Releases  []Release `json:"releases"`
+	Mode      string    `json:"mode"`
+	State     string    `json:"state"`
 }
 
 type Service struct {
@@ -53,7 +58,7 @@ type Service struct {
 
 func New() *Service {
 	mode, apply := deployment()
-	return &Service{endpoint: latestURL, apply: apply, status: Status{Current: hamango.Version(), Mode: mode, State: "idle"}}
+	return &Service{endpoint: releasesURL, apply: apply, status: Status{Current: hamango.Version(), Mode: mode, State: "idle"}}
 }
 
 func versionParts(v string) ([3]uint64, bool) {
@@ -113,48 +118,92 @@ func (s *Service) refresh(ctx context.Context) error {
 
 var client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 
+type githubRelease struct {
+	Tag               string `json:"tag_name"`
+	Draft, Prerelease bool
+	Body              string
+}
+
 func (s *Service) fetch(ctx context.Context) (Status, error) {
+	current, valid := versionParts(s.status.Current)
+	if !valid {
+		return Status{}, errors.New("invalid installed version")
+	}
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.endpoint, nil)
+	// Public releases can arrive out of order. Compare versions, not dates,
+	// and never follow a URL supplied by a response header.
+	var latest [3]uint64
+	next := s.status
+	next.Latest = ""
+	next.Releases = []Release{}
+	seen := make(map[string]bool)
+	budget := int64(8 << 20)
+	for page := 1; ; page++ {
+		items, more, err := s.fetchPage(ctx, page, &budget)
+		if err != nil {
+			return Status{}, err
+		}
+		for _, item := range items {
+			version, tagged := strings.CutPrefix(item.Tag, "v")
+			if !tagged || item.Draft || item.Prerelease || seen[version] {
+				continue
+			}
+			parts, ok := versionParts(version)
+			if !ok {
+				continue
+			}
+			seen[version] = true
+			if next.Latest == "" || slices.Compare(parts[:], latest[:]) > 0 {
+				next.Latest, latest = version, parts
+			}
+			if slices.Compare(parts[:], current[:]) > 0 {
+				next.Releases = append(next.Releases, Release{version, strings.TrimSpace(item.Body)})
+			}
+		}
+		if !more {
+			break
+		}
+	}
+	if next.Latest == "" {
+		return Status{}, errors.New("no valid official release")
+	}
+	slices.SortFunc(next.Releases, func(a, b Release) int {
+		left, _ := versionParts(a.Version)
+		right, _ := versionParts(b.Version)
+		return slices.Compare(right[:], left[:])
+	})
+	next.Available = len(next.Releases) > 0
+	return next, nil
+}
+
+func (s *Service) fetchPage(ctx context.Context, page int, budget *int64) ([]githubRelease, bool, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.endpoint+"?per_page=100&page="+strconv.Itoa(page), nil)
 	if err != nil {
-		return Status{}, err
+		return nil, false, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "Hamango")
+	obs.Note(ctx, slog.Int("release_pages", page))
 	res, err := client.Do(req)
 	if err != nil {
-		return Status{}, err
+		return nil, false, err
 	}
 	defer res.Body.Close()
 	obs.Note(ctx, slog.Int("release_status", res.StatusCode))
 	if res.StatusCode != http.StatusOK {
-		return Status{}, errors.New("release lookup failed")
+		return nil, false, errors.New("release lookup failed")
 	}
-	var release struct {
-		Tag               string `json:"tag_name"`
-		Draft, Prerelease bool
-		Body              string
-	}
-	const limit = 512 << 10
-	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
+	data, err := io.ReadAll(io.LimitReader(res.Body, *budget+1))
 	if err != nil {
-		return Status{}, err
+		return nil, false, err
 	}
-	if len(data) > limit || json.Unmarshal(data, &release) != nil || release.Draft || release.Prerelease {
-		return Status{}, errors.New("invalid release")
+	*budget -= int64(len(data))
+	var items []githubRelease
+	if *budget < 0 || json.Unmarshal(data, &items) != nil || len(items) == 0 {
+		return nil, false, errors.New("invalid release list")
 	}
-	latest, tagged := strings.CutPrefix(release.Tag, "v")
-	a, valid := versionParts(latest)
-	b, currentValid := versionParts(s.status.Current)
-	if !tagged || !valid || !currentValid {
-		return Status{}, errors.New("invalid release version")
-	}
-	next := s.status
-	next.Latest = latest
-	next.Available = slices.Compare(a[:], b[:]) > 0
-	next.Notes = strings.TrimSpace(release.Body)
-	return next, nil
+	return items, strings.Contains(res.Header.Get("Link"), `rel="next"`), nil
 }
 
 func (s *Service) Start(ctx context.Context, target string) error {
