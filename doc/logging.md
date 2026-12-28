@@ -14,6 +14,10 @@
 
 ## 在哪查
 
+源码更新模式出现 `service.startup` 的 `stage=source_data_paths` 时，检查 `-library` 和 `-database` 是否为绝对路径，应放在版本目录之外。
+
+程序更新先查 `GET /api/admin/update` 和 `POST /api/admin/update`。实际访问正式版时记录 `release_ms` 和收到的 `release_status`；502 为无法核对，409 为未启用、目标变动或正在更新。202 只表示受理。沿请求号查 `update.trigger` 的 `mode`、目标 `version`、`result`、`duration_ms`；源码脚本的 `exit_10` 表示部署或自动重启配置不符，11–12 为拉取或版号错误，13–14 为构建失败，15 为当前目录已变化。不记录地址、凭据、发布正文或构建输出。触发返回后两分钟仍在旧进程查询会记录 `update.restart` 的 `unchanged`。以重启后的 `service.start`、`/version` 和 `/healthz` 为准，容器被替换时也要查看专用 Watchtower 日志。
+
 下面的命令在安装了 Docker 和 jq 的主机执行。Docker 读取标准错误需要合并两个输出流。使用 `fromjson?` 跳过旧版的普通文本行。查最近 30 分钟的失败、慢请求、浏览器异常和日志丢弃。
 
 ```sh

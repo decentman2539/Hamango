@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log/slog"
 	"net"
@@ -39,6 +40,10 @@ func run() int {
 	state := flag.String("database", ".local/catalog.sqlite", "SQLite application database")
 	watch := flag.Bool("watch-library", false, "scan library directories after filesystem changes")
 	flag.Parse()
+	// The active release directory changes on a source update.
+	if os.Getenv("HAMANGO_UPDATE_MODE") == "source" && (!filepath.IsAbs(*dir) || !filepath.IsAbs(*state)) {
+		return failed("source_data_paths", errors.New("source updates require absolute library and database paths"))
+	}
 	if _, err := os.Stat("web/dist/index.html"); err != nil {
 		obs.Event(context.Background(), "service.web_assets", boot, err)
 	}

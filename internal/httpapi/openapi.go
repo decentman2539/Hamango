@@ -25,7 +25,7 @@ var nativeSpec = sync.OnceValue(func() specContent {
 	describeAdministration(paths)
 	doc := object{
 		"openapi": "3.0.3",
-		"info":    object{"title": "Hamango API", "version": "1.6.0", "description": "原生接口。分页从 1 开始，书卡列表默认每页 24 条，支持 pageSize 的接口可按需调整；正文列表每页 24 条。读取范围由当前账号决定。多值筛选重复传参。"},
+		"info":    object{"title": "Hamango API", "version": "1.7.0", "description": "原生接口。分页从 1 开始，书卡列表默认每页 24 条，支持 pageSize 的接口可按需调整；正文列表每页 24 条。读取范围由当前账号决定。多值筛选重复传参。"},
 		"components": object{"securitySchemes": object{
 			"apiKey":  object{"type": "apiKey", "in": "header", "name": "X-API-Key"},
 			"session": object{"type": "apiKey", "in": "cookie", "name": sessionCookieName},
@@ -87,11 +87,12 @@ func (op object) responseExample(status string, value any) {
 }
 
 const (
-	public      = "公开"
-	sessionOnly = "仅登录会话"
-	member      = "读者"
-	adminOnly   = "管理员"
-	download    = "下载权限"
+	public       = "公开"
+	sessionOnly  = "仅登录会话"
+	member       = "读者"
+	adminOnly    = "管理员"
+	adminSession = "管理员登录会话"
+	download     = "下载权限"
 )
 
 type apiGroup struct {
@@ -154,6 +155,7 @@ func pathParam(path, name string) parameter {
 }
 
 var queryDescriptions = map[string]string{
+	"refresh":     "1 立即重新检查正式版，不传使用缓存。不可重复",
 	"exact":       "true 固定原页，选第 1 页时不裁切、不自动顺延。默认 false",
 	"fileVersion": "可传卷册详情返回的文件版本，已变化则返回 409",
 	"pages":       "用逗号分隔 1～64 个严格递增的原文件页码，从 1 开始，不可重复或越界。省略则返回全卷",
@@ -238,7 +240,7 @@ func (g apiGroup) add(route, access, title, query string, body any, status int, 
 	switch access {
 	case public:
 		op["security"] = []object{}
-	case sessionOnly:
+	case sessionOnly, adminSession:
 		op["security"] = []object{{"session": []string{}}}
 	}
 	if body != nil {
@@ -256,7 +258,7 @@ func (g apiGroup) add(route, access, title, query string, body any, status int, 
 	if access != public {
 		responses["401"] = object{"description": "未登录或凭证失效"}
 	}
-	if access == adminOnly || access == download {
+	if access == adminOnly || access == adminSession || access == download {
 		responses["403"] = object{"description": "权限不足"}
 	}
 	if strings.Contains(path, "{") {

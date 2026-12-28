@@ -3,11 +3,13 @@ import {onMounted, onUnmounted, ref} from 'vue'
 
 export interface User { id:number; email:string; avatar?:string; admin:boolean; download:boolean }
 export const user=ref<User>()
+export const appVersion=ref('')
 export const claim=ref(false)
 export async function refreshSession(){
  const response=await fetch('/api/session?catalog=1')
  if(!response.ok)throw Error('无法读取登录状态')
- const state: {user?:User; claim:boolean; guide?:string[]; libraries?:LibrarySource[]; version?:string; workVersion?:number}=await response.json()
+ const state: {user?:User; claim:boolean; guide?:string[]; libraries?:LibrarySource[]; appVersion?:string; version?:string; workVersion?:number}=await response.json()
+ appVersion.value=state.appVersion ?? ''
  user.value=state.user
  claim.value=state.claim
  return state

@@ -38,6 +38,7 @@ func Handler(lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts
 
 func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags, accounts *access.Accounts, progress *reader.Progress, lists *catalog.ReadLists, collections *catalog.Collections, jobs *scan.Jobs, covers *reader.Covers) {
 	registerManagement(mux, lib, accounts)
+	registerUpdate(mux)
 	registerBookNavigation(mux, lib, tags)
 	registerShelf(mux, lib, tags)
 	registerMihonBrowserLinks(mux)

@@ -152,7 +152,7 @@ func describePersonal(paths *apiPaths) {
 	g = apiGroup{paths, "账号与密钥"}
 	g.add("GET docs", public, "浏览 API 文档", "", nil, 200, "text/html | 可搜索的独立文档页面")
 	g.add("GET openapi.json", public, "下载 API 文档", "", nil, 200, "OpenAPI 3.0.3 文档，包含全部原生接口。按 Accept-Encoding 返回 gzip 或原文")
-	g.add("GET session", public, "查询登录状态", "catalog", nil, 200, "claim 表示能否初始化，已登录时包含 user；catalog=1 时附带 user.avatar（如有，Base64 JPEG）、libraries、version、workVersion 和账号已完成的引导步骤 guide（字符串数组）")
+	g.add("GET session", public, "查询登录状态", "catalog", nil, 200, "claim 表示能否初始化，已登录时包含 user；catalog=1 时附带 user.avatar（如有，Base64 JPEG）、libraries、appVersion（程序版号）、version（书目版本）、workVersion 和账号已完成的引导步骤 guide（字符串数组）")
 	avatar := g.add("PUT me/avatar", sessionOnly, "设置本人头像", "", upload("image/jpeg"), 200, "正方形 JPEG，最大 128×128、64 KiB。返回 avatar（重新编码的 Base64 JPEG）")
 	avatar["responses"].(object)["413"] = object{"description": "图片超过 64 KiB"}
 	g.add("DELETE me/avatar", sessionOnly, "移除本人头像", "", nil, 204, "恢复默认头像")
@@ -260,6 +260,15 @@ func describeAdministration(paths *apiPaths) {
 	op["responses"].(object)["204"] = object{"description": "没有任务或指定的任务不存在"}
 	op.example(object{"id": 3, "state": "running", "progress": object{"phase": "archives", "processed": 3, "total": 8}, "books": 0, "opened": 0, "unindexed": 0})
 	g.add("GET admin/overview", adminOnly, "获取服务器概览", "", nil, 200, "书库数（含空库）、在线卷册数、目录系列数、原始页数、文件总字节数和账号数（含停用）。支持管理员 API 密钥。").example(object{"libraries": 2, "books": 100, "series": 8, "pages": 3200, "bytes": 987654321, "users": 3})
+	check := g.add("GET admin/update", adminSession, "检查程序更新", "refresh=1", nil, 200, "current 为运行版，latest 为 GitHub 最新正式版，available 表示有新版，notes 为可选的发行说明。mode 为 manual（手动）、source（源码）或 watchtower（镜像），state 为 idle、running、restarting 或 failed。服务端缓存成功结果 6 小时，失败 1 分钟；更新期间返回当前进度。private, no-store。")
+	check.example(object{"current": "1.7.0", "latest": "1.7.1", "available": true, "notes": "修复预览", "mode": "source", "state": "idle"})
+	start := g.add("POST admin/update", adminSession, "启动程序更新", "", object{"version": "1.7.1"}, 202, "已受理，响应体为空。轮询 GET /api/admin/update，并核实重启后的实际运行版本。")
+	start["description"] = "使用 application/json，只传二次确认的最新正式版 version（X.Y.Z）。将拉取源码或触发专用 Watchtower，服务可能短暂中断。"
+	delete(start["responses"].(object)["202"].(object), "content")
+	start["responses"].(object)["409"] = object{"description": "未启用在线更新、已有更新进行中，或确认的版本不再是可升级的最新正式版"}
+	for _, operation := range []object{check, start} {
+		operation["responses"].(object)["502"] = object{"description": "无法核对 GitHub 最新正式版"}
+	}
 	dashboard := g.add("GET admin/dashboard", adminOnly, "查看服务器看板", "window from until", nil, 200,
 		"管理员快照，private, no-store。时间戳为 Unix 毫秒，容量为字节。libraries 含服务端目录 path 及已发布的卷册、目录系列、原始页数和文件大小。cache 为磁盘图片库大小与预热状态。tasks 为最近 50 项，指定子目录时含 directory，issues 是报错条数，运行中可带 progress，跨库扫描按当前书库显示进度。"+
 			"process 含运行秒数、Go 堆对象、协程数和近 5 分钟的 10 秒采样。单核 CPU 为 100%，缺失指标省略。memory 对应最新样本，source 为 smaps 时返回匿名、可执行文件和其他映射，合计为该样本的 RSS。smaps_rollup 仅给总量，statm 为近似总量，unavailable 表示无数据。"+

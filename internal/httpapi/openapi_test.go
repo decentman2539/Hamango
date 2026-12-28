@@ -79,7 +79,7 @@ func TestNativeContractMatchesRoutes(t *testing.T) {
 			if strings.Contains(left, "{") {
 				t.Error(key, "missing path parameter")
 			}
-			if strings.Contains(path, "api-keys") && (len(op.Security) != 1 || op.Security[0]["session"] == nil) {
+			if (strings.Contains(path, "api-keys") || path == "/api/admin/update") && (len(op.Security) != 1 || op.Security[0]["session"] == nil) {
 				t.Error(key, "requires session")
 			}
 		}

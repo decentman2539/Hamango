@@ -6,6 +6,8 @@ Go 服务通过 HTTP 提供书库 API 和构建后的 Vue 前端，SQLite 保存
 
 `version.go` 在编译时嵌入根目录的 `VERSION`，服务启动日志和 `GET /version` 直接使用该版本。各构建入口只单独注入提交号 `revision`，镜像版本标签与 `VERSION` 保持一致。
 
+登录初始化时 `GET /api/session?catalog=1` 返回同一来源的 `appVersion`，独立于书目和合集索引版本。`web/src/SidebarBrand.vue` 经 `internal/httpapi/update.go` 的管理员会话接口调用 `internal/update`，按需查询 GitHub 最新正式版。每个服务实例共享一份检查缓存和更新状态，不写库。只有部署者启用后，才由 `scripts/update-source.sh` 在独立目录构建并切换源码版，或调用专用 Watchtower 触发镜像更新。接受更新不代表已生效；浏览器重连后核对运行版。
+
 GitHub 主线由 `.github/workflows/docker.yml` 构建并验证两种架构。它在构建前和串行发布前调用只读的 `scripts/release.py`，检查主线提交、既有正式版和 `CHANGELOG.md` 中唯一的 `## X.Y.Z` 章节。只有新的主线版本发布已测镜像、附注标签和 GitHub Release；手工运行只验证构建。
 
 单库浏览由 `web/src/SeriesBrowser.vue` 经 `/api/series?mixed=true` 调用 `catalog.FilteredSeriesPage`。catalog 在写入书架索引时按相对路径维护 `shelf.loose`。纯系列库在同一读事务中用 shelf_by_kind 判断是否有散本，复用普通系列分组并返回混排总数。纯散本库默认和书名排序复用卷册分页。混合库按目录和根文件分组，series_members 供目录详情、封面、导航与 reader 批量进度共用。页面根据 bookId 决定跳转。Shelf 与 SeriesBrowser 共用 ShelfFilters、ShelfMode、ShelfScan。Users、Libraries 和 CollectionEditor 共用 AdminDialog。Collections 统一展示自动合集、手动合集和目录合集。ReadLists 在同一阅读区管理每位读者自己的书单，以及浏览他人公开的书单。

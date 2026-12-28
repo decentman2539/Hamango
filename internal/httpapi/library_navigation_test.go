@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"hamango"
 	"hamango/internal/access"
 	"hamango/internal/catalog"
 )
@@ -69,11 +70,15 @@ func TestPublicLibraryScope(t *testing.T) {
 	initial := request("/api/session?catalog=1")
 	var state struct {
 		Libraries   []catalog.Source
+		AppVersion  string
 		Version     string
 		WorkVersion *uint64
 	}
 	if err = json.Unmarshal(initial.Body.Bytes(), &state); err != nil || len(state.Libraries) != 1 || state.Libraries[0].ID == "" || state.Version != lib.Version() || strings.Contains(initial.Body.String(), hidden.ID) {
 		t.Fatalf("scope: %+v, %v", state, err)
+	}
+	if state.AppVersion != hamango.Version() {
+		t.Errorf("application version: %q", state.AppVersion)
 	}
 	if err = store.WarmRecommendations(context.Background(), lib); err != nil {
 		t.Fatal(err)

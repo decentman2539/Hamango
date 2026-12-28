@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"hamango"
 	"hamango/internal/access"
 	"hamango/internal/catalog"
 	obs "hamango/internal/observability"
@@ -111,6 +112,7 @@ func registerAccountRoutes(mux routes, app http.Handler, accounts *access.Accoun
 		state := map[string]any{"claim": empty}
 		if u, err := requestUser(accounts, r); err == nil {
 			if r.URL.Query().Get("catalog") == "1" {
+				state["appVersion"] = hamango.Version()
 				state["version"] = lib.Version()
 				state["workVersion"] = tags.WorkVersion()
 				sources, err := readableSources(lib, u)

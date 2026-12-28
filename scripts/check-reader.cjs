@@ -2676,6 +2676,77 @@ with ZipFile(sys.argv[1], 'a') as book:
     }
     await admin.getByRole('dialog',{name:'新手引导'}).waitFor()
     await skipGuide(admin,base)
+    if (process.argv.includes('--program-update')) {
+      admin.setDefaultTimeout(6500)
+      const {version} = await (await admin.request.get(base+'/version')).json()
+      const side = admin.locator('.sidebar')
+      const trigger = side.getByTitle('版本与更新')
+      const panel = side.getByRole('region',{name:'程序更新'})
+      const check = panel.getByRole('button',{name:'检查更新'})
+      const shot = async name => {
+        const dir = process.env.HAMANGO_CHECK_SCREENSHOTS
+        if (!dir) return
+        fs.mkdirSync(dir,{recursive:true})
+        await side.screenshot({path:path.join(dir,name+'.png'),animations:'disabled'})
+      }
+      const status = {current:version, latest:'9.10.0', available:true, mode:'manual', state:'idle',
+        notes:'- 提升预览速度。\n- 优化移动端阅读。\n<img src=x>'}
+      let fail = true
+      const requests = []
+      await admin.route('**/api/admin/update*', route => {
+        if (route.request().method() === 'POST') {
+          requests.push(route.request().postDataJSON())
+          return route.fulfill({status:202})
+        }
+        return fail ? route.fulfill({status:502}) : route.fulfill({json:status})
+      })
+      await admin.reload()
+      await trigger.click()
+      assert((await trigger.innerText()).includes(version))
+      await panel.getByRole('alert').waitFor()
+      fail = false
+      await check.click()
+      await trigger.getByText('有更新').waitFor()
+      await panel.getByRole('link',{name:'查看配置'}).waitFor()
+      assert.equal(await panel.locator('img').count(),0)
+      await check.press('Escape')
+      assert(await trigger.evaluate(btn=>document.activeElement===btn))
+      assert.equal(await trigger.getAttribute('aria-expanded'),'false')
+      await shot('update-closed')
+      status.mode = 'source'
+      await admin.getByRole('button',{name:'切换侧边栏'}).click()
+      await admin.locator('.topbar-brand').getByText('有更新').click()
+      await panel.waitFor()
+      assert(await trigger.evaluate(btn=>document.activeElement===btn))
+      await check.click()
+      const install = panel.getByRole('button',{name:'更新至 9.10.0'})
+      await install.waitFor()
+      await shot('update-desktop')
+      await admin.setViewportSize({width:320,height:612})
+      await admin.emulateMedia({colorScheme:'dark'})
+      await openSidebar(admin)
+      await trigger.click()
+      await install.click()
+      assert.equal(requests.length,0)
+      await shot('update-confirm')
+      assert(await panel.evaluate(el=>el.scrollWidth <= el.clientWidth))
+      await panel.getByRole('button',{name:'确认更新并重启'}).click()
+      await trigger.getByText('更新中').waitFor()
+      assert.deepEqual(requests,[{version:status.latest}])
+      await admin.route('**/version',route=>route.fulfill({json:{version:status.latest}}))
+      await panel.getByRole('button',{name:'刷新页面'}).waitFor()
+      assert((await trigger.innerText()).includes(status.latest))
+      assert(admin.url().endsWith('#/library'))
+      const credentials = {email:'reader@example.test',password:'test-reader'}
+      assert((await admin.request.post(base+'/api/users',{data:credentials})).ok())
+      const reader = await browser.newPage()
+      assert((await reader.request.post(base+'/api/login',{data:credentials})).ok())
+      await skipGuide(reader,base)
+      await reader.goto(base)
+      await reader.locator('.sidebar-brand').getByText(version,{exact:true}).waitFor()
+      assert.equal(await reader.getByTitle('版本与更新').count(),0)
+      return
+    }
     await admin.reload()
     if (removal) {
       admin.setDefaultTimeout(5000)

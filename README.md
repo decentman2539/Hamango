@@ -182,4 +182,51 @@ npm --prefix web run build
 
 </details>
 
+## 在线更新
+
+登录后在左上角 Hamango 下查看当前服务的版号。管理员点击版号可检查更新、查看发行说明。有新正式版时，版号会高亮并标出「有更新」。服务器按需访问 [GitHub Releases](https://github.com/decentman2539/Hamango/releases)，成功结果缓存 6 小时，手动检查可立即刷新。普通读者和 API 密钥不能启动更新。
+
+默认手动升级。选择下方一种方式启用后，先按发行说明备份主库，点「更新至 …」，再点「确认更新并重启」。服务会短暂中断；网页核实新版已运行后才提示刷新。可在 `/version` 核对版本和提交，在 `/healthz` 确认健康状态。
+
+<details>
+<summary>源码部署（Linux，systemd 用户服务）</summary>
+
+按上方「从源码运行」准备构建环境。用专用用户将首次构建好的仓库放在 `~/hamango/initial`，执行 `ln -s initial ~/hamango/current`。漫画和数据库都要用发布目录外的绝对路径，已有安装填写原来的位置。服务需能直接运行 Git、Go、npm 和编译器。
+
+将以下内容保存到 `~/.config/systemd/user/hamango.service`，按需修改路径。运行 `systemctl --user daemon-reload` 和 `systemctl --user enable --now hamango.service`。
+
+```ini
+[Service]
+WorkingDirectory=%h/hamango/current
+Environment=HAMANGO_UPDATE_MODE=source
+Environment=HAMANGO_UPDATE_ROOT=%h/hamango
+ExecStart=%h/hamango/current/.local/hamango -library %h/comics -database %h/hamango/data/catalog.sqlite
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+```
+
+程序只从官方仓库拉取确认的正式标签，在独立目录构建网页和服务。两者就绪后才切换 `current`，正常退出并由 systemd 重启。旧目录保留，核对新版后可自行清理。若新服务无法启动，停止服务，将链接指回旧目录，必要时恢复匹配的主库备份再启动。
+
+</details>
+
+<details>
+<summary>Docker 部署（专用 Watchtower）</summary>
+
+适用于跟随 `latest` 的实例。先按 [Watchtower HTTP API](https://containrrr.dev/watchtower/http-api-mode/) 配置只管理此 Hamango 容器的实例，例如用 `--http-api-update hamango` 限定容器名为 `hamango`，并设置 `WATCHTOWER_HTTP_API_TOKEN`。这个 API 会触发该实例管理的所有容器，不能指向共用实例。仅在内部网络提供端点；Hamango 不需要挂载 Docker 套接字。
+
+在 Hamango 的 Compose 服务 `environment` 下增加：
+
+```yaml
+      HAMANGO_UPDATE_MODE: watchtower
+      HAMANGO_WATCHTOWER_URL: http://watchtower:8080
+      HAMANGO_WATCHTOWER_TOKEN: ${WATCHTOWER_HTTP_API_TOKEN:?请设置专用令牌}
+```
+
+触发后由 Watchtower 检查当前镜像标签并替换容器，不能指定其他标签。固定版本请继续手动升级。自建镜像需要先完成镜像发布；使用本地镜像时由原有构建流程提供新镜像。
+
+</details>
+
 [项目架构](ARCHITECTURE.md) · [更新记录](CHANGELOG.md) · [日志排障](doc/logging.md) · [AGPL-3.0-only](LICENSE)
