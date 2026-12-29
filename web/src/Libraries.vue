@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {enterPanel, useDismissOutside} from './dismissOutside'
 import ConfirmButton from './ConfirmButton.vue'
 import LoadingIndicator from './LoadingIndicator.vue'
 import AdminDialog from './AdminDialog.vue'
@@ -29,21 +30,20 @@ const cachePanel = ref<InstanceType<typeof PreviewStoragePanel>>()
 const cacheMounted = ref(false)
 const savingPanel = computed(() => saving.value || schedulePanel.value?.busy || concurrencyPanel.value?.busy || cachePanel.value?.busy)
 
+const triggers = {schedule:scheduleTrigger, concurrency:concurrencyTrigger, cache:cacheTrigger, add:addTrigger}
+useDismissOutside(() => !!expanded.value, () => {
+  const trigger = expanded.value && triggers[expanded.value].value
+  return [trigger, document.getElementById(trigger?.getAttribute('aria-controls') || '')]
+}, () => { expanded.value = undefined })
+
 function collapsePanel() {
-  if (savingPanel.value) return
-  if (expanded.value === 'schedule') {
-    schedulePanel.value?.reset()
-    scheduleTrigger.value?.focus({preventScroll:true})
-  } else if (expanded.value === 'concurrency') {
-    concurrencyMounted.value = false
-    concurrencyTrigger.value?.focus({preventScroll:true})
-  } else if (expanded.value === 'cache') {
-    cacheMounted.value = false
-    cacheTrigger.value?.focus({preventScroll:true})
-  } else {
-    resetAdd()
-    addTrigger.value?.focus({preventScroll:true})
-  }
+  const panel = expanded.value
+  if (!panel || savingPanel.value) return
+  if (panel === 'schedule') schedulePanel.value?.reset()
+  else if (panel === 'concurrency') concurrencyMounted.value = false
+  else if (panel === 'cache') cacheMounted.value = false
+  else resetAdd()
+  triggers[panel].value?.focus({preventScroll:true})
   expanded.value = undefined
 }
 
@@ -172,6 +172,10 @@ const renaming = ref(false)
 const nameInputs = ref<HTMLInputElement[]>([])
 
 let renameTrigger: HTMLButtonElement | undefined
+useDismissOutside(() => !!editing.value, () => [nameInputs.value[0]?.form], () => {
+  editing.value = undefined
+  renameTrigger = undefined
+})
 function closeRename() {
   editing.value = undefined
   const trigger = renameTrigger
@@ -209,7 +213,7 @@ async function saveName(id: string) {
   renaming.value = true
   renameError.value = ''
   try {
-    if (await patchLibrary(id, 'name', draft.value)) closeRename()
+    if (await patchLibrary(id, 'name', draft.value) && editing.value === id) closeRename()
   } catch (e) {
     renameError.value = e instanceof Error ? e.message : '无法保存书库名称'
   } finally {
@@ -320,11 +324,11 @@ async function addLibrary() {
           </label>
           <button v-if="singleSelected && !singleSelected.primary" type="button" class="btn-xs btn-danger" @click="removing = singleSelected; removeError = ''">移除</button>
         </div>
-        <div v-show="!selectedIds.length" class="libs-toolbar-actions">
+        <div v-show="!selectedIds.length" class="libs-toolbar-actions" @keydown.tab="enterPanel" @keydown.esc="collapsePanel">
           <button ref="scheduleTrigger" type="button" class="schedule-toggle" :aria-expanded="expanded === 'schedule'"
             aria-controls="schedule-panel" :disabled="savingPanel || !schedulePanel?.ready"
             :aria-label="'定时扫描 ' + (schedulePanel?.summary || '')" :title="schedulePanel?.loadError || schedulePanel?.summary"
-            @keydown.esc="expanded === 'schedule' && collapsePanel()" @click="togglePanel('schedule')">
+            @click="togglePanel('schedule')">
             <span><Clock3 :size="15" aria-hidden="true"/>定时扫描</span>
             <span class="plan" :class="{failed:schedulePanel?.loadError}">{{ schedulePanel?.compact || '读取中…' }}</span>
           </button>
@@ -333,7 +337,7 @@ async function addLibrary() {
             <SlidersHorizontal :size="15" aria-hidden="true"/>并发管理
           </button>
           <button ref="cacheTrigger" type="button" :aria-expanded="cacheExpanded" aria-controls="cache-panel"
-            :disabled="savingPanel" @click="togglePanel('cache')" @keydown.esc="cacheExpanded && collapsePanel()">
+            :disabled="savingPanel" @click="togglePanel('cache')">
             <HardDrive :size="15" aria-hidden="true"/>缓存管理
           </button>
           <ConfirmButton class="primary" confirm="确认扫描" :disabled="scanning" @confirm="scan()">
@@ -374,7 +378,7 @@ async function addLibrary() {
             @click="options[item.key] = !options[item.key]">{{ item.label }}</button>
         </div>
         <p v-if="error" role="alert" class="form-error">{{ error }}</p>
-        <template #hint>添加后进入书架，已上架的漫画可直接阅读。<template v-if="options.imageSearch">{{ imageHint }}</template></template>
+        <template #hint><template v-if="options.imageSearch">首次搜图索引会读取全部正文页并占用额外磁盘空间</template></template>
       </LibrarySettingsPanel>
 
       <div class="lib-grid">
@@ -678,8 +682,8 @@ button.feature-switch {
 .import-result a {flex:none; color:var(--accent-hover)}
 
 .add-fields {display:grid; grid-template-columns:minmax(130px,1fr) minmax(160px,2fr) auto auto; gap:10px 22px;
-  align-items:end; margin:10px 0 14px}
-.add-fields label {min-width:0; display:grid; gap:6px; font-size:13px; color:var(--text-secondary)}
+  align-items:end; margin:4px 0 10px}
+.add-fields label {min-width:0; display:grid; gap:4px; font-size:13px; color:var(--text-secondary)}
 .add-fields input {width:100%; min-width:0}
 .add-fields .feature-switch {gap:10px; min-height:38px; color:var(--text-primary)}
 #add-panel .form-error {margin-bottom:12px}

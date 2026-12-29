@@ -72,28 +72,26 @@ onUnmounted(() => request.abort())
 <template>
   <LibrarySettingsPanel label="并发管理" :busy="busy" :saved="saved" @dismiss="emit('dismiss')" @save="save">
     <template #summary>
-      <Cpu :size="17" aria-hidden="true"/>
-      <strong v-if="config">{{config.threads}} 个可用线程</strong>
-      <LoadingIndicator v-else-if="!loadError" inline label="读取并发设置"/>
-      <span v-if="config">全部书库共用</span>
-    </template>
-    <template v-if="config && draft">
-      <div class="mode">
-        <div class="choices" role="radiogroup" aria-label="并发模式" @input="edited">
-          <label><input v-model="draft.automatic" :disabled="busy" type="radio" name="concurrency" :value="true"><span>自动调节</span></label>
-          <label><input v-model="draft.automatic" :disabled="busy" type="radio" name="concurrency" :value="false"><span>固定并发</span></label>
+      <div class="scope">
+        <div class="threads">
+          <Cpu :size="17" aria-hidden="true"/>
+          <strong v-if="config">{{config.threads}} 个可用线程</strong>
+          <LoadingIndicator v-else-if="!loadError" inline label="读取并发设置"/>
         </div>
-        <div class="live">
-          <span>当前生效</span>
-          <span>目录扫描 <b>{{config.effective.scan}}</b></span>
-          <span>后台图片 <b>{{config.effective.background}}</b></span>
-          <span v-if="config.backgroundReads < config.effective.background">阅读优先，后台读取 {{config.backgroundReads}} 路</span>
-          <span v-else-if="config.effective.scan < config.limits.scan || config.effective.background < config.limits.background">读盘变慢，已降低并发</span>
+        <div v-if="config && draft" class="shared">
+          <span>全部书库共用</span>
+          <label title="读盘变慢时自动降低目录扫描和后台图片处理并发，平稳后恢复"><input v-model="draft.automatic" type="checkbox" :disabled="busy" @change="edited">自动并发</label>
         </div>
       </div>
+    </template>
+    <template v-if="config && draft">
       <div class="limits">
         <label v-for="[key, label] in fields" :key="key">
-          <span>{{label}}<b>{{draft.limits[key]}} <small>/ {{config.maximum[key]}}</small></b></span>
+          <span>
+            {{label}}
+            <small v-if="config.effective[key] < config.limits[key]" title="读盘变慢，已降低并发">当前 {{config.effective[key]}}</small>
+            <b>{{draft.limits[key]}} <small>/ {{config.maximum[key]}}</small></b>
+          </span>
           <input type="range" :aria-label="label" min="1" :max="config.maximum[key]" step="1"
             v-model.number="draft.limits[key]" :disabled="busy || config.maximum[key]===1" @input="edited">
         </label>
@@ -105,8 +103,7 @@ onUnmounted(() => request.abort())
     </p>
     <template v-if="config && draft" #hint>
       <span v-if="saveError" role="alert">{{saveError}}</span>
-      <template v-else-if="draft.automatic">滑杆设置上限。读盘持续变慢时，目录扫描和后台图片处理会降低并发，平稳后逐步恢复。</template>
-      <template v-else>按设定的并发数运行。扫描归档、计算摘要、封面和内页处理、搜图索引及作品比对共用后台读取额度。阅读优先。</template>
+      <template v-else-if="config.backgroundReads < config.effective.background">阅读优先 · 后台读取 {{config.backgroundReads}} 路</template>
     </template>
     <template #secondary>
       <button class="reset" type="button" :disabled="busy" @click="reset"><RotateCcw :size="14" aria-hidden="true"/>恢复默认</button>
@@ -115,29 +112,37 @@ onUnmounted(() => request.abort())
 </template>
 
 <style scoped>
-.mode,.live {display:flex; align-items:center; flex-wrap:wrap; gap:6px 16px; font-size:13px}
-.mode {margin-top:10px; justify-content:space-between}
-.live {color:var(--text-secondary); gap:4px 12px; font-variant-numeric:tabular-nums}
-.live b {color:var(--text-primary); font-weight:600}
-.limits {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px 32px; margin:14px 0 10px}
+.scope,.threads,.shared,.shared label {display:flex; align-items:center; gap:8px}
+.scope {flex-wrap:wrap; gap:4px 12px}
+.threads strong {color:var(--text-primary); font-weight:600; font-size:14px}
+.shared {gap:14px; white-space:nowrap; border-left:1px solid var(--border-strong); padding-left:12px}
+.shared label {gap:6px; color:var(--text-primary); cursor:pointer; min-height:28px}
+.shared input {width:16px; height:16px; margin:0; padding:0; accent-color:var(--brand); cursor:pointer}
+.limits {display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:8px 32px; margin:6px 0 4px}
 label {min-width:0; font-weight:500}
-.limits label span {display:flex; align-items:center; gap:8px; justify-content:space-between}
-.limits label b {color:var(--accent-hover); font-weight:650; font-size:16px; font-variant-numeric:tabular-nums; white-space:nowrap}
+.limits label span {display:flex; align-items:center; gap:4px; flex-wrap:wrap}
+.limits label b {margin-left:auto; color:var(--accent-hover); font-weight:650; font-size:16px; font-variant-numeric:tabular-nums; white-space:nowrap}
 small {font-size:12px; color:var(--text-secondary); font-weight:400}
 input[type=range] {display:block; width:100%; margin:1px 0 0; height:30px; padding:0; cursor:pointer;
   border:none; background:transparent; box-shadow:none; accent-color:var(--brand)}
 input:disabled {cursor:default}
 .reset {color:var(--text-secondary); background:transparent; border-color:transparent}
 [role=alert] {color:var(--danger); margin:6px 0 0}
+@container(max-width:1040px) {
+  .limits {column-gap:18px}
+}
 @container(max-width:760px) {
   .limits {grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:24px}
 }
 @container(max-width:510px) {
-  .choices {width:100%}
-  .limits {column-gap:20px; margin:10px 0 6px}
+  .limits {column-gap:20px; margin:6px 0 4px}
   .limits label span {font-size:13px; gap:4px}
   .limits label b {font-size:15px}
   .reset {padding-left:4px}
+}
+@container(max-width:415px) {
+  .scope {flex-direction:column; align-items:start}
+  .shared {border:none; padding:0}
 }
 @container(max-width:325px) {
   .limits {grid-template-columns:1fr}

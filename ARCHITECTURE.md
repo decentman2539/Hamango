@@ -43,7 +43,7 @@ archive.Analyze 与阅读共用 ZIP 条目筛选，扫描只计页数、取资�
 | 位置 | 负责的规则与数据 | 谁来调用 |
 | --- | --- | --- |
 | `internal/observability/` | 结构化日志、请求号、静态路由、响应计量、错误分类与栈、限流、分钟汇总、接口与密钥历史和进程采样 | cmd 启停日志和进程采样并包住 HTTP 服务。httpapi、scan、catalog、archive、reader 在已有处理入口报告结果和计时。该包不调用业务模块。cmd 注入 SQLite 连接，activity.go 管理自有的 api_traffic、api_traffic_latency 和 api_key_calls 表。latency.go 统一日志和看板的分位估计。TrackProcess 读取主库连接池 Stats 与进程计数，不查业务表 |
-| `web/src/GettingStarted.vue`、`guideSteps.ts`、`internal/httpapi/account.go` | 侧栏和首次进入各页的分区引导 | App 读取登录快照的 guide，按 main.ts 路由 meta 和实际可见区域定位，跳过和关闭只标记本段。Reader 在引导时显示工具栏。个人会话通过 PUT /api/me/guide 标记或重置，access 管理主库 guide_steps，随账号一起删除。 |
+| `web/src/GettingStarted.vue`、`guideSteps.ts`、`internal/httpapi/account.go` | 侧栏和多步页面引导（至少两个可见目标） | App 读取登录快照的 guide，按 main.ts 路由 meta 和实际可见区域定位，跳过和关闭只标记本段。Reader 在引导时显示工具栏。个人会话通过 PUT /api/me/guide 标记或重置，access 管理主库 guide_steps，随账号一起删除。 |
 | `web/src/AccountMenu.vue`、`UserAvatar.vue`、`internal/httpapi/avatar.go` | 侧栏底部账户菜单与个人头像 | AccountMenu 居中裁成 128 像素正方形。httpapi 校验会话、尺寸、格式并重新编码，access 管理 user_avatars，随账号删除。只有登录快照和读者管理查询加载头像，Users 和侧栏复用 UserAvatar；未上传时按账号 ID 为仓鼠标识分配固定颜色。 |
 | `web/src/ConfirmButton.vue` | 两次点击确认并自动撤销待确认状态 | 退出登录、扫描全部及 RemoveBooks 复用。移出时等待预览完成才允许第二次点击，取消时中止核对。 |
 | `web/src/LibraryCover.vue`、`shelfPages.ts` | 管理页展示本库系列和散本数量，按可见性与动态效果偏好轮换封面 | Libraries 传入单库，复用 SeriesBrowser 的随机种子、系列混排和既有封面路由。一次请求取轮播项及整库统计，两处共用 seriesCounts。 |
@@ -117,6 +117,7 @@ archive.Analyze 与阅读共用 ZIP 条目筛选，扫描只计页数、取资�
 | `internal/catalog/recommendation*.go` | 根据有效标题、创作者和分类标签维护内存倒排索引，按可读范围排序、合并版本，批量读取当前账号的完成状态 | cmd 在恢复在线书目后运行 Tags.RunIndexes，和启动复扫并行。首次推荐请求等候正在运行的标签预热，复用修订号一致的标签快照。按可用 CPU 并行准备独立卷特征，按原书目顺序发布。图片匹配等待复扫结束。书目发布和元数据、标签编辑唤醒后台刷新。Detail 通过 `GET /api/books/{id}/recommendations` 调用 Tags.Recommendations，与后台共用构建入口。 |
 | `internal/catalog/ad_pages.go`、`internal/httpapi/ad_pages.go`、`web/src/bookDetail.ts` | 保存每本书确认的原始页号和文件版本，按已有采样给出其他书的广告建议 | HTTP 调用 Library 和 Tags。索引按正文窗口取原页，封面预热与交付共用 Library.CoverSource。详情、预览、封面选页和阅读器共用 pageOrder，保存书签前转换回原页。 |
 | `web/src/PageExplorer.vue`、`PageThumbnail.vue`、`PreviewRail.vue`、`previewWindow.ts` | 选页弹窗滚动定位当前页、长按多选和广告标记。详情和弹窗按可见行及上下各一行加载 | BookPreviews 和 PageExplorer 共用 previewWindow 与 PageThumbnail，PreviewRail 只控制各自滚动区的 scrollTop。每张图独立管理重试和取消 |
+| `web/src/dismissOutside.ts` | 管理面板、搜图、筛选、阅读设置与菜单共用外部点击和焦点移出规则 | 展开组件声明入口与内容区域，决定如何保留草稿、停止刷新或更新路由。App 补齐原生 popover 的键盘移出。 |
 | `web/src/fullscreen.ts` | 在当前文档内区分阅读器全屏和本次浏览全屏 | App 监听退出、失焦和页面隐藏，Reader 仅在离开正文时结束普通全屏。全屏状态不写入账号偏好。 |
 | `web/src/Reader.vue`、`PageSlider.vue` | Reader 管理手势与页序，PageSlider 管理拖动期间的目标页、缩略图和取消 | 使用 Reader 的逻辑页到原页映射。释放后才调用 goToPage，浏览缩略图不写进度。 |
 | `web/src/Tasks.vue`、`library.ts` | 后台任务历史和自动续读 | taskHistory 读取最新一批，Tasks 观察列表末端，用末条任务编号读取更早的记录。定时检查、扫描进度和空库页用 taskStatus 请求单条状态，根据运行任务编号分别更新进度，正在处理正文的扫描置顶但不改变续读游标；任务编号或状态变化后再读历史。 |

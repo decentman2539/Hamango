@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {useDismissOutside, closePopoverOnFocusChange} from './dismissOutside'
 import ConfirmButton from './ConfirmButton.vue'
 import GettingStarted from './GettingStarted.vue'
 import ThemeSwitch from './ThemeSwitch.vue'
@@ -57,12 +58,10 @@ function toggleLibMenu(key: string | number) {
 function closeLibMenu() {
   activeLibMenu.value = null
 }
-function onGlobalClick(e: MouseEvent) {
-  const target = e.target as HTMLElement | null
-  if (!target?.closest('.lib-menu-anchor')) {
-    activeLibMenu.value = null
-  }
-}
+useDismissOutside(() => activeLibMenu.value !== null, () => [
+  sidebarNav.value?.querySelector('.lib-menu-anchor [aria-expanded=true]'),
+  sidebarNav.value?.querySelector('.quick-dropdown'),
+], closeLibMenu)
 
 async function init() {
   startup.value = 'loading'
@@ -114,11 +113,9 @@ function readerAdded() {
 onMounted(() => {
   desktop.addEventListener('change', updateLayout)
   init()
-  document.addEventListener('click', onGlobalClick)
 })
 onUnmounted(() => {
   desktop.removeEventListener('change', updateLayout)
-  document.removeEventListener('click', onGlobalClick)
 })
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined
@@ -193,7 +190,7 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
 </script>
 
 <template>
-  <div class="app-shell" :style="{'--sidebar-width': 'min('+sidebarWidth+'px, 38vw)'}" :class="{'sidebar-collapsed': !sidebarOpen, 'has-user': !!user,
+  <div class="app-shell" @focusin.capture="closePopoverOnFocusChange" :style="{'--sidebar-width': 'min('+sidebarWidth+'px, 38vw)'}" :class="{'sidebar-collapsed': !sidebarOpen, 'has-user': !!user,
       'reading': route.name === 'reader' && startup === 'ready' && !!user}">
     <!-- Mobile backdrop -->
     <div v-if="user && sidebarOpen" class="sidebar-backdrop" @click="sidebarOpen = false" aria-hidden="true"></div>
@@ -220,7 +217,7 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
                 <RouterLink to="/manage/libraries" class="icon-btn" title="添加 / 管理书库" aria-label="添加书库" @click="closeSidebarOnMobile">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
                 </RouterLink>
-                <button type="button" class="icon-btn" title="全部书库操作" aria-label="全部书库操作" @click.stop="toggleLibMenu('all')">
+                <button type="button" class="icon-btn" title="全部书库操作" aria-label="全部书库操作" :aria-expanded="activeLibMenu === 'all'" @click.stop="toggleLibMenu('all')">
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg>
                 </button>
                 <div v-if="activeLibMenu === 'all'" class="quick-dropdown" role="menu">
@@ -242,7 +239,7 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
                 <span class="truncate">{{ lib.name }}</span>
               </RouterLink>
               <div v-if="user?.admin" class="nav-quick-actions lib-menu-anchor">
-                <button type="button" class="icon-btn" :title="'操作 ' + lib.name" :aria-label="'操作 ' + lib.name" @click.stop="toggleLibMenu(lib.id)">
+                <button type="button" class="icon-btn" :title="'操作 ' + lib.name" :aria-label="'操作 ' + lib.name" :aria-expanded="activeLibMenu === lib.id" @click.stop="toggleLibMenu(lib.id)">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor"><circle cx="12" cy="5" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="12" cy="19" r="1.7"/></svg>
                 </button>
                 <div v-if="activeLibMenu === lib.id" class="quick-dropdown" role="menu">
@@ -316,7 +313,7 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
     <GettingStarted v-if="user && startup==='ready'" ref="guide" :key="user.id"
       :initial="steps" v-model:sidebar-open="sidebarOpen" v-model:guiding-reader="guidingReader"/>
     <!-- Main workspace column -->
-    <div class="app-workspace">
+    <div class="app-workspace" @focusin="($event.target !== sidebarTrigger) && closeSidebarOnMobile()">
       <header class="topbar">
         <button v-if="user" ref="sidebarTrigger" type="button" class="menu-trigger" :aria-expanded="sidebarOpen" aria-label="切换侧边栏" @click="toggleSidebar">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>

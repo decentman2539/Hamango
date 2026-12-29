@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {useDismissOutside} from './dismissOutside'
 import SizeRing from './SizeRing.vue'
 import ImageCachePanel from './ImageCachePanel.vue'
 import {computed, ref} from 'vue'
@@ -12,6 +13,8 @@ defineEmits<{cacheChanged:[]}>()
 const expanded = ref(false)
 const cacheTrigger = ref<HTMLButtonElement>()
 const cache = ref<InstanceType<typeof ImageCachePanel>>()
+useDismissOutside(() => expanded.value, () => [cacheTrigger.value, document.getElementById('image-cache')],
+  () => expanded.value = false)
 function closeCache() {
   if (cache.value?.busy) return
   expanded.value = false
@@ -44,7 +47,7 @@ const rows = computed(() => {
         </button>
         <small v-if="!expanded && paused" class="paused" role="status">{{ paused }}，已暂停新增内页缩略图。</small>
       </div>
-      <ImageCachePanel v-if="expanded" id="image-cache" ref="cache" @dismiss="closeCache" @changed="$emit('cacheChanged')"/>
+      <ImageCachePanel v-if="expanded || cache?.busy" v-show="expanded" id="image-cache" ref="cache" @dismiss="closeCache" @changed="$emit('cacheChanged')"/>
       <div v-show="!expanded" class="libraries">
         <RouterLink v-for="l in rows" :key="l.id" :to="libraryPath(l.id)"
                     :style="{'--color':l.color}" :class="{highlight:focus===l.id}"

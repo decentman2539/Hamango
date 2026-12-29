@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {enterPanel, useDismissOutside} from './dismissOutside'
 import LoadingIndicator from './LoadingIndicator.vue'
 import {CircleMinus, Search, SlidersHorizontal} from '@lucide/vue'
 import {creatorLabel} from './library'
@@ -178,7 +179,7 @@ function rememberTagCount(key: string, count: number) {
  window.history.replaceState({...window.history.state, shelfTags: {key, count}}, '')
 }
 watch(() => route.fullPath, () => {
- // Pagination reuses the open panel in a new browser history entry.
+ // Filter changes can push a new history entry while the panel stays open.
  if (panel.value && candidates.value.length && !window.history.state?.shelfTags && !tagsLoading.value) {
   rememberTagCount(tagKey.value, candidates.value.length)
  }
@@ -231,6 +232,9 @@ watch([panel,scope,tagSearch,afterTag,tagRetry,scanRevision,() => user.value?.id
 },{immediate:true})
 const filterButton = ref<HTMLButtonElement>()
 const filterGrid = ref<HTMLElement>()
+useDismissOutside(() => panel.value, () => [filterButton.value, filterGrid.value], () => {
+ void router.replace({query: {...route.query, filters: undefined}})
+})
 async function toggleFilters() {
  if (panel.value) return closeFilters()
  const failure = await router.replace({query: {...route.query, filters: 'open'}})
@@ -280,7 +284,7 @@ watch([panel, tagsLoading, tagError, pendingOptions], () => {
       </div>
       <div class="actions">
         <slot name="before"/>
-        <button ref="filterButton" title="筛选" :aria-label="filterCount ? '筛选 · '+filterCount : '筛选'" @click="toggleFilters" :aria-expanded="panel">
+        <button ref="filterButton" title="筛选" aria-controls="shelf-filters" @keydown.tab="enterPanel" @keydown.esc="panel && closeFilters()" :aria-label="filterCount ? '筛选 · '+filterCount : '筛选'" @click="toggleFilters" :aria-expanded="panel">
           <SlidersHorizontal :size="16" aria-hidden="true"/><span class="filter-label">筛选</span>{{filterCount ? " · "+filterCount : ""}}
         </button>
         <button v-if="filterCount" @click="clearFilters">清除筛选</button>
@@ -318,13 +322,13 @@ watch([panel, tagsLoading, tagError, pendingOptions], () => {
   <button v-if="collection" type="button" class="chip" :aria-label="activeCollectionName ? '移除合集筛选 ' + activeCollectionName : '移除合集筛选'"
     @click="removeFilter('collection', $event)">{{activeCollectionName || '合集'}} ×</button>
 </div>
-<div v-if="panel" ref="filterGrid" class="filter-grid" @keydown.esc.prevent.stop="closeFilters">
+<div v-if="panel" id="shelf-filters" ref="filterGrid" class="filter-grid" @keydown.esc.prevent.stop="closeFilters">
 <slot name="extra"/>
 <fieldset class="shelf-filter tag-filter">
   <legend>标签</legend>
   <label class="tag-search">
     <Search :size="16" aria-hidden="true"/>
-    <input type="search" aria-label="搜索标签" placeholder="搜索中文或英文标签" v-model="tagSearch">
+    <input type="search" aria-label="搜索标签" placeholder="搜索标签" v-model="tagSearch">
   </label>
   <div class="tag-options" :aria-busy="tagsLoading">
     <span v-for="tag in shownTags" :key="tag" class="tag-option"
@@ -456,8 +460,8 @@ watch([panel, tagsLoading, tagError, pendingOptions], () => {
 <style scoped>
 .name-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .active-filters { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.filter-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-block: 12px; }
-.shelf-filter { min-inline-size: 0; grid-column: 1 / -1; margin: 0; }
+.filter-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; margin-block: 8px; }
+.shelf-filter { min-inline-size: 0; grid-column: 1 / -1; margin: 0; padding: 6px 12px 10px; font-size:14px; }
 .compact-filter { grid-column: auto; }
 .compact-filter select { width: 100%; min-height: 36px; }
 .active-filters > button { max-inline-size: 100%; overflow-wrap: anywhere; }
@@ -482,9 +486,9 @@ watch([panel, tagsLoading, tagError, pendingOptions], () => {
  .filter-label {display:none}
  button[title="筛选"] {padding:0 11px}
 }
-.tag-search {position:relative; display:flex; align-items:center; margin:0 0 10px; max-width:28rem}
+.tag-search {position:relative; display:flex; align-items:center; margin:0 0 6px; max-width:28rem}
 .tag-search svg {position:absolute; left:11px; color:var(--text-muted); pointer-events:none}
-.tag-search input {min-width:0; width:100%; padding-left:34px}
+.tag-search input {min-width:0; width:100%; padding:6px 8px 6px 34px}
 .tag-options {display:flex; flex-wrap:wrap; align-items:center; gap:6px; max-height:17rem; overflow:auto; padding:2px; font-size:13px; color:var(--text-secondary)}
 .tag-option {display:flex; align-items:center; max-width:100%; border:1px solid var(--border-strong); border-radius:var(--radius-md); background:var(--bg-elevated); color:var(--text-primary)}
 .tag-option:hover {border-color:var(--text-muted)}

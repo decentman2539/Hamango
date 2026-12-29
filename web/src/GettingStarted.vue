@@ -10,7 +10,7 @@ const sidebarOpen = defineModel<boolean>('sidebarOpen',{required:true})
 const guidingReader = defineModel<boolean>('guidingReader',{required:true})
 const route = useRoute()
 const seen = ref(new Set(props.initial))
-const page = computed(() => route.meta.guide === 'collections' && route.params.id ? 'collection' : String(route.meta.guide ?? ''))
+const page = computed(() => route.meta.guide === 'collections' && route.params.id ? '' : String(route.meta.guide ?? ''))
 const section = computed(() => {
   if (seen.value.has('skip')) return ''
   if (page.value !== 'reader' && !seen.value.has('navigation')) return 'navigation'
@@ -107,6 +107,7 @@ onMounted(() => watch([section,page], ([key], _, cleanup) => {
     if (navigation) sidebarOpen.value = true
     if (key === 'reader' && !document.querySelector('.reader-bottom')) return
     const visible = candidates.filter(([selector]) => anchor(selector))
+    if (visible.length < 2) visible.length = 0
     const current = tip.value
     if (visible.length === steps.value.length && visible.every((s,i)=>s===steps.value[i])) {
       const el = current && anchor(current[0])
@@ -197,7 +198,7 @@ watch(tip, async (step, _, cleanup) => {
             <button type="button" class="skip" @click="mark(section)">跳过</button>
             <button v-if="index" type="button" @click="index--">上一步</button>
             <button type="button" class="primary" autofocus @click="next">
-              {{ end ? (section === 'navigation' ? '了解当前页' : '完成') : '下一步' }}
+              {{ end ? (section === 'navigation' && page && !seen.has(page) ? '了解当前页' : '完成') : '下一步' }}
               <ArrowRight v-if="!end" :size="15" aria-hidden="true"/>
             </button>
           </footer>

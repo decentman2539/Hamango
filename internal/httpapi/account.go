@@ -18,9 +18,11 @@ import (
 const sessionCookieName = "hamango_session"
 
 var guideSections = []string{
-	"navigation", "home", "shelf", "series", "volumes", "collections", "collection",
-	"favorites", "later", "history", "search", "detail", "reader",
-	"dashboard", "lists", "list", "tasks", "libraries", "users", "keys", "password",
+	"navigation", "home", "collections", "detail", "reader", "dashboard", "libraries", "keys",
+}
+
+func guideStep(step string) bool {
+	return step == "skip" || slices.Contains(guideSections, step)
 }
 
 type scopeKey struct{}
@@ -93,7 +95,7 @@ func registerAccountRoutes(mux routes, app http.Handler, accounts *access.Accoun
 			Step string `json:"step"`
 		}
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 128)).Decode(&input) != nil ||
-			(input.Step != "skip" && input.Step != "reset" && !slices.Contains(guideSections, input.Step)) {
+			(input.Step != "reset" && !guideStep(input.Step)) {
 			http.Error(w, "无效的引导步骤", 400)
 			return
 		}
@@ -126,7 +128,7 @@ func registerAccountRoutes(mux routes, app http.Handler, accounts *access.Accoun
 					obs.Fail(w, err, "无法读取引导进度", 500)
 					return
 				}
-				state["guide"] = guide
+				state["guide"] = slices.DeleteFunc(guide, func(step string) bool { return !guideStep(step) })
 				u.Avatar, err = accounts.Avatar(u.ID)
 				if err != nil {
 					obs.Fail(w, err, "无法读取头像", 500)

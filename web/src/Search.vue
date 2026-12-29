@@ -207,6 +207,8 @@ watch([()=>route.fullPath, scanRevision, refresh],async ([path], [previousPath],
 </template>
 
 <style scoped>
-h1 { overflow-wrap: anywhere; }
+h1 {margin:0; font-size:20px}
+.home-section {margin:16px 0}
+.home-section h2 {margin-bottom:8px; font-size:17px}
 .search-card a { display:grid; gap:6px }
 </style>

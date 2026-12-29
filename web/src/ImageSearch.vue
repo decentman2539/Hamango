@@ -129,7 +129,8 @@ watch(()=>props.picture,(file,_,cleanup)=>{
           <button @click="picker?.click()"><ImagePlus :size="16"/>{{preview ? '换图' : '选择图片'}}</button>
           <button v-if="preview && status?.indexed && !error && !busy && (more || result?.building || !result?.indexed)"
             class="primary" @click="send('search')"><RotateCw :size="15"/>重新搜索</button>
-          <small v-if="!preview">或在搜索框粘贴整页、局部截图</small>
+          <span v-if="status?.enabled" class="scope">搜索范围：{{status.libraries.join('、')}}</span>
+          <span v-else-if="status" role="status">暂无可搜索的书库。</span>
           <LoadingIndicator v-if="busy && (busy!=='status' || !status)" inline
             :label="busy==='search' ? '正在搜索' : '正在读取索引状态'"/>
         </div>
@@ -138,22 +139,20 @@ watch(()=>props.picture,(file,_,cleanup)=>{
       <div v-if="error" role="alert" class="tools">
         {{error}}<button v-if="retry" @click="send(retry)">重试</button>
       </div>
-      <template v-if="status && retry!=='index'">
-        <p class="scope" v-if="status.enabled">搜索范围：{{status.libraries.join('、')}}</p>
-        <p v-if="!status.enabled" role="status">暂无可搜索的书库。</p>
-        <p v-else-if="!status.total">暂无可搜索的漫画。</p>
+      <template v-if="status?.enabled && retry!=='index'">
+        <p v-if="!status.total" role="status">暂无可搜索的漫画。</p>
         <div v-else-if="status.building || status.indexed < status.total || status.failed || more" class="tools" role="status">
           <small v-if="status.building || status.indexed < status.total">
             {{status.building ? '正在建立索引 · ' : ''}}可搜 {{status.indexed}} / {{status.total}} 本
           </small>
           <RouterLink v-if="status.building && user?.admin" to="/tasks" @click="emit('dismiss')">查看后台任务</RouterLink>
-          <small v-if="status.failed">有 {{status.failed}} 卷未能完整索引</small>
+          <small v-if="status.failed">{{status.failed}} 卷索引不完整</small>
           <button v-if="status.failed && !status.building && user?.admin" :disabled="busy==='index'" @click="send('index')">重试失败页</button>
           <small v-if="more && !status.building">索引已更新</small>
         </div>
       </template>
       <template v-if="result?.indexed && busy!=='search'">
-        <p v-if="!result.matches.length" role="status">在已搜索的 {{result.indexed}} 本中未找到匹配页。试试包含更多画面的截图。</p>
+        <p v-if="!result.matches.length" role="status">已搜 {{result.indexed}} 本，未找到匹配页</p>
         <div v-else class="matches" aria-label="匹配结果" role="list">
           <div v-for="match in result.matches" :key="match.id" class="match" role="listitem">
             <PageThumbnail nearby :page="match.page" :src="pagePreviewURL(match.id,match.page,'',true)" @select="read(match)"/>
@@ -173,23 +172,23 @@ watch(()=>props.picture,(file,_,cleanup)=>{
 
 <style scoped>
 section {background:var(--bg-elevated); border-bottom:1px solid var(--border-subtle)}
-.image-search {padding:14px clamp(14px,2%,32px); font-size:14px}
-.query,.tools,.match {display:flex; align-items:center; gap:12px}
-.query img {width:64px; height:64px; background:var(--bg-input); border-radius:6px; object-fit:contain}
-.close {margin-left:auto; align-self:flex-start; padding:7px; border-color:transparent; background:none; color:var(--text-secondary)}
+.image-search {padding:8px clamp(14px,2%,32px); font-size:14px}
+.query,.tools,.match {display:flex; align-items:center; gap:8px}
+.query img {width:44px; height:44px; flex:none; background:var(--bg-input); border-radius:6px; object-fit:contain}
+.close {margin-left:auto; flex:none; padding:7px; border-color:transparent; background:none; color:var(--text-secondary)}
 .close:hover {background:var(--bg-hover); color:var(--text-primary)}
-.tools {flex-wrap:wrap; gap:8px}
+.tools {flex-wrap:wrap; gap:4px 10px; min-width:0}
 .tools button {padding:7px 10px}
 .tools:empty {display:none}
-p, .image-search>.tools:not(:empty), .matches {margin:14px 0 0}
+p, .image-search>.tools:not(:empty), .matches {margin:8px 0 0}
 small {font-size:13px; color:var(--text-secondary); font-variant-numeric:tabular-nums}
 [role=alert] {color:var(--danger)}
 .scope {overflow-wrap:anywhere; color:var(--text-secondary); font-size:13px}
 .tools a {color:var(--accent-hover)}
 .matches {display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr)); column-gap:20px}
-.match {padding:10px 0; border-top:1px solid var(--border-subtle); overflow-wrap:anywhere}
-.match > button {display:block; flex:none; width:84px; padding:0; overflow:hidden; font-size:12px}
-.match > button :deep(img),.match :deep(.waiting),.match :deep(.retry) {height:116px}
+.match {padding:8px 0; border-top:1px solid var(--border-subtle); overflow-wrap:anywhere}
+.match > button {display:block; flex:none; width:70px; padding:0; overflow:hidden; font-size:12px}
+.match > button :deep(img),.match :deep(.waiting),.match :deep(.retry) {height:96px}
 .match :deep(.page-number) {display:block; padding:3px}
 .match a {display:block; font-weight:600; margin:3px 0 8px}
 .match a svg {vertical-align:middle; color:var(--text-secondary)}

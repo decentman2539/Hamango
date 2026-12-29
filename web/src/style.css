@@ -338,8 +338,8 @@ a:focus-visible {
 
 .notice {
   position: fixed;
-  top: 76px;
-  right: 24px;
+  bottom: calc(16px + env(safe-area-inset-bottom));
+  right: 16px;
   z-index: 80;
   margin: 0;
   max-width: min(420px, calc(100vw - 32px));
@@ -349,15 +349,17 @@ a:focus-visible {
   border: 1px solid var(--border-strong);
   border-left: 3px solid var(--accent);
   border-radius: var(--radius-md);
-  padding: 10px 14px;
+  padding: 6px 10px;
   display: flex;
-  gap: 12px;
+  gap: 10px;
   align-items: center;
   justify-content: space-between;
   font-size: 13.5px;
   box-shadow: var(--shadow-lg);
   animation: slideDownFade 0.2s var(--ease-out);
 }
+.notice button {padding:5px 8px; min-height:32px}
+.app-workspace:has(.selection-dock) .notice {bottom:calc(150px + env(safe-area-inset-bottom))}
 
 .wrap {
   padding: 24px clamp(16px, 2%, 32px) 48px;

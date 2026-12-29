@@ -74,7 +74,7 @@ defineExpose({focus:()=>trigger.value?.focus({preventScroll:true})})
 <style scoped>
 .shelf-sort{gap:7px;height:40px;padding:0 10px}
 .sort-panel{position:fixed;inset:8px auto auto 8px;margin:0;padding:6px;width:min(244px,calc(100vw - 16px));max-height:calc(100dvh - 16px);background:var(--bg-elevated);color:var(--text-primary);box-shadow:0 10px 32px #0007;border:1px solid var(--border-strong);border-radius:8px;overflow:auto}
-.sort-row{display:flex;align-items:center;gap:4px;min-height:42px;padding:2px 4px 2px 10px;font-size:14px;border-radius:5px}
+.sort-row{display:flex;align-items:center;gap:4px;min-height:36px;padding:0 4px 0 10px;font-size:14px;border-radius:5px}
 .sort-row>svg{margin-right:6px;color:var(--text-secondary)}
 .sort-row>span,.sort-row>button:only-of-type{flex:1}
 .sort-row button{padding:0;width:36px;height:36px;border:0;background:none;justify-content:center;color:var(--text-secondary)}
@@ -83,4 +83,5 @@ defineExpose({focus:()=>trigger.value?.focus({preventScroll:true})})
 .sort-row button[aria-pressed=true]:not(:only-of-type){background:var(--accent-soft);color:var(--accent)}
 .chosen,.chosen>svg{color:var(--accent)}
 @media(max-width:600px){.shelf-sort span,.shelf-sort svg:last-child{display:none}}
+@media(pointer:coarse){.sort-row{min-height:42px}}
 </style>

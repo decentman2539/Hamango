@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {useDismissOutside} from './dismissOutside'
 import {Images, RotateCcw, Upload} from '@lucide/vue'
 import CoverCandidateList from './CoverCandidateList.vue'
 import {computed,ref} from 'vue'
@@ -7,6 +8,8 @@ const props=defineProps<{library:string;series:string;bookId:string}>()
 const busy=ref(false), status=ref('')
 const fileInput = ref<HTMLInputElement>()
 const managing = ref(false)
+const region = ref<HTMLElement>()
+useDismissOutside(() => managing.value, () => [region.value], () => managing.value = false)
 const candidates = ref<{id:number; selected:boolean}[]>([])
 const params = computed(() => new URLSearchParams({library:String(props.library), series:props.series}).toString())
 const candidateURL = (id?:number) => `/api/series/cover-candidates${id ? '/'+id : ''}?${params.value}`
@@ -58,7 +61,7 @@ async function apply(file?: File) {
 }
 </script>
 <template>
-  <div :class="{'cover-options':!bookId}">
+  <div ref="region" :class="{'cover-options':!bookId}">
     <button v-if="bookId" type="button" :disabled="busy" @click="apply()"><Images :size="16"/>用此卷作系列封面</button>
     <template v-if="!bookId">
       <input ref="fileInput" hidden aria-label="上传系列封面" type="file" accept="image/jpeg,image/png,image/webp,image/gif" :disabled="busy" @change="upload">

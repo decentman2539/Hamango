@@ -106,7 +106,7 @@ async function save() {
     </p>
     <template v-if="stats" #hint>
       <span v-if="saveError || validation" role="alert">{{ saveError || validation }}</span>
-      <template v-else>达到上限后暂停新增。调低上限不会删除已有缩略图。</template>
+      <template v-else-if="custom && !paused">满额暂停新增，保留已有缩略图</template>
     </template>
     <template #secondary>
       <button type="button" :disabled="busy" @click="emit('dismiss')">取消</button>
@@ -116,7 +116,7 @@ async function save() {
 
 <style scoped>
 .settings, fieldset, .amount, .usage {display:flex; align-items:center; flex-wrap:wrap}
-.settings {gap:10px 20px; justify-content:space-between; margin:12px 0 14px}
+.settings {gap:10px 20px; justify-content:space-between; margin:4px 0 10px}
 fieldset {gap:10px; min-width:0; border:0; margin:0; padding:0; font-size:13px}
 .amount {gap:6px; flex-wrap:nowrap; min-width:0}
 .amount input,.amount select {height:38px; padding:6px 10px; min-width:0; font-size:14px}
@@ -127,7 +127,7 @@ p {font-size:13px; margin:8px 0 12px}
 [role=status] {color:var(--accent-hover)}
 [role=alert] {color:var(--danger)}
 @container(max-width:440px) {
-  .settings {margin:10px 0}
+  .settings {margin:6px 0 10px}
   fieldset,.choices,.amount {width:100%}
   .amount input {flex:1}
   .usage {justify-content:space-between; width:100%; gap:6px}

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {enterPanel, useDismissOutside} from './dismissOutside'
 import {computed, defineAsyncComponent, nextTick, ref, shallowRef, watch} from 'vue'
 import {useRoute, useRouter, type LocationQueryRaw} from 'vue-router'
 import {ScanSearch, Search, Tag, X} from '@lucide/vue'
@@ -29,6 +30,9 @@ const ImageSearch = defineAsyncComponent(()=>import('./ImageSearch.vue'))
 // undefined collapses the panel; null shows the picker without a query.
 const picture = shallowRef<File | null>()
 const pictureButton = ref<HTMLButtonElement>()
+useDismissOutside(() => picture.value !== undefined,
+  () => [pictureButton.value?.form, document.getElementById('image-search-panel')],
+  () => dismissPicture(false))
 let returnFocus:HTMLElement | undefined
 let returnTop = 0
 function showPicture(file:File | null) {
@@ -43,8 +47,9 @@ function showPicture(file:File | null) {
 function dismissPicture(focus = true) {
   if (picture.value === undefined) return
   picture.value = undefined
-  if (focus) returnFocus?.focus({preventScroll:true})
   editing.value = false
+  if (!focus) return
+  returnFocus?.focus({preventScroll:true})
   // Let Vue remove the panel before the browser anchors the shelf.
   nextTick(()=>window.scrollTo(0,returnTop))
 }
@@ -169,14 +174,14 @@ async function onKey(event: KeyboardEvent) {
       </button>
     </div>
     <input ref="input" v-model="draft" role="combobox" :aria-label="label ?? (collections ? '搜索合集' : '搜索书库')" aria-autocomplete="list" autocomplete="off"
-      :placeholder="placeholder ?? (collections ? '合集名称或标签' : chips.length ? '标题或标签' : '搜索系列、卷册、标签…')"
+      :placeholder="placeholder ?? (collections ? '合集名称或标签' : chips.length ? '标题或标签' : '书名、作者或标签')"
       :aria-expanded="!!options.length" :aria-controls="options.length ? optionId+'options' : undefined"
       :aria-activedescendant="options[active] ? optionId+'option-'+active : undefined"
       @input="dismissPicture(false); editing=true" @focus="editing=picture===undefined && draft!==title" @blur="onBlur" @keydown="onKey"
       @compositionstart="composing=true" @compositionend="composing=false; editing=true">
     <button v-if="draft || title" type="button" :aria-label="'清除搜索词 '+(draft || title)" @click="clear"><X :size="16"/></button>
     <button v-if="!collections" ref="pictureButton" type="button" aria-label="以图搜漫" title="以图搜漫 · 可直接粘贴截图"
-      :aria-expanded="picture!==undefined" aria-controls="image-search-panel" @keydown.esc="dismissPicture()"
+      :aria-expanded="picture!==undefined" aria-controls="image-search-panel" @keydown.tab="enterPanel" @keydown.esc="dismissPicture()"
       @click="picture===undefined ? showPicture(null) : dismissPicture()">
       <ScanSearch :size="18"/>
     </button>
@@ -224,12 +229,13 @@ async function onKey(event: KeyboardEvent) {
   max-height:min(45dvh,380px); overflow-y:auto; overscroll-behavior:contain;
   box-shadow:var(--shadow-lg); animation:slideDownFade .12s var(--ease-out);
 }
-.suggestions [role=option] {display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:10px; cursor:pointer; padding:9px; border-radius:6px; font-size:14px}
+.suggestions [role=option] {display:grid; grid-template-columns:auto 1fr auto; align-items:center; gap:10px; cursor:pointer; padding:6px 9px; min-height:34px; border-radius:6px; font-size:14px}
 .suggestions [aria-selected=true], .suggestions [role=option]:hover {background:var(--bg-hover)}
 .label {display:flex; align-items:baseline; flex-wrap:wrap; gap:2px 9px; overflow-wrap:anywhere; min-width:0}
 .label span+span, .count, .suggestions svg, .error {font-size:12px; color:var(--text-secondary); font-variant-numeric:tabular-nums}
 .error {padding:10px}
 mark {color:var(--accent-hover); background:none; font-weight:700}
+@media(pointer:coarse) { .suggestions [role=option] {min-height:40px} }
 @media(max-width:600px) {
   .suggestions {left:-42px}
   .mixed-search input {font-size:16px}

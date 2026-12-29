@@ -101,9 +101,10 @@ button[popovertarget] { anchor-name: --volume-trigger; }
   #volume-picker { position-anchor: --volume-trigger; inset: anchor(bottom) anchor(right) auto auto; }
 }
 ul { list-style: none; padding: 0; margin: 0; }
-a { display: block; padding: 9px 12px; overflow-wrap: anywhere; }
+a { display: block; padding: 6px 12px; overflow-wrap: anywhere; }
 a[aria-current=page] { color:var(--accent); background:var(--accent-soft); }
 .paging select {min-width:0;max-width:44%;padding:6px}
 .paging button {padding:7px}
 .paging { display: flex; align-items: center; justify-content: space-between; padding: 4px; }
+@media(pointer:coarse) { a {padding-block:9px} }
 </style>

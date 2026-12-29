@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {useDismissOutside} from './dismissOutside'
 import {ref, watch} from 'vue'
 import {Camera, CircleHelp, KeyRound, LockKeyhole, LogOut, Trash2} from '@lucide/vue'
 import {user, accountError} from './session'
@@ -23,18 +24,7 @@ function close() {
   trigger.value?.focus({preventScroll:true})
 }
 watch(() => props.visible, () => expanded.value = false)
-watch(expanded, (open, _, cleanup) => {
-  if (!open) return
-  function outside(event:Event) {
-    if (!region.value?.contains(event.target as Node)) expanded.value = false
-  }
-  document.addEventListener('pointerdown', outside, true)
-  document.addEventListener('focusin', outside)
-  cleanup(() => {
-    document.removeEventListener('pointerdown', outside, true)
-    document.removeEventListener('focusin', outside)
-  })
-})
+useDismissOutside(() => expanded.value, () => [region.value], () => expanded.value = false)
 
 async function thumbnail(file:File) {
   const image = await createImageBitmap(file)
@@ -108,7 +98,8 @@ small {font-size:12px; font-weight:400; color:var(--text-muted)}
 .logout:hover {color:var(--error)}
 .account-popover {position:absolute; bottom:calc(100% + 4px); left:10px; right:10px; max-height:calc(100dvh - 100px);
   overflow:auto; background:var(--bg-elevated); box-shadow:var(--shadow-lg); border:1px solid var(--border-strong); border-radius:12px; padding:6px}
-.account-popover :is(button,a) {display:flex; align-items:center; justify-content:flex-start; width:100%; gap:10px; padding:10px; border-radius:6px}
+.account-popover :is(button,a) {display:flex; align-items:center; justify-content:flex-start; width:100%; gap:10px; padding:7px 10px; border-radius:6px}
+@media(pointer:coarse) { .account-popover :is(button,a) {min-height:42px} }
 .account-popover svg {width:17px; height:17px}
 hr {border:none; border-top:1px solid var(--border-subtle); margin:4px}
 button:hover:not(:disabled), a:hover, .account-trigger[aria-expanded=true] {background:var(--bg-hover); color:var(--text-primary)}

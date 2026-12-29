@@ -207,12 +207,10 @@ async function save() {
     </fieldset>
     <template #hint>
       <span v-if="error || validation" role="alert">{{error || validation}}</span>
-      <template v-else-if="draft.mode === 'off'">关闭后仍可手动扫描。</template>
-      <template v-else-if="draft.mode === 'interval'">从启用计划或服务启动时开始计时。</template>
-      <template v-else>
-        按服务器本地时间执行。
-        <template v-if="draft.mode === 'monthly' && draft.monthly === 'date' && draft.day > 28">当月没有这一天时，在最后一天执行。</template>
-        <template v-if="draft.mode === 'monthly' && draft.monthly === 'weekday' && draft.week === 5">当月没有第 5 个周{{days[draft.weekday-1]}}时，跳过该月。</template>
+      <template v-else-if="draft.mode === 'interval'">服务重启后重新计时</template>
+      <template v-else-if="draft.mode !== 'off'">
+        服务器本地时间<template v-if="draft.mode === 'monthly' && draft.monthly === 'date' && draft.day > 28"> · 当月无此日则在月末执行</template>
+        <template v-if="draft.mode === 'monthly' && draft.monthly === 'weekday' && draft.week === 5"> · 没有第 5 个周{{days[draft.weekday-1]}}则跳过该月</template>
       </template>
     </template>
     <template #secondary>
@@ -224,8 +222,8 @@ async function save() {
 <style scoped>
 fieldset label {margin:0}
 .pair {display:flex; align-items:center}
-fieldset {border:0; min-width:0; margin:12px 0 16px; padding:0; display:flex; flex-wrap:wrap; gap:12px 20px}
-.field {display:grid; gap:7px; font-size:13px; font-weight:500; min-width:0}
+fieldset {border:0; min-width:0; margin:4px 0 10px; padding:0; display:flex; flex-wrap:wrap; gap:12px 20px}
+.field {display:grid; gap:4px; font-size:13px; font-weight:500; min-width:0}
 input,select {font-weight:400; font-size:14px; height:38px; padding:6px 10px; min-width:0; max-width:100%; width:100%}
 .frequency {width:140px}
 .pair {gap:6px}
@@ -241,7 +239,7 @@ input,select {font-weight:400; font-size:14px; height:38px; padding:6px 10px; mi
   .week span {min-width:0}
 }
 @container(max-width:540px) {
-  fieldset {display:flex; flex-direction:column; margin:10px 0 14px}
+  fieldset {display:flex; flex-direction:column; margin:6px 0 10px; gap:8px}
   .field {display:grid; grid-template-columns:4em minmax(0,1fr); align-items:center; gap:10px}
   .week {gap:3px}
   .pair select {padding-inline:5px}

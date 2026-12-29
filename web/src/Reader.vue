@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {enterPanel, useDismissOutside} from './dismissOutside'
 import LoadingIndicator from './LoadingIndicator.vue'
 import PageExplorer from './PageExplorer.vue'
 import PageSlider from './PageSlider.vue'
@@ -198,6 +199,8 @@ interface Preferences { animate:boolean; pageGap: number; sidePadding: number; l
 const preferences = ref<Preferences>({ animate:false, layout: 'single', pagedLayout: 'single', direction: 'ltr', scale: 'screen', continuousScale: 'width', pageGap: 0, sidePadding: 0, swipe: false, background:'auto' })
 const settings = ref(false)
 const settingsButton = ref<HTMLButtonElement>()
+const settingsPanel = ref<HTMLElement>()
+useDismissOutside(() => settings.value, () => [settingsButton.value, settingsPanel.value], () => settings.value = false)
 
 function dismissSettings() {
   settings.value = false
@@ -985,10 +988,10 @@ onUnmounted(() => {
           </template>
           <button aria-keyshortcuts="H" title="快捷键 (H)" @click="shortcutHelp?.showModal()" aria-label="快捷键"><Keyboard :size="18"/></button>
           <button aria-keyshortcuts="F" :title="fullscreenMode ? '退出全屏 (F)' : '全屏 (F)'" @click="fullscreen" :aria-label="fullscreenMode ? '退出全屏' : '全屏'"><component :is="fullscreenMode ? Minimize : Maximize" :size="18"/></button>
-          <button ref="settingsButton" :aria-expanded="settings" aria-keyshortcuts="S" title="阅读设置 (S)" @click="toggleSettings" aria-label="阅读设置"><Settings2 :size="18"/></button>
+          <button ref="settingsButton" aria-controls="reader-settings" @keydown.tab="enterPanel" :aria-expanded="settings" aria-keyshortcuts="S" title="阅读设置 (S)" @click="toggleSettings" aria-label="阅读设置"><Settings2 :size="18"/></button>
           <button ref="controlsButton" aria-keyshortcuts="M" @click="toggleControls" aria-label="隐藏工具栏" title="隐藏工具栏 (M)"><EyeOff :size="18"/></button>
         </div>
-        <div v-if="settings" class="reader-options" role="group" aria-label="阅读设置" @keydown.esc.stop="dismissSettings">
+        <div v-if="settings" id="reader-settings" ref="settingsPanel" class="reader-options" role="group" aria-label="阅读设置" @keydown.esc.stop="dismissSettings">
           <p v-if="preferencesState === 'failed'" role="alert">无法读取阅读设置 <button @click="readPreferences">重新读取设置</button></p>
           <div class="options-title"><strong>阅读设置</strong><button aria-label="关闭阅读设置" title="关闭" @click="dismissSettings"><X :size="20"/></button></div>
           <label>阅读方向
@@ -1111,7 +1114,7 @@ onUnmounted(() => {
 .reader-options{
   right:8px;top:calc(100% + 4px);z-index:1;
   width:min(324px,calc(100vw - 16px));max-height:calc(100dvh - 100% - 8px);
-  display:grid;gap:5px;padding:8px 12px 10px;
+  display:grid;gap:3px;padding:6px 12px 8px;
   overflow-y:auto;overscroll-behavior:contain;
   font-size:13.5px;border:1px solid var(--border-strong);
   border-radius:var(--radius-md);box-shadow:var(--shadow-lg)

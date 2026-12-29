@@ -186,7 +186,7 @@ onUnmounted(() => {
           </button>
         </div>
         <div v-if="confirming && scope" class="confirm">
-          <p v-if="confirming === 'previews'">补齐「{{ library ? scope : '已开启以图搜漫的书库' }}」缺失的正文缩略图？将读取原文件并额外占用磁盘空间。</p>
+          <p v-if="confirming === 'previews'">补齐「{{ library ? scope : '已开启以图搜漫的书库' }}」的内页缩略图？将读取原文件并占用磁盘空间。</p>
           <p v-else>清理「{{ scope }}」的{{ kindName }}缓存？原文件和手动封面会保留。<template v-if="kind === 'previews' || kind === 'all'">搜索索引不会删除。</template></p>
           <button ref="cancel" type="button" :disabled="busy" @click="cancelAction">取消</button>
           <button type="button" :class="confirming === 'clear' ? 'failure' : 'primary'" :disabled="blocked" @click="run(confirming)">
@@ -202,7 +202,7 @@ onUnmounted(() => {
 
 <style scoped>
 .cache-panel {container-type:inline-size; flex:1; min-width:0}
-.cache {display:grid; grid-template-columns:minmax(0,1fr); gap:10px; font-size:13px; overflow-wrap:anywhere}
+.cache {display:grid; grid-template-columns:minmax(0,1fr); gap:6px; font-size:13px; overflow-wrap:anywhere}
 .summary, .task div {display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px}
 .summary strong {font-size:14px; margin-right:auto}
 .summary button {width:32px; height:32px; padding:0}
@@ -219,7 +219,7 @@ onUnmounted(() => {
 .task {font-size:12px}
 .task div {justify-content:space-between}
 progress {width:100%; height:5px; accent-color:var(--accent)}
-.controls {display:grid; grid-template-columns:minmax(0,1fr) auto; gap:8px; padding-top:10px; border-top:1px solid var(--border-subtle)}
+.controls {display:grid; grid-template-columns:minmax(0,1fr) auto; gap:6px; padding-top:6px; border-top:1px solid var(--border-subtle)}
 .controls button {padding:8px 10px}
 .warm {display:flex; gap:8px}
 .warm button {flex:1; white-space:nowrap}

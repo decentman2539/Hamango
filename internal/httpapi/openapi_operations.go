@@ -155,11 +155,11 @@ func describePersonal(paths *apiPaths) {
 	g = apiGroup{paths, "账号与密钥"}
 	g.add("GET docs", public, "浏览 API 文档", "", nil, 200, "text/html | 可搜索的独立文档页面")
 	g.add("GET openapi.json", public, "下载 API 文档", "", nil, 200, "OpenAPI 3.0.3 文档，包含全部原生接口。按 Accept-Encoding 返回 gzip 或原文")
-	g.add("GET session", public, "查询登录状态", "catalog", nil, 200, "claim 表示能否初始化，已登录时包含 user；catalog=1 时附带 user.avatar（如有，Base64 JPEG）、libraries（同 GET /api/libraries，含 imageSearch）、appVersion（程序版号）、version（书目版本）、workVersion 和账号已完成的引导步骤 guide（字符串数组）")
+	g.add("GET session", public, "查询登录状态", "catalog", nil, 200, "claim 表示能否初始化，已登录时包含 user；catalog=1 时附带 user.avatar（如有，Base64 JPEG）、libraries（同 GET /api/libraries，含 imageSearch）、appVersion（程序版号）、version（书目版本）、workVersion 和账号已完成的现行引导区域 guide（字符串数组，含全局停用标记 skip）")
 	avatar := g.add("PUT me/avatar", sessionOnly, "设置本人头像", "", upload("image/jpeg"), 200, "正方形 JPEG，最大 128×128、64 KiB。返回 avatar（重新编码的 Base64 JPEG）")
 	avatar["responses"].(object)["413"] = object{"description": "图片超过 64 KiB"}
 	g.add("DELETE me/avatar", sessionOnly, "移除本人头像", "", nil, 204, "恢复默认头像")
-	g.add("PUT me/guide", sessionOnly, "更新新手引导", "", object{"step": "navigation"}, 204, "标记当前账号已完成的引导区域。界面跳过或关闭只标记当前区域。step 可选 "+strings.Join(guideSections, "、")+"；传 skip 可全局停用引导，reset 清空记录。")
+	g.add("PUT me/guide", sessionOnly, "更新新手引导", "", object{"step": "navigation"}, 204, "标记当前账号已完成的引导区域。仅展示至少两步的引导，跳过或关闭只标记当前区域。step 可选 "+strings.Join(guideSections, "、")+"；传 skip 可全局停用引导，reset 清空记录。")
 	for _, action := range [][2]string{{"login", "登录"}, {"claim", "初始化首个管理员"}} {
 		route, title := action[0], action[1]
 		op := g.add("POST "+route, public, title, "", object{"email": "reader@example.org", "password": "PASSWORD", "remember": false}, 204, "设置 "+sessionCookieName+" 会话 Cookie")

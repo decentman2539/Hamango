@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import {useDismissOutside} from './dismissOutside'
 import {KeyRound, Plus, Plug, Check, Copy, RefreshCw} from '@lucide/vue'
 import KeyHistory from './KeyHistory.vue'
 import ApiDocs from './ApiDocs.vue'
@@ -12,6 +13,15 @@ const nameInput = ref<HTMLInputElement>()
 const retryButton = ref<HTMLButtonElement>()
 const loading = ref(false)
 const keyList = ref<HTMLUListElement>()
+const recent = ref<HTMLDetailsElement>()
+function toggleRecent(event:Event) {
+  const details = event.target as HTMLDetailsElement
+  if (details.open) recent.value = details
+  else if (recent.value === details) recent.value = undefined
+}
+useDismissOutside(() => !!recent.value, () => [recent.value], () => {
+  if (recent.value) recent.value.open = false
+})
 const secretInput = ref<HTMLInputElement>()
 const copyState = ref<'idle' | 'copied' | 'manual'>('idle')
 async function copySecret() {
@@ -158,7 +168,7 @@ onMounted(load)
               <button v-if="confirming===key.id" class="danger" :aria-disabled="busy || loading" @click="revoke(key.id)">确认撤销</button>
             </div>
             <small v-if="confirming === key.id && revokeFailed" role="alert">撤销失败，请重试</small>
-            <details v-if="key.recent?.length">
+            <details v-if="key.recent?.length" @toggle="toggleRecent">
               <summary>最近调用 · {{new Date(key.recent[0].at).toLocaleString('zh-CN')}} · {{key.recent[0].route}}</summary>
               <button class="history-link" @click="historyKey=key.id">查看 90 天调用记录</button>
               <div v-for="(call, index) in key.recent" :key="index" class="call">
