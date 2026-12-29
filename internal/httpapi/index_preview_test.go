@@ -88,10 +88,11 @@ func TestImageIndexServesPageAndCoverPicker(t *testing.T) {
 			defer close(done)
 			lib.RunImageSearch(ctx, func(b catalog.Book, stamp string) catalog.WorkPreviews {
 				return c.IndexPreviews(b.ID, b.Path, b.CoverVersion(b.FileVersion()), stamp)
-			})
+			}, nil)
 		}()
 		defer func() { cancel(); <-done }()
-		if err := lib.EnableImageSearch(ctx); err != nil {
+		enabled := true
+		if _, err := lib.UpdateLibrary(primaryLibrary(t, lib), catalog.LibraryPatch{ImageSearch: &enabled}); err != nil {
 			t.Fatal(err)
 		}
 		for {

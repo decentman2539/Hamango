@@ -33,7 +33,7 @@ export type ScanSchedule =
   | {mode:'weekly'; time:string; weekdays:number[]}
   | {mode:'monthly'; time:string; day:number}
   | {mode:'monthly'; time:string; week:number; weekday:number}
-export interface LibrarySource { id:string; primary:boolean; name:string; autoCollections:boolean }
+export interface LibrarySource { id:string; primary:boolean; name:string; autoCollections:boolean; imageSearch:boolean }
 export interface CacheStatus {
  fileBytes: number
  warm: {running:boolean; total:number; checked:number; ready:number; failed:number}
@@ -147,30 +147,32 @@ export async function load(signal?: AbortSignal){
 }
 export type MaintenanceKind = 'deep' | 'metadata' | 'analysis'
 export interface ScanJob {
- kind?:MaintenanceKind
+ kind?:MaintenanceKind | 'imageIndex'
  directory?:string
  libraryId?:string
  libraryName?:string
  libraryRemoved?:boolean
  id:number
  state:'running'|'done'|'warning'|'failed'|'interrupted'
- progress?:{phase:'directories'|'archives'|'commit';libraryName?:string;processed:number;total:number}
+ progress?:{phase:'directories'|'archives'|'commit'|'imageIndex';pages?:number;libraryName?:string;processed:number;total:number}
  started:number
  finished:number
- report:{openReasons?:Record<string,number>;directories?:number;books:number;opened:number;errors:string[]|null}
+ report:{openReasons?:Record<string,number>;directories?:number;books:number;pages?:number;opened:number;errors:string[]|null}
 }
 
 export const scanStateLabels:Record<ScanJob['state'],string>={
- running:'运行中',done:'已完成',warning:'部分文件失败',failed:'失败',interrupted:'服务重启时中断'
+ running:'运行中',done:'已完成',warning:'部分文件失败',failed:'失败',interrupted:'已中断'
 }
 
 export function taskTitle(task: Pick<ScanJob, 'kind' | 'libraryName' | 'directory'>) {
+ if (task.kind === 'imageIndex') return '以图搜漫索引'
  const labels = {analysis:'分析书库', metadata:'刷新元数据', deep:'深度扫描'}
  if (task.directory) return task.libraryName + ' · 扫描目录 ' + task.directory
  return (task.libraryName || '全部书库') + ' · ' + (task.kind && labels[task.kind] || '增量扫描')
 }
 
 export function taskProgress(progress: NonNullable<ScanJob['progress']>) {
+ if (progress.phase === 'imageIndex') return progress.processed + '/' + progress.total + ' 卷 · 已读 ' + (progress.pages ?? 0) + ' 页'
  const phase = progress.phase === 'directories' ? '检查目录' : progress.phase === 'archives'
   ? '归档 ' + progress.processed + '/' + progress.total : '更新书目'
  return progress.libraryName ? progress.libraryName + ' · ' + phase : phase
@@ -185,7 +187,8 @@ export async function taskHistory({before, signal}: {
  return {items,total:Number(response.headers.get('X-Total-Count') ?? items.length)}
 }
 
-type TaskStatus = Pick<ScanJob,'id'|'state'|'progress'> & {
+type TaskStatus = Pick<ScanJob,'id'|'state'|'progress'|'kind'> & {
+ running?:Record<number,ScanJob['progress'] | null>; scanRunning?:boolean
  books:number; opened:number; unindexed:number; activeLibraries?:Record<string,boolean>
 }
 

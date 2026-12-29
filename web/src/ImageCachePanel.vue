@@ -25,6 +25,8 @@ const slices = computed(() => {
 const total = computed(() => slices.value.reduce((n,item) => n+item.bytes,0))
 const library = ref('')
 const scope = computed(() => library.value === '' ? '全部书库' : libraries.value.find(l => l.id === library.value)?.name)
+const canWarmPages = computed(() => stats.value?.previewWarm.enabled &&
+  (!library.value || libraries.value.some(l => l.id === library.value && l.imageSearch)))
 const kind = ref<Kind | 'all'>('previews')
 const kindName = computed(() => kind.value === 'all' ? '全部图片' : kinds[kind.value])
 const confirming = ref<ConfirmAction>()
@@ -169,7 +171,7 @@ onUnmounted(() => {
           <span v-if="stats.previewWarm.lowSpace" class="failure">磁盘空间不足，已停止补齐。释放空间后可继续。</span>
           <progress v-if="stats.previewWarm.running" aria-label="补齐内页进度" :value="stats.previewWarm.checked" :max="stats.previewWarm.total || 1"/>
         </div>
-        <div class="controls" :class="{expanded:stats.previewWarm.enabled}">
+        <div class="controls" :class="{expanded:canWarmPages}">
           <label>操作范围
             <select v-model="library" :disabled="busy || !!confirming" @change="notice = ''">
               <option value="">全部书库</option>
@@ -178,7 +180,7 @@ onUnmounted(() => {
           </label>
           <div class="warm">
             <button type="button" class="primary" :disabled="blocked || !!confirming" @click="run('warm')">预热封面</button>
-            <button v-if="stats.previewWarm.enabled" type="button" :disabled="blocked || !!confirming" @click="ask('previews',$event)">补齐内页</button>
+            <button v-if="canWarmPages" type="button" :disabled="blocked || !!confirming" @click="ask('previews',$event)">补齐内页</button>
           </div>
           <label>清理类型
             <select v-model="kind" :disabled="busy || !!confirming" @change="notice = ''">
@@ -191,8 +193,8 @@ onUnmounted(() => {
           </button>
         </div>
         <div v-if="confirming && scope" class="confirm">
-          <p v-if="confirming === 'previews'">补齐「{{ scope }}」缺失的正文缩略图？将读取原文件并额外占用磁盘空间。</p>
-          <p v-else>清理「{{ scope }}」的{{ kindName }}缓存？原文件和手动封面会保留。<template v-if="stats.previewWarm.enabled && (kind === 'previews' || kind === 'all')">搜索索引不会删除。</template></p>
+          <p v-if="confirming === 'previews'">补齐「{{ library ? scope : '已开启以图搜漫的书库' }}」缺失的正文缩略图？将读取原文件并额外占用磁盘空间。</p>
+          <p v-else>清理「{{ scope }}」的{{ kindName }}缓存？原文件和手动封面会保留。<template v-if="kind === 'previews' || kind === 'all'">搜索索引不会删除。</template></p>
           <button ref="cancel" type="button" :disabled="busy" @click="cancelAction">取消</button>
           <button type="button" :class="confirming === 'clear' ? 'failure' : 'primary'" :disabled="blocked" @click="run(confirming)">
             {{ confirming === 'clear' ? '确认清理' : '确认补齐' }}

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	obs "hamango/internal/observability"
+	"hamango/internal/scan"
 )
 
 func TestImageBackfillStartsLongAndShortBooksTogether(t *testing.T) {
@@ -38,9 +39,7 @@ func TestImageBackfillStartsLongAndShortBooksTogether(t *testing.T) {
 		<-ctx.Done()
 		return nil, ctx.Err()
 	}))
-	if err := lib.EnableImageSearch(context.Background()); err != nil {
-		t.Fatal(err)
-	}
+	setImageLibrary(t, lib, lib.primaryID, true)
 	awaitIndex(t, func() bool { return len(opened) == 2 })
 	stop()
 	if a, b := <-opened, <-opened; min(a, b) != 1 || max(a, b) != 1000 {
@@ -109,7 +108,7 @@ func startImageSearch(t *testing.T, lib *Library, dir string, previews workPrevi
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		lib.RunImageSearch(ctx, previews)
+		lib.RunImageSearch(ctx, previews, nil)
 	}()
 	stop := func() {
 		cancel()
@@ -127,7 +126,8 @@ func TestImageSearchLifecycle(t *testing.T) {
 	_, lib, root, left, right := recommendationFixture(t)
 	other := t.TempDir()
 	workFixture(t, other, "another.cbz")
-	if _, err := lib.AddLibrary("other", other, true); err != nil {
+	extra, err := lib.AddLibrary("other", other, true)
+	if err != nil {
 		t.Fatal(err)
 	}
 	allowed := func(id string) bool { return id == lib.primaryID }
@@ -151,15 +151,13 @@ func TestImageSearchLifecycle(t *testing.T) {
 		return raw, nil
 	})
 	stop := startImageSearch(t, lib, dir, probe)
-	if s := status(); s.Total != 2 || s.Enabled || s.Building {
+	if s := status(); s.Total != 0 || s.Enabled || s.Building {
 		t.Fatalf("disabled: %+v", s)
 	}
 	if r, err := lib.SearchImage(ctx, img, allowed); err != nil || len(r.Matches) != 0 || reads.Load() != 0 {
 		t.Fatal("should not index before opt-in", r, err)
 	}
-	if err := lib.EnableImageSearch(ctx); err != nil {
-		t.Fatal(err)
-	}
+	setImageLibrary(t, lib, lib.primaryID, true)
 	awaitIndex(t, func() bool { return status().Failed == 1 && status().Indexed == 1 })
 	if r, err := lib.SearchImage(ctx, img, allowed); err != nil || len(r.Matches) != 1 || r.Matches[0].ID != left || r.Matches[0].Page != 1 {
 		t.Fatal("incomplete index should be usable", r, err)
@@ -168,7 +166,8 @@ func TestImageSearchLifecycle(t *testing.T) {
 		t.Fatal("unreadable volumes escaped scope", r, err)
 	}
 	fail.Store(false)
-	if err := lib.EnableImageSearch(ctx); err != nil {
+	setImageLibrary(t, lib, extra.ID, true)
+	if err := lib.RetryImageSearch(ctx); err != nil {
 		t.Fatal(err)
 	}
 	all := func(string) bool { return true }
@@ -230,9 +229,7 @@ func TestImageSearchAdPages(t *testing.T) {
 		}
 		return raw, nil
 	}))
-	if err := lib.EnableImageSearch(ctx); err != nil {
-		t.Fatal(err)
-	}
+	setImageLibrary(t, lib, lib.primaryID, true)
 	all := func(string) bool { return true }
 	checkPage := func(page int) {
 		awaitIndex(t, func() bool { return lib.ImageSearchStatus(all).Indexed == 1 })
@@ -268,9 +265,7 @@ func TestImageSearchPartialRepair(t *testing.T) {
 	})
 	all := func(string) bool { return true }
 	stop := startImageSearch(t, lib, dir, probe)
-	if err := lib.EnableImageSearch(ctx); err != nil {
-		t.Fatal(err)
-	}
+	setImageLibrary(t, lib, lib.primaryID, true)
 	check := func(failed, page int) {
 		t.Helper()
 		awaitIndex(t, func() bool { return !lib.ImageSearchStatus(all).Building })
@@ -288,7 +283,7 @@ func TestImageSearchPartialRepair(t *testing.T) {
 	if err := os.Rename(root, root+".offline"); err != nil {
 		t.Fatal(err)
 	}
-	if err := lib.EnableImageSearch(ctx); err != nil {
+	if err := lib.RetryImageSearch(ctx); err != nil {
 		t.Fatal(err)
 	}
 	awaitIndex(t, func() bool { return !lib.ImageSearchStatus(all).Building })
@@ -296,7 +291,7 @@ func TestImageSearchPartialRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(1, 2)
-	if err := lib.EnableImageSearch(ctx); err != nil {
+	if err := lib.RetryImageSearch(ctx); err != nil {
 		t.Fatal(err)
 	}
 	check(0, 1)
@@ -309,7 +304,6 @@ func TestImageSearchCancelAndResume(t *testing.T) {
 	_, lib, _, left, right := recommendationFixture(t)
 	lib.books[lib.byID[left]].Pages = 3
 	lib.books[lib.byID[right]].Source = "skip.epub"
-	ctx := context.Background()
 	dir := t.TempDir()
 	raw := workImage(53, 20, false)
 	wait := make(chan struct{})
@@ -321,9 +315,7 @@ func TestImageSearchCancelAndResume(t *testing.T) {
 		}
 		return raw, nil
 	}))
-	if err := lib.EnableImageSearch(ctx); err != nil {
-		t.Fatal(err)
-	}
+	setImageLibrary(t, lib, lib.primaryID, true)
 	select {
 	case <-wait:
 	case <-time.After(2 * time.Second):
@@ -361,9 +353,7 @@ func TestImageSearchBrokenCache(t *testing.T) {
 		reads.Add(1)
 		return raw, nil
 	}))
-	if err := lib.EnableImageSearch(ctx); err != nil {
-		t.Fatal(err)
-	}
+	setImageLibrary(t, lib, lib.primaryID, true)
 	awaitIndex(t, func() bool { return lib.ImageSearchStatus(all).Indexed == 1 })
 	if err := os.Truncate(filepath.Join(dir, newImageEntry(&lib.books[lib.byID[left]]).filename()), 2); err != nil {
 		t.Fatal(err)
@@ -392,9 +382,7 @@ func TestImageSearchPreviewWriteFailure(t *testing.T) {
 	_, lib, _, _, _ := recommendationFixture(t)
 	lib.ConfigureImageSearch(t.TempDir())
 	ctx := context.Background()
-	if err := lib.EnableImageSearch(ctx); err != nil {
-		t.Fatal(err)
-	}
+	setImageLibrary(t, lib, lib.primaryID, true)
 	raw := workImage(53, 20, false)
 	<-lib.imageSearch.wake
 	var logs bytes.Buffer
@@ -423,10 +411,13 @@ func TestImageSearchLog(t *testing.T) {
 	lib.books[lib.byID[left]].Pages = 3
 	lib.books[lib.byID[right]].Source = "skip.epub"
 	lib.ConfigureImageSearch(t.TempDir())
-	ctx := context.Background()
-	if err := lib.EnableImageSearch(ctx); err != nil {
+	jobs, err := scan.NewJobs(lib.db, lib.db, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
+	lib.imageSearch.jobs = jobs
+	ctx := context.Background()
+	setImageLibrary(t, lib, lib.primaryID, true)
 	raw := workImage(53, 20, false)
 	var logs bytes.Buffer
 	stop := obs.Start(&logs, "info")
@@ -443,6 +434,10 @@ func TestImageSearchLog(t *testing.T) {
 		event["msg"] != "index.image_search" || event["result"] != "failed" || event["failed_pages"] != float64(1) ||
 		event["checked"] != float64(1) || event["attempted_pages"] != float64(3) || event["first_failed_book"] != left || event["duration_ms"] == nil {
 		t.Fatal("missing, duplicated or unsafe index logs", err)
+	}
+	history, _, err := jobs.History(ctx, scan.HistoryWindow{})
+	if err != nil || len(history) != 1 || history[0].State != "warning" || event["job_id"] != float64(history[0].ID) || history[0].Report.Pages != 2 || len(history[0].Report.Errors) != 1 || strings.Contains(history[0].Report.Errors[0], "private-archive-name") {
+		t.Fatal(history, err)
 	}
 	img, err := jpeg.Decode(bytes.NewReader(raw))
 	if err != nil {
@@ -462,7 +457,7 @@ func TestImageSearchLog(t *testing.T) {
 		event["image_scanned"] != float64(2) || event["image_candidates"] != float64(2) {
 		t.Fatal("wrong aggregate search metrics", err)
 	}
-	if err := lib.EnableImageSearch(ctx); err != nil {
+	if err := lib.RetryImageSearch(ctx); err != nil {
 		t.Fatal(err)
 	}
 	<-lib.imageSearch.wake
@@ -475,5 +470,177 @@ func TestImageSearchLog(t *testing.T) {
 	event = nil
 	if err := json.Unmarshal(logs.Bytes(), &event); err != nil || event["pages"] != float64(3) || event["attempted_pages"] != float64(1) {
 		t.Fatal("repair cost must exclude previously indexed pages", logs.String())
+	}
+	history, _, err = jobs.History(ctx, scan.HistoryWindow{})
+	if err != nil || len(history) != 2 || history[0].State != "done" || history[0].Report.Pages != 3 || history[1].State != "warning" {
+		t.Fatal(history, err)
+	}
+}
+
+func TestImageLibraryScope(t *testing.T) {
+	_, lib, _, _, _ := recommendationFixture(t)
+	other, err := lib.AddLibrary("other", t.TempDir(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	lib.ConfigureImageSearch(dir)
+	set := func(on bool) {
+		if _, err := lib.UpdateLibrary(lib.primaryID, LibraryPatch{ImageSearch: &on}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set(true)
+	lib.ConfigureImageSearch(dir)
+	q, _, err := lib.imageQueue(context.Background())
+	if err != nil || len(q) != 2 || lib.ImageSearchStatus(func(id string) bool { return id == other.ID }).Enabled {
+		t.Fatal(q, err)
+	}
+	set(false)
+	lib.ConfigureImageSearch(dir)
+	if s := lib.ImageSearchStatus(func(string) bool { return true }); s.Enabled || s.Building || s.Total != 0 {
+		t.Fatal(s)
+	}
+}
+
+func TestImageLibraryMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "before.db")
+	db, err := OpenDatabase(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	root := t.TempDir()
+	if _, err := db.Exec(`CREATE TABLE library_roots(id TEXT PRIMARY KEY,name TEXT UNIQUE,path TEXT UNIQUE,auto_collections INTEGER,is_primary INTEGER DEFAULT 0) WITHOUT ROWID;
+        INSERT INTO library_roots VALUES('A1234567','Old',?,0,1)`, root); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path+".search", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(path+".search", "enabled"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	lib, err := Open(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sources, err := lib.Sources()
+	if err != nil || len(sources) != 1 || !sources[0].ImageSearch || sources[0].AutoCollections {
+		t.Fatal(sources, err)
+	}
+	setImageLibrary(t, lib, lib.primaryID, false)
+	if _, err := lib.AddLibrary("new", t.TempDir(), true); err != nil {
+		t.Fatal(err)
+	}
+	lib, err = Open(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib.ConfigureImageSearch(path + ".search")
+	sources, err = lib.Sources()
+	if err != nil || len(sources) != 2 || sources[0].ImageSearch || sources[1].ImageSearch || len(lib.imageSearch.wake) != 0 {
+		t.Fatal(sources, err)
+	}
+}
+
+func setImageLibrary(t testing.TB, lib *Library, id string, on bool) {
+	t.Helper()
+	if _, err := lib.UpdateLibrary(id, LibraryPatch{ImageSearch: &on}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestImageIndexTaskAndOptOut(t *testing.T) {
+	_, lib, _, left, right := recommendationFixture(t)
+	lib.books[lib.byID[left]].Pages = 3
+	lib.books[lib.byID[right]].Source = "skip.epub"
+	other := t.TempDir()
+	workFixture(t, other, "other.cbz")
+	off, err := lib.AddLibrary("other", other, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := scan.NewJobs(lib.db, lib.db, func(_ string, _ bool, _ func(scan.Progress), _ ...string) (scan.Report, error) {
+		return scan.Report{}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib.ConfigureImageSearch(filepath.Join(t.TempDir(), "new.search"))
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	done := make(chan struct{})
+	opened := make(chan struct{})
+	var reads atomic.Int32
+	go func() {
+		defer close(done)
+		lib.RunImageSearch(ctx, testWorkPages(func(ctx context.Context, b Book, n int) ([]byte, error) {
+			if b.ID != left {
+				t.Error("read from disabled library", b.ID)
+			}
+			if reads.Add(1) == 1 {
+				close(opened)
+				<-ctx.Done()
+				return nil, ctx.Err()
+			}
+			return workImage(82, 20, false), nil
+		}), jobs)
+	}()
+	defer func() { cancel(); <-done }()
+	setImageLibrary(t, lib, lib.primaryID, true)
+	select {
+	case <-opened:
+	case <-ctx.Done():
+		t.Fatal("no index worker")
+	}
+	if err := lib.QueuePreviewWarm(off.ID); !errors.Is(err, ErrPreviewWarmUnavailable) {
+		t.Fatal(err)
+	}
+	before, err := jobs.RecentSummaries(ctx)
+	if err != nil || len(before) != 1 || before[0].Kind != scan.ImageIndex || before[0].State != "running" || before[0].Progress == nil || before[0].Progress.Total != 1 {
+		t.Fatal(before, err)
+	}
+	if _, err := jobs.Start(scan.Scope{}, false); err != nil {
+		t.Fatal(err)
+	}
+	jobs.Wait()
+	latest, err := jobs.Status(ctx, 0)
+	if err != nil || latest.State != "done" || latest.ScanRunning || latest.Running[before[0].ID] == nil || latest.Running[before[0].ID].Pages != 1 {
+		t.Fatal(latest, err)
+	}
+	job, err := jobs.Status(ctx, before[0].ID)
+	if err != nil || job.Progress == nil || job.Progress.Total != 1 {
+		t.Fatal(job, err)
+	}
+	for range scan.HistoryPageSize {
+		if err := jobs.RecordStartup(time.Now(), scan.Report{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	visible, err := jobs.RecentSummaries(ctx)
+	if err != nil || len(visible) != scan.HistoryPageSize || visible[0].ID != job.ID || visible[0].Progress == nil {
+		t.Fatal("running index buried by newer jobs", err)
+	}
+	setImageLibrary(t, lib, lib.primaryID, false)
+	awaitIndex(t, func() bool { s, err := jobs.Status(ctx, job.ID); return err == nil && s.State == "interrupted" })
+	if reads.Load() != 1 || lib.PreviewWarmStatus().Enabled {
+		t.Fatal("work continued after opt-out")
+	}
+	setImageLibrary(t, lib, lib.primaryID, true)
+	awaitIndex(t, func() bool {
+		h, _, err := jobs.History(ctx, scan.HistoryWindow{})
+		return err == nil && len(h) == scan.HistoryPageSize && h[0].State == "done" && h[0].Report.Books == 1 && h[0].Report.Pages == 3
+	})
+	setImageLibrary(t, lib, lib.primaryID, false)
+	if s := lib.ImageSearchStatus(func(string) bool { return true }); s != (ImageSearchStatus{}) {
+		t.Fatal(s)
+	}
+	if err := lib.RetryImageSearch(ctx); !errors.Is(err, ErrImageSearchUnavailable) {
+		t.Fatal(err)
+	}
+	setImageLibrary(t, lib, lib.primaryID, true)
+	awaitIndex(t, func() bool { return lib.ImageSearchStatus(func(string) bool { return true }).Indexed == 1 })
+	if reads.Load() != 4 {
+		t.Fatal("rebuilt completed volume", reads.Load())
 	}
 }

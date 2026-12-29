@@ -155,7 +155,7 @@ func run() int {
 		defer close(searchDone)
 		select {
 		case <-startupDone:
-			lib.RunImageSearch(stopping, preview)
+			lib.RunImageSearch(stopping, preview, jobs)
 		case <-stopping.Done():
 		}
 	}()

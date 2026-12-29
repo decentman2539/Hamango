@@ -22,7 +22,7 @@ func (lib *Library) printEntry(b Book) (imageEntry, bool) {
 	defer lib.mu.RUnlock()
 	idx := &lib.imageSearch
 	e, ok := idx.entries[b.ID]
-	return e, ok && idx.enabled && !e.partial && !e.failed && !e.retry &&
+	return e, ok && idx.libraries[b.LibraryID] != nil && !e.partial && !e.failed && !e.retry &&
 		e.pages > 0 && e.pages <= maxComparisonPages && e.current(&b)
 }
 

@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"image"
 	"io"
 	"log/slog"
@@ -19,6 +20,7 @@ import (
 	"time"
 
 	obs "hamango/internal/observability"
+	"hamango/internal/scan"
 	"hamango/internal/visual"
 )
 
@@ -32,7 +34,8 @@ func newImageEntry(b *Book) imageEntry {
 
 // RunImageSearch owns the single background writer. New publications are
 // coalesced; completed volumes are immediately searchable, even mid-pass.
-func (lib *Library) RunImageSearch(ctx context.Context, preview workPreview) {
+func (lib *Library) RunImageSearch(ctx context.Context, preview workPreview, jobs *scan.Jobs) {
+	lib.imageSearch.jobs = jobs
 	for {
 		select {
 		case <-ctx.Done():
@@ -47,8 +50,17 @@ func (lib *Library) RunImageSearch(ctx context.Context, preview workPreview) {
 
 func (lib *Library) imageQueue(ctx context.Context) (queue []imageEntry, cached int, err error) {
 	idx := &lib.imageSearch
+	lib.mu.RLock()
+	enabled := len(idx.libraries) > 0
+	lib.mu.RUnlock()
+	if !enabled {
+		return nil, 0, nil
+	}
 	idx.printMu.Lock()
 	files, err := os.ReadDir(idx.dir)
+	if os.IsNotExist(err) {
+		err = os.MkdirAll(idx.dir, 0700)
+	}
 	idx.printMu.Unlock()
 	have := make(map[string]bool, len(files))
 	for _, f := range files {
@@ -60,9 +72,19 @@ func (lib *Library) imageQueue(ctx context.Context) (queue []imageEntry, cached 
 	books := make([]imageEntry, 0, len(lib.books))
 	for i := range lib.books {
 		b := &lib.books[i]
-		if searchableImageBook(b) {
-			books = append(books, newImageEntry(b))
+		if !searchableImageBook(b) {
+			continue
 		}
+		e := newImageEntry(b)
+		if idx.libraries[b.LibraryID] == nil {
+			// Keep the current version for a later opt-in without opening
+			// the archive or exposing it in the searchable manifest.
+			delete(have, e.name)
+			delete(have, e.name+".partial")
+			delete(have, e.name+".prints")
+			continue
+		}
+		books = append(books, e)
 	}
 	lib.mu.RUnlock()
 	entries := make(map[string]imageEntry, len(books))
@@ -165,8 +187,19 @@ func (lib *Library) buildImageIndex(ctx context.Context, preview workPreview) {
 	var build imageBuild
 	var checked, failed, failedPages, completed atomic.Int64
 	var firstID string
+	var jobID int64
+	jobs := lib.imageSearch.jobs
+	if jobs != nil && (len(queue) > 0 || firstErr != nil) {
+		var err error
+		jobID, err = jobs.BeginImageIndex(func() scan.Progress {
+			return scan.Progress{Phase: "imageIndex", Processed: int(checked.Load()), Total: len(queue), Pages: int(build.attempted.Load())}
+		})
+		if err != nil {
+			obs.Event(ctx, "index.image_task", start, err, slog.String("stage", "start"))
+		}
+	}
 	progress := func(name string, err error, id string) {
-		obs.Event(ctx, name, start, err, slog.Int("cached", cached), slog.Int("queued", len(queue)),
+		obs.Event(ctx, name, start, err, slog.Int64("job_id", jobID), slog.Int("cached", cached), slog.Int("queued", len(queue)),
 			slog.Int64("checked", checked.Load()), slog.Int64("pages", completed.Load()), slog.Int64("attempted_pages", build.attempted.Load()),
 			slog.Int64("previews_saved", build.saved.Load()), slog.Int64("preview_bytes", build.bytes.Load()), slog.Int64("preview_errors", build.cacheErrors.Load()),
 			slog.Int64("failed", failed.Load()), slog.Int64("failed_pages", failedPages.Load()),
@@ -175,7 +208,7 @@ func (lib *Library) buildImageIndex(ctx context.Context, preview workPreview) {
 	finished := make(chan struct{})
 	go func() {
 		defer close(finished)
-		stop := func() bool { return ctx.Err() != nil || len(lib.imageSearch.wake) != 0 }
+		stop := func() bool { return ctx.Err() != nil }
 		imageWorkers(len(queue), lib.BackgroundLimit, stop, func(i int) {
 			// Alternate ends of the sorted queue: small books become
 			// searchable early while long books can overlap the rest.
@@ -184,12 +217,16 @@ func (lib *Library) buildImageIndex(ctx context.Context, preview workPreview) {
 				pos = len(queue) - 1 - pos
 			}
 			e := queue[pos]
-			b, ok := lib.Lookup(e.id)
-			if !ok || !e.current(&b) {
+			b, bookCtx, release := lib.beginImageBook(ctx, e.id)
+			if bookCtx == nil {
 				return
 			}
-			missing, err := lib.writeImageEntry(ctx, b, e, preview, &build)
-			if ctx.Err() != nil {
+			defer release()
+			if !e.current(&b) || bookCtx.Err() != nil {
+				return
+			}
+			missing, err := lib.writeImageEntry(bookCtx, b, e, preview, &build)
+			if bookCtx.Err() != nil {
 				return
 			}
 			e.retry = false
@@ -220,7 +257,23 @@ func (lib *Library) buildImageIndex(ctx context.Context, preview workPreview) {
 		case <-ticker.C:
 			progress("index.image_progress", nil, "")
 		case <-finished:
-			progress("index.image_search", errors.Join(ctx.Err(), firstErr), firstID)
+			interrupted := ctx.Err() != nil || int(checked.Load()) < len(queue)
+			if jobID != 0 {
+				report := scan.Report{Books: int(checked.Load()), Pages: int(completed.Load())}
+				var failure error
+				if firstErr != nil && failed.Load() == 0 {
+					failure = errors.New("无法读取或维护搜图索引目录，请检查权限与可用空间")
+				} else if failed.Load() > 0 {
+					report.Errors = []string{fmt.Sprintf("%d 卷未能完整索引，可在以图搜漫中重试失败页", failed.Load())}
+				}
+				if err := jobs.FinishImageIndex(jobID, report, interrupted, failure); err != nil {
+					obs.Event(ctx, "index.image_task", start, err, slog.String("stage", "finish"), slog.Int64("job_id", jobID))
+				}
+			}
+			if interrupted {
+				firstErr = errors.Join(context.Canceled, firstErr)
+			}
+			progress("index.image_search", firstErr, firstID)
 			return
 		}
 	}

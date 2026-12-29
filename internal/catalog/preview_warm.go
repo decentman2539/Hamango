@@ -25,7 +25,7 @@ func (lib *Library) PreviewWarmStatus() PreviewWarmStatus {
 	lib.mu.RLock()
 	defer lib.mu.RUnlock()
 	s := lib.imageSearch.warming
-	s.Enabled = lib.imageSearch.enabled
+	s.Enabled = len(lib.imageSearch.libraries) > 0
 	return s
 }
 
@@ -40,13 +40,13 @@ func (lib *Library) QueuePreviewWarm(library string) error {
 	lib.mu.Lock()
 	defer lib.mu.Unlock()
 	idx := &lib.imageSearch
-	if !idx.enabled || idx.warm == nil || idx.warming.Running {
+	if len(idx.libraries) == 0 || library != "" && idx.libraries[library] == nil || idx.warm == nil || idx.warming.Running {
 		return ErrPreviewWarmUnavailable
 	}
 	var ids []string
 	for i := range lib.books {
 		b := &lib.books[i]
-		if (library == "" || b.LibraryID == library) && searchableImageBook(b) {
+		if (library == "" || b.LibraryID == library) && idx.libraries[b.LibraryID] != nil && searchableImageBook(b) {
 			ids = append(ids, b.ID)
 		}
 	}
@@ -77,17 +77,22 @@ func (lib *Library) warmPreviews(ctx context.Context, ids []string, preview work
 		offset := next
 		next += imageWorkers(len(ids)-offset, lib.BackgroundLimit, stop, func(i int) {
 			i += offset
-			b, ok := lib.Lookup(ids[i])
+			b, bookCtx, release := lib.beginImageBook(ctx, ids[i])
 			var n int
 			var size int64
 			var err error
-			if ok && searchableImageBook(&b) {
-				n, size, err = warmPreviewBook(ctx, b, preview)
+			if bookCtx != nil {
+				defer release()
+				if bookCtx.Err() == nil {
+					n, size, err = warmPreviewBook(bookCtx, b, preview)
+				}
 			}
 			lib.mu.Lock()
 			saved += int64(n)
 			bytes += size
-			if ctx.Err() == nil {
+			if bookCtx == nil || bookCtx.Err() != nil && ctx.Err() == nil {
+				idx.warming.Total--
+			} else if ctx.Err() == nil {
 				idx.warming.Checked++
 				if err != nil {
 					idx.warming.Failed++

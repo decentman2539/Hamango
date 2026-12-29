@@ -23,7 +23,7 @@ watch(() => props.active ? user.value : undefined, async (owner, _, onCleanup) =
     fetching = true
     try {
       const task = await taskStatus({signal:controller.signal, retryTransient:true})
-      if (!controller.signal.aborted) emptyShelfScanning.value = task?.state === 'running'
+      if (!controller.signal.aborted) emptyShelfScanning.value = !!task?.scanRunning
     } catch {
       // A transient failure does not end a known scan.
     } finally {

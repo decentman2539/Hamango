@@ -318,7 +318,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 	mux.HandleFunc("PATCH /api/libraries/{id}", func(w http.ResponseWriter, r *http.Request) {
 		id := r.PathValue("id")
 		var input catalog.LibraryPatch
-		if !catalog.ValidLibraryID(id) || json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil || (input.Name == nil && input.AutoCollections == nil) {
+		if !catalog.ValidLibraryID(id) || json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil || (input.Name == nil && input.AutoCollections == nil && input.ImageSearch == nil) {
 			http.Error(w, "无效书库", 400)
 			return
 		}
@@ -334,6 +334,9 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 		case err != nil:
 			obs.Fail(w, err, "无法保存书库配置", 500)
 		default:
+			if input.ImageSearch != nil {
+				obs.Event(r.Context(), "library.image_search", start, nil, slog.String("library_id", id), slog.Bool("enabled", source.ImageSearch))
+			}
 			if input.AutoCollections != nil {
 				obs.Event(r.Context(), "library.auto_collections", start, nil, slog.String("library_id", id), slog.Bool("enabled", source.AutoCollections))
 			}
@@ -371,18 +374,20 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 		input := struct {
 			Name, Path      string
 			AutoCollections bool `json:"autoCollections"`
+			ImageSearch     bool `json:"imageSearch"`
 		}{}
 		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil {
 			http.Error(w, "无效书库", 400)
 			return
 		}
 		start := time.Now()
-		source, err := lib.AddLibrary(input.Name, input.Path, input.AutoCollections)
+		source, err := lib.AddLibrary(input.Name, input.Path, input.AutoCollections, input.ImageSearch)
 		if err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
+		obs.Event(r.Context(), "library.image_search", start, nil, slog.String("library_id", source.ID), slog.Bool("enabled", source.ImageSearch))
 		obs.Event(r.Context(), "library.auto_collections", start, nil, slog.String("library_id", source.ID), slog.Bool("enabled", source.AutoCollections))
 		w.WriteHeader(201)
 		encodeJSON(w, source)

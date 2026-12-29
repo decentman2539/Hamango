@@ -35,7 +35,14 @@ function formatTime(ts: number): string {
 }
 
 const tasks = shallowRef<ScanJob[]>([])
-const scanActive = computed(() => scanning.value || tasks.value.some(task => task.state === 'running'))
+// Keep the pagination cursor in ID order even while a long index is pinned.
+const pinned = shallowRef<ScanJob>()
+const displayed = computed(() => {
+  const index = tasks.value.find(t=>t.kind==='imageIndex' && t.state==='running') ?? pinned.value
+  return index ? [index,...tasks.value.filter(t=>t.id!==index.id)] : tasks.value
+})
+const scanActive = computed(() => scanning.value || tasks.value.some(task => task.state === 'running' && task.kind !== 'imageIndex'))
+const busy = computed(() => scanActive.value || !!pinned.value || tasks.value.some(task => task.state === 'running'))
 const error = ref('')
 const loaded = ref(false)
 const total = ref(0)
@@ -47,6 +54,7 @@ let retryMore: () => void
 
 watch(user, (owner, _, cleanup) => {
   tasks.value = []
+  pinned.value = undefined
   total.value = 0
   loaded.value = moreError.value = loadingMore.value = false
   error.value = ''
@@ -62,6 +70,7 @@ watch(user, (owner, _, cleanup) => {
     request.abort()
     clearTimeout(timer)
     tasks.value = []
+    pinned.value = undefined
     total.value = 0
     error.value = '无法访问后台任务，请检查登录状态和管理员权限'
     return true
@@ -122,29 +131,45 @@ watch(user, (owner, _, cleanup) => {
     fetching = true
     clearTimeout(timer)
     try {
-      if (loaded.value && !error.value) {
-        const latest = await taskStatus({signal})
-        if (signal.aborted) return
-        // Removing a library does not create a job. Update older rows too.
-        const active = latest?.activeLibraries
-        if (active && tasks.value.some(t => t.libraryId && !t.libraryRemoved && !active[t.libraryId])) {
-          tasks.value = tasks.value.map(t => t.libraryId && !active[t.libraryId] ? {...t, libraryRemoved:true} : t)
-        }
-        const first = tasks.value[0]
-        if (!latest && !first) return
-        if (latest && latest.id === first?.id && latest.state === first.state) {
-          if (latest.state === 'running') {
-            tasks.value = [{...first,progress:latest.progress},...tasks.value.slice(1)]
-          }
-          return
-        }
-      }
-      const {items, total:count} = await taskHistory({signal})
+      const polling = loaded.value && !error.value
+      let latest = polling ? await taskStatus({signal}) : undefined
       if (signal.aborted) return
-      // Only the newest batch changes. Keep the older tail at the overlap.
-      const overlap = tasks.value.findIndex(task => task.id === items.at(-1)?.id)
-      tasks.value = overlap < 0 ? items : items.concat(tasks.value.slice(overlap + 1))
-      total.value = count
+      const first = tasks.value[0]
+      if (polling && !latest && !first) return
+      if (!latest || latest.id !== first?.id || latest.state !== first.state) {
+        const {items,total:count} = await taskHistory({signal})
+        if (signal.aborted) return
+        // A long backfill may already be outside the first history page.
+        if (!polling && count > items.length) latest = await taskStatus({signal})
+        if (signal.aborted) return
+        const overlap = tasks.value.findIndex(task => task.id === items.at(-1)?.id)
+        tasks.value = overlap < 0 ? items : items.concat(tasks.value.slice(overlap+1))
+        total.value = count
+      }
+      // Only fetch a missing live row or a newly finished row. All other
+      // simultaneous jobs can be refreshed from the lightweight status.
+      const active = latest?.activeLibraries
+      const running = latest?.running ?? {}
+      const index = Object.entries(running).find(([,p])=>p?.phase==='imageIndex')
+      const indexID = index && Number(index[0])
+      if (pinned.value?.id !== indexID) pinned.value = undefined
+      if (latest) {
+        const changed = tasks.value.filter(t => t.id<=latest.id && t.state==='running' && !(t.id in running)).map(t=>t.id)
+        if (indexID && !pinned.value && !tasks.value.some(t=>t.id===indexID)) changed.push(indexID)
+        for (const id of changed) {
+          const {items} = await taskHistory({before:id+1,signal})
+          if (signal.aborted) return
+          const row = items[0]
+          if (row?.id!==id) continue
+          if (tasks.value.some(t=>t.id===id)) tasks.value = tasks.value.map(t=>t.id===id ? row : t)
+          else if (row.state==='running') pinned.value = row
+        }
+        if (pinned.value && index) pinned.value = {...pinned.value,progress:index[1] ?? undefined}
+        tasks.value = tasks.value.map(t => {
+          if (active && t.libraryId && !t.libraryRemoved && !active[t.libraryId]) t = {...t,libraryRemoved:true}
+          return t.state==='running' && t.id in running ? {...t,progress:running[t.id] ?? undefined} : t
+        })
+      }
       error.value = ''
     } catch (cause) {
       if (!signal.aborted && !denied(cause)) error.value = '无法读取后台任务'
@@ -153,7 +178,7 @@ watch(user, (owner, _, cleanup) => {
       if (!signal.aborted) {
         loaded.value = true
         clearTimeout(timer)
-        if (!document.hidden) timer = setTimeout(refresh, scanActive.value || error.value ? 2000 : 10000)
+        if (!document.hidden) timer = setTimeout(refresh, busy.value || error.value ? 2000 : 10000)
       }
     }
   }
@@ -161,6 +186,7 @@ watch(user, (owner, _, cleanup) => {
 }, {immediate:true})
 
 function startScan(task?:ScanJob) {
+  if (task?.kind === 'imageIndex') return
   void scan(!!task, task?.libraryId, task?.kind, task?.directory)
 }
 </script>
@@ -180,12 +206,12 @@ function startScan(task?:ScanJob) {
       </div>
 
       <p v-if="error" role="alert">{{ error }}</p>
-      <p v-else-if="loaded && !tasks.length" class="empty-state">暂无扫描记录</p>
+      <p v-else-if="loaded && !tasks.length" class="empty-state">暂无任务记录</p>
       <LoadingIndicator v-else-if="!loaded && !tasks.length" label="正在加载任务"/>
 
       <template v-if="tasks.length">
         <div class="tasks-list">
-          <div v-for="task in tasks" :key="task.id" class="task-row" :class="'state-' + task.state">
+          <div v-for="task in displayed" :key="task.id" class="task-row" :class="'state-' + task.state">
             <div class="task-main">
               <span class="status-pill" :class="'pill-' + task.state">{{ scanStateLabels[task.state] }}</span>
               <strong class="task-name">{{ taskTitle(task) }}</strong>
@@ -195,9 +221,13 @@ function startScan(task?:ScanJob) {
             <div class="task-metrics">
               <template v-if="task.progress">
                 <span class="metric-chip metric-active">{{ taskProgress(task.progress) }}</span>
-                <progress v-if="task.progress.phase === 'archives'" class="inline-progress" :value="task.progress.processed" :max="task.progress.total"/>
+                <progress v-if="task.progress.total && ['archives','imageIndex'].includes(task.progress.phase)" class="inline-progress" :aria-label="taskTitle(task)" :value="task.progress.processed" :max="task.progress.total"/>
               </template>
 
+              <template v-else-if="task.kind === 'imageIndex'">
+                <span v-if="task.report.books" class="metric-chip">已处理 <b>{{ task.report.books }}</b> 卷</span>
+                <span v-if="task.report.pages" class="metric-chip">已索引 <b>{{ task.report.pages }}</b> 页</span>
+              </template>
               <template v-else-if="task.state === 'done' || task.state === 'warning'">
                 <span class="metric-chip">共 <b>{{ task.report.books }}</b> 本</span>
                 <span v-if="task.report.directories" class="metric-chip"><b>{{ task.report.directories }}</b> 目录</span>
@@ -209,7 +239,7 @@ function startScan(task?:ScanJob) {
 
               <span v-if="task.libraryRemoved" class="metric-chip metric-muted">书库已移除</span>
               <button
-                v-else-if="['warning', 'failed', 'interrupted'].includes(task.state)"
+                v-else-if="task.kind !== 'imageIndex' && ['warning', 'failed', 'interrupted'].includes(task.state)"
                 type="button"
                 class="btn-xs"
                 :disabled="scanActive"

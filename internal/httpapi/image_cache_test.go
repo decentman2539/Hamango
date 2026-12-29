@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"compress/gzip"
-	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"os"
@@ -173,7 +172,8 @@ func TestAdminImageCache(t *testing.T) {
 		t.Fatal(err)
 	}
 	lib.ConfigureImageSearch(t.TempDir())
-	if err := lib.EnableImageSearch(context.Background()); err != nil {
+	enabled := true
+	if _, err := lib.UpdateLibrary(primaryLibrary(t, lib), catalog.LibraryPatch{ImageSearch: &enabled}); err != nil {
 		t.Fatal(err)
 	}
 	covers, err := reader.NewCovers(db)

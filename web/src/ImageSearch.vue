@@ -5,7 +5,7 @@ import {BookOpen, ChevronRight, ImagePlus, RotateCw, X} from '@lucide/vue'
 import LoadingIndicator from './LoadingIndicator.vue'
 import PageThumbnail from './PageThumbnail.vue'
 import {pagePreviewURL} from './bookDetail'
-import {cardSeries} from './library'
+import {cardSeries, libraries} from './library'
 import {accountError, connectionError, user} from './session'
 
 type Status = {enabled:boolean; building:boolean; indexed:number; total:number; failed:number}
@@ -83,6 +83,12 @@ async function send(action:Action) {
   }
 }
 
+// Keep an open search panel in sync with changes on the management page.
+watch(() => libraries.value.filter(l=>l.imageSearch).map(l=>l.id).sort().join(','), ()=>{
+  result.value = undefined
+  void send('status')
+})
+
 // Only poll counts. New books become searchable without resending a screenshot.
 watch([status,busy,error,visible], ([index,action,problem,shown],_,cleanup)=>{
   if (!index?.building || action || problem || !shown) return
@@ -131,8 +137,8 @@ watch(()=>props.picture,(file,_,cleanup)=>{
       <template v-if="status && retry!=='index'">
         <div v-if="!status.enabled" class="setup">
           <template v-if="user?.admin">
-            <p>首次启用会在后台读取所有漫画，建立索引并保留全部正文缩略图，需额外占用磁盘空间。条漫先保存整页缩略图，再按需取景。清理预览会保留搜索索引。</p>
-            <button class="primary" :disabled="busy==='index'" @click="send('index')">启用以图搜漫</button>
+            请在 <RouterLink to="/manage/libraries" @click="emit('dismiss')">管理书库</RouterLink> 为需要搜索的书库开启「以图搜漫」。
+            首次开启会逐页建立索引并保留全部正文缩略图，需额外占用磁盘空间。
           </template>
           <p v-else>请联系管理员启用以图搜漫。</p>
         </div>
@@ -141,6 +147,7 @@ watch(()=>props.picture,(file,_,cleanup)=>{
           <small v-if="status.building || status.indexed < status.total">
             {{status.building ? '正在建立索引 · ' : ''}}可搜 {{status.indexed}} / {{status.total}} 本
           </small>
+          <RouterLink v-if="status.building && user?.admin" to="/tasks" @click="emit('dismiss')">查看后台任务</RouterLink>
           <small v-if="status.failed">有 {{status.failed}} 卷未能完整索引</small>
           <button v-if="status.failed && !status.building && user?.admin" :disabled="busy==='index'" @click="send('index')">重试失败页</button>
           <small v-if="more && !status.building">索引已更新</small>
@@ -178,7 +185,8 @@ section {background:var(--bg-elevated); border-bottom:1px solid var(--border-sub
 p, .setup, .image-search>.tools:not(:empty), .matches {margin:14px 0 0}
 small {font-size:13px; color:var(--text-secondary); font-variant-numeric:tabular-nums}
 [role=alert] {color:var(--danger)}
-.setup button {margin-top:10px}
+.setup,.tools a {font-size:14px}
+.setup a,.tools a {color:var(--accent-hover)}
 .matches {display:grid; grid-template-columns:repeat(auto-fill,minmax(min(100%,280px),1fr)); column-gap:20px}
 .match {padding:10px 0; border-top:1px solid var(--border-subtle); overflow-wrap:anywhere}
 .match > button {display:block; flex:none; width:84px; padding:0; overflow:hidden; font-size:12px}

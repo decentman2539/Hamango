@@ -48,14 +48,14 @@ func openPrimaryLibrary(db *sql.DB, root string) (string, error) {
 	if _, err := db.Exec(librarySchema); err != nil {
 		return "", fmt.Errorf("初始化书库失败，旧库需先运行 scripts/migrate_library_ids.py: %w", err)
 	}
-	var hasAutoCollections, hasHours, hasSchedule bool
-	if err := db.QueryRow(`SELECT max(name='auto_collections'),max(name='scan_hours'),max(name='scan_schedule')
- FROM pragma_table_info('library_roots')`).Scan(&hasAutoCollections, &hasHours, &hasSchedule); err != nil {
+	var hasAutoCollections, hasHours, hasSchedule, hasImageSearch bool
+	if err := db.QueryRow(`SELECT max(name='auto_collections'),max(name='scan_hours'),max(name='scan_schedule'),max(name='image_search')
+ FROM pragma_table_info('library_roots')`).Scan(&hasAutoCollections, &hasHours, &hasSchedule, &hasImageSearch); err != nil {
 		return "", err
 	}
 	// The initial global schedule is independent of all old per-library plans.
 	// Reopening a catalog must preserve an explicit global opt-out.
-	if hasHours || hasSchedule || !hasAutoCollections {
+	if hasHours || hasSchedule || !hasAutoCollections || !hasImageSearch {
 		tx, err := db.Begin()
 		if err != nil {
 			return "", err
@@ -74,6 +74,28 @@ func openPrimaryLibrary(db *sql.DB, root string) (string, error) {
 		if !hasAutoCollections {
 			if _, err := tx.Exec("ALTER TABLE library_roots ADD COLUMN auto_collections INTEGER NOT NULL DEFAULT 1 CHECK(auto_collections IN (0,1))"); err != nil {
 				return "", err
+			}
+		}
+		if !hasImageSearch {
+			// The schema change and the legacy opt-in are committed together.
+			// Never consult the marker again, even if all libraries opt out.
+			if _, err := tx.Exec("ALTER TABLE library_roots ADD COLUMN image_search INTEGER NOT NULL DEFAULT 0 CHECK(image_search IN (0,1))"); err != nil {
+				return "", err
+			}
+			var path string
+			if err := tx.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path); err != nil {
+				return "", err
+			}
+			if path != "" {
+				info, err := os.Lstat(filepath.Join(path+".search", "enabled"))
+				if err != nil && !os.IsNotExist(err) {
+					return "", err
+				}
+				if err == nil && info.Mode().IsRegular() {
+					if _, err := tx.Exec("UPDATE library_roots SET image_search=1"); err != nil {
+						return "", err
+					}
+				}
 			}
 		}
 		if err := tx.Commit(); err != nil {
@@ -104,13 +126,14 @@ type Source struct {
 	Name            string `json:"name"`
 	Path            string `json:"-"`
 	AutoCollections bool   `json:"autoCollections"`
+	ImageSearch     bool   `json:"imageSearch"`
 }
 
-const sourceColumns = "id,name,path,is_primary,auto_collections"
+const sourceColumns = "id,name,path,is_primary,auto_collections,image_search"
 
 func readSource(row interface{ Scan(...any) error }) (Source, error) {
 	var s Source
-	err := row.Scan(&s.ID, &s.Name, &s.Path, &s.Primary, &s.AutoCollections)
+	err := row.Scan(&s.ID, &s.Name, &s.Path, &s.Primary, &s.AutoCollections, &s.ImageSearch)
 	return s, err
 }
 
@@ -159,7 +182,7 @@ func (lib *Library) LibraryStats() ([]LibraryStats, error) {
 	return stats, nil
 }
 
-func (lib *Library) AddLibrary(name, path string, autoCollections bool) (Source, error) {
+func (lib *Library) AddLibrary(name, path string, autoCollections bool, imageSearch ...bool) (Source, error) {
 	var source Source
 	name = strings.TrimSpace(name)
 	if name == "" || !filepath.IsAbs(path) {
@@ -201,7 +224,7 @@ func (lib *Library) AddLibrary(name, path string, autoCollections bool) (Source,
 	if err != nil {
 		return source, err
 	}
-	source = Source{ID: id, Name: name, Path: path, AutoCollections: autoCollections}
+	source = Source{ID: id, Name: name, Path: path, AutoCollections: autoCollections, ImageSearch: len(imageSearch) == 1 && imageSearch[0]}
 	_, err = lib.refresh([]Source{source}, false, false, &source, false, nil, nil)
 	if err != nil {
 		return Source{}, err
@@ -238,6 +261,7 @@ var ErrDuplicateLibraryName = errors.New("书库名称已存在")
 type LibraryPatch struct {
 	Name            *string `json:"name"`
 	AutoCollections *bool   `json:"autoCollections"`
+	ImageSearch     *bool   `json:"imageSearch"`
 }
 
 func (lib *Library) UpdateLibrary(id string, patch LibraryPatch) (Source, error) {
@@ -251,18 +275,21 @@ func (lib *Library) UpdateLibrary(id string, patch LibraryPatch) (Source, error)
 	// Serialize changes to the source list and its published eligibility.
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
-	source, err := readSource(lib.db.QueryRow(`UPDATE library_roots SET name=coalesce(?,name), auto_collections=coalesce(?,auto_collections)
-        WHERE id=? RETURNING `+sourceColumns, patch.Name, patch.AutoCollections, id))
+	source, err := readSource(lib.db.QueryRow(`UPDATE library_roots SET name=coalesce(?,name), auto_collections=coalesce(?,auto_collections),image_search=coalesce(?,image_search)
+        WHERE id=? RETURNING `+sourceColumns, patch.Name, patch.AutoCollections, patch.ImageSearch, id))
 	var constraint sqlite3.Error
 	if errors.As(err, &constraint) && constraint.ExtendedCode == sqlite3.ErrConstraintUnique {
 		return Source{}, ErrDuplicateLibraryName
 	}
-	if err == nil && patch.AutoCollections != nil {
+	if err == nil && (patch.AutoCollections != nil || patch.ImageSearch != nil) {
 		lib.mu.Lock()
 		wasEnabled := !lib.excludedFromWorks[id]
 		if wasEnabled != source.AutoCollections {
 			lib.setWorkParticipation(source)
 			lib.booksChanged("")
+		}
+		if lib.imageSearch.setLibrary(id, source.ImageSearch) {
+			lib.imageSearch.notify()
 		}
 		lib.mu.Unlock()
 	}

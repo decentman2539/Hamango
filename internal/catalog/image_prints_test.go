@@ -25,10 +25,8 @@ func TestIndexedComparison(t *testing.T) {
 	})
 	build := func() {
 		lib.ConfigureImageSearch(dir)
-		if !lib.imageSearch.enabled {
-			if err := lib.EnableImageSearch(ctx); err != nil {
-				t.Fatal(err)
-			}
+		if len(lib.imageSearch.libraries) == 0 {
+			setImageLibrary(t, lib, lib.primaryID, true)
 		}
 		<-lib.imageSearch.wake
 		lib.buildImageIndex(ctx, probe)

@@ -34,11 +34,11 @@ func registerImageSearch(mux routes, lib *catalog.Library, accounts *access.Acco
 	// separate route to admins. An empty request also excludes HTML forms.
 	mux.HandleFunc("POST "+imageSearchPath+"/index", func(w http.ResponseWriter, r *http.Request) {
 		if _, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 0)); err != nil || r.Header.Get("Content-Type") != "" || r.URL.RawQuery != "" {
-			http.Error(w, "启用索引无需请求体或参数", 400)
+			http.Error(w, "重试索引无需请求体或参数", 400)
 			return
 		}
 		start := time.Now()
-		err := lib.EnableImageSearch(r.Context())
+		err := lib.RetryImageSearch(r.Context())
 		obs.Note(r.Context(), obs.Elapsed("save_ms", start))
 		if err != nil {
 			imageSearchError(w, r, err)

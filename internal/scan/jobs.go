@@ -22,16 +22,18 @@ type Report struct {
 	Directories int            `json:"directories,omitempty"`
 	Books       int            `json:"books"`
 	Opened      int            `json:"opened"`
+	Pages       int            `json:"pages,omitempty"`
 	Errors      []string       `json:"errors"`
 }
 
 type Kind string
 
 const (
-	Scan     Kind = ""
-	DeepScan Kind = "deep"
-	Metadata Kind = "metadata"
-	Analysis Kind = "analysis"
+	Scan       Kind = ""
+	DeepScan   Kind = "deep"
+	Metadata   Kind = "metadata"
+	Analysis   Kind = "analysis"
+	ImageIndex Kind = "imageIndex"
 )
 
 type Scope struct {
@@ -48,11 +50,18 @@ type Progress struct {
 	LibraryName string `json:"libraryName,omitempty"`
 	Processed   int    `json:"processed"`
 	Total       int    `json:"total"`
+	Pages       int    `json:"pages,omitempty"`
 }
 
 type liveProgress struct {
 	id       int64
 	progress Progress
+}
+
+type imageProgress struct {
+	started int64
+	id      int64
+	read    func() Progress
 }
 
 type jobStatus struct {
@@ -76,18 +85,22 @@ type JobSummary struct {
 
 // Status is the small part of a job used while polling and on completion.
 type Status struct {
-	ID        int64     `json:"id"`
-	State     string    `json:"state"`
-	Progress  *Progress `json:"progress,omitempty"`
-	Books     int       `json:"books"`
-	Opened    int       `json:"opened"`
-	Unindexed int       `json:"unindexed"`
+	Kind        Kind                `json:"kind,omitempty"`
+	Running     map[int64]*Progress `json:"running,omitempty"`
+	ScanRunning bool                `json:"scanRunning,omitempty"`
+	ID          int64               `json:"id"`
+	State       string              `json:"state"`
+	Progress    *Progress           `json:"progress,omitempty"`
+	Books       int                 `json:"books"`
+	Opened      int                 `json:"opened"`
+	Unindexed   int                 `json:"unindexed"`
 }
 
 type refreshFunc func(libraryID string, retryFailed bool, update func(Progress), directories ...string) (Report, error)
 
 type Jobs struct {
 	live            atomic.Pointer[liveProgress]
+	image           atomic.Pointer[imageProgress]
 	db, reads       *sql.DB
 	refresh         refreshFunc
 	maintenance     map[Kind]func(string) (Report, error)
@@ -188,11 +201,7 @@ func (j *Jobs) start(scope Scope, retryFailed, exclusive bool, directories []str
 		obs.Event(context.Background(), "scan.coalesced", time.Now(), nil, slog.Int64("job_id", j.active), slog.Bool("retry_failed", retryFailed))
 		return j.active, nil
 	}
-	result, err := j.db.Exec("INSERT INTO scan_jobs(state,started,library_id,library_name,kind,directory) VALUES('running',?,?,?,?,?)", time.Now().UnixMilli(), scope.LibraryID, scope.LibraryName, scope.Kind, scope.Directory)
-	if err != nil {
-		return 0, err
-	}
-	id, err := result.LastInsertId()
+	id, err := j.insert(scope)
 	if err != nil {
 		return 0, err
 	}
@@ -203,6 +212,38 @@ func (j *Jobs) start(scope Scope, retryFailed, exclusive bool, directories []str
 	j.workers.Add(1)
 	go j.run(id, scope, retryFailed, directories, changes)
 	return id, nil
+}
+
+func (j *Jobs) insert(scope Scope) (int64, error) {
+	result, err := j.db.Exec("INSERT INTO scan_jobs(state,started,library_id,library_name,kind,directory) VALUES('running',?,?,?,?,?)", time.Now().UnixMilli(), scope.LibraryID, scope.LibraryName, scope.Kind, scope.Directory)
+	if err != nil {
+		return 0, err
+	}
+	return result.LastInsertId()
+}
+
+// The image writer is owned by the catalog and can run alongside a scan.
+// Keep counters in memory; only the two task boundaries write to SQLite.
+func (j *Jobs) BeginImageIndex(read func() Progress) (int64, error) {
+	id, err := j.insert(Scope{Kind: ImageIndex})
+	if err == nil {
+		j.image.Store(&imageProgress{time.Now().UnixMilli(), id, read})
+	}
+	return id, err
+}
+
+func (j *Jobs) FinishImageIndex(id int64, report Report, interrupted bool, failure error) error {
+	defer j.image.Store(nil)
+	state, encoded := scanResult(report, failure)
+	if interrupted {
+		state = "interrupted"
+	}
+	return j.finish(id, state, encoded)
+}
+
+func (j *Jobs) finish(id int64, state string, encoded []byte) error {
+	_, err := j.db.Exec("UPDATE scan_jobs SET state=?,finished=?,report=? WHERE id=?", state, time.Now().UnixMilli(), string(encoded), id)
+	return err
 }
 
 func (j *Jobs) run(id int64, scope Scope, retryFailed bool, directories []string, changes *changeJob) {
@@ -250,7 +291,7 @@ func (j *Jobs) run(id int64, scope Scope, retryFailed bool, directories []string
 	defer j.mu.Unlock()
 	state, encoded := scanResult(report, err)
 	reportJob(id, scope, started, state, report, err)
-	if _, err = j.db.Exec("UPDATE scan_jobs SET state=?,finished=?,report=? WHERE id=?", state, time.Now().UnixMilli(), string(encoded), id); err != nil {
+	if err = j.finish(id, state, encoded); err != nil {
 		obs.Event(context.Background(), "scan.persist", started, err, slog.Int64("job_id", id))
 	}
 	j.live.Store(nil)
@@ -332,6 +373,19 @@ func (j *Jobs) RecentSummaries(ctx context.Context) ([]JobSummary, error) {
 		jobs = append(jobs, JobSummary{jobStatus: status, Issues: issues})
 		return nil
 	})
+	if live := j.image.Load(); err == nil && live != nil {
+		// A backfill can outlive more than one page of incremental scans.
+		for i, job := range jobs {
+			if job.ID == live.id {
+				copy(jobs[1:i+1], jobs[:i])
+				jobs[0] = job
+				return jobs, nil
+			}
+		}
+		p := live.read()
+		row := JobSummary{jobStatus: jobStatus{Scope: Scope{Kind: ImageIndex}, ID: live.id, Started: live.started, State: "running", Progress: &p}}
+		jobs = append([]JobSummary{row}, jobs[:min(len(jobs), HistoryPageSize-1)]...)
+	}
 	return jobs, err
 }
 
@@ -340,7 +394,14 @@ type jobReader interface {
 }
 
 func (j *Jobs) progress(id int64, state string) *Progress {
-	if live := j.live.Load(); state == "running" && live != nil && live.id == id {
+	if state != "running" {
+		return nil
+	}
+	if image := j.image.Load(); image != nil && image.id == id {
+		p := image.read()
+		return &p
+	}
+	if live := j.live.Load(); live != nil && live.id == id {
 		return &live.progress
 	}
 	return nil
@@ -349,7 +410,7 @@ func (j *Jobs) progress(id int64, state string) *Progress {
 // Status reads one job by primary key, or the latest one when id is zero.
 // Keep file errors out of status responses even when the report is large.
 func (j *Jobs) Status(ctx context.Context, id int64) (*Status, error) {
-	query := `SELECT id,state,coalesce(json_extract(report,'$.books'),0),
+	query := `SELECT id,state,kind,coalesce(json_extract(report,'$.books'),0),
  coalesce(json_extract(report,'$.opened'),0),coalesce(json_extract(report,'$.openReasons.unindexed'),0)
  FROM scan_jobs`
 	var args []any
@@ -360,7 +421,7 @@ func (j *Jobs) Status(ctx context.Context, id int64) (*Status, error) {
 		query += " ORDER BY id DESC LIMIT 1"
 	}
 	var s Status
-	err := j.reads.QueryRowContext(ctx, query, args...).Scan(&s.ID, &s.State, &s.Books, &s.Opened, &s.Unindexed)
+	err := j.reads.QueryRowContext(ctx, query, args...).Scan(&s.ID, &s.State, &s.Kind, &s.Books, &s.Opened, &s.Unindexed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -368,6 +429,21 @@ func (j *Jobs) Status(ctx context.Context, id int64) (*Status, error) {
 		return nil, err
 	}
 	s.Progress = j.progress(s.ID, s.State)
+	if id == 0 {
+		// An older job may still be running after the newest job finishes.
+		s.Running = make(map[int64]*Progress, 2)
+		j.mu.Lock()
+		active := j.active
+		j.mu.Unlock()
+		if active != 0 {
+			s.ScanRunning = true
+			s.Running[active] = j.progress(active, "running")
+		}
+		if image := j.image.Load(); image != nil {
+			p := image.read()
+			s.Running[image.id] = &p
+		}
+	}
 	return &s, nil
 }
 

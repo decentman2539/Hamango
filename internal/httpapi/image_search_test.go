@@ -127,10 +127,10 @@ func TestImageSearchAPI(t *testing.T) {
 			t.Fatalf("unexpected status or matches: %s", body)
 		}
 	}
-	check(request("/status", "reader", "", nil, 200), 1, false, false)
+	check(request("/status", "reader", "", nil, 200), 0, false, false)
 	func() {
 		defer obs.Start(&logs, "debug")()
-		check(request("", "reader", "image/png", data, 200), 1, false, true)
+		check(request("", "reader", "image/png", data, 200), 0, false, true)
 	}()
 	if strings.Contains(logs.String(), "private-") || strings.Contains(logs.String(), key.Secret) {
 		t.Fatal("image search leaked private data")
@@ -181,6 +181,27 @@ func TestImageSearchAPI(t *testing.T) {
 	check(request("/status", "reader", "", nil, 200), 0, false, false)
 	check(request("", "reader", "image/jpeg", pic.Bytes(), 200), 0, false, true)
 	lib.ConfigureImageSearch(t.TempDir())
+	request("/index", "admin", "", nil, 503)
+	change := func(token string, enabled bool, want int) {
+		t.Helper()
+		body, _ := json.Marshal(map[string]bool{"imageSearch": enabled})
+		r := httptest.NewRequest("PATCH", "/api/libraries/"+primaryLibrary(t, lib), bytes.NewReader(body))
+		if token == admin {
+			r.AddCookie(&http.Cookie{Name: sessionCookieName, Value: token})
+		} else {
+			r.Header.Set("X-API-Key", token)
+		}
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, r)
+		var s catalog.Source
+		if w.Code != want || want == 200 && (json.Unmarshal(w.Body.Bytes(), &s) != nil || s.ImageSearch != enabled) {
+			t.Fatal(w.Code, w.Body.String())
+		}
+	}
+	change(key.Secret, true, 403)
+	change(admin, true, 200)
 	check(request("/index", "admin", "", nil, 200), 1, true, false)
-	check(request("/status", "reader", "", nil, 200), 0, true, false)
+	check(request("/status", "reader", "", nil, 200), 0, false, false)
+	change(admin, false, 200)
+	check(request("/status", "admin", "", nil, 200), 0, false, false)
 }

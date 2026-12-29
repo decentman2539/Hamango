@@ -158,6 +158,7 @@ func OpenWithReader(root string, db, reads *sql.DB) (*Library, error) {
 	}
 	for _, source := range sources {
 		lib.setWorkParticipation(source)
+		lib.imageSearch.setLibrary(source.ID, source.ImageSearch)
 	}
 	if lib.imported, err = readSourceMetadata(db); err != nil {
 		return nil, err
@@ -654,6 +655,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 	if newSource != nil {
 		lib.mu.Lock()
 		lib.setWorkParticipation(*newSource)
+		lib.imageSearch.setLibrary(newSource.ID, newSource.ImageSearch)
 		lib.mu.Unlock()
 		books = append(lib.books, books...)
 	}
@@ -947,7 +949,7 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 	}
 	previousIDs := lib.byID
 	if newSource != nil {
-		if _, err := tx.Exec("INSERT INTO library_roots(id,name,path,auto_collections) VALUES(?,?,?,?)", newSource.ID, newSource.Name, newSource.Path, newSource.AutoCollections); err != nil {
+		if _, err := tx.Exec("INSERT INTO library_roots(id,name,path,auto_collections,image_search) VALUES(?,?,?,?,?)", newSource.ID, newSource.Name, newSource.Path, newSource.AutoCollections, newSource.ImageSearch); err != nil {
 			return err
 		}
 		previousIDs = nil

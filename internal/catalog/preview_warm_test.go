@@ -31,9 +31,7 @@ func TestPreviewWarm(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	if err := lib.EnableImageSearch(ctx); err != nil {
-		t.Fatal(err)
-	}
+	setImageLibrary(t, lib, lib.primaryID, true)
 	<-lib.imageSearch.wake
 	if err := lib.QueuePreviewWarm("unknown"); !errors.Is(err, sql.ErrNoRows) {
 		t.Fatal(err)

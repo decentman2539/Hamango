@@ -108,9 +108,7 @@ func TestWorkReusesIndexedBodyWindows(t *testing.T) {
 		return workImage(37*n, 4, false), nil
 	})
 	stop := startImageSearch(t, lib, t.TempDir(), preview)
-	if err := lib.EnableImageSearch(ctx); err != nil {
-		t.Fatal(err)
-	}
+	setImageLibrary(t, lib, lib.primaryID, true)
 	awaitIndex(t, func() bool { return lib.ImageSearchStatus(func(string) bool { return true }).Indexed == 2 })
 	stop()
 

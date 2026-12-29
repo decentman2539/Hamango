@@ -5,16 +5,14 @@ import (
 	"errors"
 	"image"
 	"log/slog"
-	"os"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"time"
 
 	obs "hamango/internal/observability"
+	"hamango/internal/scan"
 	"hamango/internal/visual"
 )
 
@@ -43,16 +41,22 @@ type ImageSearchMatch struct {
 // The manifest is published under Library.mu. Feature payloads stay on disk;
 // neither indexing nor a long search holds a catalog lock during file I/O.
 type imageSearchIndex struct {
-	dir     string
-	enabled bool
-	wake    chan struct{}
-	warm    chan []string
-	warming PreviewWarmStatus
-	entries map[string]imageEntry
+	dir       string
+	jobs      *scan.Jobs
+	libraries map[string]imageLibrary
+	revision  uint64
+	wake      chan struct{}
+	warm      chan []string
+	warming   PreviewWarmStatus
+	entries   map[string]imageEntry
 
 	printMu    sync.Mutex // Keep on-demand writes out of the orphan sweep.
 	printError sync.Once
 }
+
+// A non-nil map is an enabled library. The single index/preview writer
+// owns at most one in-flight context per book, guarded by Library.mu.
+type imageLibrary map[string]context.CancelFunc
 
 type imageEntry struct {
 	id, version, name      string
@@ -75,25 +79,38 @@ func (e imageEntry) current(b *Book) bool {
 	return e.pages == b.bodyCount() && e.version == b.CoverVersion(b.FileVersion())
 }
 
-// ConfigureImageSearch is called before serving requests. A new installation
-// must not read the entire library unless explicitly enabled by an admin.
+// ConfigureImageSearch binds the rebuildable cache before serving requests.
+// Library membership comes from the catalog, never from cache contents.
 func (lib *Library) ConfigureImageSearch(dir string) {
 	idx := &lib.imageSearch
-	*idx = imageSearchIndex{dir: dir, wake: make(chan struct{}, 1), warm: make(chan []string, 1)}
-	if dir != "" {
-		start := time.Now()
-		marker, err := os.Lstat(filepath.Join(dir, "enabled"))
-		if err == nil && marker.Mode().IsRegular() {
-			idx.enabled = true
-			idx.notify()
-		} else if err != nil && !os.IsNotExist(err) {
-			obs.Event(context.Background(), "index.image_open", start, err)
-		}
+	*idx = imageSearchIndex{dir: dir, libraries: idx.libraries, wake: make(chan struct{}, 1), warm: make(chan []string, 1)}
+	idx.notify()
+}
+
+// Called under Library.mu or before publication. Cancel in-flight page reads
+// only for the library being disabled, including manual preview backfills.
+func (idx *imageSearchIndex) setLibrary(id string, enabled bool) bool {
+	current, ok := idx.libraries[id]
+	if ok == enabled {
+		return false
 	}
+	idx.revision++
+	if !enabled {
+		delete(idx.libraries, id)
+		for _, cancel := range current {
+			cancel()
+		}
+		return true
+	}
+	if idx.libraries == nil {
+		idx.libraries = make(map[string]imageLibrary)
+	}
+	idx.libraries[id] = make(imageLibrary)
+	return true
 }
 
 func (idx *imageSearchIndex) notify() {
-	if idx.enabled {
+	if len(idx.libraries) > 0 && idx.dir != "" {
 		select {
 		case idx.wake <- struct{}{}:
 		default:
@@ -101,40 +118,53 @@ func (idx *imageSearchIndex) notify() {
 	}
 }
 
-// Enabling again retries failed books. Only the opt-in is tied to this
-// short request; the backfill follows the server's lifetime.
-func (lib *Library) EnableImageSearch(ctx context.Context) error {
+func (lib *Library) imageBook(id string) (Book, bool) {
+	lib.mu.RLock()
+	defer lib.mu.RUnlock()
+	b, ok := lib.lookup(id)
+	return b, ok && lib.imageSearch.libraries[b.LibraryID] != nil && searchableImageBook(&b)
+}
+
+// Both server shutdown and disabling a library must cancel a page read
+// synchronously, before the worker can advance to the next page.
+func (lib *Library) beginImageBook(parent context.Context, id string) (Book, context.Context, func()) {
+	lib.mu.Lock()
+	defer lib.mu.Unlock()
+	b, ok := lib.lookup(id)
+	active := lib.imageSearch.libraries[b.LibraryID]
+	if !ok || active == nil || !searchableImageBook(&b) {
+		return Book{}, nil, nil
+	}
+	ctx, cancel := context.WithCancel(parent)
+	active[b.ID] = cancel
+	return b, ctx, func() {
+		cancel()
+		lib.mu.Lock()
+		delete(active, b.ID)
+		lib.mu.Unlock()
+	}
+}
+
+func (lib *Library) RetryImageSearch(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	idx := &lib.imageSearch
-	if idx.dir == "" {
-		return ErrImageSearchUnavailable
-	}
-	if err := os.MkdirAll(idx.dir, 0700); err != nil {
-		return err
-	}
-	path := filepath.Join(idx.dir, "enabled")
-	file, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if err == nil {
-		if err := file.Close(); err != nil {
-			return err
-		}
-	} else if !os.IsExist(err) {
-		return err
-	} else if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
-		return ErrImageSearchUnavailable
-	}
 	lib.mu.Lock()
-	idx.enabled = true
+	defer lib.mu.Unlock()
+	idx := &lib.imageSearch
+	if idx.dir == "" || len(idx.libraries) == 0 {
+		return ErrImageSearchUnavailable
+	}
 	for id, e := range idx.entries {
 		if e.partial || e.failed {
+			if b, ok := lib.lookup(id); !ok || idx.libraries[b.LibraryID] == nil {
+				continue
+			}
 			e.retry = true
 			idx.entries[id] = e
 		}
 	}
 	idx.notify()
-	lib.mu.Unlock()
 	return nil
 }
 
@@ -145,24 +175,33 @@ type imageCandidate struct {
 
 // Counts and candidates come from the same permission-filtered snapshot.
 // In particular, a reader cannot see whether other libraries are pending.
-func (lib *Library) imageScope(canRead func(string) bool, search bool) (ImageSearchStatus, []imageCandidate) {
+func (lib *Library) imageScope(canRead func(string) bool, search bool) (ImageSearchStatus, []imageCandidate, uint64) {
 	lib.mu.RLock()
 	defer lib.mu.RUnlock()
 	idx := &lib.imageSearch
-	status := ImageSearchStatus{Enabled: idx.enabled}
+	var status ImageSearchStatus
+	for id := range idx.libraries {
+		if canRead(id) {
+			status.Enabled = true
+			break
+		}
+	}
+	if !status.Enabled {
+		return status, nil, idx.revision
+	}
 	var candidates []imageCandidate
 	if search {
 		candidates = make([]imageCandidate, 0, len(idx.entries))
 	}
 	for i := range lib.books {
 		b := &lib.books[i]
-		if !canRead(b.LibraryID) || !searchableImageBook(b) {
+		if idx.libraries[b.LibraryID] == nil || !canRead(b.LibraryID) || !searchableImageBook(b) {
 			continue
 		}
 		status.Total++
 		e, ok := idx.entries[b.ID]
 		if !ok || !e.current(b) {
-			status.Building = idx.enabled
+			status.Building = true
 			continue
 		}
 		if e.retry {
@@ -179,16 +218,16 @@ func (lib *Library) imageScope(canRead func(string) bool, search bool) (ImageSea
 			candidates = append(candidates, imageCandidate{imageEntry: e})
 		}
 	}
-	return status, candidates
+	return status, candidates, idx.revision
 }
 
 func (lib *Library) ImageSearchStatus(canRead func(string) bool) ImageSearchStatus {
-	status, _ := lib.imageScope(canRead, false)
+	status, _, _ := lib.imageScope(canRead, false)
 	return status
 }
 
 func (lib *Library) SearchImage(ctx context.Context, img image.Image, canRead func(string) bool) (ImageSearchResult, error) {
-	status, files := lib.imageScope(canRead, true)
+	status, files, revision := lib.imageScope(canRead, true)
 	res := ImageSearchResult{ImageSearchStatus: status, Matches: []ImageSearchMatch{}}
 	if len(files) == 0 || ctx.Err() != nil {
 		return res, ctx.Err()
@@ -249,8 +288,8 @@ func (lib *Library) SearchImage(ctx context.Context, img image.Image, canRead fu
 		if len(res.Matches) >= 12 || ctx.Err() != nil {
 			break
 		}
-		b, ok := lib.Lookup(c.id)
-		if !ok || !canRead(b.LibraryID) || !c.current(&b) || !searchableImageBook(&b) {
+		b, ok := lib.imageBook(c.id)
+		if !ok || !canRead(b.LibraryID) || !c.current(&b) {
 			continue
 		}
 		if _, err := b.CheckedStamp(); err != nil {
@@ -260,6 +299,17 @@ func (lib *Library) SearchImage(ctx context.Context, img image.Image, canRead fu
 	}
 	if status.Indexed != res.Indexed {
 		obs.Note(ctx, slog.Int("index_read_failures", status.Indexed-res.Indexed))
+	}
+	// A scope change during a long disk search invalidates both counts and hits.
+	lib.mu.RLock()
+	changed := lib.imageSearch.revision != revision
+	lib.mu.RUnlock()
+	if changed {
+		res.ImageSearchStatus = lib.ImageSearchStatus(canRead)
+		res.Matches = slices.DeleteFunc(res.Matches, func(m ImageSearchMatch) bool {
+			_, ok := lib.imageBook(m.ID)
+			return !ok
+		})
 	}
 	return res, ctx.Err()
 }

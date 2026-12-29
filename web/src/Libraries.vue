@@ -6,7 +6,7 @@ import RemovedBooks from './RemovedBooks.vue'
 import ConcurrencyPanel from './ConcurrencyPanel.vue'
 import LibraryCover from './LibraryCover.vue'
 import LibrarySchedule from './LibrarySchedule.vue'
-import {Plus, Folder, Layers, SlidersHorizontal, Pencil, Check, X, RefreshCw, Clock3} from '@lucide/vue'
+import {Plus, Folder, Layers, ScanSearch, SlidersHorizontal, Pencil, Check, X, RefreshCw, Clock3} from '@lucide/vue'
 import {computed, nextTick, ref, watch} from 'vue'
 import {useRouter} from 'vue-router'
 import {useVolumeImport} from './volumeImport'
@@ -77,11 +77,16 @@ async function runBatchScan(kind?: 'deep' | 'metadata' | 'analysis') {
   }
 }
 
-const autoCollectionsLabel = '整理合集'
+const imageHint = '首次开启会逐页建立索引并保存正文缩略图，需额外磁盘空间。关闭后保留已有索引。'
+const features = [
+  {key:'autoCollections', label:'整理合集', icon:Layers, hint:'自动匹配相关作品和版本'},
+  {key:'imageSearch', label:'以图搜漫', icon:ScanSearch, hint:imageHint},
+] as const
+type Feature = typeof features[number]['key']
 
 // Add library modal + live path autocomplete
 const showAddModal = ref(false)
-const autoCollections = ref(false)
+const options = ref({autoCollections:false, imageSearch:false})
 const name = ref('')
 const path = ref('')
 const error = ref('')
@@ -188,18 +193,17 @@ async function editName(library: LibrarySource, event: Event) {
   nameInputs.value[0]?.select()
 }
 
-async function patchLibrary(id: string, change: {name: string} | {autoCollections: boolean}) {
+async function patchLibrary<K extends Feature | 'name'>(id:string, key:K, value:LibrarySource[K]) {
   const editor = user.value
   const response = await fetch('/api/libraries/' + id, {
     method: 'PATCH',
     headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify(change),
+    body: JSON.stringify({[key]:value}),
   })
   if (!response.ok) throw Error((await response.text()).trim() || '无法保存书库配置，请重试')
   const updated: LibrarySource = await response.json()
   if (user.value !== editor) return false
-  const saved = 'name' in change ? {name: updated.name} : {autoCollections: updated.autoCollections}
-  libraries.value = libraries.value.map(source => source.id === id ? {...source, ...saved} : source)
+  libraries.value = libraries.value.map(source => source.id === id ? {...source, [key]: updated[key]} : source)
   return true
 }
 
@@ -208,7 +212,7 @@ async function saveName(id: string) {
   renaming.value = true
   renameError.value = ''
   try {
-    if (await patchLibrary(id, {name: draft.value})) closeRename()
+    if (await patchLibrary(id, 'name', draft.value)) closeRename()
   } catch (e) {
     renameError.value = e instanceof Error ? e.message : '无法保存书库名称'
   } finally {
@@ -216,18 +220,19 @@ async function saveName(id: string) {
   }
 }
 
-const updatingCollections = ref(new Set<string>())
-const collectionErrors = ref<Record<string, string>>({})
-async function toggleCollections({id, autoCollections}: LibrarySource) {
-  if (updatingCollections.value.has(id)) return
-  updatingCollections.value.add(id)
-  delete collectionErrors.value[id]
+const updating = ref(new Set<string>())
+const featureErrors = ref<Record<string, string>>({})
+async function toggleFeature(lib: LibrarySource, key: Feature) {
+  const {id} = lib
+  if (updating.value.has(id)) return
+  updating.value.add(id)
+  delete featureErrors.value[id]
   try {
-    await patchLibrary(id, {autoCollections: !autoCollections})
+    await patchLibrary(id, key, !lib[key])
   } catch (e) {
-    collectionErrors.value[id] = e instanceof Error ? e.message : `无法保存「${autoCollectionsLabel}」设置`
+    featureErrors.value[id] = e instanceof Error ? e.message : '无法保存书库设置'
   } finally {
-    updatingCollections.value.delete(id)
+    updating.value.delete(id)
   }
 }
 
@@ -267,7 +272,7 @@ async function addLibrary() {
     const response = await fetch('/api/libraries', {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({name: name.value, path: path.value, autoCollections: autoCollections.value}),
+      body: JSON.stringify({name: name.value, path: path.value, ...options.value}),
     })
     if (!response.ok) throw Error((await response.text()).trim() || '无法添加书库，请重试')
     const library: LibrarySource = await response.json()
@@ -275,7 +280,7 @@ async function addLibrary() {
     libraries.value = [...libraries.value.filter(source => source.id !== library.id), library]
     name.value = ''
     path.value = ''
-    autoCollections.value = false
+    options.value = {autoCollections:false, imageSearch:false}
     showAddModal.value = false
     if (router.currentRoute.value === origin) await router.push('/library/' + library.id)
   } catch (e) {
@@ -372,14 +377,14 @@ async function addLibrary() {
                 </button>
               </div>
               <span class="lib-counts">{{ counts }}</span>
-              <button type="button" class="collection-switch" role="switch"
-                :aria-label="lib.name + ' ' + autoCollectionsLabel" :aria-checked="lib.autoCollections"
-                :disabled="updatingCollections.has(lib.id)" @click.stop="toggleCollections(lib)">
-                <Layers :size="15" aria-hidden="true"/>{{ autoCollectionsLabel }}
+              <button v-for="item in features" :key="item.key" type="button" class="feature-switch" role="switch"
+                :aria-label="lib.name + ' ' + item.label" :aria-checked="lib[item.key]" :title="item.hint"
+                :aria-disabled="updating.has(lib.id)" @click.stop="toggleFeature(lib,item.key)">
+                <component :is="item.icon" :size="15" aria-hidden="true"/>{{ item.label }}
               </button>
             </div>
           </LibraryCover>
-          <span v-if="collectionErrors[lib.id]" role="alert" class="sub-error">{{ collectionErrors[lib.id] }}</span>
+          <span v-if="featureErrors[lib.id]" role="alert" class="sub-error">{{ featureErrors[lib.id] }}</span>
 
           <span v-if="editing === lib.id && renameError" role="alert" class="sub-error">{{ renameError }}</span>
 
@@ -447,8 +452,10 @@ async function addLibrary() {
                 </li>
               </ul>
             </label>
-            <button type="button" class="collection-switch" role="switch" :aria-checked="autoCollections"
-              :disabled="saving" @click="autoCollections = !autoCollections">{{ autoCollectionsLabel }}</button>
+            <button v-for="item in features" :key="item.key" type="button" class="feature-switch" role="switch"
+              :aria-checked="options[item.key]" :title="item.hint" :disabled="saving"
+              @click="options[item.key] = !options[item.key]">{{ item.label }}</button>
+            <small v-if="options.imageSearch">{{ imageHint }}</small>
             <p v-if="error" role="alert" class="form-error">{{ error }}</p>
           </div>
           <div class="modal-footer">
@@ -591,9 +598,9 @@ async function addLibrary() {
   font-variant-numeric: tabular-nums;
   overflow-wrap: anywhere;
 }
-.lib-title-text .collection-switch {
-  margin-top: 12px;
-  padding: 12px 0 2px;
+.lib-title-text .feature-switch {
+  margin-top: 8px;
+  padding: 8px 0 2px;
   border-top: 1px solid var(--border-subtle);
   border-radius: 0;
   justify-content: flex-start;
@@ -602,10 +609,12 @@ async function addLibrary() {
   font-size: 14px;
   font-weight: 500;
 }
-.lib-title-text .collection-switch svg {color:var(--text-secondary)}
-.lib-title-text .collection-switch::after {margin-left:auto}
-.lib-title-text .collection-switch:hover:not(:disabled) {background:transparent; color:var(--accent-hover)}
-button.collection-switch {
+.lib-title-text .feature-switch + .feature-switch {margin-top:0; border-top:0; padding:7px 0 2px}
+.feature-switch[aria-disabled="true"] {cursor:wait}
+.lib-title-text .feature-switch svg {color:var(--text-secondary)}
+.lib-title-text .feature-switch::after {margin-left:auto}
+.lib-title-text .feature-switch:hover:not(:disabled) {background:transparent; color:var(--accent-hover)}
+button.feature-switch {
   justify-content: space-between;
   padding: 4px 0;
   color: var(--text-secondary);
@@ -614,7 +623,7 @@ button.collection-switch {
   background: transparent;
   border: none;
 }
-.collection-switch::after {
+.feature-switch::after {
   content: '';
   flex: none;
   width: 34px;
@@ -622,7 +631,7 @@ button.collection-switch {
   border-radius: 10px;
   background: radial-gradient(circle at 10px 50%, #fff 6.5px, transparent 7.5px) var(--text-muted);
 }
-.collection-switch[aria-checked="true"]::after {
+.feature-switch[aria-checked="true"]::after {
   background: radial-gradient(circle at 24px 50%, #fff 6.5px, transparent 7.5px) var(--brand);
 }
 
@@ -771,7 +780,7 @@ button.collection-switch {
   .lib-grid {grid-template-columns:minmax(0,1fr); gap:12px}
   .lib-card {padding:12px 14px 12px 12px}
   .lib-select {top:8px; right:6px}
-  .lib-title-text .collection-switch {margin-top:8px; padding-top:9px}
+  .lib-title-text .feature-switch {margin-top:8px; padding-top:9px}
   .libs-toolbar {gap:4px; margin-bottom:12px}
   .libs-left {min-height:32px}
   .libs-toolbar-actions {display:grid; width:100%; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch; gap:6px}

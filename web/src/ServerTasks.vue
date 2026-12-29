@@ -30,7 +30,7 @@ function started(at:number) {
       封面预热 · {{ warm.checked }} / {{ warm.total }} <span v-if="warm.failed" class="bad">失败 {{ warm.failed }}</span>
       <progress v-if="warm.total" :value="warm.checked" :max="warm.total" aria-label="封面预热"/>
     </div>
-    <p v-if="!tasks.length" class="muted">暂无扫描记录</p>
+    <p v-if="!tasks.length" class="muted">暂无任务记录</p>
     <template v-else>
       <div class="summary">
         <span>最近 {{ tasks.length }} 项</span>
@@ -39,7 +39,7 @@ function started(at:number) {
         <span :class="{warning:issues}">{{ issues }} 需关注</span>
       </div>
       <ul>
-        <li v-for="task in tasks" :key="task.id">
+        <li v-for="task in tasks" :key="task.id" :class="{indexing:task.progress?.phase==='imageIndex'}">
           <component :is="icons[task.state]" :size="18" :class="task.state" aria-hidden="true"/>
           <div class="info">
             <strong :title="taskTitle(task)">{{ taskTitle(task) }}</strong>
@@ -76,11 +76,13 @@ li>span {white-space:nowrap;}
 .warning,.interrupted {color:var(--accent-hover);}
 .failed {color:var(--bad);}
 .running {color:var(--info);}
+.indexing .info {flex-wrap:wrap; row-gap:3px}
+.indexing .meta {flex-wrap:wrap; white-space:normal; row-gap:2px}
 @container (max-width:360px) {
   li {gap:7px; font-size:12px;}
   .info,.meta {gap:6px;}
   strong {font-size:13px;}
-  .meta {max-width:calc(100% - 36px);}
+  .meta:not(.indexing .meta) {max-width:calc(100% - 36px);}
   .meta span {overflow:hidden; text-overflow:ellipsis;}
   .summary {gap:5px 10px; font-size:12px;}
 }
