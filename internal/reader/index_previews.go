@@ -2,15 +2,10 @@ package reader
 
 import (
 	"context"
-	"fmt"
 	"os"
-	"syscall"
 
 	"hamango/internal/archive"
 )
-
-// ErrIndexPreviewLowSpace protects space for reading, SQLite and other writers.
-var ErrIndexPreviewLowSpace = fmt.Errorf("index preview disk reserve: %w", syscall.ENOSPC)
 
 type indexPreview struct {
 	version string
@@ -20,22 +15,21 @@ type indexPreview struct {
 // Retention is opt-in for the shared body pass and explicit preview warming.
 // Foreground page comparison reads the same cache without filling it.
 type indexPreviewBatch struct {
-	epoch     uint64
-	freeBytes func(string) (uint64, error)
-	pending   []indexPreview
-	bytes     int
-	saved     int
-	stored    int64
-	stopped   bool
-	err       error
+	epoch   uint64
+	pending []indexPreview
+	bytes   int
+	saved   int
+	stored  int64
+	stopped bool
+	err     error
 }
 
-// RetainPreviews keeps every verified body page produced by the search pass.
+// RetainPreviews batches new images from sampling, indexing and explicit backfill.
 func (w *IndexWindow) RetainPreviews() {
 	if w.stamp == "" || w.id == "" {
 		return
 	}
-	w.batch = &indexPreviewBatch{epoch: w.c.epoch.Load(), freeBytes: indexPreviewFreeBytes}
+	w.batch = &indexPreviewBatch{epoch: w.c.epoch.Load()}
 }
 
 func (b *indexPreviewBatch) add(version string, data []byte) {
@@ -92,48 +86,8 @@ func (w *IndexWindow) writePreviews(ctx context.Context, b *indexPreviewBatch) e
 		b.stopped = true
 		return nil
 	}
-	if c.cachePath != "" {
-		free, err := b.freeBytes(c.cachePath)
-		if err != nil {
-			return err
-		}
-		if free < 1<<30+uint64(b.bytes) {
-			return ErrIndexPreviewLowSpace
-		}
-	}
-	tx, err := c.cache.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if b.saved == 0 {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM index_previews WHERE book_id=? AND source<>?", w.id, w.stamp); err != nil {
-			return err
-		}
-	}
-	// The insert trigger releases any foreground copy in this same transaction.
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO index_previews(version,book_id,thumbnail,source)
- VALUES(?,?,?,?) ON CONFLICT(version) DO NOTHING`)
-	if err != nil {
-		return err
-	}
-	defer stmt.Close()
-	var count int
-	var size int64
-	for _, p := range b.pending {
-		result, err := stmt.ExecContext(ctx, p.version, w.id, p.data, w.stamp)
-		if err != nil {
-			return err
-		}
-		if n, _ := result.RowsAffected(); n > 0 {
-			count++
-			size += int64(len(p.data))
-		}
-	}
-	if err := tx.Commit(); err != nil {
-		return err
-	}
-	b.saved += count
+	n, size, err := c.savePreviews(ctx, w.id, w.stamp, b.pending, b.bytes, b.saved == 0)
+	b.saved += n
 	b.stored += size
-	return nil
+	return err
 }

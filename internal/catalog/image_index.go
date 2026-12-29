@@ -392,7 +392,7 @@ func (lib *Library) pageReady(e imageEntry) {
 	}
 }
 
-// Optional cache writes never block publication of search features.
+// Optional cache writes never block publication of fingerprints.
 type indexPreviewWriter interface {
 	RetainPreviews()
 	FlushPreviews(context.Context) (int, int64, error)
@@ -408,19 +408,31 @@ func sourceOrder(ctx context.Context, window WorkPreviews, pages []int) []int {
 }
 
 type imageBuild struct {
-	attempted, saved, bytes, cacheErrors atomic.Int64
-	covers, coverErrors                  atomic.Int64
+	previewWrites
+	attempted, covers, coverErrors atomic.Int64
 }
 
-// The preview cache is optional for search.
-func (build *imageBuild) flush(ctx context.Context, cache indexPreviewWriter, id string) {
+// Count committed pages, even if the last batch hit the storage limit.
+// Only the first failed window in each phase needs a diagnostic.
+type previewWrites struct {
+	saved, bytes, cacheErrors atomic.Int64
+}
+
+func (w *previewWrites) flush(ctx context.Context, cache indexPreviewWriter, id string) {
 	start := time.Now()
 	n, size, err := cache.FlushPreviews(ctx)
-	build.saved.Add(int64(n))
-	build.bytes.Add(size)
-	if err != nil && ctx.Err() == nil && build.cacheErrors.Add(1) == 1 {
+	w.saved.Add(int64(n))
+	w.bytes.Add(size)
+	if err != nil && ctx.Err() == nil && w.cacheErrors.Add(1) == 1 {
 		obs.Event(ctx, "cache.index_previews", start, err, slog.String("book_id", id))
 	}
+}
+
+func (w *previewWrites) report(ctx context.Context, name string, start time.Time, err error, fields ...slog.Attr) {
+	if w != nil {
+		fields = append(fields, slog.Int64("previews_saved", w.saved.Load()), slog.Int64("preview_bytes", w.bytes.Load()), slog.Int64("preview_errors", w.cacheErrors.Load()))
+	}
+	obs.Event(ctx, name, start, err, fields...)
 }
 
 // Re-read the configured width between books/windows, even during a
@@ -479,9 +491,8 @@ func (lib *Library) buildImageIndex(ctx context.Context, preview workPreview) {
 		}
 	}
 	progress := func(name string, err error, id string) {
-		obs.Event(ctx, name, start, err, slog.Int64("job_id", jobID), slog.Int("cached", cached), slog.Int("queued", len(queue)),
+		build.report(ctx, name, start, err, slog.Int64("job_id", jobID), slog.Int("cached", cached), slog.Int("queued", len(queue)),
 			slog.Int64("checked", checked.Load()), slog.Int64("pages", completed.Load()), slog.Int64("attempted_pages", build.attempted.Load()),
-			slog.Int64("previews_saved", build.saved.Load()), slog.Int64("preview_bytes", build.bytes.Load()), slog.Int64("preview_errors", build.cacheErrors.Load()),
 			slog.Int64("covers_generated", build.covers.Load()), slog.Int64("cover_errors", build.coverErrors.Load()),
 			slog.Int64("failed", failed.Load()), slog.Int64("failed_pages", failedPages.Load()),
 			slog.String("first_failed_book", id))

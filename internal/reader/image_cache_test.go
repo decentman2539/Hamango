@@ -42,7 +42,7 @@ func TestIndexPreviewsShareCleanupAndStats(t *testing.T) {
 	}
 	if _, err := c.cache.Exec(`
  INSERT INTO page_previews(version,book_id,thumbnail) VALUES('p1','a',zeroblob(2)),('p2','b',zeroblob(3));
- INSERT INTO index_previews(version,book_id,thumbnail) VALUES('i1','a',zeroblob(5)),('i2','b',zeroblob(7));
+ INSERT INTO page_previews(version,book_id,thumbnail) VALUES('i1','a',zeroblob(5)),('i2','b',zeroblob(7));
  INSERT INTO reading_images(version,book_id,image) VALUES('r1','a',zeroblob(11))`); err != nil {
 		t.Fatal(err)
 	}
@@ -62,7 +62,7 @@ func TestIndexPreviewsShareCleanupAndStats(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(0, 0, 11)
-	if _, err := c.cache.Exec("INSERT INTO index_previews(version,book_id,thumbnail) VALUES('i3','a',x'01')"); err != nil {
+	if _, err := c.cache.Exec("INSERT INTO page_previews(version,book_id,thumbnail) VALUES('i3','a',x'01')"); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.ClearCache(ctx, "all", ""); err != nil {

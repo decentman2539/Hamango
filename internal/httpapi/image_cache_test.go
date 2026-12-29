@@ -94,9 +94,46 @@ func TestAdminImageCache(t *testing.T) {
 	const warm = path + "/warm"
 	for key, status := range map[string]int{"": 401, ordinary.Secret: 403} {
 		request(key, "GET", path, "", status)
+		request(key, "PUT", path, `{"limitMiB":1}`, status)
 		request(key, "POST", clear, `{"kind":"all"}`, status)
 		request(key, "POST", warm, `{}`, status)
 		request(key, "POST", warm, `{"kind":"previews"}`, status)
+	}
+
+	checkLimit := func(limit int64) {
+		t.Helper()
+		w := request(admin, "GET", path, "", 200)
+		var result struct {
+			PreviewStorage struct {
+				LimitMiB       *int64
+				State          string
+				AvailableBytes *uint64
+			}
+		}
+		err := json.Unmarshal(w.Body.Bytes(), &result)
+		st := result.PreviewStorage
+		if err != nil || st.LimitMiB == nil || *st.LimitMiB != limit || st.State != "ready" || st.AvailableBytes == nil {
+			t.Fatalf("preview capacity: %s (%v)", w.Body, err)
+		}
+	}
+	checkLimit(0)
+	for _, limit := range []int64{512, 1073741824, 0} {
+		payload, _ := json.Marshal(map[string]int64{"limitMiB": limit})
+		w := request(admin, "PUT", path, string(payload), 204)
+		if w.Body.Len() != 0 || !strings.Contains(w.Header().Get("Cache-Control"), "no-store") {
+			t.Fatal("expected empty uncached response")
+		}
+		if limit == 512 {
+			for _, body := range []string{
+				`{}`, `null`, `[]`, `{"limitMiB":null}`, `{"limitMiB":"1"}`, `{"limitMiB":true}`,
+				`{"limitMiB":-1}`, `{"limitMiB":0.5}`, `{"limitMiB":1073741825}`, `{"limitMiB":9223372036854775808}`,
+				`{"limitMib":1}`, `{"limitMiB":0,"foo":1}`, `{"limitMiB":1}{}`, `{"limitMiB":0,"limitMiB":1}`,
+			} {
+				request(admin, "PUT", path, body, 400)
+			}
+			request(admin, "PUT", path+"?library="+library, `{"limitMiB":0}`, 400)
+		}
+		checkLimit(limit)
 	}
 	request(admin, "GET", book+"/cover", "", 200)
 	count := func() int {

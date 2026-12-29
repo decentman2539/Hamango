@@ -64,7 +64,27 @@ func registerImageCache(mux routes, lib *catalog.Library, covers *reader.Covers)
 			PreviewWarm catalog.PreviewWarmStatus `json:"previewWarm"`
 		}{stats, lib.PreviewWarmStatus()})
 	})
-	// withAccounts already restricts both mutations to administrators.
+	// withAccounts restricts all cache mutations to administrators.
+	mux.HandleFunc("PUT /api/admin/image-cache", func(w http.ResponseWriter, r *http.Request) {
+		start := time.Now()
+		limit, ok := previewLimitRequest(http.MaxBytesReader(w, r.Body, 256))
+		if !ok || r.URL.RawQuery != "" {
+			http.Error(w, "请只提供整数 limitMiB", http.StatusBadRequest)
+			return
+		}
+		fields := []slog.Attr{slog.String("action", "limit"), slog.String("kind", "previews"), slog.String("library_id", ""), slog.Int64("limit_mib", limit)}
+		obs.Note(r.Context(), fields...)
+		err := covers.SetPreviewLimit(r.Context(), limit)
+		switch {
+		case errors.Is(err, reader.ErrPreviewLimit):
+			http.Error(w, reader.ErrPreviewLimit.Error(), http.StatusBadRequest)
+		case err != nil:
+			obs.Fail(w, err, "无法保存内页缩略图缓存上限", http.StatusInternalServerError)
+		default:
+			obs.Event(r.Context(), "cache.admin", start, nil, fields...)
+			w.WriteHeader(http.StatusNoContent)
+		}
+	})
 	for _, action := range []string{"clear", "warm"} {
 		mux.HandleFunc("POST /api/admin/image-cache/"+action, func(w http.ResponseWriter, r *http.Request) {
 			start := time.Now()
@@ -108,6 +128,21 @@ func registerImageCache(mux routes, lib *catalog.Library, covers *reader.Covers)
 			}
 		})
 	}
+}
+
+// Zero explicitly removes the limit. A missing, null or duplicated field
+// must never be interpreted as a request for unlimited storage.
+func previewLimitRequest(body io.Reader) (int64, bool) {
+	d := json.NewDecoder(body)
+	if start, err := d.Token(); err != nil || start != json.Delim('{') {
+		return 0, false
+	}
+	var limit *int64
+	if key, err := d.Token(); err != nil || key != "limitMiB" || d.Decode(&limit) != nil || limit == nil {
+		return 0, false
+	}
+	end, err := d.Token()
+	return *limit, err == nil && end == json.Delim('}') && d.Decode(new(any)) == io.EOF
 }
 
 // Only an omitted library means all libraries. Reject duplicate keys, typos,

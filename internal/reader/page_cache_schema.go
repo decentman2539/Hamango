@@ -1,62 +1,157 @@
 package reader
 
-import "fmt"
+import (
+	"context"
+	"database/sql"
+	"log/slog"
+	"time"
 
-// Replace only the old eviction trigger on upgrade. Existing indexed pages,
-// their source stamps and the delete counters stay in place.
-var pageCacheSchema = `
-BEGIN;
-CREATE TABLE IF NOT EXISTS page_cache_stats (
+	obs "hamango/internal/observability"
+)
+
+// Keep the large indexed collection and its book index in place. Only the
+// old bounded foreground pool (up to 2,048 entries) needs to be copied.
+func initPageCache(db *sql.DB) (err error) {
+	tx, err := db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS page_cache_stats (
  name TEXT PRIMARY KEY, entries INTEGER NOT NULL DEFAULT 0, bytes INTEGER NOT NULL DEFAULT 0,
  max_entries INTEGER NOT NULL, max_bytes INTEGER NOT NULL
-) WITHOUT ROWID;
-DROP TRIGGER IF EXISTS index_preview_added;
-UPDATE page_cache_stats SET max_entries=0,max_bytes=0
- WHERE name='index_previews' AND (max_entries<>0 OR max_bytes<>0);` +
-	pageCacheTable("page_previews", "preview", "thumbnail", "size>0", 2048, 96<<20) +
-	pageCacheTable("index_previews", "index_preview", "thumbnail", "size>0", 0, 0) +
-	pageCacheTable("reading_images", "reading", "image", "size BETWEEN 1 AND 1048576", 64, 48<<20) +
-	"COMMIT;"
+) WITHOUT ROWID`); err != nil {
+		return err
+	}
+	var rolling, indexed bool
+	if err := tx.QueryRow(`SELECT
+ EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='page_previews')
+ AND NOT EXISTS(SELECT 1 FROM pragma_table_info('page_previews') WHERE name='source'),
+ EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='index_previews')`).Scan(&rolling, &indexed); err != nil {
+		return err
+	}
+	if rolling || indexed {
+		start := time.Now()
+		defer func() {
+			obs.Event(context.Background(), "cache.migrate", start, err, slog.String("stage", "previews"))
+		}()
+	}
+	if indexed {
+		// The former promotion trigger references both tables. Remove it
+		// before either rename so SQLite never sees a dangling reference.
+		if _, err := tx.Exec(`DROP TRIGGER IF EXISTS index_preview_added;
+ DROP TRIGGER IF EXISTS index_preview_stored;
+ DROP TRIGGER IF EXISTS index_preview_removed;`); err != nil {
+			return err
+		}
+	}
+	if rolling {
+		if _, err := tx.Exec(`DROP TRIGGER IF EXISTS preview_added;
+ DROP TRIGGER IF EXISTS preview_removed;
+ DROP INDEX IF EXISTS page_previews_book;
+ ALTER TABLE page_previews RENAME TO rolling_previews;
+ DELETE FROM page_cache_stats WHERE name='page_previews';`); err != nil {
+			return err
+		}
+	}
+	if indexed {
+		if _, err := tx.Exec(`ALTER TABLE index_previews RENAME TO page_previews;
+ UPDATE OR REPLACE page_cache_stats SET name='page_previews',max_entries=0,max_bytes=0
+ WHERE name='index_previews';`); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec(pageCacheSchema); err != nil {
+		return err
+	}
+	var hasIndex bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM pragma_index_list('page_previews')
+ WHERE name IN ('index_previews_book','page_previews_book'))`).Scan(&hasIndex); err != nil {
+		return err
+	}
+	if !hasIndex {
+		if _, err := tx.Exec("CREATE INDEX page_previews_book ON page_previews(book_id)"); err != nil {
+			return err
+		}
+	}
+	if rolling {
+		if err := mergeRollingPreviews(tx); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
 
-// Entries are immutable. Keeping the payload length before the BLOB lets
-// eviction read just the oldest sizes, without materializing image data.
-// Each insert can exceed the count by one, but a single large image may
-// displace several small ones. Delete that prefix in the same transaction.
-func pageCacheTable(table, trigger, payload, check string, entries, bytes int) string {
-	var source, afterInsert string
-	added := trigger + "_added"
-	if table == "index_previews" {
-		source = "source TEXT NOT NULL DEFAULT '',"
-		added = "index_preview_stored"
-		// The foreground cache can fill while a search batch is pending.
-		afterInsert = "DELETE FROM page_previews WHERE version=NEW.version;"
-	} else {
-		afterInsert = fmt.Sprintf(`DELETE FROM %[1]s WHERE rowid<=(
+func mergeRollingPreviews(tx *sql.Tx) error {
+	rows, err := tx.Query("SELECT version,book_id,thumbnail FROM rolling_previews")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	insert, err := tx.Prepare(`INSERT INTO page_previews(version,book_id,thumbnail)
+ VALUES(?,?,?) ON CONFLICT(version) DO NOTHING`)
+	if err != nil {
+		return err
+	}
+	defer insert.Close()
+	for rows.Next() {
+		var key, book string
+		var img []byte
+		if err := rows.Scan(&key, &book, &img); err != nil {
+			return err
+		}
+		if _, err := insert.Exec(displayKey(key, img), book, img); err != nil {
+			return err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	_, err = tx.Exec("DROP TABLE rolling_previews")
+	return err
+}
+
+const pageCacheSchema = `
+DELETE FROM page_cache_stats WHERE name='index_previews';
+INSERT OR IGNORE INTO page_cache_stats(name,max_entries,max_bytes)
+ VALUES ('page_previews',0,0),('reading_images',64,50331648);
+CREATE TABLE IF NOT EXISTS page_previews (
+ version TEXT UNIQUE NOT NULL, book_id TEXT NOT NULL, source TEXT NOT NULL DEFAULT '',
+ size INTEGER AS (length(thumbnail)) STORED, thumbnail BLOB NOT NULL CHECK(size>0)
+);
+CREATE TABLE IF NOT EXISTS reading_images (
+ version TEXT UNIQUE NOT NULL, book_id TEXT NOT NULL,
+ size INTEGER AS (length(image)) STORED, image BLOB NOT NULL CHECK(size BETWEEN 1 AND 1048576)
+);
+CREATE INDEX IF NOT EXISTS reading_images_book ON reading_images(book_id);
+
+-- A matching count needs only a compact index scan; recompute sizes
+-- only if the table or its counters had to be recreated.
+UPDATE page_cache_stats SET (entries,bytes)=(SELECT count(*),coalesce(sum(size),0) FROM page_previews)
+ WHERE name='page_previews' AND entries<>(SELECT count(*) FROM page_previews);
+UPDATE page_cache_stats SET (entries,bytes)=(SELECT count(*),coalesce(sum(size),0) FROM reading_images)
+ WHERE name='reading_images' AND entries<>(SELECT count(*) FROM reading_images);
+
+CREATE TRIGGER IF NOT EXISTS preview_added AFTER INSERT ON page_previews BEGIN
+ UPDATE page_cache_stats SET entries=entries+1,bytes=bytes+NEW.size WHERE name='page_previews';
+END;
+CREATE TRIGGER IF NOT EXISTS preview_removed AFTER DELETE ON page_previews BEGIN
+ UPDATE page_cache_stats SET entries=entries-1,bytes=bytes-OLD.size WHERE name='page_previews';
+END;
+
+-- Only reading images roll over. One insert can displace several smaller
+-- images; remove the oldest prefix until both limits are satisfied.
+CREATE TRIGGER IF NOT EXISTS reading_added AFTER INSERT ON reading_images BEGIN
+ UPDATE page_cache_stats SET entries=entries+1,bytes=bytes+NEW.size WHERE name='reading_images';
+ DELETE FROM reading_images WHERE rowid<=(
   SELECT CASE WHEN entries>max_entries OR bytes>max_bytes THEN (
    SELECT id FROM (
     SELECT rowid AS id,sum(size) OVER (ORDER BY rowid ROWS UNBOUNDED PRECEDING) AS freed
-    FROM %[1]s ORDER BY rowid
+    FROM reading_images ORDER BY rowid
    ) WHERE freed>=bytes-max_bytes LIMIT 1
-  ) END FROM page_cache_stats WHERE name='%[1]s'
- );`, table)
-	}
-	return fmt.Sprintf(`
-INSERT OR IGNORE INTO page_cache_stats(name,max_entries,max_bytes)
- VALUES ('%[1]s',%[5]d,%[6]d);
-CREATE TABLE IF NOT EXISTS %[1]s (
- version TEXT UNIQUE NOT NULL, book_id TEXT NOT NULL, %[7]s
- size INTEGER AS (length(%[3]s)) STORED, %[3]s BLOB NOT NULL CHECK(%[4]s)
-);
-CREATE INDEX IF NOT EXISTS %[1]s_book ON %[1]s(book_id);
--- If a payload or stats table had to be recreated, repair only the
--- affected counters. The normal startup check uses the compact indexes.
-UPDATE page_cache_stats SET (entries,bytes)=(SELECT count(*),coalesce(sum(size),0) FROM %[1]s)
- WHERE name='%[1]s' AND entries<>(SELECT count(*) FROM %[1]s);
-CREATE TRIGGER IF NOT EXISTS %[8]s AFTER INSERT ON %[1]s BEGIN
- UPDATE page_cache_stats SET entries=entries+1,bytes=bytes+NEW.size WHERE name='%[1]s';
- %[9]s
+  ) END FROM page_cache_stats WHERE name='reading_images'
+ );
 END;
-CREATE TRIGGER IF NOT EXISTS %[2]s_removed AFTER DELETE ON %[1]s BEGIN
- UPDATE page_cache_stats SET entries=entries-1,bytes=bytes-OLD.size WHERE name='%[1]s';
-END;`, table, trigger, payload, check, entries, bytes, source, added, afterInsert)
-}
+CREATE TRIGGER IF NOT EXISTS reading_removed AFTER DELETE ON reading_images BEGIN
+ UPDATE page_cache_stats SET entries=entries-1,bytes=bytes-OLD.size WHERE name='reading_images';
+END;`

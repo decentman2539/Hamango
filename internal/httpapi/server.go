@@ -915,7 +915,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 }
 
 func pageThumbnail(ctx context.Context, covers *reader.Covers, book catalog.Book, page int, stamp, variant string, warm bool) ([]byte, bool, error) {
-	ctx = reader.WithCacheBook(ctx, book.ID)
+	ctx = reader.WithPreviewBook(ctx, book.ID, stamp)
 	key := reader.PageValidator(book.ID, book.Path, page, stamp, variant)
 	// Match the current file, even if it changed since the last catalog scan.
 	if page == 1 && stamp != "" && variant == reader.ThumbnailVariant {

@@ -14,7 +14,7 @@ func TestCorruptStripSourceIsRetired(t *testing.T) {
 	path := stripBook(t, 1250)
 	stamp := coverTestStamp(t, path)
 	src := longSource + PageValidator("book", path, 1, stamp, ThumbnailVariant)
-	if _, err := c.cache.Exec("INSERT INTO index_previews(version,book_id,thumbnail,source) VALUES(?,?,?,?)", src, "book", []byte("bad"), stamp); err != nil {
+	if _, err := c.cache.Exec("INSERT INTO page_previews(version,book_id,thumbnail,source) VALUES(?,?,?,?)", src, "book", []byte("bad"), stamp); err != nil {
 		t.Fatal(err)
 	}
 	key := PageValidator("book", path, 1, stamp, StripVariant)
@@ -25,7 +25,7 @@ func TestCorruptStripSourceIsRetired(t *testing.T) {
 	if cfg, err := jpeg.DecodeConfig(bytes.NewReader(data)); err != nil || cfg.Height != 231 {
 		t.Fatal("did not regenerate the strip", cfg, err)
 	}
-	if n, _, err := c.pageStats(ctx, "index_previews"); err != nil || n != 0 {
+	if n, _, err := c.pageStats(ctx, "page_previews"); err != nil || n != 1 {
 		t.Fatal("bad source would block a later warm pass", n, err)
 	}
 }
@@ -45,7 +45,7 @@ func TestStripFromRetainedPage(t *testing.T) {
 	w.RetainPreviews()
 	defer w.Close()
 	for n := 1; n <= 2; n++ {
-		if _, err := w.Page(ctx, n); err != nil {
+		if err := w.WarmPage(ctx, n); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -54,7 +54,7 @@ func TestStripFromRetainedPage(t *testing.T) {
 	}
 	w.Close()
 	var data []byte
-	if err := c.reads.QueryRow("SELECT thumbnail FROM index_previews ORDER BY rowid LIMIT 1").Scan(&data); err != nil {
+	if err := c.reads.QueryRow("SELECT thumbnail FROM page_previews WHERE version LIKE 'long:%' ORDER BY rowid LIMIT 1").Scan(&data); err != nil {
 		t.Fatal(err)
 	}
 	if cfg, err := jpeg.DecodeConfig(bytes.NewReader(data)); err != nil || cfg.Width != 100 || cfg.Height != 1250 {
@@ -63,7 +63,7 @@ func TestStripFromRetainedPage(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := c.cache.Exec("DELETE FROM page_previews"); err != nil {
+	if _, err := c.cache.Exec("DELETE FROM page_previews WHERE version=?", reducedSource+key(1, ThumbnailVariant)); err != nil {
 		t.Fatal(err)
 	}
 	// A read-only comparison should see the same pixels as the search
@@ -96,7 +96,40 @@ func TestStripFromRetainedPage(t *testing.T) {
 	if _, _, err := c.StripPreview(ctx, path, 1, PageValidator("book", path, 1, "replacement", StripVariant), false); err == nil {
 		t.Fatal("strip derived from an obsolete version")
 	}
-	if n, _, err := c.pageStats(ctx, "page_previews"); err != nil || n != 2 {
+	if n, _, err := c.pageStats(ctx, "page_previews"); err != nil || n != 4 {
 		t.Fatal("only the derived strip and smaller whole page should be cached", n, err)
+	}
+}
+
+func TestLegacyLongPageDoesNotBlockWarm(t *testing.T) {
+	c := testCovers(t)
+	path := stripBook(t, 1250)
+	stamp := coverTestStamp(t, path)
+	key := PageValidator("book", path, 1, stamp, ThumbnailVariant)
+	ctx := WithCacheBook(context.Background(), "book")
+	data, _, err := c.Preview(ctx, path, 1, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.cache.Exec(oldPreviewCache); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = c.cache.Exec("INSERT INTO page_previews(version,book_id,thumbnail) VALUES(?,?,?)", key, "book", data); err != nil {
+		t.Fatal(err)
+	}
+	if err = initPageCache(c.cache); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := c.cachedPreview(ctx, key); err != nil || !bytes.Equal(got, data) {
+		t.Fatal("lost legacy preview", err)
+	}
+	w := c.IndexPreviews("book", path, "v", stamp)
+	defer w.Close()
+	w.RetainPreviews()
+	if err = w.WarmPage(ctx, 1); err != nil {
+		t.Fatal(err)
+	}
+	if saved, _, err := w.FlushPreviews(ctx); saved != 1 || err != nil {
+		t.Fatal("legacy thumbnail blocked long preview", saved, err)
 	}
 }

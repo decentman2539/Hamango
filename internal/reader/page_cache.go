@@ -1,11 +1,14 @@
 package reader
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
+	"image/jpeg"
 	"log/slog"
+	"strings"
 	"time"
 
 	"hamango/internal/archive"
@@ -18,6 +21,13 @@ func (c *Covers) pageStats(ctx context.Context, table string) (count, bytes int6
 }
 
 type cacheBookKey struct{}
+type previewStampKey struct{}
+
+// WithPreviewBook carries the same file stamp as the HTTP validator
+// through delayed JPEG verification.
+func WithPreviewBook(ctx context.Context, id, stamp string) context.Context {
+	return context.WithValue(WithCacheBook(ctx, id), previewStampKey{}, stamp)
+}
 
 // WithCacheBook associates generated pages with their catalog owner for
 // scoped cleanup. The version is still the key for reads and deduplication.
@@ -100,7 +110,7 @@ func (c *Covers) cachedPreview(ctx context.Context, version string) ([]byte, err
 	start := time.Now()
 	var data []byte
 	err := c.reads.QueryRowContext(ctx, `SELECT thumbnail FROM page_previews WHERE version=?1
- UNION ALL SELECT thumbnail FROM index_previews WHERE version=?1 LIMIT 1`, version).Scan(&data)
+ UNION ALL SELECT thumbnail FROM page_previews WHERE version=?2 LIMIT 1`, version, reducedSource+version).Scan(&data)
 	obs.AddElapsed(ctx, "preview_read_ms", start)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -116,15 +126,17 @@ func (c *Covers) cachedPreview(ctx context.Context, version string) ([]byte, err
 
 // A bad row would win every subsequent INSERT OR IGNORE. Match its
 // payload too: another reader might already have replaced it. Deleting
-// through the normal triggers keeps both pools' counters accurate.
+// through the normal triggers keeps the counters accurate.
 func (c *Covers) discardPreview(ctx context.Context, key string, data []byte) {
 	if ctx.Err() != nil || !c.cacheMu.TryRLock() {
 		return
 	}
 	defer c.cacheMu.RUnlock()
 	start := time.Now()
-	_, err := c.cache.ExecContext(ctx, `DELETE FROM page_previews WHERE version=? AND thumbnail=?;
- DELETE FROM index_previews WHERE version IN (?,?) AND thumbnail=?`, key, data, key, longSource+key, data)
+	_, err := c.cache.ExecContext(ctx, `DELETE FROM page_previews WHERE version IN (?,?,?) AND thumbnail=?`, key, longSource+key, reducedSource+key, data)
+	if err == nil {
+		err = c.refreshPreviewUsage(context.WithoutCancel(ctx))
+	}
 	if err != nil {
 		obs.Event(ctx, "cache.preview_write", start, err)
 	}
@@ -134,11 +146,13 @@ func (c *Covers) preview(ctx context.Context, path string, page int, version str
 	epoch := c.epoch.Load()
 	var readErr error
 	if priority == speculative {
+		if c.storage.paused() {
+			return nil, false, ctx.Err()
+		}
 		// Adjacent windows overlap. An index lookup avoids loading cached JPEGs.
 		var ready bool
 		start := time.Now()
-		err := c.reads.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM page_previews WHERE version=?1)
- OR EXISTS(SELECT 1 FROM index_previews WHERE version=?1)`, version).Scan(&ready)
+		err := c.reads.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM page_previews WHERE version IN (?,?))`, version, reducedSource+version).Scan(&ready)
 		obs.AddElapsed(ctx, "preview_read_ms", start)
 		if err != nil {
 			obs.Event(ctx, "cache.preview_read", start, err)
@@ -217,15 +231,26 @@ func (c *Covers) storePreview(ctx context.Context, version string, epoch uint64,
 		return
 	}
 	start := time.Now()
-	// An index batch may have committed since the last cache lookup,
-	// especially while a foreground JPEG was being verified.
-	_, err := c.cache.ExecContext(ctx, `INSERT OR IGNORE INTO page_previews(version,book_id,thumbnail)
- SELECT ?1,?2,?3 WHERE NOT EXISTS(SELECT 1 FROM index_previews WHERE version=?1)`, version, cacheBook(ctx), data)
+	stamp, _ := ctx.Value(previewStampKey{}).(string)
+	version = displayKey(version, data)
+	_, _, err := c.savePreviews(ctx, cacheBook(ctx), stamp, []indexPreview{{version, data}}, len(data), false)
 	// Deferred verification retains the request ID but must not mutate its trace.
 	if !background {
 		obs.AddElapsed(ctx, "preview_write_ms", start)
 	}
-	if err != nil {
+	// Pressure is reported once per transition, not once per page.
+	if err != nil && !errors.Is(err, ErrIndexPreviewLowSpace) {
 		obs.Event(ctx, "cache.preview_write", start, err)
 	}
+}
+
+// Keep the working-image lookup index-only, even after upgrading an
+// existing cache. Reading the JPEG header does not decode its pixels.
+func displayKey(key string, data []byte) string {
+	if strings.HasSuffix(key, ThumbnailVariant+`"`) {
+		if cfg, err := jpeg.DecodeConfig(bytes.NewReader(data)); err == nil && reducedStrip(cfg, false) {
+			return reducedSource + key
+		}
+	}
+	return key
 }

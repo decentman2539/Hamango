@@ -24,7 +24,7 @@ func TestPageCacheIndependentOfCatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	if tables != 0 {
-		t.Errorf("found %d rolling image tables in the catalog", tables)
+		t.Errorf("found %d image tables in the catalog", tables)
 	}
 	if err := c.db.Close(); err != nil {
 		t.Fatal(err)
@@ -36,61 +36,51 @@ func TestPageCacheIndependentOfCatalog(t *testing.T) {
 }
 
 func TestPageCacheEvictionAndBookCleanup(t *testing.T) {
-	for _, tc := range []struct {
-		name, column string
-		limit        int
-	}{
-		{"page_previews", "thumbnail", 2048},
-		{"reading_images", "image", 64},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			c := testCovers(t)
-			exec := func(query string, args ...any) {
-				t.Helper()
-				if _, err := c.cache.Exec(query, args...); err != nil {
-					t.Fatal(err)
-				}
-			}
-			check := func(wantCount, wantBytes int64, oldest string) {
-				t.Helper()
-				count, size, err := c.pageStats(context.Background(), tc.name)
-				if err != nil || count != wantCount || size != wantBytes {
-					t.Fatalf("reported %d entries, %d bytes, %v; want %d, %d", count, size, err, wantCount, wantBytes)
-				}
-				var actualCount, actualBytes int64
-				var first string
-				query := fmt.Sprintf(`SELECT count(*),coalesce(sum(length(%s)),0),
- coalesce((SELECT version FROM %s ORDER BY rowid LIMIT 1),'') FROM %s`, tc.column, tc.name, tc.name)
-				if err := c.reads.QueryRow(query).Scan(&actualCount, &actualBytes, &first); err != nil || actualCount != count || actualBytes != size || first != oldest {
-					t.Fatalf("stored %d entries, %d bytes, oldest %q, %v", actualCount, actualBytes, first, err)
-				}
-			}
-			insert := "INSERT OR IGNORE INTO " + tc.name + " (version,book_id," + tc.column + ") "
-			exec(insert+`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<?)
- SELECT n,'old',zeroblob(1) FROM seq`, tc.limit+2)
-			check(int64(tc.limit), int64(tc.limit), "3")
-			exec("DELETE FROM " + tc.name)
-			check(0, 0, "")
-			// Exercise the byte limit with a few bytes instead of allocating the full cache.
-			exec("UPDATE page_cache_stats SET max_bytes=10 WHERE name=?", tc.name)
-			exec(insert + `VALUES ('a','first',zeroblob(2)),('b','second',zeroblob(2)),
- ('c','second',zeroblob(5)),('d','first',zeroblob(5)),('d','first',zeroblob(3))`)
-			check(2, 10, "c")
-			exec("DELETE FROM "+tc.name+" WHERE book_id=?", "second")
-			check(1, 5, "d")
-			tx, err := c.cache.Begin()
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := tx.Exec(insert + "VALUES ('e','third',zeroblob(9))"); err != nil {
-				t.Fatal(err)
-			}
-			if err := tx.Rollback(); err != nil {
-				t.Fatal(err)
-			}
-			check(1, 5, "d")
-		})
+	c := testCovers(t)
+	exec := func(query string, args ...any) {
+		t.Helper()
+		if _, err := c.cache.Exec(query, args...); err != nil {
+			t.Fatal(err)
+		}
 	}
+	check := func(wantCount, wantBytes int64, oldest string) {
+		t.Helper()
+		count, size, err := c.pageStats(context.Background(), "reading_images")
+		if err != nil || count != wantCount || size != wantBytes {
+			t.Fatalf("reported %d entries, %d bytes, %v; want %d, %d", count, size, err, wantCount, wantBytes)
+		}
+		var actualCount, actualBytes int64
+		var first string
+		query := `SELECT count(*),coalesce(sum(length(image)),0),
+ coalesce((SELECT version FROM reading_images ORDER BY rowid LIMIT 1),'') FROM reading_images`
+		if err := c.reads.QueryRow(query).Scan(&actualCount, &actualBytes, &first); err != nil || actualCount != count || actualBytes != size || first != oldest {
+			t.Fatalf("stored %d entries, %d bytes, oldest %q, %v", actualCount, actualBytes, first, err)
+		}
+	}
+	const insert = "INSERT OR IGNORE INTO reading_images(version,book_id,image) "
+	exec(insert+`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<?)
+ SELECT n,'old',zeroblob(1) FROM seq`, 66)
+	check(64, 64, "3")
+	exec("DELETE FROM reading_images")
+	check(0, 0, "")
+	// Exercise the byte limit with a few bytes instead of allocating the full cache.
+	exec("UPDATE page_cache_stats SET max_bytes=10 WHERE name='reading_images'")
+	exec(insert + `VALUES ('a','first',zeroblob(2)),('b','second',zeroblob(2)),
+ ('c','second',zeroblob(5)),('d','first',zeroblob(5)),('d','first',zeroblob(3))`)
+	check(2, 10, "c")
+	exec("DELETE FROM reading_images WHERE book_id=?", "second")
+	check(1, 5, "d")
+	tx, err := c.cache.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(insert + "VALUES ('e','third',zeroblob(9))"); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	check(1, 5, "d")
 }
 
 func TestPageCachePreviewFallback(t *testing.T) {
@@ -306,5 +296,16 @@ func TestJPEGEndAcrossReads(t *testing.T) {
 	end.Write([]byte{0xd9, 0x00, 0x00})
 	if !end.found {
 		t.Fatal("missed split JPEG end before padding")
+	}
+}
+
+func TestPreviewNoRollingEviction(t *testing.T) {
+	c := testCovers(t)
+	if _, err := c.cache.Exec(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<2050)
+       INSERT INTO page_previews(version,book_id,thumbnail) SELECT n,'book',zeroblob(7) FROM seq`); err != nil {
+		t.Fatal(err)
+	}
+	if n, b, err := c.pageStats(context.Background(), "page_previews"); err != nil || n != 2050 || b != 14350 {
+		t.Fatal("rolling eviction of persisted pages", n, b, err)
 	}
 }

@@ -95,20 +95,19 @@ func TestRetainedIndexPreview(t *testing.T) {
 	if n, _, err := w2.FlushPreviews(ctx); err != nil || n != 0 {
 		t.Fatal("wrote a cache hit again", n, err)
 	}
-	if count, _, err := reopened.pageStats(ctx, "page_previews"); err != nil || count != 0 {
-		t.Fatal("displaced foreground pages", count, err)
+	if count, _, err := reopened.pageStats(ctx, "page_previews"); err != nil || count != 1 {
+		t.Fatal("unexpected count after reopening", count, err)
 	}
 }
 
 func TestCorruptPreviewRecovery(t *testing.T) {
 	for _, tc := range []struct {
-		name, table string
+		name        string
 		index, long bool
 	}{
-		{"foreground", "page_previews", false, false},
-		{"indexed", "index_previews", false, false},
-		{"repair", "index_previews", true, false},
-		{"long repair", "index_previews", true, true},
+		{"foreground", false, false},
+		{"repair", true, false},
+		{"long repair", true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := testCovers(t)
@@ -123,10 +122,12 @@ func TestCorruptPreviewRecovery(t *testing.T) {
 			if tc.long {
 				key = longSource + key
 			}
-			if _, err := c.cache.Exec("INSERT INTO "+tc.table+"(version,book_id,thumbnail) VALUES(?,?,?)", key, "book", []byte("bad")); err != nil {
+			// A broken image can occupy the entire allowance. Once
+			// discarded, its replacement should fit immediately.
+			if _, err := c.cache.Exec("INSERT INTO page_previews(version,book_id,source,thumbnail) VALUES(?,?,?,zeroblob(1048576))", key, "book", stamp); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := c.cache.Exec("UPDATE index_previews SET source=?", stamp); err != nil {
+			if err := c.SetPreviewLimit(ctx, 1); err != nil {
 				t.Fatal(err)
 			}
 			var got []byte
@@ -152,13 +153,9 @@ func TestCorruptPreviewRecovery(t *testing.T) {
 			if err != nil || !bytes.Equal(got, hit) {
 				t.Fatal("damaged cache entry not replaced", err)
 			}
-			var count, size int64
-			for _, table := range []string{"page_previews", "index_previews"} {
-				n, b, err := c.pageStats(ctx, table)
-				if err != nil {
-					t.Fatal(err)
-				}
-				count, size = count+n, size+b
+			count, size, err := c.pageStats(ctx, "page_previews")
+			if err != nil {
+				t.Fatal(err)
 			}
 			if count != 1 || size != int64(len(got)) {
 				t.Fatal("incorrect counters after replacement", count, size)
@@ -190,7 +187,7 @@ func TestIndexPreviewInvalidation(t *testing.T) {
 			case "file changed":
 				w.stamp += "-changed"
 			case "write failed":
-				if _, err := c.cache.Exec("CREATE TRIGGER deny BEFORE INSERT ON index_previews BEGIN SELECT RAISE(ABORT,'full'); END"); err != nil {
+				if _, err := c.cache.Exec("CREATE TRIGGER deny BEFORE INSERT ON page_previews BEGIN SELECT RAISE(ABORT,'full'); END"); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -198,7 +195,7 @@ func TestIndexPreviewInvalidation(t *testing.T) {
 			if n != 0 || (err != nil) != (how == "write failed") {
 				t.Fatal("invalid preview publication", n, err)
 			}
-			if count, _, err := c.pageStats(context.Background(), "index_previews"); err != nil || count != 0 {
+			if count, _, err := c.pageStats(context.Background(), "page_previews"); err != nil || count != 0 {
 				t.Fatal("stale entries", count, err)
 			}
 		})
@@ -227,23 +224,23 @@ func TestIndexPreviewResumeKeepsAllPages(t *testing.T) {
 	if err != nil || len(got) == 0 {
 		t.Fatal("repair displaced opening page", err)
 	}
-	if count, _, err := c.pageStats(ctx, "index_previews"); err != nil || count != 2 {
+	if count, _, err := c.pageStats(ctx, "page_previews"); err != nil || count != 2 {
 		t.Fatal("repair failed to retain both pages", count, err)
 	}
 	// A replacement must retire previous pages for this book only.
-	if _, err := c.cache.Exec("UPDATE index_previews SET source='previous-file',version='old-'||version"); err != nil {
+	if _, err := c.cache.Exec("UPDATE page_previews SET source='previous-file',version='old-'||version"); err != nil {
 		t.Fatal(err)
 	}
 	index(3)
 	if old, err := c.cachedPreview(ctx, "old-"+key); err != nil || old != nil {
 		t.Fatal("old file still occupies storage", err)
 	}
-	if count, _, err := c.pageStats(ctx, "index_previews"); err != nil || count != 1 {
+	if count, _, err := c.pageStats(ctx, "page_previews"); err != nil || count != 1 {
 		t.Fatal("replacement failed", count, err)
 	}
 }
 
-func TestIndexPreviewPromotesForegroundPage(t *testing.T) {
+func TestIndexPreviewSkipsConcurrentForegroundPage(t *testing.T) {
 	c := testCovers(t)
 	ctx := WithCacheBook(context.Background(), "book")
 	w := indexedWindow(t, c)
@@ -252,16 +249,16 @@ func TestIndexPreviewPromotesForegroundPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A reader filled the FIFO while the index batch was still pending.
+	// A reader saved the page while the index batch was still pending.
 	c.storePreview(ctx, key, c.epoch.Load(), data, false)
-	if n, size, err := w.FlushPreviews(ctx); err != nil || n != 1 || size != int64(len(data)) {
-		t.Fatal("foreground preview was not promoted", n, size, err)
+	if n, size, err := w.FlushPreviews(ctx); err != nil || n != 0 || size != 0 {
+		t.Fatal("foreground preview rewritten", n, size, err)
 	}
-	if n, size, err := c.pageStats(ctx, "page_previews"); err != nil || n != 0 || size != 0 {
+	if n, size, err := c.pageStats(ctx, "page_previews"); err != nil || n != 1 || size != int64(len(data)) {
 		t.Fatal("foreground duplicate", n, size, err)
 	}
 	if got, err := c.cachedPreview(ctx, key); err != nil || !bytes.Equal(got, data) {
-		t.Fatal("lost preview during promotion", err)
+		t.Fatal("lost preview during deduplication", err)
 	}
 }
 
@@ -280,10 +277,8 @@ func TestIndexPreviewForegroundHitSurvivesRollback(t *testing.T) {
 	if _, err := w.Page(ctx, 3); err != nil {
 		t.Fatal(err)
 	}
-	// Fail after the first promotion, so a rollback must restore its
-	// foreground copy as well as both tables' counters.
-	if _, err := c.cache.Exec(`CREATE TRIGGER deny_second BEFORE INSERT ON index_previews
- WHEN EXISTS(SELECT 1 FROM index_previews) BEGIN SELECT RAISE(ABORT,'full'); END`); err != nil {
+	if _, err := c.cache.Exec(`CREATE TRIGGER deny_second BEFORE INSERT ON page_previews
+ WHEN EXISTS(SELECT 1 FROM page_previews) BEGIN SELECT RAISE(ABORT,'full'); END`); err != nil {
 		t.Fatal(err)
 	}
 	if n, size, err := w.FlushPreviews(ctx); err == nil || n != 0 || size != 0 {
@@ -292,8 +287,22 @@ func TestIndexPreviewForegroundHitSurvivesRollback(t *testing.T) {
 	if n, size, err := c.pageStats(ctx, "page_previews"); err != nil || n != 1 || size != int64(len(want)) {
 		t.Fatal("foreground cache changed on rollback", n, size, err)
 	}
-	if n, size, err := c.pageStats(ctx, "index_previews"); err != nil || n != 0 || size != 0 {
-		t.Fatal("index cache changed on rollback", n, size, err)
+}
+
+func TestPreviewPressureLoggedOnce(t *testing.T) {
+	c := testCovers(t)
+	ctx := WithCacheBook(context.Background(), "book")
+	c.storage.freeBytes = func(string) (uint64, error) { return 0, nil }
+	var logs bytes.Buffer
+	stop := obs.Start(&logs, "debug")
+	for _, key := range []string{"a", "b", "c"} {
+		c.storePreview(ctx, key, 0, []byte("preview"), false)
+	}
+	stop()
+	if bytes.Count(logs.Bytes(), []byte(`"msg":"cache.preview_storage"`)) != 1 ||
+		!bytes.Contains(logs.Bytes(), []byte(`"state":"lowSpace"`)) ||
+		bytes.Contains(logs.Bytes(), []byte(`"msg":"cache.preview_write"`)) {
+		t.Fatal("expected only the pause transition", logs.String())
 	}
 }
 
@@ -307,7 +316,7 @@ func TestIndexPreviewLowSpacePausesWrites(t *testing.T) {
 	if n, _, err := w.FlushPreviews(ctx); err != nil || n != 1 {
 		t.Fatal("first batch", n, err)
 	}
-	w.batch.freeBytes = func(path string) (uint64, error) {
+	c.storage.freeBytes = func(path string) (uint64, error) {
 		if path != c.cachePath {
 			t.Fatalf("checking %q, want image DB %q", path, c.cachePath)
 		}
@@ -322,7 +331,7 @@ func TestIndexPreviewLowSpacePausesWrites(t *testing.T) {
 	if data, err := w.Page(ctx, 3); err != nil || len(data) == 0 {
 		t.Fatal("low space stopped feature extraction", err)
 	}
-	if n, _, err := c.pageStats(ctx, "index_previews"); err != nil || n != 1 {
+	if n, _, err := c.pageStats(ctx, "page_previews"); err != nil || n != 1 {
 		t.Fatal("lost committed pages or kept writing", n, err)
 	}
 	if n, _, err := w.FlushPreviews(ctx); n != 1 || !errors.Is(err, ErrIndexPreviewLowSpace) {
@@ -345,7 +354,7 @@ func TestLatePreviewWriteDoesNotDuplicateIndexedPage(t *testing.T) {
 		t.Fatal("missing index preview", n, err)
 	}
 	c.storePreview(ctx, key, c.epoch.Load(), data, true)
-	if count, _, err := c.pageStats(ctx, "page_previews"); err != nil || count != 0 {
+	if count, _, err := c.pageStats(ctx, "page_previews"); err != nil || count != 1 {
 		t.Fatal("late write also consumed foreground space", count, err)
 	}
 }

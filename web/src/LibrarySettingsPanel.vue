@@ -36,6 +36,14 @@ form {padding:12px 18px}
 .summary :slotted(strong) {color:var(--text-primary); font-weight:600; font-size:14px}
 .summary :slotted(span) {border-left:1px solid var(--border-strong); padding-left:10px; line-height:1.15}
 .summary button {margin-left:auto}
+:deep(.choices) {display:flex; gap:4px}
+:deep(.choices label) {display:block; position:relative; flex:1}
+:deep(.choices input) {position:absolute; inset:0; margin:0; width:100%; height:100%; opacity:0; cursor:pointer}
+:deep(.choices span) {display:grid; place-items:center; white-space:nowrap; height:38px; border-radius:var(--radius-sm);
+  background:var(--bg-input); border:1px solid var(--border-subtle)}
+:deep(.choices:not(.week) span) {padding:0 12px}
+:deep(.choices input:checked + span) {color:var(--accent-hover); font-weight:600; background:var(--accent-soft); border-color:var(--brand)}
+:deep(.choices input:focus-visible + span) {outline:2px solid var(--accent); outline-offset:1px}
 footer {justify-content:flex-end; border-top:1px solid var(--border-subtle); padding:10px 0 0}
 .hint {margin-right:auto; font-size:12px; line-height:1.6; color:var(--text-secondary)}
 footer button,footer :slotted(button) {flex:none; font-size:13px; min-height:34px; padding:5px 12px}

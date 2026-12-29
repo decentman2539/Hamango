@@ -37,6 +37,30 @@ export interface LibrarySource { id:string; primary:boolean; name:string; autoCo
 export interface CacheStatus {
  fileBytes: number
  warm: {running:boolean; total:number; checked:number; ready:number; failed:number}
+ previewStorage: {
+   limitMiB:number
+   availableBytes:number | null
+   state:'ready'|'limit'|'lowSpace'|'writeFull'|'unavailable'
+ }
+}
+export type CacheGroup = {count:number; bytes:number; hits:number; misses:number}
+export type ImageCacheStats = Record<'covers'|'previews'|'reading', CacheGroup> & CacheStatus & {
+ previewWarm: Omit<CacheStatus['warm'], 'ready'> & {enabled:boolean; lowSpace:boolean}
+}
+export const imageCacheURL = '/api/admin/image-cache'
+export async function readImageCache(signal:AbortSignal): Promise<ImageCacheStats> {
+ const response = await fetch(imageCacheURL, {signal})
+ if (!response.ok) throw response
+ return response.json()
+}
+export function previewPauseReason(storage:CacheStatus['previewStorage']) {
+ return {
+  ready:'',
+  limit:'已达到缓存上限',
+  lowSpace:'磁盘空间不足',
+  writeFull:'磁盘已满或写入配额已用尽',
+  unavailable:'无法读取磁盘可用空间',
+ }[storage.state]
 }
 export const libraries=ref<LibrarySource[]>([])
 export function formatBytes(bytes: number) {

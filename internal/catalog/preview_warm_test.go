@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"slices"
 	"syscall"
 	"testing"
@@ -11,8 +12,12 @@ import (
 
 type warmPages struct {
 	samplePages
-	saved *int
+	saved    *int
+	paused   bool
+	flushErr error
 }
+
+func (w warmPages) PreviewPaused() bool { return w.paused }
 
 func (w warmPages) WarmPage(ctx context.Context, n int) error {
 	_, err := w.Page(ctx, n)
@@ -21,7 +26,7 @@ func (w warmPages) WarmPage(ctx context.Context, n int) error {
 func (warmPages) RetainPreviews() {}
 func (w warmPages) FlushPreviews(context.Context) (int, int64, error) {
 	*w.saved++
-	return 1, 12, nil
+	return 1, 12, w.flushErr
 }
 
 func TestPreviewWarm(t *testing.T) {
@@ -58,7 +63,7 @@ func TestPreviewWarm(t *testing.T) {
 			if b.ID != a || stamp == "" {
 				t.Error("invalid warm source")
 			}
-			return warmPages{func(_ context.Context, n int) ([]byte, error) {
+			return warmPages{samplePages: func(_ context.Context, n int) ([]byte, error) {
 				seen = append(seen, n)
 				if n == 3 {
 					if failure == context.Canceled {
@@ -67,7 +72,7 @@ func TestPreviewWarm(t *testing.T) {
 					return nil, failure
 				}
 				return nil, nil
-			}, &flushed}
+			}, saved: &flushed}
 		})
 		cancel()
 		s := lib.PreviewWarmStatus()
@@ -84,5 +89,45 @@ func TestPreviewWarm(t *testing.T) {
 		if len(lib.imageSearch.entries) != 0 {
 			t.Fatal("rebuilt search during preview-only pass")
 		}
+	}
+}
+
+func TestPreviewWarmStopsAtCapacity(t *testing.T) {
+	_, lib, _, _, _ := recommendationFixture(t)
+	lib.BackgroundLimit = func() int { return 1 }
+	lib.ConfigureImageSearch(t.TempDir(), nil)
+	setImageLibrary(t, lib, lib.primaryID, true)
+	<-lib.imageSearch.wake
+	for i := range lib.books {
+		lib.books[i].Pages = 3
+	}
+	full := fmt.Errorf("preview limit: %w", syscall.ENOSPC)
+	for _, stage := range []string{"paused", "page", "flush"} {
+		t.Run(stage, func(t *testing.T) {
+			if err := lib.QueuePreviewWarm(""); err != nil {
+				t.Fatal(err)
+			}
+			var books, reads, flushed int
+			lib.warmPreviews(context.Background(), <-lib.imageSearch.warm, func(b Book, stamp string) WorkPreviews {
+				books++
+				w := warmPages{saved: &flushed, paused: stage == "paused"}
+				if stage == "flush" {
+					w.flushErr = full
+				}
+				w.samplePages = func(_ context.Context, n int) ([]byte, error) {
+					reads++
+					if stage == "page" && n == 2 {
+						return nil, full
+					}
+					return nil, nil
+				}
+				return w
+			})
+			s := lib.PreviewWarmStatus()
+			wantReads := map[string]int{"paused": 0, "page": 2, "flush": 3}[stage]
+			if !s.LowSpace || s.Running || s.Total != 2 || s.Checked != 1 || s.Failed != 1 || books != 1 || reads != wantReads {
+				t.Fatal("continued after hitting preview limit", s, books, reads, flushed)
+			}
+		})
 	}
 }

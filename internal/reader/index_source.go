@@ -16,6 +16,14 @@ import (
 // Use a distinct key only when there are extra pixels to keep.
 const longSource = "long:"
 
+// An ordinary whole-page image can be too small to crop into strip
+// segments. Keep it available for display but not as an indexing source.
+const reducedSource = "small:"
+
+func reducedStrip(cfg image.Config, pdf bool) bool {
+	return cfg.Height <= 480 && cfg.Height+2 >= 3*cfg.Width && (cfg.Height >= 479 || pdf)
+}
+
 type previewFrame struct {
 	data   []byte
 	pixels image.Image // nil for cached or shared JPEGs
@@ -58,7 +66,7 @@ func (w *IndexWindow) Page(ctx context.Context, page int) ([]byte, error) {
 }
 
 // DecodePage supplies fresh pixels when available. For cached pages, the
-// consumer's JPEG decoder checks the whole payload before promotion.
+// consumer's JPEG decoder checks the whole payload before reuse.
 func (w *IndexWindow) DecodePage(ctx context.Context, page int, decode func([]byte, image.Image) error) error {
 	key := PageValidator(w.id, w.path, page, w.stamp, ThumbnailVariant)
 	if frame, ok := w.opening[page]; ok {
@@ -75,10 +83,8 @@ func (w *IndexWindow) DecodePage(ctx context.Context, page int, decode func([]by
 	}
 	start := time.Now()
 	var data []byte
-	var stored bool
-	err := c.reads.QueryRowContext(ctx, `SELECT thumbnail,1 FROM index_previews WHERE version=?2
- UNION ALL SELECT thumbnail,1 FROM index_previews WHERE version=?1
- UNION ALL SELECT thumbnail,0 FROM page_previews WHERE version=?1 LIMIT 1`, key, longSource+key).Scan(&data, &stored)
+	err := c.reads.QueryRowContext(ctx, `SELECT thumbnail FROM page_previews WHERE version=?2
+ UNION ALL SELECT thumbnail FROM page_previews WHERE version=?1 LIMIT 1`, key, longSource+key).Scan(&data)
 	obs.AddElapsed(ctx, "preview_read_ms", start)
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -96,7 +102,7 @@ func (w *IndexWindow) DecodePage(ctx context.Context, page int, decode func([]by
 	// (320 for PDFs). They cannot supply a legible crop.
 	if len(data) != 0 {
 		cfg, err := indexPreviewConfig(ctx, data)
-		if err == nil && cfg.Height <= 480 && cfg.Height+2 >= 3*cfg.Width && (cfg.Height >= 479 || archive.IsPDF(w.path)) {
+		if err == nil && reducedStrip(cfg, archive.IsPDF(w.path)) {
 			data = nil
 		} else if err == nil {
 			err = decode(data, nil)
@@ -107,18 +113,15 @@ func (w *IndexWindow) DecodePage(ctx context.Context, page int, decode func([]by
 		if err != nil {
 			c.discardPreview(ctx, key, data)
 			data = nil
-		} else if stored && data != nil {
+		} else if data != nil {
 			return nil
 		}
 	}
-	if len(data) == 0 {
-		frame, err := w.renderIndexPage(ctx, page, longSource+key)
-		if err != nil {
-			return err
-		}
-		return w.acceptPage(ctx, key, frame, decode)
+	frame, err := w.renderIndexPage(ctx, page, longSource+key)
+	if err != nil {
+		return err
 	}
-	return w.retainPage(ctx, key, data)
+	return w.acceptPage(ctx, key, frame, decode)
 }
 
 func (w *IndexWindow) acceptPage(ctx context.Context, key string, frame previewFrame, decode func([]byte, image.Image) error) error {
@@ -165,12 +168,15 @@ func (w *IndexWindow) WarmPage(ctx context.Context, page int) error {
 	if w.batch.err != nil {
 		return w.batch.err
 	}
+	if w.c.storage.paused() {
+		return ErrIndexPreviewLowSpace
+	}
 	if w.batch.stopped || w.batch.epoch != w.c.epoch.Load() {
 		return context.Canceled
 	}
 	key := PageValidator(w.id, w.path, page, w.stamp, ThumbnailVariant)
 	var hit bool
-	err := w.c.reads.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM index_previews WHERE version IN (?,?))`, key, longSource+key).Scan(&hit)
+	err := w.c.reads.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM page_previews WHERE version IN (?,?))`, key, longSource+key).Scan(&hit)
 	if hit || err != nil {
 		return err
 	}
@@ -181,13 +187,13 @@ func (w *IndexWindow) WarmPage(ctx context.Context, page int) error {
 }
 
 // The normal preview key also identifies short pages in strip mode.
-// Prefer a taller, uncropped source if present; neither query reads
-// an arbitrary cropped preview from the foreground pool.
+// Prefer a taller, uncropped source if present. A cropped strip
+// or reduced display thumbnail cannot serve as a source.
 func (c *Covers) previewSource(ctx context.Context, version string, strip bool) ([]byte, string) {
 	if version == "" {
 		return nil, ""
 	}
-	query := `SELECT thumbnail FROM index_previews WHERE version=?1`
+	query := `SELECT thumbnail FROM page_previews WHERE version=?1`
 	args := []any{longSource + version}
 	if strip {
 		base, ok := strings.CutSuffix(version, StripVariant+`"`)
@@ -195,7 +201,7 @@ func (c *Covers) previewSource(ctx context.Context, version string, strip bool) 
 			return nil, ""
 		}
 		version = base + ThumbnailVariant + `"`
-		query += ` UNION ALL SELECT thumbnail FROM index_previews WHERE version=?2 LIMIT 1`
+		query += ` UNION ALL SELECT thumbnail FROM page_previews WHERE version=?2 LIMIT 1`
 		args = []any{longSource + version, version}
 	}
 	start := time.Now()

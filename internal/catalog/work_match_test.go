@@ -4,6 +4,7 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -11,12 +12,47 @@ import (
 	"math/rand/v2"
 	"os"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"hamango/internal/archive"
+	obs "hamango/internal/observability"
 )
+
+func TestWorkPreviewWriteFailure(t *testing.T) {
+	s, lib, _, _, _ := recommendationFixture(t)
+	ctx := context.Background()
+	if err := s.WarmRecommendations(ctx, lib); err != nil {
+		t.Fatal(err)
+	}
+	var logs bytes.Buffer
+	raw := workImage(53, 20, false)
+	stop := obs.Start(&logs, "info")
+	err := s.matchWorks(ctx, lib, func(Book, string) WorkPreviews {
+		return fullPreviewStore{func(context.Context, int) ([]byte, error) { return raw, nil }}
+	}, &workCache{})
+	stop()
+	if err != nil || strings.Contains(logs.String(), "private-") {
+		t.Fatal("optional cache error escaped", err)
+	}
+	decoder := json.NewDecoder(&logs)
+	var first, aliases, editions map[string]any
+	if decoder.Decode(&first) != nil || first["msg"] != "cache.index_previews" || first["book_id"] == nil ||
+		decoder.Decode(&aliases) != nil || aliases["msg"] != "index.work_aliases" || aliases["generated"] != float64(2) ||
+		aliases["preview_errors"] != float64(2) || aliases["failed_pages"] != float64(0) ||
+		decoder.Decode(&editions) != nil || editions["msg"] != "index.work_editions" || editions["preview_errors"] != float64(0) {
+		t.Fatal("incorrect per-phase cache diagnostics", first, aliases, editions)
+	}
+	// A failed preview write must not invalidate the successful samples.
+	if err := s.matchWorks(ctx, lib, testWorkPages(func(context.Context, Book, int) ([]byte, error) {
+		t.Error("retried a book after a cache write failure")
+		return raw, nil
+	}), &workCache{}); err != nil {
+		t.Fatal(err)
+	}
+}
 
 type samplePages func(context.Context, int) ([]byte, error)
 

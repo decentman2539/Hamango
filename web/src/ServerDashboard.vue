@@ -57,7 +57,7 @@ const cards = computed(() => [
         </div>
       </div>
       <div class="board-grid">
-        <LibraryDistribution :libraries="data.libraries" :total-bytes="totals.bytes" :cache-bytes="data.cache.fileBytes"
+        <LibraryDistribution :libraries="data.libraries" :total-bytes="totals.bytes" :cache-status="data.cache"
           @cache-changed="refresh"/>
         <ServerResources :process="data.process" :indexes="data.indexes" :memory-cache="data.memoryCache"/>
       </div>

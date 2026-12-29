@@ -3,19 +3,16 @@ import {computed, nextTick, onMounted, onUnmounted, ref} from 'vue'
 import {ChevronUp, RefreshCw, Trash2} from '@lucide/vue'
 import SizeRing from './SizeRing.vue'
 import LoadingIndicator from './LoadingIndicator.vue'
-import {formatBytes, libraries, type CacheStatus} from './library'
+import {formatBytes, imageCacheURL, libraries, previewPauseReason, readImageCache, type CacheGroup, type ImageCacheStats} from './library'
 import {accountError, connectionError} from './session'
 
 const emit = defineEmits<{dismiss: []; changed: []}>()
 
 const kinds = {covers: '封面与书卡', previews: '内页预览', reading: '阅读转码'}
 type Kind = keyof typeof kinds
-type Group = {count: number; bytes: number; hits: number; misses: number}
-type Stats = Record<Kind, Group> & CacheStatus & {
-  previewWarm: Omit<CacheStatus['warm'], 'ready'> & {enabled: boolean; lowSpace: boolean}
-}
 type ConfirmAction = 'clear' | 'previews'
-const stats = ref<Stats>()
+const stats = ref<ImageCacheStats>()
+const paused = computed(() => stats.value && previewPauseReason(stats.value.previewStorage))
 const focus = ref('')
 const colors = {covers:'var(--brand)', previews:'var(--success)', reading:'var(--purple)'}
 const slices = computed(() => {
@@ -39,7 +36,6 @@ const blocked = computed(() => busy.value || refreshing.value || !scope.value ||
   !!stats.value?.warm.running || !!stats.value?.previewWarm.running)
 const error = ref('')
 const notice = ref('')
-const endpoint = '/api/admin/image-cache'
 const request = new AbortController()
 let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -56,7 +52,7 @@ function cancelAction() {
   nextTick(() => trigger?.focus())
 }
 
-function hitRate({hits, misses}: Group) {
+function hitRate({hits, misses}: CacheGroup) {
   if (!hits) return misses ? '0%' : '—'
   if (!misses) return '100%'
   const rate = 100 * hits / (hits + misses)
@@ -69,21 +65,17 @@ async function refresh(queued = false) {
   refreshing.value = true
   error.value = ''
   try {
-    const response = await fetch(endpoint, {signal: request.signal})
-    if (!response.ok) {
-      if (response.status === 401 || response.status === 403) {
-        stats.value = confirming.value = undefined
-      }
-      error.value = await accountError(response)
-      return
-    }
-    const current: Stats = await response.json()
+    const current = await readImageCache(request.signal)
     if (request.signal.aborted) return
     stats.value = current
     // The background consumer may not have picked up the queued work yet.
     if (queued || current.warm.running || current.previewWarm.running) timer = setTimeout(() => refresh(), 2000)
   } catch (cause) {
-    if (!request.signal.aborted) error.value = cause instanceof TypeError ? connectionError : '无法读取缓存统计'
+    if (request.signal.aborted) return
+    if (cause instanceof Response) {
+      if (cause.status === 401 || cause.status === 403) stats.value = confirming.value = undefined
+      error.value = await accountError(cause)
+    } else error.value = cause instanceof TypeError ? connectionError : '无法读取缓存统计'
   } finally {
     refreshing.value = false
   }
@@ -95,7 +87,7 @@ async function run(action: 'warm' | ConfirmAction) {
   busy.value = true
   notice.value = error.value = ''
   try {
-    const response = await fetch(endpoint + (action === 'clear' ? '/clear' : '/warm'), {
+    const response = await fetch(imageCacheURL + (action === 'clear' ? '/clear' : '/warm'), {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       signal: request.signal,
@@ -168,9 +160,10 @@ onUnmounted(() => {
             <span>{{ stats.previewWarm.running ? '正在补齐内页' : '上次补齐内页' }} {{ stats.previewWarm.checked }} / {{ stats.previewWarm.total }} 卷</span>
             <span v-if="stats.previewWarm.failed" class="failure">失败 {{ stats.previewWarm.failed }} 卷</span>
           </div>
-          <span v-if="stats.previewWarm.lowSpace" class="failure">磁盘空间不足，已停止补齐。释放空间后可继续。</span>
+          <span v-if="stats.previewWarm.lowSpace" class="failure">上次因缓存上限或磁盘空间不足停止补齐。</span>
           <progress v-if="stats.previewWarm.running" aria-label="补齐内页进度" :value="stats.previewWarm.checked" :max="stats.previewWarm.total || 1"/>
         </div>
+        <p v-if="paused" class="failure" role="status">{{ paused }}，已暂停新增内页缩略图。</p>
         <div class="controls" :class="{expanded:canWarmPages}">
           <label>操作范围
             <select v-model="library" :disabled="busy || !!confirming" @change="notice = ''">

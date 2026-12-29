@@ -232,14 +232,7 @@ input,select {font-weight:400; font-size:14px; height:38px; padding:6px 10px; mi
 .pair select {width:auto; flex:1 0 auto}
 .pair input {width:108px}
 .time {font-variant-numeric:tabular-nums}
-.choices {display:flex; gap:4px}
-.choices label {display:block; position:relative; flex:1}
-.choices input {position:absolute; inset:0; margin:0; opacity:0; cursor:pointer}
-.choices span {display:grid; place-items:center; white-space:nowrap; height:38px; padding:0 12px; border-radius:var(--radius-sm);
-  background:var(--bg-input); border:1px solid var(--border-subtle)}
-.week span {min-width:38px; padding:0}
-.choices input:checked + span {color:var(--accent-hover); font-weight:600; background:var(--accent-soft); border-color:var(--brand)}
-.choices input:focus-visible + span {outline:2px solid var(--accent); outline-offset:1px}
+.week span {min-width:38px}
 [role=alert] {color:var(--danger)}
 @container(max-width:810px) {
   fieldset {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:16px}

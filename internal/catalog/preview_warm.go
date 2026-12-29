@@ -114,6 +114,7 @@ func (lib *Library) warmPreviews(ctx context.Context, ids []string, preview work
 	lib.mu.Unlock()
 	obs.Event(ctx, "cache.preview_warm", start, errors.Join(firstErr, context.Cause(ctx)),
 		slog.Int("total", status.Total), slog.Int("checked", status.Checked), slog.Int("failed", status.Failed),
+		slog.Bool("low_space", status.LowSpace),
 		slog.String("first_failed_book", firstID), slog.Int64("previews_saved", saved), slog.Int64("preview_bytes", bytes))
 }
 
@@ -126,12 +127,17 @@ func warmPreviewBook(ctx context.Context, b Book, preview workPreview) (int, int
 	defer window.Close()
 	cache, ok := window.(interface {
 		indexPreviewWriter
+		PreviewPaused() bool
 		WarmPage(context.Context, int) error
 	})
 	if !ok {
 		return 0, 0, ErrPreviewWarmUnavailable
 	}
 	cache.RetainPreviews()
+	// A solid RAR needs an open archive to establish its source order.
+	if cache.PreviewPaused() {
+		return 0, 0, syscall.ENOSPC
+	}
 	pages, _ := b.BodyPages(0, b.Pages)
 	order := sourceOrder(ctx, window, pages)
 	var firstErr error

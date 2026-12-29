@@ -4,7 +4,6 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
-	"database/sql"
 	"encoding/json"
 	"image"
 	"image/jpeg"
@@ -61,15 +60,7 @@ func TestImageIndexServesPageAndCoverPicker(t *testing.T) {
 		c.BindCoverSource(lib.CoverSource)
 		// Keep both the header and end marker, but remove the JPEG scan.
 		// Only feature extraction can discover this damaged cached page.
-		var pathDB string
-		if err := db.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&pathDB); err != nil {
-			t.Fatal(err)
-		}
-		cache, err := sql.Open("sqlite3", filepath.Join(pathDB+".cache", "images.sqlite"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer cache.Close()
+		cache := testImageCache(t, db)
 		var sample bytes.Buffer
 		if err := jpeg.Encode(&sample, image.NewGray(image.Rect(0, 0, 160, 240)), nil); err != nil {
 			t.Fatal(err)
@@ -78,7 +69,7 @@ func TestImageIndexServesPageAndCoverPicker(t *testing.T) {
 		book := lib.List()[0]
 		stamp := pageStamp(path)
 		key := reader.PageValidator(book.ID, path, 2, stamp, reader.ThumbnailVariant)
-		if _, err := cache.Exec("INSERT INTO index_previews(version,book_id,thumbnail,source) VALUES(?,?,?,?)", key, book.ID, broken, stamp); err != nil {
+		if _, err := cache.Exec("INSERT INTO page_previews(version,book_id,thumbnail,source) VALUES(?,?,?,?)", key, book.ID, broken, stamp); err != nil {
 			t.Fatal(err)
 		}
 		lib.ConfigureImageSearch(t.TempDir(), nil)

@@ -1,6 +1,10 @@
 package httpapi
 
-import "strings"
+import (
+	"strings"
+
+	"hamango/internal/reader"
+)
 
 const (
 	shelfQuery  = "library q tag[] excludeTag[] page pageSize sort state[] genre[] creator[] format writer publisher language seriesStatus[] releaseYear[] ageRating complete collection readList"
@@ -236,13 +240,13 @@ func describeAdministration(paths *apiPaths) {
 	g := apiGroup{paths, "书库管理"}
 	g.add("GET filesystem", adminOnly, "浏览服务器目录", "prefix", nil, 200, "最多返回 50 个匹配目录")
 	create := g.add("POST libraries", adminOnly, "创建书库并在后台扫描", "", object{"name": "漫画", "path": "/data/manga", "autoCollections": false, "imageSearch": false}, 201, "书库已登记，返回含 8 位 id 的书库配置，不含服务器路径。首轮全量扫描（kind=full）可能仍在排队或运行。用响应头 X-Scan-Job-Id 的编号查询 GET /api/tasks/status?jobId=编号。漫画分批上架，扫描失败可按库重试，无需重新创建。")
-	create["description"] = "name 为唯一的非空名称，path 为服务器上可读取且与其他书库不重叠的绝对目录。autoCollections（整理合集）和 imageSearch（以图搜漫）默认关闭。imageSearch=true 时同一次全量扫描还会为正文页建索引并保留缩略图，会占用额外磁盘空间。"
+	create["description"] = "name 为唯一的非空名称，path 为服务器上可读取且与其他书库不重叠的绝对目录。autoCollections（整理合集）和 imageSearch（以图搜漫）默认关闭。imageSearch=true 时同一次全量扫描还会为正文页建索引，并在全局缓存上限及磁盘空间允许时保留内页缩略图。"
 	create["requestBody"].(object)["content"].(object)["application/json"].(object)["schema"].(object)["required"] = []string{"name", "path"}
 	create["responses"].(object)["400"] = object{"description": "请求体无效、书库重名、目录不可读或与已有书库重叠"}
 	create["responses"].(object)["500"] = object{"description": "未能登记书库和扫描任务，可用 X-Request-ID 排查"}
 	create["responses"].(object)["201"].(object)["headers"] = object{"X-Scan-Job-Id": object{"description": "本库首次全量扫描的任务编号", "schema": object{"type": "integer", "format": "int64", "minimum": 1}}}
 	create.responseExample("201", object{"id": "A0000002", "name": "漫画", "primary": false, "autoCollections": false, "imageSearch": false})
-	g.add("PATCH libraries/{id}", adminOnly, "修改书库名称、整理合集或以图搜漫", "", object{"name": "漫画", "autoCollections": true, "imageSearch": true}, 200, "返回更新后的书库信息。仅提交需要修改的项。imageSearch 从关闭改为开启会对该库发起全量扫描，随后随扫描更新正文页索引，保留缩略图；关闭即退出搜图并停止该库建索引和内页补齐，保留已有缓存。").conflict()
+	g.add("PATCH libraries/{id}", adminOnly, "修改书库名称、整理合集或以图搜漫", "", object{"name": "漫画", "autoCollections": true, "imageSearch": true}, 200, "返回更新后的书库信息。仅提交需要修改的项。imageSearch 从关闭改为开启会对该库发起全量扫描，随后随扫描更新正文页索引，在缓存容量允许时保留缩略图；关闭即退出搜图并停止该库建索引和内页补齐，保留已有缓存。").conflict()
 	g.add("DELETE libraries/{id}", adminOnly, "移除书库", "", nil, 204, "已移除书库及关联记录，保留原文件").conflict()
 	schedule := scanScheduleSchema()
 	format := "全部书库共用，默认每周日 03:00。mode 为 off（关闭）、interval（minutes 整数 1～525600）、daily（time）、weekly（time 和非空且不重复的 weekdays 数组）或 monthly。monthly 必须传 time，并二选一：day（1～31，短月取月末），或 week（1～5 表示第几个，-1 表示最后一个）和 weekday；第五个不存在时跳过当月。weekday 和 weekdays 的星期编号为 1 周一至 7 周日。time 为服务器本地时间 HH:mm。只传对应模式的字段。"
@@ -280,8 +284,9 @@ func describeAdministration(paths *apiPaths) {
 	}
 	check["responses"].(object)["502"] = object{"description": "无法完整核对 GitHub 正式版本列表"}
 	start["responses"].(object)["502"] = object{"description": "无法核对 GitHub 正式版或未能确认更新服务受理，请先查询进度"}
+	previewStorage := object{"limitMiB": int64(4096), "availableBytes": nullableInt64(8 << 30), "state": "ready"}
 	dashboard := g.add("GET admin/dashboard", adminOnly, "查看服务器看板", "window from until", nil, 200,
-		"管理员快照，private, no-store。时间戳为 Unix 毫秒，容量为字节。libraries 含服务端目录 path 及已发布的卷册、目录系列、原始页数和文件大小。cache 为磁盘图片库大小与预热状态。tasks 至多 50 项，正在处理正文的扫描置顶，其余按最近任务排列，指定子目录时含 directory，issues 是报错条数，运行中可带 progress，跨库扫描按当前书库显示进度。扫描的 kind 和 progress 同 GET /api/tasks。"+
+		"管理员快照，private, no-store。时间戳为 Unix 毫秒，容量除 limitMiB 外均为字节。libraries 含服务端目录 path 及已发布的卷册、目录系列、原始页数和文件大小。cache 含磁盘图片库大小、预热状态与 previewStorage（内页缩略图容量和写入状态，同 GET /api/admin/image-cache）。tasks 至多 50 项，正在处理正文的扫描置顶，其余按最近任务排列，指定子目录时含 directory，issues 是报错条数，运行中可带 progress，跨库扫描按当前书库显示进度。扫描的 kind 和 progress 同 GET /api/tasks。"+
 			"process 含运行秒数、Go 堆对象、协程数和近 5 分钟的 10 秒采样。单核 CPU 为 100%，缺失指标省略。memory 对应最新样本，source 为 smaps 时返回匿名、可执行文件和其他映射，合计为该样本的 RSS。smaps_rollup 仅给总量，statm 为近似总量，unavailable 表示无数据。"+
 			"indexes 是书目、标签和推荐索引的估算大小。memoryCache 含封面与阅读图片的缓冲区容量和空闲归档索引的估算大小。两者用于估算 Go 堆占比，不能与 RSS 相加。"+
 			"traffic 从 minutes 首项 started 统计至 ended，接口汇总保留 90 天。bucketMinutes 为每段分钟数，30m 按分钟，24h 或指定范围按小时。from 和 until 需对齐整分钟。时间筛选只影响接口概况。routes 仅含匹配模板的 API 与阅读协议请求，排除看板和独立文档页。含失败、拒绝、取消、慢请求（≥500 ms）、写出正文字节及鉴权到处理器返回的平均和最长耗时（毫秒）。HEAD 归入对应 GET，正文为 0。"+
@@ -289,7 +294,7 @@ func describeAdministration(paths *apiPaths) {
 	dashboard.example(object{
 		"updated":     int64(1800000020000),
 		"libraries":   []object{{"id": "A0000001", "name": "漫画", "path": "/data/manga", "books": 8, "series": 2, "pages": 960, "bytes": int64(900000000)}},
-		"cache":       object{"fileBytes": int64(3276800), "warm": object{"running": false, "total": 8, "checked": 8, "ready": 8, "failed": 0}},
+		"cache":       object{"fileBytes": int64(3276800), "previewStorage": previewStorage, "warm": object{"running": false, "total": 8, "checked": 8, "ready": 8, "failed": 0}},
 		"tasks":       []object{{"id": 3, "kind": "deep", "libraryId": "A0000001", "libraryName": "漫画", "state": "running", "started": int64(1800000019000), "finished": int64(0), "issues": 0, "progress": object{"phase": "archives", "libraryName": "漫画", "processed": 3, "total": 8}}},
 		"indexes":     object{"catalogBytes": int64(65536), "tagBytes": int64(16384), "recommendationBytes": int64(131072)},
 		"memoryCache": object{"cardBytes": int64(10240), "pageBytes": int64(131072), "archiveBytes": int64(32768)},
@@ -305,18 +310,29 @@ func describeAdministration(paths *apiPaths) {
 	description := "threads 为可用逻辑线程数，defaults 为默认值，limits 为生效值，maximum 为可调上限。后台图片处理 background 默认占四分之一线程，扫描归档、补录摘要、搜图索引、内页补齐、封面预热和作品比对共用该后台读取上限。目录属性扫描 scan、阅读转码 transcodes、预览和封面请求 previews 默认各占一半，均向上取整。范围 1 至 threads，scan 最高 16。前台阅读与缩略图请求优先于后台任务。"
 	g.add("GET admin/concurrency", adminOnly, "读取并发设置", "", nil, 200, description).example(concurrency)
 	g.add("PUT admin/concurrency", adminOnly, "调整并发上限", "", limits, 200, description+"四项必填。保存后对新任务和下一批扫描生效，不中断在途任务。").example(concurrency)
-	cache := g.add("GET admin/image-cache", adminOnly, "查询图片缓存使用情况", "", nil, 200, "全库统计：covers（封面与书卡）、previews（内页预览，含搜图建库保留的缩略图）、reading（阅读转码）分别返回 count、bytes、hits 和 misses；fileBytes 是图片缓存的磁盘占用，不含搜图索引。warm 为封面预热状态。previewWarm 中 enabled 表示至少一个书库已启用以图搜漫，running 表示正在补齐内页，total、checked、failed 分别为总卷数、已检查卷数和失败卷数，lowSpace 表示本次补齐因磁盘空间不足停止。")
+	cache := g.add("GET admin/image-cache", adminOnly, "查询图片缓存使用情况", "", nil, 200,
+		"全库统计，private, no-store。covers（封面与书卡）、previews（内页缩略图）、reading（阅读转码）分别返回 count、bytes、hits 和 misses；fileBytes 是图片缓存的磁盘占用，不含搜图索引。"+
+			"previewStorage.limitMiB 为所有书库共用的内页缩略图上限（MiB，0 不限），已用量为 previews.bytes。availableBytes 为图片库所在文件系统可用字节数，无法获取时为 null。state 为 ready（可写）、limit（达到上限）、lowSpace（可用空间不足）、writeFull（写入时磁盘或配额已满）或 unavailable（无法确认可用空间）。暂停新增时仍可读取已有缓存。"+
+			"warm 为封面预热状态。previewWarm 中 enabled 表示至少一个书库已启用以图搜漫，running 表示正在补齐内页，total、checked、failed 分别为总卷数、已检查卷数和失败卷数，lowSpace 表示本次补齐因缓存容量或存储空间受限停止。")
 	cache.example(object{
-		"fileBytes":   int64(8388608),
-		"covers":      object{"count": 10, "bytes": int64(1048576), "hits": 6, "misses": 2},
-		"previews":    object{"count": 90, "bytes": int64(4194304), "hits": 4, "misses": 0},
-		"reading":     object{"count": 0, "bytes": int64(0), "hits": 0, "misses": 0},
-		"warm":        object{"running": false, "total": 10, "checked": 10, "ready": 8, "failed": 0},
-		"previewWarm": object{"enabled": true, "lowSpace": false, "running": true, "total": 10, "checked": 4, "failed": 0},
+		"fileBytes":      int64(8388608),
+		"previewStorage": previewStorage,
+		"covers":         object{"count": 10, "bytes": int64(1048576), "hits": 6, "misses": 2},
+		"previews":       object{"count": 90, "bytes": int64(4194304), "hits": 4, "misses": 0},
+		"reading":        object{"count": 0, "bytes": int64(0), "hits": 0, "misses": 0},
+		"warm":           object{"running": false, "total": 10, "checked": 10, "ready": 8, "failed": 0},
+		"previewWarm":    object{"enabled": true, "lowSpace": false, "running": true, "total": 10, "checked": 4, "failed": 0},
 	})
+	setLimit := g.add("PUT admin/image-cache", adminOnly, "设置内页缩略图缓存上限", "", object{"limitMiB": int64(4096)}, 204, "已保存，响应体为空。降低上限只暂停超出额度的新写入，不删除已有缩略图，不触发扫描。")
+	setLimit["description"] = "不传查询参数。请求体最多 256 字节，只传一个 limitMiB 整数，单位 MiB，范围 0～1073741824。默认 0 不限容量，仍需预留 1 GiB 磁盘空间。所有书库的阅读、选页、预热、作品比对和搜图共用此额度。封面、书卡和省流图不计入。"
+	setLimit["requestBody"].(object)["content"].(object)["application/json"].(object)["schema"] = object{
+		"type": "object", "required": []string{"limitMiB"}, "additionalProperties": false,
+		"properties": object{"limitMiB": object{"type": "integer", "format": "int64", "minimum": 0, "maximum": reader.MaxPreviewLimitMiB}},
+	}
+	setLimit["responses"].(object)["400"] = object{"description": "limitMiB 缺失、重复、非整数或超出范围，或传入其他字段、查询参数或多余内容"}
 	clearCache := g.add("POST admin/image-cache/clear", adminOnly, "清理图片缓存", "", object{"kind": "previews", "library": "LIBRARY_ID"}, 204, "kind 可取 covers、previews、reading 或 all。省略 library 操作全部书库。previews 和 all 会清理搜图建库保留的缩略图，不删除搜索索引。")
 	clearCache["responses"].(object)["404"] = object{"description": "书库不存在"}
-	warm := g.add("POST admin/image-cache/warm", adminOnly, "预热封面或补齐内页", "", object{"kind": "previews", "library": "LIBRARY_ID"}, 204, "已加入队列。省略 kind 预热封面，{} 即预热全部封面。kind=previews 只为已开启以图搜漫的书库补齐缺失的正文缩略图。省略 library 时覆盖全部已开启书库，指定未开启的书库返回 409。补齐会读取原文件并额外占用磁盘。")
+	warm := g.add("POST admin/image-cache/warm", adminOnly, "预热封面或补齐内页", "", object{"kind": "previews", "library": "LIBRARY_ID"}, 204, "已加入队列。省略 kind 预热封面，{} 即预热全部封面。kind=previews 只为已开启以图搜漫的书库补齐缺失的正文缩略图。省略 library 时覆盖全部已开启书库，指定未开启的书库返回 409。补齐会读取原文件，受全局内页缩略图缓存上限和可用空间约束。")
 	warm["responses"].(object)["404"] = object{"description": "书库不存在"}
 	warm["responses"].(object)["409"] = object{"description": "以图搜漫未启用或内页补齐任务忙"}
 	g = apiGroup{paths, "读者管理"}

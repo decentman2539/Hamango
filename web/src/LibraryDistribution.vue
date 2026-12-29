@@ -3,10 +3,11 @@ import SizeRing from './SizeRing.vue'
 import ImageCachePanel from './ImageCachePanel.vue'
 import {computed, ref} from 'vue'
 import {ChevronDown, ChevronRight, Images} from '@lucide/vue'
-import {formatBytes, libraryPath} from './library'
+import {formatBytes, libraryPath, previewPauseReason, type CacheStatus} from './library'
 import {number, share, type LibraryStats} from './serverDashboard'
 
-const props = defineProps<{libraries:LibraryStats[]; totalBytes:number; cacheBytes:number}>()
+const props = defineProps<{libraries:LibraryStats[]; totalBytes:number; cacheStatus:CacheStatus}>()
+const paused = computed(() => previewPauseReason(props.cacheStatus.previewStorage))
 defineEmits<{cacheChanged:[]}>()
 const expanded = ref(false)
 const cacheTrigger = ref<HTMLButtonElement>()
@@ -39,8 +40,9 @@ const rows = computed(() => {
         <button type="button" ref="cacheTrigger" class="cache-link" aria-label="图片缓存" title="查看与管理图片缓存"
                 aria-controls="image-cache" :aria-expanded="expanded" :disabled="cache?.busy"
                 @click="expanded = !expanded" @keydown.esc="expanded && closeCache()">
-          <Images :size="16" aria-hidden="true"/>图片缓存 <b>{{ formatBytes(cacheBytes) }}</b><ChevronDown :size="14" aria-hidden="true"/>
+          <Images :size="16" aria-hidden="true"/>图片缓存 <b>{{ formatBytes(cacheStatus.fileBytes) }}</b><ChevronDown :size="14" aria-hidden="true"/>
         </button>
+        <small v-if="!expanded && paused" class="paused" role="status">{{ paused }}，已暂停新增内页缩略图。</small>
       </div>
       <ImageCachePanel v-if="expanded" id="image-cache" ref="cache" @dismiss="closeCache" @changed="$emit('cacheChanged')"/>
       <div v-show="!expanded" class="libraries">
@@ -71,6 +73,7 @@ const rows = computed(() => {
 .storage .cache-link b {color:var(--text-primary); white-space:nowrap}
 .storage .cache-link:hover,.storage .cache-link[aria-expanded=true] {box-shadow:inset 0 0 0 1px var(--accent)}
 .cache-link[aria-expanded=true] svg:last-child {transform:rotate(180deg)}
+.paused {font-size:12px; line-height:1.5; text-align:center; color:var(--accent-hover)}
 .libraries {flex:1; min-width:0; max-height:355px; overflow:auto;}
 .libraries a {display:grid; grid-template-columns:9px minmax(0,1fr) auto 55px; align-items:center; padding:14px 6px; gap:5px 9px;}
 .libraries a + a {border-top:1px solid var(--line);}

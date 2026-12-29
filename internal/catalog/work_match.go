@@ -531,6 +531,7 @@ type windowReader struct {
 	limit  func() int
 	sample func(*indexedBook, int) (*workPrint, error)
 	save   func([]workWindow, []*workPrint) error
+	writes *previewWrites
 }
 
 func (idx *recommendationIndex) staleMatch(ctx context.Context, revision uint64) bool {
@@ -638,7 +639,8 @@ func (s *Tags) matchWorks(ctx context.Context, lib *Library, preview workPreview
 	var failed atomic.Int64
 	var incomplete atomic.Bool
 	var reusedPages atomic.Int64
-	sample := func(b *indexedBook, first int) (*workPrint, error) {
+	read := windowReader{limit: lib.BackgroundLimit, writes: new(previewWrites)}
+	read.sample = func(b *indexedBook, first int) (*workPrint, error) {
 		release, err := lib.AcquireBackgroundBook(ctx, b.id)
 		if err != nil {
 			return nil, err
@@ -682,6 +684,12 @@ func (s *Tags) matchWorks(ctx context.Context, lib *Library, preview workPreview
 				if indexed == nil {
 					pages = preview(book, stamp)
 					defer pages.Close()
+					// Keep only previews produced by this sample. Never
+					// reopen a volume to backfill a cached fingerprint.
+					if cache, ok := pages.(indexPreviewWriter); ok {
+						cache.RetainPreviews()
+						defer read.writes.flush(ctx, cache, b.id)
+					}
 				}
 			}
 			if indexed != nil {
@@ -719,22 +727,23 @@ func (s *Tags) matchWorks(ctx context.Context, lib *Library, preview workPreview
 	started := time.Now()
 	last := started
 	checked := 0
-	read := windowReader{limit: lib.BackgroundLimit, sample: sample, save: func(batch []workWindow, prints []*workPrint) error {
+	read.save = func(batch []workWindow, prints []*workPrint) error {
 		if err := s.storePrints(ctx, batch, prints); err != nil {
 			return err
 		}
 		checked += len(batch)
 		if time.Since(last) >= time.Minute {
-			obs.Event(ctx, "index.work_progress", started, nil, slog.Uint64("revision", revision), slog.String("phase", phase), slog.Int("checked_windows", checked), slog.Int64("failed_pages", failed.Load()), slog.Int64("reused_pages", reusedPages.Load()))
+			read.writes.report(ctx, "index.work_progress", started, nil, slog.Uint64("revision", revision), slog.String("phase", phase), slog.Int("checked_windows", checked), slog.Int64("failed_pages", failed.Load()), slog.Int64("reused_pages", reusedPages.Load()))
 			last = time.Now()
 		}
 		return nil
-	}}
+	}
 	used := make(map[workWindow]bool)
 	if err := s.matchAliases(ctx, revision, groups, candidates, &pass, used, read, &failed); err != nil {
 		return err
 	}
 	phase, started, checked = "editions", time.Now(), 0
+	read.writes = new(previewWrites)
 	reusedPages.Store(0)
 	last = started
 	if err := s.matchEditions(ctx, revision, &pass, used, read, &failed); err != nil {
@@ -760,7 +769,7 @@ func (s *Tags) matchAliases(ctx context.Context, revision uint64, groups map[str
 	excerptCached, excerptGenerated, excerptMatches := 0, 0, 0
 	memoryHit, bandsHit := pass.heads != nil, pass.global != nil
 	defer func() {
-		obs.Event(ctx, "index.work_aliases", start, resultErr, slog.Uint64("revision", revision), slog.Int("candidates", len(candidates)),
+		read.writes.report(ctx, "index.work_aliases", start, resultErr, slog.Uint64("revision", revision), slog.Int("candidates", len(candidates)),
 			slog.Int("title_anchors", local.anchors), slog.Int("title_groups", local.groups), slog.Int("title_short_groups", local.short), slog.Int("title_omnibus_groups", local.omnibus),
 			slog.Int("title_links", local.links), slog.Int("title_variant_links", local.variants), slog.Int("title_common", local.common), slog.Int64("title_ms", titleTime.Milliseconds()),
 			slog.Int("compilation_openings", stats.compilationOpenings), slog.Int("variant_openings", stats.variantOpenings),

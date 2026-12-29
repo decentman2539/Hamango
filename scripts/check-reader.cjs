@@ -413,6 +413,157 @@ async function verifyFirstImport(page, base, temp) {
   }
 }
 
+async function verifyPreviewCapacity(page, base) {
+  page.setDefaultTimeout(5000)
+  const url = base + '/api/admin/image-cache'
+  const stats = async (limitMiB, state) => {
+    const response = await page.request.get(url)
+    assert.equal(response.status(), 200)
+    const {previewStorage, previews} = await response.json()
+    assert(previewStorage, '缓存统计应包含内页缩略图的容量与状态')
+    assert.equal(previewStorage.limitMiB, limitMiB)
+    assert.equal(previewStorage.state, state)
+    return previews
+  }
+  await stats(0, 'ready')
+  const book = (await fixtureBooks(page, base)).find(book => book.source === 'Capacity.cbz')
+  assert(book)
+  const preview = async n => {
+    const response = await page.request.get(base + '/api/books/' + book.id + '/pages/' + n + '?thumbnail=1')
+    assert.equal(response.status(), 200)
+    assert.match(response.headers()['content-type'], /^image\//)
+  }
+  // Leave the final page uncached so the same request exercises both sides
+  // of the capacity change without filling the file system or editing SQLite.
+  for (let i = 2; i < book.pages; i++) await preview(i)
+  const filled = await stats(0, 'ready')
+  assert(filled.bytes > 1024 * 1024, '测试需至少 1 MiB 的已缓存缩略图')
+
+  await page.goto(base + '/#/manage/libraries')
+  const toolbar = page.locator('.libs-toolbar')
+  const open = toolbar.getByRole('button', {name:'缓存管理', exact:true})
+  const panel = page.getByRole('region', {name:'缓存管理', exact:true})
+  const unlimited = panel.getByRole('radio', {name:'不限', exact:true})
+  const custom = panel.getByRole('radio', {name:'自定义', exact:true})
+  const limit = panel.getByRole('spinbutton', {name:'缓存上限'})
+  const unit = panel.getByRole('combobox', {name:'容量单位'})
+  const save = panel.getByRole('button', {name:'保存', exact:true})
+  let writes = 0
+  page.on('request', r => { if (r.url() === url && r.method() === 'PUT') writes++ })
+  const expand = async () => {
+    await open.press('Enter')
+    await unlimited.waitFor()
+    assert.equal(await open.getAttribute('aria-expanded'), 'true')
+    assert.equal(await open.getAttribute('aria-controls'), await panel.getAttribute('id'))
+    assert.equal(await page.getByRole('dialog').count(), 0)
+    assert(await open.evaluate(el => el === document.activeElement))
+  }
+  const closed = async () => {
+    await panel.waitFor({state:'hidden'})
+    assert.equal(await open.getAttribute('aria-expanded'), 'false')
+    assert(await open.evaluate(el => el === document.activeElement), '收起应恢复键盘焦点')
+  }
+  const fits = async width => {
+    await page.setViewportSize({width, height:820})
+    const bar = await toolbar.boundingBox()
+    const box = await panel.boundingBox()
+    const card = await page.locator('.lib-card').first().boundingBox()
+    assert(box.y >= bar.y + bar.height && box.y + box.height <= card.y, '缓存管理应在工具栏和书库卡片之间')
+    assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth),
+      '缓存管理横向溢出：' + width)
+    const dir = process.env.HAMANGO_CHECK_SCREENSHOTS
+    if (dir) {
+      fs.mkdirSync(dir, {recursive:true})
+      await page.screenshot({path:path.join(dir, 'preview-capacity-' + width + '.png'), animations:'disabled', fullPage:true})
+    }
+  }
+  const submit = async (limitMiB, state) => {
+    const [response] = await Promise.all([
+      page.waitForResponse(r => r.url() === url && r.request().method() === 'PUT'),
+      save.click(),
+    ])
+    assert.deepEqual(response.request().postDataJSON(), {limitMiB})
+    assert.equal(response.status(), 204)
+    await panel.getByRole('button', {name:'已保存', exact:true}).waitFor()
+    return stats(limitMiB, state)
+  }
+  await expand()
+  assert(await unlimited.isChecked())
+  await custom.check()
+  assert.equal(await unit.inputValue(), 'GiB')
+  await limit.fill('2')
+  await fits(1327)
+  await toolbar.getByRole('button', {name:'并发管理', exact:true}).click()
+  await panel.waitFor({state:'hidden'})
+  await expand()
+  assert.equal(await limit.inputValue(), '2', '切换面板应保留缓存草稿')
+  await limit.press('Escape')
+  await closed()
+  await expand()
+  assert(await unlimited.isChecked(), '明确收起应放弃未保存的草稿')
+  await custom.check()
+  for (const invalid of ['0', '0.5', '1048577']) {
+    await limit.fill(invalid)
+    await panel.getByRole('alert').waitFor()
+    assert(await save.isDisabled())
+  }
+  assert.equal(writes, 0)
+  await limit.fill('2')
+  const rejectSave = route => route.request().method() === 'PUT'
+    ? route.fulfill({status:503,body:'保存失败，请重试'}) : route.continue()
+  await page.route(url, rejectSave)
+  await save.click()
+  await panel.getByRole('alert').waitFor()
+  await page.unroute(url, rejectSave)
+  assert.equal(await limit.inputValue(), '2')
+  await stats(0, 'ready')
+  await submit(2048, 'ready')
+  await unit.selectOption('MiB')
+  await limit.fill('1')
+  const paused = await submit(1, 'limit')
+  assert.equal(paused.bytes, filled.bytes, '降低上限不应删除已有内页')
+  await panel.getByText(/达到缓存上限/).waitFor()
+  await fits(320)
+  await preview(2)
+  await preview(book.pages)
+  const after = await stats(1, 'limit')
+  assert(after.hits > paused.hits, '达到上限后已有缩略图应继续命中')
+  assert.equal(after.count, filled.count, '达到上限后新图只应现场生成')
+  await page.goto(base + '/#/manage/dashboard')
+  const distribution = page.locator('.distribution')
+  await distribution.getByRole('status').filter({hasText:'达到缓存上限'}).waitFor()
+  await page.goto(base + '/#/manage/libraries')
+  await expand()
+  assert(await custom.isChecked())
+  assert.equal(await unit.inputValue(), 'MiB')
+  assert.equal(await limit.inputValue(), '1')
+  await unlimited.check()
+  await submit(0, 'ready')
+  await panel.getByRole('button', {name:'收起缓存管理'}).click()
+  await closed()
+  assert.equal(writes, 4, '一次失败、两次限额和一次恢复不限')
+  await preview(book.pages)
+  assert.equal((await stats(0, 'ready')).count, filled.count + 1, '恢复不限后可继续缓存')
+
+  // Simulate storage pressure in read-only snapshots, never on the host disk.
+  const lowSpace = async route => {
+    const response = await route.fetch()
+    const json = await response.json()
+    Object.assign((json.cache || json).previewStorage, {state:'lowSpace', availableBytes:512 * 1024 * 1024})
+    await route.fulfill({response, json})
+  }
+  await page.route(base + '/api/admin/dashboard', lowSpace, {times:1})
+  await page.route(url, lowSpace, {times:1})
+  await page.goto(base + '/#/manage/dashboard')
+  await distribution.getByRole('status').filter({hasText:'磁盘空间不足'}).waitFor()
+  await distribution.getByRole('button', {name:'图片缓存', exact:true}).click()
+  const cache = distribution.getByRole('region', {name:'图片缓存', exact:true})
+  await cache.getByRole('status').filter({hasText:'磁盘空间不足'}).waitFor()
+  assert(await cache.evaluate(el => el.scrollWidth <= el.clientWidth && document.documentElement.scrollWidth <= innerWidth))
+  await cache.getByRole('button', {name:'刷新缓存统计'}).click()
+  await cache.getByText(/磁盘空间不足/).waitFor({state:'hidden'})
+}
+
 async function startDelayedScan(page) {
   await page.evaluate(() => {
     const fetch = window.fetch.bind(window)
@@ -2374,6 +2525,20 @@ async function verify() {
   }
   try {
     execFileSync('python3', [path.join(__dirname, 'samples.py')], {cwd: temp})
+    const previewCapacity = process.argv.includes('--preview-capacity')
+    if (previewCapacity) {
+      execFileSync('python3', ['-c', `
+from io import BytesIO
+from random import Random
+from zipfile import ZipFile
+from PIL import Image
+image = BytesIO()
+Image.frombytes("L", (256, 352), Random(157).randbytes(256 * 352)).save(image, "PNG")
+with ZipFile(".local/library/Capacity.cbz", "w") as book:
+    for n in range(1, 66):
+        book.writestr(f"{n:03}.png", image.getvalue())
+`], {cwd:temp})
+    }
     if (process.argv.includes('--reader-spreads')) {
       execFileSync('python3', ['-c', `
 from io import BytesIO
@@ -5212,6 +5377,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       assert(await admin.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
       return
     }
+    if (previewCapacity) return await verifyPreviewCapacity(admin, base)
     if (process.argv.includes('--scan-schedule')) {
       admin.setDefaultTimeout(5000)
       await admin.setViewportSize({width:320,height:640})
@@ -5283,8 +5449,9 @@ with sqlite3.connect(sys.argv[1]) as db:
       assert.equal(initial.status(),200)
       assert.deepEqual(await initial.json(),{mode:'weekly',time:'03:00',weekdays:[7]})
       const controls=await toolbar.getByRole('button').evaluateAll(nodes=>nodes.map(node=>node.getBoundingClientRect().top))
-      assert.equal(controls.length,4)
-      assert(controls[0]===controls[1] && controls[1]<controls[2] && controls[2]===controls[3], '窄屏工具栏应排成两行')
+      assert.equal(controls.length,5)
+      assert(controls[0]===controls[1] && controls[1]===controls[2] && controls[2]<controls[3] && controls[3]===controls[4],
+        '窄屏工具栏应分为三项设置、两项操作两行')
       const height=await card.evaluate(el=>el.offsetHeight)
       await expand()
       assert.match(await panel.innerText(),/全部书库/)

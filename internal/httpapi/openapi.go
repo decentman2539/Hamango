@@ -294,11 +294,14 @@ func (g apiGroup) add(route, access, title, query string, body any, status int, 
 
 type upload string
 type nullableString string
+type nullableInt64 int64
 
 func exampleSchema(value any) object {
 	switch v := value.(type) {
 	case nullableString:
 		return object{"type": "string", "nullable": true}
+	case nullableInt64:
+		return object{"type": "integer", "format": "int64", "nullable": true}
 	case object:
 		props := object{}
 		for name, field := range v {

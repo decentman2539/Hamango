@@ -9,6 +9,7 @@ import (
 	"image/jpeg"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -387,9 +388,45 @@ func TestMatchBeforeIndex(t *testing.T) {
 			}
 		}
 		stats, err := c.CacheStats(ctx)
-		if err != nil || (enabled && stats.Previews.Count != 8) || (!enabled && stats.Previews.Count != 0) {
+		if err != nil || stats.Previews.Count != 8 {
 			t.Fatal("unexpected shared previews", enabled, stats.Previews.Count, err)
 		}
+	}
+}
+
+type sampledWindow struct {
+	*reader.IndexWindow
+	seen *[]int
+}
+
+func (w sampledWindow) DecodePage(ctx context.Context, page int, decode func([]byte, image.Image) error) error {
+	*w.seen = append(*w.seen, page)
+	return w.IndexWindow.DecodePage(ctx, page, decode)
+}
+
+func TestMatchRetainsOnlySampledPages(t *testing.T) {
+	s, lib, c, preview := sampleBooks(t, 1, 12)
+	ctx := context.Background()
+	var seen []int
+	sample := func(b Book, stamp string) WorkPreviews {
+		return sampledWindow{preview(b, stamp).(*reader.IndexWindow), &seen}
+	}
+	if err := s.matchWorks(ctx, lib, sample, &workCache{}); err != nil {
+		t.Fatal(err)
+	}
+	stats, err := c.CacheStats(ctx)
+	if err != nil || !slices.Equal(seen, []int{1, 2, 3, 4, 5}) || stats.Previews.Count != 5 {
+		t.Fatal("expected one opening window only", seen, stats.Previews, err)
+	}
+	// Even after clearing previews, persisted fingerprints must be enough.
+	if err := c.ClearCache(ctx, "previews", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.matchWorks(ctx, lib, func(b Book, stamp string) WorkPreviews {
+		t.Error("reopened a book with persisted fingerprints")
+		return preview(b, stamp)
+	}, &workCache{}); err != nil {
+		t.Fatal(err)
 	}
 }
 

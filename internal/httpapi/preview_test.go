@@ -295,7 +295,7 @@ func TestPageAndPickerReuseScannedFirstPreview(t *testing.T) {
 		return w.Body.Bytes()
 	}
 	cover := get("/cover")
-	// A prewarmed ordinary page should work even if the rolling cache is unavailable.
+	// The first page can come from the cover even if the preview cache is unavailable.
 	if _, err := cache.Exec("DROP TABLE page_previews"); err != nil {
 		t.Fatal(err)
 	}

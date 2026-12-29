@@ -263,10 +263,21 @@ func (c *Covers) publish(ctx context.Context, k coverKey, priority renderPriorit
 		return err
 	}
 	defer tx.Rollback()
+	var retired bool
 	if c.current != nil {
-		path, version, _, _, _, _ := c.current(k.id, k.page, 0)
+		path, version, _, _, _, stamp := c.current(k.id, k.page, 0)
 		if path == "" || coverVersion(path, version) != k.version {
 			return nil
+		}
+		// A replacement in a library without search may never have
+		// another body pass. Release stale previews with the new cover.
+		if kind == coverFull && stamp != "" {
+			result, err := tx.ExecContext(ctx, retirePreviews, k.id, stamp)
+			if err != nil {
+				return err
+			}
+			n, _ := result.RowsAffected()
+			retired = n > 0
 		}
 	}
 	if kind == coverFull {
@@ -303,5 +314,11 @@ func (c *Covers) publish(ctx context.Context, k coverKey, priority renderPriorit
 			return err
 		}
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if retired {
+		return c.refreshPreviewUsage(context.WithoutCancel(ctx))
+	}
+	return nil
 }

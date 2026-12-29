@@ -30,6 +30,7 @@ type Covers struct {
 	epoch                                     atomic.Uint64
 	coverCounts, previewCounts, readingCounts cacheCounts
 	settingsMu                                sync.Mutex
+	storage                                   previewStorage
 	warmMu                                    sync.Mutex
 	warm                                      WarmStats
 }
@@ -82,6 +83,9 @@ func NewCoversWithReader(db, catalogReads *sql.DB) (*Covers, error) {
 	if _, err := db.Exec(choiceSchema); err != nil {
 		return nil, err
 	}
+	if err := c.initPreviewLimit(); err != nil {
+		return nil, err
+	}
 	if err := c.loadLimits(); err != nil {
 		return nil, err
 	}
@@ -106,6 +110,10 @@ func NewCoversWithReader(db, catalogReads *sql.DB) (*Covers, error) {
 		c.Close()
 		return nil, err
 	}
+	if err := c.refreshPreviewUsage(context.Background()); err != nil {
+		c.Close()
+		return nil, err
+	}
 	return c, nil
 }
 
@@ -127,7 +135,11 @@ func (c *Covers) openCache() error {
 		return err
 	}
 	writer.SetMaxOpenConns(1)
-	if _, err := writer.Exec("PRAGMA page_size=16384; PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL;" + coverCacheSchema + pageCacheSchema); err != nil {
+	if _, err := writer.Exec("PRAGMA page_size=16384; PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL;" + coverCacheSchema); err != nil {
+		writer.Close()
+		return err
+	}
+	if err := initPageCache(writer); err != nil {
 		writer.Close()
 		return err
 	}
@@ -156,6 +168,7 @@ func (c *Covers) openCache() error {
 
 func (c *Covers) Close() error {
 	c.checks.stop()
+	c.storage.stop()
 	if c.reads == c.cache {
 		return c.cache.Close()
 	}
@@ -186,8 +199,9 @@ type WarmStats struct {
 	Failed  int  `json:"failed"`
 }
 type CacheStatus struct {
-	FileBytes int64     `json:"fileBytes"`
-	Warm      WarmStats `json:"warm"`
+	PreviewStorage PreviewStorageStatus `json:"previewStorage"`
+	FileBytes      int64                `json:"fileBytes"`
+	Warm           WarmStats            `json:"warm"`
 }
 type CacheStats struct {
 	CacheStatus
@@ -213,6 +227,7 @@ func (c *Covers) CacheStatus() (s CacheStatus, err error) {
 	c.warmMu.Lock()
 	s.Warm = c.warm
 	c.warmMu.Unlock()
+	s.PreviewStorage = c.storage.status()
 	return s, nil
 }
 
@@ -226,8 +241,7 @@ func (c *Covers) CacheStats(ctx context.Context) (s CacheStats, err error) {
 	s.Reading.Hits, s.Reading.Misses = c.readingCounts.hits.Load(), c.readingCounts.misses.Load()
 	err = c.reads.QueryRowContext(ctx, "SELECT count(*),coalesce(sum(thumbnail+coalesce(card,0)+coalesce(first_preview,0)),0) FROM cover_state").Scan(&s.Covers.Count, &s.Covers.Bytes)
 	if err == nil {
-		err = c.reads.QueryRowContext(ctx, `SELECT sum(entries),sum(bytes) FROM page_cache_stats
- WHERE name IN ('page_previews','index_previews')`).Scan(&s.Previews.Count, &s.Previews.Bytes)
+		s.Previews.Count, s.Previews.Bytes, err = c.pageStats(ctx, "page_previews")
 	}
 	if err == nil {
 		s.Reading.Count, s.Reading.Bytes, err = c.pageStats(ctx, "reading_images")
@@ -267,7 +281,6 @@ func (c *Covers) clearIDs(ctx context.Context, kind, ids string) error {
 	for _, entry := range []struct{ kind, table string }{
 		{"covers", "cover_state"},
 		{"previews", "page_previews"},
-		{"previews", "index_previews"},
 		{"reading", "reading_images"},
 	} {
 		if kind != "all" && kind != entry.kind {
@@ -294,6 +307,11 @@ func (c *Covers) clearIDs(ctx context.Context, kind, ids string) error {
 		return err
 	}
 	c.epoch.Add(1)
+	if kind == "all" || kind == "previews" {
+		if err := c.refreshPreviewUsage(context.WithoutCancel(ctx)); err != nil {
+			return err
+		}
+	}
 	if kind == "all" || kind == "reading" {
 		c.clearPageMemory()
 	}

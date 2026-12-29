@@ -4,10 +4,11 @@ import LoadingIndicator from './LoadingIndicator.vue'
 import AdminDialog from './AdminDialog.vue'
 import RemovedBooks from './RemovedBooks.vue'
 import ConcurrencyPanel from './ConcurrencyPanel.vue'
+import PreviewStoragePanel from './PreviewStoragePanel.vue'
 import LibraryCover from './LibraryCover.vue'
 import LibrarySchedule from './LibrarySchedule.vue'
 import LibrarySettingsPanel from './LibrarySettingsPanel.vue'
-import {Plus, Folder, Layers, ScanSearch, SlidersHorizontal, Pencil, Check, X, RefreshCw, Clock3} from '@lucide/vue'
+import {Plus, Folder, Layers, ScanSearch, SlidersHorizontal, Pencil, Check, X, RefreshCw, Clock3, HardDrive} from '@lucide/vue'
 import {computed, nextTick, ref, watch} from 'vue'
 import {useRouter} from 'vue-router'
 import {useVolumeImport} from './volumeImport'
@@ -15,7 +16,7 @@ import {user} from './session'
 import {completedScan, libraries, libraryPath, scan, scanning, trackLibraryScan, type LibrarySource, type MaintenanceKind} from './library'
 
 const router = useRouter()
-type SettingsPanel = 'schedule' | 'concurrency' | 'add'
+type SettingsPanel = 'schedule' | 'concurrency' | 'cache' | 'add'
 const expanded = ref<SettingsPanel>()
 const addTrigger = ref<HTMLButtonElement>()
 const scheduleTrigger = ref<HTMLButtonElement>()
@@ -23,7 +24,10 @@ const schedulePanel = ref<InstanceType<typeof LibrarySchedule>>()
 const concurrencyTrigger = ref<HTMLButtonElement>()
 const concurrencyPanel = ref<InstanceType<typeof ConcurrencyPanel>>()
 const concurrencyMounted = ref(false)
-const savingPanel = computed(() => saving.value || schedulePanel.value?.busy || concurrencyPanel.value?.busy)
+const cacheTrigger = ref<HTMLButtonElement>()
+const cachePanel = ref<InstanceType<typeof PreviewStoragePanel>>()
+const cacheMounted = ref(false)
+const savingPanel = computed(() => saving.value || schedulePanel.value?.busy || concurrencyPanel.value?.busy || cachePanel.value?.busy)
 
 function collapsePanel() {
   if (savingPanel.value) return
@@ -33,6 +37,9 @@ function collapsePanel() {
   } else if (expanded.value === 'concurrency') {
     concurrencyMounted.value = false
     concurrencyTrigger.value?.focus({preventScroll:true})
+  } else if (expanded.value === 'cache') {
+    cacheMounted.value = false
+    cacheTrigger.value?.focus({preventScroll:true})
   } else {
     resetAdd()
     addTrigger.value?.focus({preventScroll:true})
@@ -46,11 +53,13 @@ function togglePanel(next: SettingsPanel) {
   if (next === 'schedule' && schedulePanel.value?.loadError) return schedulePanel.value.load()
   // Switching tools hides the other draft; explicitly closing discards it.
   if (next === 'concurrency') concurrencyMounted.value = true
+  if (next === 'cache') cacheMounted.value = true
   expanded.value = next
 }
 
 // Multi-select state for contextual top action bar
 const selectedIds = ref<string[]>([])
+const cacheExpanded = computed(() => expanded.value === 'cache' && !selectedIds.value.length)
 const viewingRemoved = ref(false)
 const selectedLibraries = computed(() =>
   libraries.value.filter(l => selectedIds.value.includes(l.id))
@@ -322,6 +331,10 @@ async function addLibrary() {
             aria-controls="concurrency-panel" :disabled="savingPanel" @click="togglePanel('concurrency')">
             <SlidersHorizontal :size="15" aria-hidden="true"/>并发管理
           </button>
+          <button ref="cacheTrigger" type="button" :aria-expanded="cacheExpanded" aria-controls="cache-panel"
+            :disabled="savingPanel" @click="togglePanel('cache')" @keydown.esc="cacheExpanded && collapsePanel()">
+            <HardDrive :size="15" aria-hidden="true"/>缓存管理
+          </button>
           <ConfirmButton class="primary" confirm="确认扫描" :disabled="scanning" @confirm="scan()">
             <RefreshCw :size="15" aria-hidden="true"/>{{ scanning ? '扫描中…' : '扫描全部' }}
           </ConfirmButton>
@@ -336,6 +349,8 @@ async function addLibrary() {
       <LibrarySchedule id="schedule-panel" ref="schedulePanel" :expanded="expanded === 'schedule' && !selectedIds.length" @dismiss="collapsePanel"/>
       <ConcurrencyPanel v-if="concurrencyMounted" v-show="expanded === 'concurrency' && !selectedIds.length"
         id="concurrency-panel" ref="concurrencyPanel" @dismiss="collapsePanel"/>
+      <PreviewStoragePanel v-if="cacheMounted" v-show="cacheExpanded" :expanded="cacheExpanded"
+        id="cache-panel" ref="cachePanel" @dismiss="collapsePanel"/>
       <LibrarySettingsPanel v-if="expanded === 'add' && !selectedIds.length" id="add-panel" label="添加书库"
         :busy="saving" :saved="false" action="添加并扫描" pending="添加中…" @dismiss="collapsePanel" @save="addLibrary">
         <template #summary>
@@ -712,6 +727,13 @@ button.feature-switch {
   color: var(--text-primary);
 }
 
+@media (max-width: 740px) {
+  .libs-toolbar-actions {display:grid; width:100%; grid-template-columns:repeat(10,minmax(0,1fr)); align-items:stretch; gap:6px}
+  .libs-toolbar-actions button {grid-column:span 3; font-size:13px; padding:10px 2px; gap:4px; min-height:44px}
+  .libs-toolbar-actions .primary {grid-column:span 5}
+  .libs-toolbar-actions .schedule-toggle {grid-column:span 4; flex-direction:column; padding:5px 2px; gap:2px; line-height:1.3}
+  .schedule-toggle .plan {display:block; max-width:100%; overflow:hidden; text-overflow:ellipsis; font-size:12px}
+}
 @media (max-width: 600px) {
   .lib-grid {grid-template-columns:minmax(0,1fr); gap:12px}
   .lib-card {padding:12px 14px 12px 12px}
@@ -719,10 +741,6 @@ button.feature-switch {
   .lib-title-text .feature-switch {margin-top:8px; padding-top:9px}
   .libs-toolbar {gap:4px; margin-bottom:12px}
   .libs-left {min-height:32px}
-  .libs-toolbar-actions {display:grid; width:100%; grid-template-columns:repeat(2,minmax(0,1fr)); align-items:stretch; gap:6px}
-  .schedule-toggle {flex-direction:column; padding:5px 2px; gap:2px; line-height:1.3; font-size:13px}
-  .schedule-toggle .plan {font-size:12px}
-  .libs-toolbar-actions button:not(.schedule-toggle) {font-size:13px; padding:10px 2px; gap:4px; min-height:44px}
 }
 @media (max-width: 340px) {
   .libs-toolbar-actions :deep(svg) {display:none}

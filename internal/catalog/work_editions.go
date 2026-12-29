@@ -9,8 +9,6 @@ import (
 	"slices"
 	"sync/atomic"
 	"time"
-
-	obs "hamango/internal/observability"
 )
 
 // Keep direct evidence, not a global cluster id. Each reader can see a
@@ -387,7 +385,7 @@ func (s *Tags) matchEditions(ctx context.Context, revision uint64, pass *workCac
 	published := false
 	failed.Store(0)
 	defer func() {
-		obs.Event(ctx, "index.work_editions", started, resultErr,
+		read.writes.report(ctx, "index.work_editions", started, resultErr,
 			slog.Uint64("revision", revision), slog.Int("families", len(families)),
 			slog.Int("reused_families", reused), slog.Int("reused_matches", reusedLinks/2),
 			slog.Int64("pairs", total), slog.Int64("pruned_pairs", pruned),

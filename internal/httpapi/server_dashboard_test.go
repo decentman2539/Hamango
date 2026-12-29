@@ -29,6 +29,16 @@ func TestServerDashboard(t *testing.T) {
 				t.Errorf("missing log field %s", field)
 			}
 		}
+		for _, line := range strings.Split(logs.String(), "\n") {
+			if strings.Contains(line, `"msg":"cache.admin"`) {
+				if !strings.Contains(line, `"action":"limit"`) || !strings.Contains(line, `"limit_mib":512`) || !strings.Contains(line, `"request_id":`) {
+					t.Errorf("unexpected preview limit event: %s", line)
+				}
+			}
+		}
+		if strings.Count(logs.String(), `"msg":"cache.admin"`) != 1 {
+			t.Error("expected only the successful limit change to emit a cache event")
+		}
 		if strings.Contains(logs.String(), "private-path") {
 			t.Error("a task error leaked into the log")
 		}
@@ -114,7 +124,14 @@ func TestServerDashboard(t *testing.T) {
 			State  string
 			Issues int
 		}
-		Cache   struct{ FileBytes *int64 }
+		Cache struct {
+			FileBytes      *int64
+			PreviewStorage struct {
+				LimitMiB       *int64
+				State          string
+				AvailableBytes *uint64
+			}
+		}
 		Process struct {
 			Goroutines int
 			Samples    []obs.ProcessSample
@@ -173,6 +190,19 @@ func TestServerDashboard(t *testing.T) {
 	put(limitsPath, keys[1], `{"scan":1,"transcodes":1,"background":1}`, 400)
 	put(limitsPath, keys[1], `{"scan":17,"previews":1,"transcodes":1,"background":1}`, 400)
 	put(limitsPath, keys[1], one+one, 400)
+	put("/api/admin/image-cache", keys[1], `{"limitMiB":512}`, 204)
+	put("/api/admin/image-cache", keys[1], `{"limitMiB":-1}`, 400)
+	if _, err := db.Exec("CREATE TRIGGER fail_limit BEFORE INSERT ON preview_capacity BEGIN SELECT RAISE(ABORT,'private-path'); END"); err != nil {
+		t.Fatal(err)
+	}
+	put("/api/admin/image-cache", keys[1], `{"limitMiB":0}`, 500)
+	w = request(path, keys[1], 200)
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if st := got.Cache.PreviewStorage; st.LimitMiB == nil || *st.LimitMiB != 512 || st.State != "ready" || st.AvailableBytes == nil {
+		t.Fatalf("missing preview capacity in server dashboard: %+v", st)
+	}
 	var config reader.Concurrency
 	if err := json.Unmarshal(request(limitsPath, keys[1], 200).Body.Bytes(), &config); err != nil || config.Threads < 1 || config.Maximum.Background != config.Threads || config.Defaults.Background != (config.Threads+3)/4 || config.Limits != (reader.Limits{Scan: 1, Background: 1, Transcodes: 1, Previews: 1}) {
 		t.Fatal(config, err)
