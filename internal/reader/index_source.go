@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"image"
 	"strings"
 	"time"
 
@@ -15,26 +16,62 @@ import (
 // Use a distinct key only when there are extra pixels to keep.
 const longSource = "long:"
 
+type previewFrame struct {
+	data   []byte
+	pixels image.Image // nil for cached or shared JPEGs
+}
+
+// Keep only the selected opening and, for strips, its replacement. A
+// jacket's cover is cropped, but the search input must be the whole spread.
+func (b *renderBudget) coverThumbnail(ctx context.Context, path string, page int, priority renderPriority, first *[]byte, w *IndexWindow, hooks previewHooks) ([]byte, error) {
+	shared := w != nil && !archive.IsPDF(path)
+	var frame previewFrame
+	opts := thumbnailOptions{firstPreview: first, index: shared}
+	if shared {
+		opts.pixels = &frame.pixels
+	}
+	cover, err := b.thumbnail(ctx, path, page, priority, opts, w, hooks)
+	if !shared || err != nil {
+		return cover, err
+	}
+	full := cover
+	if first != nil && len(*first) > 0 {
+		full = *first
+	}
+	if w.opening == nil {
+		w.opening = make(map[int]previewFrame, 2)
+	}
+	frame.data = full
+	w.opening[page] = frame
+	// Reduce the retained tall working image for the regular cover cache.
+	// An ordinary page or already cropped cover passes through unchanged.
+	return b.fromIndexPreview(ctx, cover, false, priority)
+}
+
 func (w *IndexWindow) Page(ctx context.Context, page int) ([]byte, error) {
 	var data []byte
-	err := w.DecodePage(ctx, page, func(b []byte) error {
+	err := w.DecodePage(ctx, page, func(b []byte, _ image.Image) error {
 		data = b
 		return nil
 	})
 	return data, err
 }
 
-// DecodePage lets a consumer's existing JPEG decode check the full payload
-// before promotion. A corrupt scan can have a valid header and end marker.
-func (w *IndexWindow) DecodePage(ctx context.Context, page int, decode func([]byte) error) error {
+// DecodePage supplies fresh pixels when available. For cached pages, the
+// consumer's JPEG decoder checks the whole payload before promotion.
+func (w *IndexWindow) DecodePage(ctx context.Context, page int, decode func([]byte, image.Image) error) error {
 	key := PageValidator(w.id, w.path, page, w.stamp, ThumbnailVariant)
+	if frame, ok := w.opening[page]; ok {
+		delete(w.opening, page)
+		return w.acceptPage(ctx, key, frame, decode)
+	}
 	c := w.c
 	if key == "" {
-		data, err := w.renderIndexPage(ctx, page, "")
+		frame, err := w.renderIndexPage(ctx, page, "")
 		if err != nil {
 			return err
 		}
-		return decode(data)
+		return decode(frame.data, frame.pixels)
 	}
 	start := time.Now()
 	var data []byte
@@ -62,7 +99,7 @@ func (w *IndexWindow) DecodePage(ctx context.Context, page int, decode func([]by
 		if err == nil && cfg.Height <= 480 && cfg.Height+2 >= 3*cfg.Width && (cfg.Height >= 479 || archive.IsPDF(w.path)) {
 			data = nil
 		} else if err == nil {
-			err = decode(data)
+			err = decode(data, nil)
 			if err != nil {
 				obs.Event(ctx, "cache.preview_read", start, err)
 			}
@@ -75,21 +112,31 @@ func (w *IndexWindow) DecodePage(ctx context.Context, page int, decode func([]by
 		}
 	}
 	if len(data) == 0 {
-		data, err = w.renderIndexPage(ctx, page, longSource+key)
+		frame, err := w.renderIndexPage(ctx, page, longSource+key)
 		if err != nil {
 			return err
 		}
-		cfg, err := indexPreviewConfig(ctx, data)
-		if err != nil {
-			return err
-		}
-		if err := decode(data); err != nil {
-			return err
-		}
-		if cfg.Height > 480 {
-			key = longSource + key
-		}
+		return w.acceptPage(ctx, key, frame, decode)
 	}
+	return w.retainPage(ctx, key, data)
+}
+
+func (w *IndexWindow) acceptPage(ctx context.Context, key string, frame previewFrame, decode func([]byte, image.Image) error) error {
+	data := frame.data
+	cfg, err := indexPreviewConfig(ctx, data)
+	if err != nil {
+		return err
+	}
+	if err := decode(data, frame.pixels); err != nil {
+		return err
+	}
+	if cfg.Height > 480 && key != "" {
+		key = longSource + key
+	}
+	return w.retainPage(ctx, key, data)
+}
+
+func (w *IndexWindow) retainPage(ctx context.Context, key string, data []byte) error {
 	w.batch.add(key, data)
 	if w.batch.ready() {
 		w.FlushPreviews(ctx)
@@ -97,12 +144,13 @@ func (w *IndexWindow) DecodePage(ctx context.Context, page int, decode func([]by
 	return ctx.Err()
 }
 
-func (w *IndexWindow) renderIndexPage(ctx context.Context, page int, key string) ([]byte, error) {
+func (w *IndexWindow) renderIndexPage(ctx context.Context, page int, key string) (previewFrame, error) {
+	var pixels image.Image
 	data, _, err := w.c.budget.runImage(ctx, key, backfill, func(hooks previewHooks) ([]byte, bool, error) {
-		data, err := w.c.budget.thumbnail(ctx, w.path, page, backfill, thumbnailOptions{index: true}, w, hooks)
+		data, err := w.c.budget.thumbnail(ctx, w.path, page, backfill, thumbnailOptions{index: true, pixels: &pixels}, w, hooks)
 		return data, false, err
 	})
-	return data, err
+	return previewFrame{data, pixels}, err
 }
 
 // WarmPage checks the unique key only: a repeated pass must not pull

@@ -43,11 +43,11 @@ func (c *Covers) choice(ctx context.Context, id string) (page int, candidate int
 }
 
 func (c *Covers) Image(ctx context.Context, id, path, version string, total int) ([]byte, error) {
-	return c.cover(ctx, id, path, version, total, false, foreground)
+	return c.cover(ctx, id, path, version, total, false, foreground, nil)
 }
 
 func (c *Covers) BookCard(ctx context.Context, id, path, version string, total int) ([]byte, error) {
-	return c.cover(ctx, id, path, version, total, true, foreground)
+	return c.cover(ctx, id, path, version, total, true, foreground, nil)
 }
 
 const (
@@ -123,7 +123,7 @@ func (c *Covers) cachedCoverPage(ctx context.Context, k coverKey, path string, p
 	return data
 }
 
-func (c *Covers) cover(ctx context.Context, id, path, version string, total int, card bool, priority renderPriority) ([]byte, error) {
+func (c *Covers) cover(ctx context.Context, id, path, version string, total int, card bool, priority renderPriority, window *IndexWindow) ([]byte, error) {
 	epoch := c.epoch.Load()
 	page, candidate, err := c.choice(ctx, id)
 	if err != nil {
@@ -177,7 +177,7 @@ func (c *Covers) cover(ctx context.Context, id, path, version string, total int,
 		image := c.cachedCoverPage(ctx, k, path, page, stamp)
 		if len(image) == 0 || preview != nil && !portraitCover(image) {
 			var err error
-			image, err = c.budget.thumbnail(ctx, path, page, priority, thumbnailOptions{firstPreview: preview}, nil, hooks)
+			image, err = c.budget.coverThumbnail(ctx, path, page, priority, preview, window, hooks)
 			if err != nil {
 				return nil, false, err
 			}
@@ -186,7 +186,7 @@ func (c *Covers) cover(ctx context.Context, id, path, version string, total int,
 		}
 		// A banner cropped like a spread looks portrait. Keep its full preview.
 		if k.page == 1 && total > 1 && (page != 1 || first != nil) && (len(first) > 0 || !portraitCover(image)) {
-			if replacement := c.stripCover(ctx, k, path, total, priority, hooks); replacement != nil {
+			if replacement := c.stripCover(ctx, k, path, total, priority, window, hooks); replacement != nil {
 				if page == 1 && len(first) == 0 {
 					first = image
 				}

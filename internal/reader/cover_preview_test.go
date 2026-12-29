@@ -25,6 +25,85 @@ func coverTestStamp(t *testing.T, path string) string {
 	return stamp
 }
 
+func TestSinglePassCoverAndBody(t *testing.T) {
+	for _, tc := range []struct {
+		name                        string
+		width, height, bodyW, bodyH int
+	}{
+		{"spread", 1280, 960, 320, 240},
+		{"long", 336, 2016, 168, 1008},
+		{"portrait", 640, 960, 320, 480},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := testCovers(t)
+			ctx := context.Background()
+			path, _ := coverBook(t, image.NewGray(image.Rect(0, 0, tc.width, tc.height)))
+			stamp := coverTestStamp(t, path)
+			c.BindCoverSource(func(string, int, int) (string, string, int, int, []int, string) {
+				return path, "v", 2, 1, nil, stamp
+			})
+			window := c.IndexPreviews("book", path, "v", stamp)
+			defer window.Close()
+			window.RetainPreviews()
+			if _, err := window.WarmCover(ctx, 2); err != nil || window.volume == nil {
+				t.Fatal("cover did not use the shared archive", err)
+			}
+			if ready, err := c.WarmCover(ctx, "book", path, "v", 2); err != nil || !ready {
+				t.Fatal("cover not ready", err)
+			}
+			// A successful body pass can now use neither the original member
+			// nor a round trip through either image cache for the opening.
+			window.volume.Pages = nil
+			if _, err := c.cache.Exec("DELETE FROM cover_state"); err != nil {
+				t.Fatal(err)
+			}
+			var body []byte
+			err := window.DecodePage(ctx, 1, func(data []byte, pixels image.Image) error {
+				if pixels == nil || pixels.Bounds().Dx() != tc.bodyW || pixels.Bounds().Dy() != tc.bodyH {
+					t.Fatal("lost whole-page pixels before extraction")
+				}
+				body = data
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := jpeg.DecodeConfig(bytes.NewReader(body))
+			if err != nil || cfg.Width != tc.bodyW || cfg.Height != tc.bodyH {
+				t.Fatal(cfg, err)
+			}
+			if n, _, err := window.FlushPreviews(ctx); err != nil || n != 1 {
+				t.Fatal(n, err)
+			}
+		})
+	}
+}
+
+func TestSinglePassStripReplacement(t *testing.T) {
+	ctx := context.Background()
+	c := testCovers(t)
+	path := stripBook(t, 600, 150, 600)
+	window := c.IndexPreviews("book", path, "v", coverTestStamp(t, path))
+	defer window.Close()
+	if _, err := window.Page(ctx, 3); err != nil {
+		t.Fatal(err)
+	}
+	// The archive handle is still valid but a second directory open must fail.
+	if err := os.Rename(path, path+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	k := coverKey{id: "book", page: 1}
+	data := c.stripCover(ctx, k, path, 3, backfill, window, previewHooks{})
+	if !portraitCover(data) {
+		t.Fatal("strip detection reopened the archive")
+	}
+	window.volume.Pages = nil
+	body, err := window.Page(ctx, 2)
+	if err != nil || !bytes.Equal(body, data) {
+		t.Fatal("replacement read twice", err)
+	}
+}
+
 func TestCoverUsesCachedPage(t *testing.T) {
 	for _, tc := range []struct {
 		name               string

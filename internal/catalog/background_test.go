@@ -9,6 +9,7 @@ import (
 	"image/jpeg"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -28,11 +29,20 @@ func TestFirstIncrementalIncludesCheckpoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	setImageLibrary(t, lib, lib.primaryID, true)
+	var reads atomic.Int32
+	startImageSearch(t, lib, t.TempDir(), testWorkPages(func(context.Context, Book, int) ([]byte, error) {
+		reads.Add(1)
+		return workImage(4, 6, false), nil
+	}))
 	fixture(t, root, "01.cbz")
 	fixture(t, root, "02.cbz")
 	report, err := lib.ScanLibraryWithProgress("", false, func(scan.Progress) {})
 	if err != nil || report.Books != 2 || len(report.ImageIDs) != 2 || report.ImageIDs[0] == report.ImageIDs[1] {
 		t.Fatal("lost first-scan pages", report, err)
+	}
+	awaitIndex(t, func() bool { return lib.ImageSearchStatus(func(string) bool { return true }).Indexed == 2 })
+	if reads.Load() != 2 {
+		t.Fatal("duplicate page reads across checkpoints", reads.Load())
 	}
 }
 
@@ -186,6 +196,68 @@ func TestScanIncludesPages(t *testing.T) {
 	}
 }
 
+func TestPageReservationReleased(t *testing.T) {
+	for _, reason := range []string{"remove", "disable", "stop", "failed scan"} {
+		t.Run(reason, func(t *testing.T) {
+			_, lib, root, id, _ := recommendationFixture(t)
+			setImageLibrary(t, lib, lib.primaryID, true)
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			if reason == "failed scan" {
+				jobs, err := scan.NewJobs(lib.db, lib.db, lib.ScanLibraryWithProgress)
+				if err != nil {
+					t.Fatal(err)
+				}
+				lib.ConfigureImageSearch(t.TempDir(), jobs)
+				workFixture(t, root, "added.cbz")
+				_, err = jobs.StartChanges(scan.Scope{LibraryID: lib.primaryID}, true, func(update func(scan.Progress)) (scan.Report, error) {
+					r, err := lib.ScanChanges(lib.primaryID, update, []string{"added.cbz"})
+					if err != nil || len(r.ImageIDs) != 1 {
+						t.Error(r, err)
+						return r, os.ErrInvalid
+					}
+					id = r.ImageIDs[0]
+					return r, os.ErrInvalid
+				})
+				if err != nil {
+					t.Fatal(err)
+				}
+				jobs.Wait()
+			} else {
+				lib.ConfigureImageSearch(t.TempDir(), nil)
+				lib.mu.Lock()
+				wait := lib.pageWait(id)
+				lib.mu.Unlock()
+				if wait == nil {
+					t.Fatal("missing planned page pass")
+				}
+				switch reason {
+				case "remove":
+					if err := lib.RemoveBook(ctx, id); err != nil {
+						t.Fatal(err)
+					}
+				case "disable":
+					setImageLibrary(t, lib, lib.primaryID, false)
+				case "stop":
+					stop, cancel := context.WithCancel(ctx)
+					cancel()
+					lib.RunImageSearch(stop, nil)
+				}
+				select {
+				case <-wait:
+				default:
+					t.Fatal("background consumer still blocked")
+				}
+			}
+			release, err := lib.AcquireBackgroundBook(ctx, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			release()
+		})
+	}
+}
+
 func TestBackgroundWaitCancellation(t *testing.T) {
 	var lib Library
 	hold, err := lib.AcquireBackgroundBook(context.Background(), "a")
@@ -281,9 +353,38 @@ func TestMatchBeforeIndex(t *testing.T) {
 		if enabled {
 			setImageLibrary(t, lib, lib.primaryID, true)
 		}
-		ctx := context.Background()
-		if err := s.matchWorks(ctx, lib, preview, &workCache{}); err != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		var samples atomic.Int32
+		done := make(chan error, 1)
+		go func() {
+			done <- s.matchWorks(ctx, lib, func(b Book, stamp string) WorkPreviews {
+				samples.Add(1)
+				return preview(b, stamp)
+			}, &workCache{})
+		}()
+		if enabled {
+			select {
+			case err := <-done:
+				t.Fatal("matcher read ahead of the page pass", err)
+			case <-time.After(40 * time.Millisecond):
+			}
+			<-lib.imageSearch.wake
+			lib.buildImageIndex(ctx, preview)
+		}
+		if err := <-done; err != nil {
 			t.Fatal(err)
+		}
+		if (samples.Load() == 0) != enabled {
+			t.Fatal("unexpected independent sampling", enabled, samples.Load())
+		}
+		if enabled {
+			for _, b := range lib.List() {
+				ready, err := c.WarmCover(ctx, b.ID, b.Path, b.FileVersion(), b.Pages)
+				if !ready || err != nil {
+					t.Fatal("page pass did not produce a ready cover", err)
+				}
+			}
 		}
 		stats, err := c.CacheStats(ctx)
 		if err != nil || (enabled && stats.Previews.Count != 8) || (!enabled && stats.Previews.Count != 0) {
@@ -301,10 +402,18 @@ func BenchmarkMatchedImport(b *testing.B) {
 		<-lib.imageSearch.wake
 		ctx := context.Background()
 		b.StartTimer()
-		if err := s.matchWorks(ctx, lib, preview, &workCache{}); err != nil {
+		matched := make(chan error, 1)
+		go func() { matched <- s.matchWorks(ctx, lib, preview, &workCache{}) }()
+		warmed := make(chan struct{})
+		go func() {
+			defer close(warmed)
+			c.WarmBatch(ctx, <-lib.FileChanges(), lib.AcquireBackgroundBook)
+		}()
+		lib.buildImageIndex(ctx, preview)
+		if err := <-matched; err != nil {
 			b.Fatal(err)
 		}
-		lib.buildImageIndex(ctx, preview)
+		<-warmed
 		b.StopTimer()
 		stats, err := c.CacheStats(ctx)
 		if err != nil || stats.Previews.Count != 288 || lib.ImageSearchStatus(func(string) bool { return true }).Indexed != 24 {

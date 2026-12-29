@@ -61,6 +61,22 @@ func TestCropSearch(t *testing.T) {
 	}
 }
 
+func TestCropFromRenderedPixels(t *testing.T) {
+	page := panels(11)
+	q := NewQuery(page.SubImage(image.Rect(93, 372, 487, 718)))
+	for _, img := range []draw.Image{image.NewNRGBA(image.Rect(0, 0, 400, 500)), image.NewRGBA(image.Rect(0, 0, 400, 500))} {
+		rect := image.Rect(4, 7, 324, 467)
+		draw.Draw(img, rect, imaging.Resize(page, 320, 0, imaging.Box), image.Point{}, draw.Src)
+		crop := img.(interface {
+			SubImage(image.Rectangle) image.Image
+		}).SubImage(rect)
+		data, plane := ExtractPixels(crop)
+		if q.Score(data) == 0 || !q.Candidate(Coarse(data)) || plane.Bounds() != rect {
+			t.Fatalf("missed crop from %T", img)
+		}
+	}
+}
+
 func TestSearchTallPagePanel(t *testing.T) {
 	im := image.NewGray(image.Rect(0, 0, 168, 1800))
 	for i := range 8 {

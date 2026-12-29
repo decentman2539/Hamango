@@ -20,6 +20,15 @@ func needsFirstPreview(selected, physical int, version string) bool {
 
 // WarmCover checks just one manifest row. Startup uses WarmBatch instead.
 func (c *Covers) WarmCover(ctx context.Context, id, path, version string, total int) (bool, error) {
+	return c.warmCover(ctx, id, path, version, total, nil)
+}
+
+// WarmCover shares the lazy archive and uncropped opening with the body pass.
+func (w *IndexWindow) WarmCover(ctx context.Context, total int) (bool, error) {
+	return w.c.warmCover(ctx, w.id, w.path, w.version, total, w)
+}
+
+func (c *Covers) warmCover(ctx context.Context, id, path, version string, total int, window *IndexWindow) (bool, error) {
 	epoch := c.epoch.Load()
 	page, candidate, err := c.choice(ctx, id)
 	if err != nil || candidate != 0 {
@@ -43,7 +52,7 @@ func (c *Covers) WarmCover(ctx context.Context, id, path, version string, total 
 	}
 	ctx = WithCacheBook(ctx, id)
 	if !card {
-		if _, err := c.cover(ctx, id, path, version, total, true, backfill); err != nil {
+		if _, err := c.cover(ctx, id, path, version, total, true, backfill, window); err != nil {
 			return false, err
 		}
 	}
@@ -54,7 +63,7 @@ func (c *Covers) WarmCover(ctx context.Context, id, path, version string, total 
 		}
 		_, err = c.budget.run(ctx, "", backfill, func() ([]byte, error) {
 			var first []byte
-			if _, err := c.budget.renderThumbnail(ctx, path, 1, backfill, &first); err != nil {
+			if _, err := c.budget.coverThumbnail(ctx, path, 1, backfill, &first, window, previewHooks{}); err != nil {
 				return nil, err
 			}
 			return nil, c.publish(ctx, key, backfill, coverFirst, first, nil)

@@ -30,12 +30,21 @@ type PageSize struct {
 
 // PageSizes returns displayed dimensions in reading order.
 func PageSizes(ctx context.Context, path string, count int) ([]PageSize, error) {
-	return pageSizes(ctx, path, count, nil, false)
+	return pageSizes(ctx, path, count, nil, false, nil)
 }
 
 // SamplePageSizes reads only the requested headers (ascending, one-based).
 // Never publish a partial result as the full spread/scroll layout.
 func SamplePageSizes(ctx context.Context, path string, count int, pages []int, background bool) ([]PageSize, error) {
+	return samplePageSizes(ctx, path, count, pages, background, nil)
+}
+
+// SamplePageSizes borrows an open volume without reopening its directory.
+func (v *Volume) SamplePageSizes(ctx context.Context, path string, count int, pages []int) ([]PageSize, error) {
+	return samplePageSizes(ctx, path, count, pages, true, v)
+}
+
+func samplePageSizes(ctx context.Context, path string, count int, pages []int, background bool, volume *Volume) ([]PageSize, error) {
 	if len(pages) == 0 {
 		return nil, nil
 	}
@@ -46,28 +55,29 @@ func SamplePageSizes(ctx context.Context, path string, count int, pages []int, b
 		}
 		selected[i] = page - 1
 	}
-	return pageSizes(ctx, path, count, selected, background)
+	return pageSizes(ctx, path, count, selected, background, volume)
 }
 
-func pageSizes(ctx context.Context, path string, count int, selected []int, background bool) ([]PageSize, error) {
+func pageSizes(ctx context.Context, path string, count int, selected []int, background bool, volume *Volume) ([]PageSize, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if IsPDF(path) {
 		return pdfPageSizes(ctx, path, count, selected)
 	}
-	var volume *Volume
-	var err error
-	if background {
-		// Warming covers must not evict an active book's directory.
-		volume, err = Open(path)
-	} else {
-		volume, err = OpenForReading(ctx, path)
+	if volume == nil {
+		var err error
+		if background {
+			// Warming covers must not evict an active book's directory.
+			volume, err = Open(path)
+		} else {
+			volume, err = OpenForReading(ctx, path)
+		}
+		if err != nil {
+			return nil, err
+		}
+		defer volume.Close()
 	}
-	if err != nil {
-		return nil, err
-	}
-	defer volume.Close()
 	if len(volume.Pages) != count {
 		return nil, errors.New("page count changed")
 	}

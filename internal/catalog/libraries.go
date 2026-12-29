@@ -48,14 +48,14 @@ func openPrimaryLibrary(db *sql.DB, root string) (string, error) {
 	if _, err := db.Exec(librarySchema); err != nil {
 		return "", fmt.Errorf("初始化书库失败，旧库需先运行 scripts/migrate_library_ids.py: %w", err)
 	}
-	var hasAutoCollections, hasHours, hasSchedule, hasImageSearch bool
-	if err := db.QueryRow(`SELECT max(name='auto_collections'),max(name='scan_hours'),max(name='scan_schedule'),max(name='image_search')
- FROM pragma_table_info('library_roots')`).Scan(&hasAutoCollections, &hasHours, &hasSchedule, &hasImageSearch); err != nil {
+	var hasAutoCollections, hasHours, hasSchedule, hasLegacySearch, hasImageSearch bool
+	if err := db.QueryRow(`SELECT max(name='auto_collections'),max(name='scan_hours'),max(name='scan_schedule'),max(name='image_search'),max(name='image_search_opt_in')
+ FROM pragma_table_info('library_roots')`).Scan(&hasAutoCollections, &hasHours, &hasSchedule, &hasLegacySearch, &hasImageSearch); err != nil {
 		return "", err
 	}
 	// The initial global schedule is independent of all old per-library plans.
 	// Reopening a catalog must preserve an explicit global opt-out.
-	if hasHours || hasSchedule || !hasAutoCollections || !hasImageSearch {
+	if hasHours || hasSchedule || !hasAutoCollections || hasLegacySearch || !hasImageSearch {
 		tx, err := db.Begin()
 		if err != nil {
 			return "", err
@@ -76,26 +76,16 @@ func openPrimaryLibrary(db *sql.DB, root string) (string, error) {
 				return "", err
 			}
 		}
+		// Neither the old global marker nor the inherited preview flags
+		// represent an explicit choice under the per-library policy.
+		if hasLegacySearch {
+			if _, err := tx.Exec("ALTER TABLE library_roots DROP COLUMN image_search"); err != nil {
+				return "", err
+			}
+		}
 		if !hasImageSearch {
-			// The schema change and the legacy opt-in are committed together.
-			// Never consult the marker again, even if all libraries opt out.
-			if _, err := tx.Exec("ALTER TABLE library_roots ADD COLUMN image_search INTEGER NOT NULL DEFAULT 0 CHECK(image_search IN (0,1))"); err != nil {
+			if _, err := tx.Exec("ALTER TABLE library_roots ADD COLUMN image_search_opt_in INTEGER NOT NULL DEFAULT 0 CHECK(image_search_opt_in IN (0,1))"); err != nil {
 				return "", err
-			}
-			var path string
-			if err := tx.QueryRow("SELECT file FROM pragma_database_list WHERE name='main'").Scan(&path); err != nil {
-				return "", err
-			}
-			if path != "" {
-				info, err := os.Lstat(filepath.Join(path+".search", "enabled"))
-				if err != nil && !os.IsNotExist(err) {
-					return "", err
-				}
-				if err == nil && info.Mode().IsRegular() {
-					if _, err := tx.Exec("UPDATE library_roots SET image_search=1"); err != nil {
-						return "", err
-					}
-				}
 			}
 		}
 		if err := tx.Commit(); err != nil {
@@ -129,7 +119,7 @@ type Source struct {
 	ImageSearch     bool   `json:"imageSearch"`
 }
 
-const sourceColumns = "id,name,path,is_primary,auto_collections,image_search"
+const sourceColumns = "id,name,path,is_primary,auto_collections,image_search_opt_in"
 
 func readSource(row interface{ Scan(...any) error }) (Source, error) {
 	var s Source
@@ -275,20 +265,20 @@ func (lib *Library) UpdateLibrary(id string, patch LibraryPatch) (Source, error)
 	// Serialize changes to the source list and its published eligibility.
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
-	source, err := readSource(lib.db.QueryRow(`UPDATE library_roots SET name=coalesce(?,name), auto_collections=coalesce(?,auto_collections),image_search=coalesce(?,image_search)
+	source, err := readSource(lib.db.QueryRow(`UPDATE library_roots SET name=coalesce(?,name), auto_collections=coalesce(?,auto_collections),image_search_opt_in=coalesce(?,image_search_opt_in)
         WHERE id=? RETURNING `+sourceColumns, patch.Name, patch.AutoCollections, patch.ImageSearch, id))
 	var constraint sqlite3.Error
 	if errors.As(err, &constraint) && constraint.ExtendedCode == sqlite3.ErrConstraintUnique {
 		return Source{}, ErrDuplicateLibraryName
 	}
-	if err == nil && (patch.AutoCollections != nil || patch.ImageSearch != nil) {
+	if err == nil {
 		lib.mu.Lock()
 		wasEnabled := !lib.excludedFromWorks[id]
 		if wasEnabled != source.AutoCollections {
 			lib.setWorkParticipation(source)
 			lib.booksChanged("")
 		}
-		start := lib.imageSearch.setLibrary(id, source.ImageSearch) && source.ImageSearch
+		start := lib.imageSearch.setLibrary(source) && source.ImageSearch
 		lib.mu.Unlock()
 		if start {
 			lib.startImageScan(source)

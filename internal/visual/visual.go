@@ -37,20 +37,48 @@ func Extract(preview []byte) ([]byte, image.Image, error) {
 	return grid(img), img, nil
 }
 
+// ExtractPixels shares one luminance plane between both feature consumers.
+// Fresh thumbnails need no round trip through the lossy JPEG cache.
+func ExtractPixels(img image.Image) ([]byte, image.Image) {
+	plane, pitch := Luminance(img)
+	gray := &image.Gray{Pix: plane, Stride: pitch, Rect: img.Bounds()}
+	return grid(gray), gray
+}
+
 // Luminance returns a read-only plane starting at img.Bounds().Min and
 // its row stride. Gray and YCbCr subimages already offset their slices.
 func Luminance(img image.Image) ([]byte, int) {
 	switch im := img.(type) {
+	case *image.RGBA:
+		return rgbPlane(im.Pix, im.Stride, im.Bounds())
+	case *image.NRGBA:
+		if im.Opaque() {
+			return rgbPlane(im.Pix, im.Stride, im.Bounds())
+		}
 	case *image.Gray:
 		return im.Pix, im.Stride
 	case *image.YCbCr:
 		return im.Y, im.YStride
-	default:
-		b := img.Bounds()
-		g := image.NewGray(b)
-		draw.Draw(g, b, img, b.Min, draw.Src)
-		return g.Pix, g.Stride
 	}
+	b := img.Bounds()
+	g := image.NewGray(b)
+	draw.Draw(g, b, img, b.Min, draw.Src)
+	return g.Pix, g.Stride
+}
+
+// Same Y coefficients as color.RGBToYCbCr, without per-pixel interface calls.
+func rgbPlane(src []byte, pitch int, rect image.Rectangle) ([]byte, int) {
+	w, h := rect.Dx(), rect.Dy()
+	dst := make([]byte, w*h)
+	for y := range h {
+		row := src[y*pitch : y*pitch+w*4]
+		out := dst[y*w : y*w+w]
+		for i := range out {
+			p := row[i*4 : i*4+3]
+			out[i] = byte((19595*int(p[0]) + 38470*int(p[1]) + 7471*int(p[2]) + 32768) >> 16)
+		}
+	}
+	return dst, w
 }
 
 // grid encodes a regular grid of half-overlapping tiles. Position

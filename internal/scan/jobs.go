@@ -115,7 +115,8 @@ type refreshFunc func(libraryID string, retryFailed bool, update func(Progress),
 type Jobs struct {
 	// Bound before serving. The catalog owns the page queue, not the directory slot.
 	QueuePages      func(PageTask) bool
-	waiting         sync.Map // Job ID to pending phase; readable with a DB cursor open.
+	DiscardPages    func([]string) // Unblock consumers of already published checkpoints on failure.
+	waiting         sync.Map       // Job ID to pending phase; readable with a DB cursor open.
 	fullQueue       []queuedScan
 	live            atomic.Pointer[liveProgress]
 	image           atomic.Pointer[imageProgress]
@@ -379,6 +380,9 @@ func (j *Jobs) run(id int64, scope Scope, retryFailed bool, directories []string
 	}()
 	if err == nil && j.queuePages(PageTask{ID: id, Started: started, Scope: scope, Report: report, Retry: j.retryRequested}) {
 		return
+	}
+	if len(report.ImageIDs) > 0 && j.DiscardPages != nil {
+		j.DiscardPages(report.ImageIDs)
 	}
 	state, encoded := scanResult(report, err)
 	reportJob(id, scope, started, state, report, err)

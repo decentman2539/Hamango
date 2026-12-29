@@ -51,17 +51,23 @@ func isStrip(sizes []archive.PageSize) bool {
 
 // InspectStrip is advisory. A failed probe must not block ordinary reading.
 func InspectStrip(ctx context.Context, path string, total int, pages []int) bool {
-	strip, _ := inspectStrip(ctx, path, total, pages, foreground)
+	strip, _ := inspectStrip(ctx, path, total, pages, foreground, nil)
 	return strip
 }
 
-func inspectStrip(ctx context.Context, path string, total int, pages []int, priority renderPriority) (bool, []archive.PageSize) {
+func inspectStrip(ctx context.Context, path string, total int, pages []int, priority renderPriority, window *IndexWindow) (bool, []archive.PageSize) {
 	start := time.Now()
 	pages = pages[:min(len(pages), StripSample)]
 	if len(pages) > stripOpening+stripBody {
 		pages = append(pages[:stripOpening:stripOpening], pages[len(pages)-stripBody:]...)
 	}
-	sizes, err := archive.SamplePageSizes(ctx, path, total, pages, priority == backfill)
+	var sizes []archive.PageSize
+	var err error
+	if window != nil && window.volume != nil {
+		sizes, err = window.volume.SamplePageSizes(ctx, path, total, pages)
+	} else {
+		sizes, err = archive.SamplePageSizes(ctx, path, total, pages, priority == backfill)
+	}
 	strip := isStrip(sizes)
 	obs.Measure(ctx, "reader.strip", start, err, slog.Int("items", len(pages)), slog.Bool("strip", strip))
 	return strip, sizes
@@ -76,12 +82,12 @@ func portraitCover(data []byte) bool {
 	return err == nil && portrait(float64(cfg.Width), float64(cfg.Height))
 }
 
-func (c *Covers) stripCover(ctx context.Context, k coverKey, path string, total int, priority renderPriority, hooks previewHooks) []byte {
+func (c *Covers) stripCover(ctx context.Context, k coverKey, path string, total int, priority renderPriority, window *IndexWindow, hooks previewHooks) []byte {
 	_, pages, stamp := c.coverPages(k, path, total, StripSample)
 	if len(pages) < 2 {
 		return nil
 	}
-	strip, sizes := inspectStrip(ctx, path, total, pages, priority)
+	strip, sizes := inspectStrip(ctx, path, total, pages, priority, window)
 	if !strip {
 		return nil
 	}
@@ -92,7 +98,7 @@ func (c *Covers) stripCover(ctx context.Context, k coverKey, path string, total 
 		data := c.cachedCoverPage(ctx, k, path, pages[i], stamp)
 		if len(data) == 0 || !portraitCover(data) {
 			var err error
-			data, err = c.budget.thumbnail(ctx, path, pages[i], priority, thumbnailOptions{}, nil, hooks)
+			data, err = c.budget.coverThumbnail(ctx, path, pages[i], priority, nil, window, hooks)
 			if err != nil || !portraitCover(data) {
 				continue
 			}

@@ -17,7 +17,7 @@ type indexPreview struct {
 	data    []byte
 }
 
-// Retention is opt-in for the search pass and samples ahead of that pass.
+// Retention is opt-in for the shared body pass and explicit preview warming.
 // Foreground page comparison reads the same cache without filling it.
 type indexPreviewBatch struct {
 	epoch     uint64

@@ -21,12 +21,12 @@ import (
 type samplePages func(context.Context, int) ([]byte, error)
 
 func (p samplePages) Page(ctx context.Context, n int) ([]byte, error) { return p(ctx, n) }
-func (p samplePages) DecodePage(ctx context.Context, n int, decode func([]byte) error) error {
+func (p samplePages) DecodePage(ctx context.Context, n int, decode func([]byte, image.Image) error) error {
 	data, err := p(ctx, n)
 	if err != nil {
 		return err
 	}
-	return decode(data)
+	return decode(data, nil)
 }
 func (p samplePages) Close() {}
 func testWorkPages(preview func(context.Context, Book, int) ([]byte, error)) workPreview {

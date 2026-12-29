@@ -118,11 +118,13 @@ func TestImageSearchAPI(t *testing.T) {
 	check := func(body []byte, total int, enabled, search bool) {
 		t.Helper()
 		var state struct {
-			Total   int
-			Enabled bool
-			Matches []json.RawMessage
+			Total     int
+			Enabled   bool
+			Libraries []string
+			Matches   []json.RawMessage
 		}
 		if err := json.Unmarshal(body, &state); err != nil || state.Total != total || state.Enabled != enabled ||
+			state.Libraries == nil || !enabled && len(state.Libraries) != 0 || enabled && (len(state.Libraries) != 1 || state.Libraries[0] != "我的书库") ||
 			(state.Matches != nil) != search || len(state.Matches) != 0 {
 			t.Fatalf("unexpected status or matches: %s", body)
 		}
@@ -201,6 +203,7 @@ func TestImageSearchAPI(t *testing.T) {
 	change(key.Secret, true, 403)
 	change(admin, true, 200)
 	check(request("/index", "admin", "", nil, 200), 1, true, false)
+	check(request("", "admin", "image/jpeg", pic.Bytes(), 200), 1, true, true)
 	check(request("/status", "reader", "", nil, 200), 0, false, false)
 	change(admin, false, 200)
 	check(request("/status", "admin", "", nil, 200), 0, false, false)

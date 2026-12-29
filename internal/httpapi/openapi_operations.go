@@ -112,8 +112,8 @@ func describeCatalog(paths *apiPaths) {
 }
 
 func describeImageSearch(g apiGroup) {
-	const status = "enabled 表示当前账号至少可读一个开启以图搜漫的书库。统计和搜索仅含这些库的在线正文卷册，排除 EPUB。total 为总卷数，indexed 为可搜卷数，failed 为有页面失败的卷数；部分成功的卷同时计入两项。building 表示仍在建立或修复索引。"
-	state := object{"enabled": true, "building": true, "indexed": 6, "total": 10, "failed": 0}
+	const status = "enabled 表示当前账号至少可读一个开启以图搜漫的书库。libraries 是这些书库按名称排序的名称数组，无可搜书库时为空数组。统计和搜索仅含这些库的在线正文卷册，排除 EPUB。total 为总卷数，indexed 为可搜卷数，failed 为有页面失败的卷数；部分成功的卷同时计入两项。building 表示仍在建立或修复索引。"
+	state := object{"enabled": true, "libraries": []string{"漫画"}, "building": true, "indexed": 6, "total": 10, "failed": 0}
 	g.add("GET image-search/status", member, "查询以图搜漫进度", "", nil, 200, status).example(state)
 	retry := g.add("POST image-search/index", adminOnly, "重试搜图索引失败页", "", nil, 200, "空请求，不传参数、Content-Type 或请求体。只重试已开启书库的失败项，不会开启任何书库。开启请用 PATCH /api/libraries/{id} 设置 imageSearch。返回当前状态。"+status)
 	retry.example(state)
@@ -122,7 +122,7 @@ func describeImageSearch(g apiGroup) {
 	search := g.add("POST image-search", member, "以图搜漫：用整页或局部截图查找漫画", "", upload("image/png"), 200, "请求体为单张 PNG、JPEG 或 WebP 的原始字节，Content-Type 与图片格式一致。只查已有索引的正文页，跳过广告。matches 按匹配程度排序，至多 12 卷，每卷只返回最佳命中，page 是从 1 开始的原文件页码。未启用或无命中时返回空数组。搜索不保存截图或修改阅读进度。"+status)
 	types := search["requestBody"].(object)["content"].(object)
 	types["image/jpeg"], types["image/webp"] = types["image/png"], types["image/png"]
-	search.example(object{"enabled": true, "building": false, "indexed": 10, "total": 10, "failed": 0, "matches": []object{{"id": "BOOK_ID", "title": "星海 01", "series": "星海", "page": 12}}})
+	search.example(object{"enabled": true, "libraries": []string{"漫画"}, "building": false, "indexed": 10, "total": 10, "failed": 0, "matches": []object{{"id": "BOOK_ID", "title": "星海 01", "series": "星海", "page": 12}}})
 	errors := search["responses"].(object)
 	errors["400"] = object{"description": "图片损坏或无法解码"}
 	errors["403"] = object{"description": "跨站请求或搜索期间书库权限已变化"}

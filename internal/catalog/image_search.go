@@ -20,11 +20,12 @@ import (
 var ErrImageSearchUnavailable = errors.New("图片搜索索引不可用")
 
 type ImageSearchStatus struct {
-	Enabled  bool `json:"enabled"`
-	Building bool `json:"building"`
-	Indexed  int  `json:"indexed"`
-	Total    int  `json:"total"`
-	Failed   int  `json:"failed"`
+	Libraries []string `json:"libraries"`
+	Enabled   bool     `json:"enabled"`
+	Building  bool     `json:"building"`
+	Indexed   int      `json:"indexed"`
+	Total     int      `json:"total"`
+	Failed    int      `json:"failed"`
 }
 
 type ImageSearchResult struct {
@@ -44,7 +45,7 @@ type ImageSearchMatch struct {
 type imageSearchIndex struct {
 	dir       string
 	jobs      *scan.Jobs
-	libraries map[string]imageLibrary
+	libraries map[string]*imageLibrary
 	revision  uint64
 	wake      chan struct{}
 	pending   []scan.PageTask // Guarded by Library.mu, one writer drains in scan order.
@@ -56,9 +57,55 @@ type imageSearchIndex struct {
 	printError sync.Once
 }
 
-// A non-nil map is an enabled library. The single index/preview writer
+// A non-nil entry is an enabled library. The single index/preview writer
 // owns at most one in-flight context per book, guarded by Library.mu.
-type imageLibrary map[string]context.CancelFunc
+type imageLibrary struct {
+	name    string
+	active  map[string]context.CancelFunc
+	planned map[string]chan struct{} // Only allocate a channel for an actual waiter.
+}
+
+// Reserve the source pages before waking cover and collection consumers.
+// Joining a planned pass does not take an archive, render slot or DB cursor.
+func (idx *imageSearchIndex) plan(b *Book) {
+	library := idx.libraries[b.LibraryID]
+	if library == nil || !searchableImageBook(b) {
+		return
+	}
+	if _, exists := library.planned[b.ID]; !exists {
+		library.planned[b.ID] = nil
+	}
+}
+
+func (library *imageLibrary) ready(id string) {
+	if wait := library.planned[id]; wait != nil {
+		close(wait)
+	}
+	delete(library.planned, id)
+}
+
+func (library *imageLibrary) releaseAll() {
+	for id := range library.planned {
+		library.ready(id)
+	}
+}
+
+func (lib *Library) pageWait(id string) chan struct{} {
+	i, ok := lib.byID[id]
+	if !ok {
+		return nil
+	}
+	library := lib.imageSearch.libraries[lib.books[i].LibraryID]
+	if library == nil {
+		return nil
+	}
+	wait, planned := library.planned[id]
+	if planned && wait == nil {
+		wait = make(chan struct{})
+		library.planned[id] = wait
+	}
+	return wait
+}
 
 type imageEntry struct {
 	id, version, name      string
@@ -87,6 +134,17 @@ func (lib *Library) ConfigureImageSearch(dir string, jobs *scan.Jobs) {
 	idx := &lib.imageSearch
 	*idx = imageSearchIndex{dir: dir, jobs: jobs, libraries: idx.libraries, wake: make(chan struct{}, 1), warm: make(chan []string, 1)}
 	if jobs != nil {
+		jobs.DiscardPages = func(ids []string) {
+			lib.mu.Lock()
+			defer lib.mu.Unlock()
+			for _, id := range ids {
+				if i, ok := lib.byID[id]; ok {
+					if l := idx.libraries[lib.books[i].LibraryID]; l != nil {
+						l.ready(id)
+					}
+				}
+			}
+		}
 		jobs.QueuePages = func(task scan.PageTask) bool {
 			lib.mu.Lock()
 			defer lib.mu.Unlock()
@@ -99,23 +157,29 @@ func (lib *Library) ConfigureImageSearch(dir string, jobs *scan.Jobs) {
 
 // Called under Library.mu or before publication. Cancel in-flight page reads
 // only for the library being disabled, including manual preview backfills.
-func (idx *imageSearchIndex) setLibrary(id string, enabled bool) bool {
+func (idx *imageSearchIndex) setLibrary(source Source) bool {
+	id, enabled := source.ID, source.ImageSearch
 	current, ok := idx.libraries[id]
 	if ok == enabled {
+		if ok && current.name != source.Name {
+			current.name = source.Name
+			idx.revision++
+		}
 		return false
 	}
 	idx.revision++
 	if !enabled {
 		delete(idx.libraries, id)
-		for _, cancel := range current {
+		for _, cancel := range current.active {
 			cancel()
 		}
+		current.releaseAll()
 		return true
 	}
 	if idx.libraries == nil {
-		idx.libraries = make(map[string]imageLibrary)
+		idx.libraries = make(map[string]*imageLibrary)
 	}
-	idx.libraries[id] = make(imageLibrary)
+	idx.libraries[id] = &imageLibrary{name: source.Name, active: make(map[string]context.CancelFunc), planned: make(map[string]chan struct{})}
 	return true
 }
 
@@ -149,6 +213,14 @@ func (lib *Library) queueImagePages(task scan.PageTask) bool {
 	}
 	if task.Full() {
 		task.Report.ImageIDs = nil
+		for i := range lib.books {
+			b := &lib.books[i]
+			if scope.LibraryID == "" || scope.LibraryID == b.LibraryID {
+				if _, ok := idx.entries[b.ID]; !ok {
+					idx.plan(b)
+				}
+			}
+		}
 	} else {
 		if task.Retry && scope.Kind == scan.Scan {
 			for id, e := range idx.entries {
@@ -163,6 +235,11 @@ func (lib *Library) queueImagePages(task scan.PageTask) bool {
 		}
 		if len(task.Report.ImageIDs) == 0 {
 			return false
+		}
+		for _, id := range task.Report.ImageIDs {
+			if i, ok := lib.byID[id]; ok {
+				idx.plan(&lib.books[i])
+			}
 		}
 	}
 	if task.Started.IsZero() {
@@ -187,34 +264,24 @@ func (lib *Library) imageBook(id string) (Book, bool) {
 	return b, ok && lib.imageSearch.libraries[b.LibraryID] != nil && searchableImageBook(&b)
 }
 
-// A sample taken ahead of the page scan can supply the same source JPEG.
-// Never refill a cleared cache for a volume with an existing index.
-func (lib *Library) needsImagePages(b Book) bool {
-	lib.mu.RLock()
-	defer lib.mu.RUnlock()
-	idx := &lib.imageSearch
-	e, ok := idx.entries[b.ID]
-	return idx.dir != "" && idx.libraries[b.LibraryID] != nil && searchableImageBook(&b) && (!ok || !e.current(&b))
-}
-
 // Both server shutdown and disabling a library must cancel a page read
 // synchronously, before the worker can advance to the next page.
 func (lib *Library) beginImageBook(parent context.Context, id string) (Book, context.Context, func()) {
 	lib.mu.Lock()
 	b, ok := lib.lookup(id)
-	active := lib.imageSearch.libraries[b.LibraryID]
-	if !ok || active == nil || !searchableImageBook(&b) {
+	library := lib.imageSearch.libraries[b.LibraryID]
+	if !ok || library == nil || !searchableImageBook(&b) {
 		lib.mu.Unlock()
 		return Book{}, nil, nil
 	}
 	ctx, cancel := context.WithCancel(parent)
-	active[b.ID] = cancel
+	library.active[b.ID] = cancel
 	lib.mu.Unlock()
-	unlock, err := lib.AcquireBackgroundBook(ctx, id)
+	unlock, err := lib.acquireBackgroundBook(ctx, id, false)
 	release := func() {
 		cancel()
 		lib.mu.Lock()
-		delete(active, id)
+		delete(library.active, id)
 		lib.mu.Unlock()
 		if unlock != nil {
 			unlock()
@@ -265,13 +332,14 @@ func (lib *Library) imageScope(canRead func(string) bool, search bool) (ImageSea
 	lib.mu.RLock()
 	defer lib.mu.RUnlock()
 	idx := &lib.imageSearch
-	var status ImageSearchStatus
-	for id := range idx.libraries {
+	status := ImageSearchStatus{Libraries: []string{}}
+	for id, library := range idx.libraries {
 		if canRead(id) {
-			status.Enabled = true
-			break
+			status.Libraries = append(status.Libraries, library.name)
 		}
 	}
+	slices.Sort(status.Libraries)
+	status.Enabled = len(status.Libraries) > 0
 	if !status.Enabled {
 		return status, nil, idx.revision
 	}

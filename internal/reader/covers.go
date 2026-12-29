@@ -143,6 +143,7 @@ func (b *renderBudget) renderThumbnail(ctx context.Context, path string, page in
 }
 
 type thumbnailOptions struct {
+	pixels       *image.Image // Optional uncropped, resized page for a simultaneous index pass.
 	firstPreview *[]byte
 	strip        bool
 	index        bool
@@ -621,11 +622,17 @@ func (b *renderBudget) decodeImage(open func() (io.ReadCloser, error), scaledLim
 	if firstPreview != nil {
 		*firstPreview = []byte{}
 	}
+	if thumb.pixels != nil {
+		*thumb.pixels = target
+	}
 	if layout != singlePage {
 		front := layout.frontPanel(target)
 		full := target
 		if target.Bounds().Dx() > 320 {
 			full = imaging.Resize(target, 320, 0, imaging.Box)
+		}
+		if thumb.pixels != nil {
+			*thumb.pixels = full
 		}
 		if front.Empty() {
 			target = full

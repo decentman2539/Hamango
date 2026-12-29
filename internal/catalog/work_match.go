@@ -174,12 +174,16 @@ func variantOpening(a, b *indexedBook, x, y *workPrint) bool {
 // yield the decoding budget between pages and release the archive on Close.
 // DecodePage may call the JPEG decoder again after a corrupt cache hit.
 type WorkPreviews interface {
-	DecodePage(context.Context, int, func([]byte) error) error
+	DecodePage(context.Context, int, func([]byte, image.Image) error) error
 	Close()
 }
 
 func previewPrint(ctx context.Context, pages WorkPreviews, n int) (p pagePrint, err error) {
-	err = pages.DecodePage(ctx, n, func(data []byte) error {
+	err = pages.DecodePage(ctx, n, func(data []byte, pixels image.Image) error {
+		if pixels != nil {
+			p = fingerprintImage(pixels)
+			return nil
+		}
 		var decodeErr error
 		p, decodeErr = fingerprint(data)
 		return decodeErr
@@ -629,13 +633,6 @@ func (s *Tags) matchWorks(ctx context.Context, lib *Library, preview workPreview
 	var failed atomic.Int64
 	var incomplete atomic.Bool
 	var reusedPages atomic.Int64
-	var samples imageBuild
-	sampling := time.Now()
-	defer func() {
-		if samples.saved.Load() != 0 || samples.cacheErrors.Load() != 0 {
-			obs.Event(ctx, "index.work_previews", sampling, ctx.Err(), slog.Int64("previews_saved", samples.saved.Load()), slog.Int64("preview_bytes", samples.bytes.Load()), slog.Int64("preview_errors", samples.cacheErrors.Load()))
-		}
-	}()
 	sample := func(b *indexedBook, first int) (*workPrint, error) {
 		release, err := lib.AcquireBackgroundBook(ctx, b.id)
 		if err != nil {
@@ -680,15 +677,6 @@ func (s *Tags) matchWorks(ctx context.Context, lib *Library, preview workPreview
 				if indexed == nil {
 					pages = preview(book, stamp)
 					defer pages.Close()
-					if cache, ok := pages.(indexPreviewWriter); ok && lib.needsImagePages(book) {
-						cache.RetainPreviews()
-						defer func() {
-							if ctx.Err() != nil || !lib.needsImagePages(book) {
-								return
-							}
-							samples.flush(ctx, cache, b.id)
-						}()
-					}
 				}
 			}
 			if indexed != nil {

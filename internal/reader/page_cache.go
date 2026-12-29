@@ -48,6 +48,7 @@ type IndexWindow struct {
 	id, path, version, stamp string
 	volume                   *archive.Volume
 	batch                    *indexPreviewBatch
+	opening                  map[int]previewFrame // Full pages produced while warming the cover.
 }
 
 func (c *Covers) IndexPreviews(id, path, version, stamp string) *IndexWindow {
@@ -55,6 +56,7 @@ func (c *Covers) IndexPreviews(id, path, version, stamp string) *IndexWindow {
 }
 
 func (w *IndexWindow) Close() {
+	w.opening = nil
 	if w.volume != nil {
 		w.volume.Close()
 		w.volume = nil

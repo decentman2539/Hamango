@@ -84,6 +84,10 @@ type Library struct {
 // Wait before opening the archive or taking a render slot. Foreground
 // requests never take this lock. The next owner rechecks versions/caches.
 func (lib *Library) AcquireBackgroundBook(ctx context.Context, id string) (func(), error) {
+	return lib.acquireBackgroundBook(ctx, id, true)
+}
+
+func (lib *Library) acquireBackgroundBook(ctx context.Context, id string, consume bool) (func(), error) {
 	for {
 		lib.mu.Lock()
 		if err := ctx.Err(); err != nil {
@@ -91,6 +95,9 @@ func (lib *Library) AcquireBackgroundBook(ctx context.Context, id string) (func(
 			return nil, err
 		}
 		wait := lib.backgroundBooks[id]
+		if wait == nil && consume {
+			wait = lib.pageWait(id)
+		}
 		if wait == nil {
 			if lib.backgroundBooks == nil {
 				lib.backgroundBooks = make(map[string]chan struct{})
@@ -193,7 +200,7 @@ func OpenWithReader(root string, db, reads *sql.DB) (*Library, error) {
 	}
 	for _, source := range sources {
 		lib.setWorkParticipation(source)
-		lib.imageSearch.setLibrary(source.ID, source.ImageSearch)
+		lib.imageSearch.setLibrary(source)
 	}
 	if lib.imported, err = readSourceMetadata(db); err != nil {
 		return nil, err
@@ -690,7 +697,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 	if newSource != nil {
 		lib.mu.Lock()
 		lib.setWorkParticipation(*newSource)
-		lib.imageSearch.setLibrary(newSource.ID, newSource.ImageSearch)
+		lib.imageSearch.setLibrary(*newSource)
 		lib.mu.Unlock()
 		books = append(lib.books, books...)
 	}
@@ -701,7 +708,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 		report.Books = bookCount
 	}
 	// Direct imports and restores have no directory job to carry the page stage.
-	if newSource != nil || update == nil && !force || lib.imageSearch.jobs == nil {
+	if newSource != nil || update == nil && !force && lib.imageSearch.jobs != nil {
 		var scope scan.Scope
 		if len(sources) == 1 {
 			scope.LibraryID, scope.LibraryName = sources[0].ID, sources[0].Name
@@ -798,6 +805,19 @@ func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChang
 	}
 	lib.mu.Lock()
 	if changed {
+		if lib.imageSearch.dir != "" {
+			// Removed volumes will never reach the writer's completion path.
+			for libraryID, library := range lib.imageSearch.libraries {
+				for id := range library.planned {
+					if i, ok := byID[id]; !ok || books[i].LibraryID != libraryID || !searchableImageBook(&books[i]) {
+						library.ready(id)
+					}
+				}
+			}
+			for _, id := range images {
+				lib.imageSearch.plan(&books[byID[id]])
+			}
+		}
 		lib.bookPayloadBytes = bookPayloadBytes
 		lib.booksChanged("")
 		lib.version = strconv.FormatInt(time.Now().UnixNano(), 36)
@@ -807,6 +827,12 @@ func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChang
 	lib.documents = documents
 	lib.documentListBytes = documentListBytes
 	lib.books, lib.byID = books, byID
+	// Standalone catalogs have no Jobs handoff. Each committed checkpoint
+	// (including the last successful one before a failure) owns its pages.
+	// Adding a library schedules its own scoped full pass after publication.
+	if len(images) > 0 && lib.imageSearch.jobs == nil && !sourcesChanged {
+		lib.queueImagePages(scan.PageTask{Report: scan.Report{ImageIDs: images}})
+	}
 	lib.mu.Unlock()
 	if pending != nil {
 		lib.fileChanges <- pending
@@ -1002,7 +1028,7 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, newSour
 	}
 	previousIDs := lib.byID
 	if newSource != nil {
-		if _, err := tx.Exec("INSERT INTO library_roots(id,name,path,auto_collections,image_search) VALUES(?,?,?,?,?)", newSource.ID, newSource.Name, newSource.Path, newSource.AutoCollections, newSource.ImageSearch); err != nil {
+		if _, err := tx.Exec("INSERT INTO library_roots(id,name,path,auto_collections,image_search_opt_in) VALUES(?,?,?,?,?)", newSource.ID, newSource.Name, newSource.Path, newSource.AutoCollections, newSource.ImageSearch); err != nil {
 			return err
 		}
 		previousIDs = nil

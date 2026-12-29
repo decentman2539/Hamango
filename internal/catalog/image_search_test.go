@@ -373,6 +373,9 @@ func TestImageSearchBrokenCache(t *testing.T) {
 
 type fullPreviewStore struct{ samplePages }
 
+func (fullPreviewStore) WarmCover(context.Context, int) (bool, error) {
+	return false, errors.New("private-cover-path")
+}
 func (fullPreviewStore) RetainPreviews() {}
 func (fullPreviewStore) FlushPreviews(context.Context) (int, int64, error) {
 	return 0, 0, errors.New("private-cache-path")
@@ -394,12 +397,14 @@ func TestImageSearchPreviewWriteFailure(t *testing.T) {
 	// A full disk for the optional cache must not turn indexed volumes
 	// into failed books. Emit one diagnostic, then count all affected books.
 	decoder := json.NewDecoder(&logs)
-	var first, summary map[string]any
-	if strings.Contains(logs.String(), "private-cache-path") || decoder.Decode(&first) != nil ||
+	var cover, first, summary map[string]any
+	if strings.Contains(logs.String(), "private-") || decoder.Decode(&cover) != nil ||
+		cover["msg"] != "index.image_cover" || cover["book_id"] == nil || decoder.Decode(&first) != nil ||
 		first["msg"] != "cache.index_previews" || first["book_id"] == nil || decoder.Decode(&summary) != nil ||
 		summary["msg"] != "index.image_search" || summary["result"] != "ok" || summary["preview_errors"] != float64(2) ||
+		summary["cover_errors"] != float64(2) || summary["covers_generated"] != float64(0) ||
 		summary["previews_saved"] != float64(0) || summary["preview_bytes"] != float64(0) || summary["pages"] != float64(2) {
-		t.Fatal("incorrect cache fallback diagnostics", first, summary)
+		t.Fatal("incorrect cache fallback diagnostics", cover, first, summary)
 	}
 	if status := lib.ImageSearchStatus(func(string) bool { return true }); status.Indexed != 2 || status.Failed != 0 {
 		t.Fatal("cache failure blocked search", status)
@@ -514,43 +519,53 @@ func TestImageLibraryScope(t *testing.T) {
 }
 
 func TestImageLibraryMigration(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "before.db")
-	db, err := OpenDatabase(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	root := t.TempDir()
-	if _, err := db.Exec(`CREATE TABLE library_roots(id TEXT PRIMARY KEY,name TEXT UNIQUE,path TEXT UNIQUE,auto_collections INTEGER,is_primary INTEGER DEFAULT 0) WITHOUT ROWID;
+	for _, preview := range []bool{false, true} {
+		t.Run(map[bool]string{false: "legacy", true: "preview"}[preview], func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "before.db")
+			db, err := OpenDatabase(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			root := t.TempDir()
+			if _, err := db.Exec(`CREATE TABLE library_roots(id TEXT PRIMARY KEY,name TEXT UNIQUE,path TEXT UNIQUE,auto_collections INTEGER,is_primary INTEGER DEFAULT 0) WITHOUT ROWID;
         INSERT INTO library_roots VALUES('A1234567','Old',?,0,1)`, root); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(path+".search", 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(path+".search", "enabled"), nil, 0600); err != nil {
-		t.Fatal(err)
-	}
-	lib, err := Open(root, db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sources, err := lib.Sources()
-	if err != nil || len(sources) != 1 || !sources[0].ImageSearch || sources[0].AutoCollections {
-		t.Fatal(sources, err)
-	}
-	setImageLibrary(t, lib, lib.primaryID, false)
-	if _, err := lib.AddLibrary("new", t.TempDir(), true); err != nil {
-		t.Fatal(err)
-	}
-	lib, err = Open(root, db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	lib.ConfigureImageSearch(path+".search", nil)
-	sources, err = lib.Sources()
-	if err != nil || len(sources) != 2 || sources[0].ImageSearch || sources[1].ImageSearch || len(lib.imageSearch.wake) != 0 {
-		t.Fatal(sources, err)
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(path+".search", 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(path+".search", "enabled"), nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if preview {
+				if _, err := db.Exec("ALTER TABLE library_roots ADD COLUMN image_search INTEGER NOT NULL DEFAULT 0 CHECK(image_search IN (0,1)); UPDATE library_roots SET image_search=1"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			lib, err := Open(root, db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			sources, err := lib.Sources()
+			lib.ConfigureImageSearch(path+".search", nil)
+			if err != nil || len(sources) != 1 || sources[0].ImageSearch || sources[0].AutoCollections || len(lib.imageSearch.wake) != 0 {
+				t.Fatal(sources, err)
+			}
+			setImageLibrary(t, lib, lib.primaryID, true)
+			if _, err := lib.AddLibrary("new", t.TempDir(), true); err != nil {
+				t.Fatal(err)
+			}
+			lib, err = Open(root, db)
+			if err != nil {
+				t.Fatal(err)
+			}
+			lib.ConfigureImageSearch(path+".search", nil)
+			sources, err = lib.Sources()
+			if err != nil || len(sources) != 2 || !sources[0].ImageSearch || sources[1].ImageSearch || len(lib.imageSearch.wake) != 1 {
+				t.Fatal(sources, err)
+			}
+		})
 	}
 }
 
@@ -643,7 +658,7 @@ func TestImageIndexTaskAndOptOut(t *testing.T) {
 		return err == nil && len(h) == scan.HistoryPageSize && h[0].State == "done" && h[0].Report.Books == 2 && h[0].Report.Indexed == 1 && h[0].Report.Pages == 3
 	})
 	setImageLibrary(t, lib, lib.primaryID, false)
-	if s := lib.ImageSearchStatus(func(string) bool { return true }); s != (ImageSearchStatus{}) {
+	if s := lib.ImageSearchStatus(func(string) bool { return true }); s.Enabled || len(s.Libraries) > 0 || s.Total != 0 || s.Building {
 		t.Fatal(s)
 	}
 	if err := lib.RetryImageSearch(ctx); !errors.Is(err, ErrImageSearchUnavailable) {

@@ -35,6 +35,13 @@ func newImageEntry(b *Book) imageEntry {
 // One page writer serves all scans. Completed volumes become immediately
 // searchable, even while another directory scan publishes new books.
 func (lib *Library) RunImageSearch(ctx context.Context, preview workPreview) {
+	defer func() {
+		lib.mu.Lock()
+		defer lib.mu.Unlock()
+		for _, library := range lib.imageSearch.libraries {
+			library.releaseAll()
+		}
+	}()
 	for {
 		select {
 		case <-ctx.Done():
@@ -73,6 +80,7 @@ func (lib *Library) imageQueue(ctx context.Context, task scan.PageTask) (queue [
 		if err != nil {
 			e.failed = true
 			entries[e.id] = e
+			lib.pageReady(e)
 			continue
 		}
 		// Keep a partial result available while an explicit repair reads
@@ -87,11 +95,15 @@ func (lib *Library) imageQueue(ctx context.Context, task scan.PageTask) (queue [
 			entries[e.id] = e
 			if !e.retry {
 				cached++
+				lib.pageReady(e)
 				continue
 			}
 		} else {
 			delete(entries, e.id)
 			e.partial = false
+		}
+		if i, ok := lib.byID[e.id]; ok {
+			idx.plan(&lib.books[i])
 		}
 		queue = append(queue, e)
 	}
@@ -202,6 +214,17 @@ func retireImageFiles(ctx context.Context, dir string, have map[string]bool) (er
 	return err
 }
 
+// With lib.mu held, release only consumers of the version we processed.
+// A later scan may already have published a replacement and reserved it.
+func (lib *Library) pageReady(e imageEntry) {
+	if i, ok := lib.byID[e.id]; ok {
+		b := &lib.books[i]
+		if library := lib.imageSearch.libraries[b.LibraryID]; library != nil && e.current(b) {
+			library.ready(e.id)
+		}
+	}
+}
+
 // Optional cache writes never block publication of search features.
 type indexPreviewWriter interface {
 	RetainPreviews()
@@ -210,9 +233,10 @@ type indexPreviewWriter interface {
 
 type imageBuild struct {
 	attempted, saved, bytes, cacheErrors atomic.Int64
+	covers, coverErrors                  atomic.Int64
 }
 
-// The cache is optional for both search and early collection samples.
+// The preview cache is optional for search.
 func (build *imageBuild) flush(ctx context.Context, cache indexPreviewWriter, id string) {
 	start := time.Now()
 	n, size, err := cache.FlushPreviews(ctx)
@@ -282,6 +306,7 @@ func (lib *Library) buildImageIndex(ctx context.Context, preview workPreview) {
 		obs.Event(ctx, name, start, err, slog.Int64("job_id", jobID), slog.Int("cached", cached), slog.Int("queued", len(queue)),
 			slog.Int64("checked", checked.Load()), slog.Int64("pages", completed.Load()), slog.Int64("attempted_pages", build.attempted.Load()),
 			slog.Int64("previews_saved", build.saved.Load()), slog.Int64("preview_bytes", build.bytes.Load()), slog.Int64("preview_errors", build.cacheErrors.Load()),
+			slog.Int64("covers_generated", build.covers.Load()), slog.Int64("cover_errors", build.coverErrors.Load()),
 			slog.Int64("failed", failed.Load()), slog.Int64("failed_pages", failedPages.Load()),
 			slog.String("first_failed_book", id))
 	}
@@ -297,6 +322,11 @@ func (lib *Library) buildImageIndex(ctx context.Context, preview workPreview) {
 				pos = len(queue) - 1 - pos
 			}
 			e := queue[pos]
+			defer func() {
+				lib.mu.Lock()
+				lib.pageReady(e)
+				lib.mu.Unlock()
+			}()
 			b, bookCtx, release := lib.beginImageBook(ctx, e.id)
 			if bookCtx == nil {
 				return
@@ -400,6 +430,20 @@ func (lib *Library) writeImageEntry(ctx context.Context, b Book, e imageEntry, p
 		cache.RetainPreviews()
 		defer build.flush(ctx, cache, b.ID)
 	}
+	// Do not open successful pages again during a partial repair.
+	if cover, ok := window.(interface {
+		WarmCover(context.Context, int) (bool, error)
+	}); ok && previous == nil {
+		start := time.Now()
+		hit, err := cover.WarmCover(ctx, b.Pages)
+		if err != nil {
+			if ctx.Err() == nil && build.coverErrors.Add(1) == 1 {
+				obs.Event(ctx, "index.image_cover", start, err, slog.String("book_id", b.ID))
+			}
+		} else if !hit {
+			build.covers.Add(1)
+		}
+	}
 	missing := 0
 	var firstErr error
 	pages, _ := b.BodyPages(0, b.Pages)
@@ -423,10 +467,13 @@ func (lib *Library) writeImageEntry(ctx context.Context, b Book, e imageEntry, p
 		}
 		if load {
 			build.attempted.Add(1)
-			err = window.DecodePage(ctx, n, func(data []byte) error {
-				var img image.Image
+			err = window.DecodePage(ctx, n, func(data []byte, img image.Image) error {
 				var decodeErr error
-				features, img, decodeErr = visual.Extract(data)
+				if img != nil {
+					features, img = visual.ExtractPixels(img)
+				} else {
+					features, img, decodeErr = visual.Extract(data)
+				}
 				if decodeErr == nil && prints != nil {
 					prints[i] = fingerprintImage(img)
 				}
