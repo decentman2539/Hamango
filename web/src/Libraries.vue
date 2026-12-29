@@ -11,7 +11,7 @@ import {computed, nextTick, ref, watch} from 'vue'
 import {useRouter} from 'vue-router'
 import {useVolumeImport} from './volumeImport'
 import {user} from './session'
-import {completedScan, libraries, scan, scanning, type LibrarySource} from './library'
+import {completedScan, libraries, scan, scanning, type LibrarySource, type MaintenanceKind} from './library'
 
 const router = useRouter()
 type SettingsPanel = 'schedule' | 'concurrency'
@@ -71,13 +71,13 @@ function clearSelection() {
   selectedIds.value = []
 }
 
-async function runBatchScan(kind?: 'deep' | 'metadata' | 'analysis') {
+async function runBatchScan(kind?: MaintenanceKind) {
   for (const id of selectedIds.value) {
     await scan(false, id, kind)
   }
 }
 
-const imageHint = '首次开启会逐页建立索引并保存正文缩略图，需额外磁盘空间。关闭后保留已有索引。'
+const imageHint = '首次开启会全量扫描本库正文页，保存索引和缩略图，需额外磁盘空间。之后随扫描增量更新，关闭后保留已有索引。'
 const features = [
   {key:'autoCollections', label:'整理合集', icon:Layers, hint:'自动匹配相关作品和版本'},
   {key:'imageSearch', label:'以图搜漫', icon:ScanSearch, hint:imageHint},
@@ -307,7 +307,8 @@ async function addLibrary() {
           <button v-if="selectedIds.length" type="button" class="btn-xs" @click="clearSelection">取消</button>
         </div>
         <div v-if="selectedIds.length" class="batch-actions">
-          <button type="button" class="btn-xs primary" :disabled="scanning" @click="runBatchScan()">扫描</button>
+          <button type="button" class="btn-xs primary" :disabled="scanning" @click="runBatchScan()">增量扫描</button>
+          <button type="button" class="btn-xs" :disabled="scanning" title="核对本库全部漫画，补齐缺失的搜图索引" @click="runBatchScan('full')">全量扫描</button>
           <button type="button" class="btn-xs" :disabled="scanning" @click="runBatchScan('deep')">深度扫描</button>
           <button type="button" class="btn-xs" :disabled="scanning" @click="runBatchScan('metadata')">刷新元数据</button>
           <button type="button" class="btn-xs" :disabled="scanning" @click="runBatchScan('analysis')">分析书库</button>

@@ -11,6 +11,8 @@ import (
 	"sort"
 	"strconv"
 	"time"
+
+	"hamango/internal/scan"
 )
 
 const adSchema = `
@@ -220,7 +222,7 @@ func (lib *Library) SetAdPages(ctx context.Context, id, version string, previous
 	lib.bookPayloadBytes += mask.payloadBytes() - book.ads.payloadBytes()
 	book.ads = mask
 	lib.version = strconv.FormatInt(time.Now().UnixNano(), 36)
-	lib.imageSearch.notify()
+	lib.queueImagePages(scan.PageTask{Scope: scan.Scope{LibraryID: book.LibraryID}, Report: scan.Report{Books: 1, ImageIDs: []string{id}}})
 	lib.booksChanged(id)
 	lib.mu.Unlock()
 	return nil

@@ -145,34 +145,36 @@ export async function load(signal?: AbortSignal){
   return false
  }finally{if (owner === user.value) loading.value=false}
 }
-export type MaintenanceKind = 'deep' | 'metadata' | 'analysis'
+export type MaintenanceKind = 'full' | 'deep' | 'metadata' | 'analysis'
 export interface ScanJob {
- kind?:MaintenanceKind | 'imageIndex'
+ kind?:MaintenanceKind
  directory?:string
  libraryId?:string
  libraryName?:string
  libraryRemoved?:boolean
  id:number
  state:'running'|'done'|'warning'|'failed'|'interrupted'
- progress?:{phase:'directories'|'archives'|'commit'|'imageIndex';pages?:number;libraryName?:string;processed:number;total:number}
+ progress?:{phase:'waitingScan'|'directories'|'archives'|'commit'|'waitingPages'|'imageIndex';pages?:number;libraryName?:string;processed:number;total:number}
  started:number
  finished:number
- report:{openReasons?:Record<string,number>;directories?:number;books:number;pages?:number;opened:number;errors:string[]|null}
+ report:{openReasons?:Record<string,number>;directories?:number;books:number;indexed?:number;pages?:number;opened:number;errors:string[]|null}
 }
 
 export const scanStateLabels:Record<ScanJob['state'],string>={
  running:'运行中',done:'已完成',warning:'部分文件失败',failed:'失败',interrupted:'已中断'
 }
 
-export function taskTitle(task: Pick<ScanJob, 'kind' | 'libraryName' | 'directory'>) {
- if (task.kind === 'imageIndex') return '以图搜漫索引'
- const labels = {analysis:'分析书库', metadata:'刷新元数据', deep:'深度扫描'}
- if (task.directory) return task.libraryName + ' · 扫描目录 ' + task.directory
- return (task.libraryName || '全部书库') + ' · ' + (task.kind && labels[task.kind] || '增量扫描')
+export function taskTitle(task: Pick<ScanJob, 'kind' | 'libraryId' | 'libraryName' | 'directory'>) {
+ const labels = {full:'全量扫描',analysis:'分析书库', metadata:'刷新元数据', deep:'深度扫描'}
+ const name = task.libraryName || (task.libraryId ? libraries.value.find(lib => lib.id === task.libraryId)?.name || task.libraryId : '全部书库')
+ if (task.directory) return name + ' · 扫描目录 ' + task.directory
+ return name + ' · ' + (task.kind && labels[task.kind] || '增量扫描')
 }
 
 export function taskProgress(progress: NonNullable<ScanJob['progress']>) {
- if (progress.phase === 'imageIndex') return progress.processed + '/' + progress.total + ' 卷 · 已读 ' + (progress.pages ?? 0) + ' 页'
+ if (progress.phase === 'waitingScan') return '等待检查目录'
+ if (progress.phase === 'waitingPages') return '等待处理正文页'
+ if (progress.phase === 'imageIndex') return '以图搜漫 · ' + progress.processed + '/' + progress.total + ' 卷 · 已读 ' + (progress.pages ?? 0) + ' 页'
  const phase = progress.phase === 'directories' ? '检查目录' : progress.phase === 'archives'
   ? '归档 ' + progress.processed + '/' + progress.total : '更新书目'
  return progress.libraryName ? progress.libraryName + ' · ' + phase : phase
@@ -270,6 +272,7 @@ export async function scan(retryFailed = false, libraryId?: string, kind?: Maint
  let jobID: number | undefined
  try{
   const query = new URLSearchParams()
+  if (!kind && !libraryId && !retryFailed) kind = 'full'
   if (kind) query.set('kind', kind)
   if (retryFailed) query.set('retryFailed', 'true')
   if (libraryId !== undefined) query.set('library', libraryId)
@@ -293,14 +296,17 @@ export async function scan(retryFailed = false, libraryId?: string, kind?: Maint
    const task=await taskStatus({id:jobID,retryTransient:true})
    if (owner !== user.value) return
    if(!task || task.id!==jobID)throw Error()
-   if(task.state!=='running'){
-    if (task.opened > task.unindexed) coverScanRevision.value++
+   const pages = task.progress?.phase==='imageIndex' || task.progress?.phase==='waitingPages'
+   if(task.state!=='running' || pages){
+    if (pages || task.opened > task.unindexed) coverScanRevision.value++
     await initializeCatalogVersion()
     if (owner !== user.value) return
     await load()
     if (owner !== user.value) return
     completedScan.value++
-    if(task.state==='done'){
+    if(pages){
+     message.value='书目已更新，正文页处理进度可在后台任务查看'
+    }else if(task.state==='done'){
      const scope = directory ? '目录 ' + directory + ' ' : libraries.value.find(lib => lib.id === libraryId)?.name || '书库'
      message.value='扫描完成，'+scope+'中有 '+task.books+' 本书'
     }else{

@@ -171,7 +171,7 @@ func TestAdminImageCache(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lib.ConfigureImageSearch(t.TempDir())
+	lib.ConfigureImageSearch(t.TempDir(), nil)
 	enabled := true
 	if _, err := lib.UpdateLibrary(primaryLibrary(t, lib), catalog.LibraryPatch{ImageSearch: &enabled}); err != nil {
 		t.Fatal(err)

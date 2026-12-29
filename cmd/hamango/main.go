@@ -95,7 +95,6 @@ func run() int {
 	}
 	lib.Scanner.Limit = covers.ScanLimit
 	lib.BackgroundLimit = covers.BackgroundLimit
-	lib.ConfigureImageSearch(*state + ".search")
 	covers.BindCoverSource(lib.CoverSource)
 	if err := tags.EnableShelfRevisions(); err != nil {
 		return failed("revisions", err)
@@ -108,15 +107,19 @@ func run() int {
 	if err != nil {
 		return failed("snapshot", err)
 	}
-	if snapshotReady {
-		if _, err := jobs.Start(scan.Scope{}, false); err != nil {
-			return failed("scan_start", err)
-		}
-	} else {
-		report, err := lib.Refresh()
+	var report scan.Report
+	if !snapshotReady {
+		report, err = lib.Refresh()
 		if err != nil {
 			return failed("scan_refresh", err)
 		}
+	}
+	lib.ConfigureImageSearch(*state+".search", jobs)
+	if snapshotReady {
+		if _, err := jobs.Start(scan.Scope{Kind: scan.Full}, false); err != nil {
+			return failed("scan_start", err)
+		}
+	} else {
 		if err := jobs.RecordStartup(started, report); err != nil {
 			return failed("scan_record", err)
 		}
@@ -155,7 +158,7 @@ func run() int {
 		defer close(searchDone)
 		select {
 		case <-startupDone:
-			lib.RunImageSearch(stopping, preview, jobs)
+			lib.RunImageSearch(stopping, preview)
 		case <-stopping.Done():
 		}
 	}()
@@ -222,7 +225,7 @@ func warmCovers(ctx context.Context, lib *catalog.Library, covers *reader.Covers
 		case <-ctx.Done():
 			return
 		case ids := <-changes:
-			covers.WarmBatch(ctx, ids)
+			covers.WarmBatch(ctx, ids, lib.AcquireBackgroundBook)
 		}
 	}
 }

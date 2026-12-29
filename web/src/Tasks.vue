@@ -38,10 +38,10 @@ const tasks = shallowRef<ScanJob[]>([])
 // Keep the pagination cursor in ID order even while a long index is pinned.
 const pinned = shallowRef<ScanJob>()
 const displayed = computed(() => {
-  const index = tasks.value.find(t=>t.kind==='imageIndex' && t.state==='running') ?? pinned.value
+  const index = tasks.value.find(t=>t.progress?.phase==='imageIndex' && t.state==='running') ?? pinned.value
   return index ? [index,...tasks.value.filter(t=>t.id!==index.id)] : tasks.value
 })
-const scanActive = computed(() => scanning.value || tasks.value.some(task => task.state === 'running' && task.kind !== 'imageIndex'))
+const scanActive = computed(() => scanning.value || tasks.value.some(task => task.state === 'running' && task.progress?.phase !== 'imageIndex' && task.progress?.phase !== 'waitingPages'))
 const busy = computed(() => scanActive.value || !!pinned.value || tasks.value.some(task => task.state === 'running'))
 const error = ref('')
 const loaded = ref(false)
@@ -186,7 +186,6 @@ watch(user, (owner, _, cleanup) => {
 }, {immediate:true})
 
 function startScan(task?:ScanJob) {
-  if (task?.kind === 'imageIndex') return
   void scan(!!task, task?.libraryId, task?.kind, task?.directory)
 }
 </script>
@@ -224,22 +223,19 @@ function startScan(task?:ScanJob) {
                 <progress v-if="task.progress.total && ['archives','imageIndex'].includes(task.progress.phase)" class="inline-progress" :aria-label="taskTitle(task)" :value="task.progress.processed" :max="task.progress.total"/>
               </template>
 
-              <template v-else-if="task.kind === 'imageIndex'">
-                <span v-if="task.report.books" class="metric-chip">已处理 <b>{{ task.report.books }}</b> 卷</span>
-                <span v-if="task.report.pages" class="metric-chip">已索引 <b>{{ task.report.pages }}</b> 页</span>
-              </template>
-              <template v-else-if="task.state === 'done' || task.state === 'warning'">
+              <template v-else-if="task.state === 'done' || task.state === 'warning' || task.report.indexed">
                 <span class="metric-chip">共 <b>{{ task.report.books }}</b> 本</span>
                 <span v-if="task.report.directories" class="metric-chip"><b>{{ task.report.directories }}</b> 目录</span>
                 <span class="metric-chip" :class="{'metric-highlight': task.report.opened > 0}">
                   解析 <b>{{ task.report.opened }}</b> 归档
                 </span>
+                <span v-if="task.report.indexed" class="metric-chip">以图搜漫 · 已处理 <b>{{ task.report.indexed }}</b> 卷 · 已索引 <b>{{ task.report.pages ?? 0 }}</b> 页</span>
                 <span v-for="reason in reasonChips(task.report)" :key="reason" class="metric-chip metric-reason">{{ reason }}</span>
               </template>
 
               <span v-if="task.libraryRemoved" class="metric-chip metric-muted">书库已移除</span>
               <button
-                v-else-if="task.kind !== 'imageIndex' && ['warning', 'failed', 'interrupted'].includes(task.state)"
+                v-else-if="['warning', 'failed', 'interrupted'].includes(task.state)"
                 type="button"
                 class="btn-xs"
                 :disabled="scanActive"

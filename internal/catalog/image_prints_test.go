@@ -24,7 +24,7 @@ func TestIndexedComparison(t *testing.T) {
 		return workImage(39*n, 5, false), nil
 	})
 	build := func() {
-		lib.ConfigureImageSearch(dir)
+		lib.ConfigureImageSearch(dir, nil)
 		if len(lib.imageSearch.libraries) == 0 {
 			setImageLibrary(t, lib, lib.primaryID, true)
 		}

@@ -17,11 +17,13 @@ type Report struct {
 	// Internal recovery hints. Archive warnings alone do not invalidate a baseline.
 	WalkFailed  bool           `json:"-"`
 	RetryPaths  []string       `json:"-"`
+	ImageIDs    []string       `json:"-"`
 	RunID       string         `json:"-"`
 	OpenReasons map[string]int `json:"openReasons,omitempty"`
 	Directories int            `json:"directories,omitempty"`
 	Books       int            `json:"books"`
 	Opened      int            `json:"opened"`
+	Indexed     int            `json:"indexed,omitempty"`
 	Pages       int            `json:"pages,omitempty"`
 	Errors      []string       `json:"errors"`
 }
@@ -29,11 +31,11 @@ type Report struct {
 type Kind string
 
 const (
-	Scan       Kind = ""
-	DeepScan   Kind = "deep"
-	Metadata   Kind = "metadata"
-	Analysis   Kind = "analysis"
-	ImageIndex Kind = "imageIndex"
+	Scan     Kind = ""
+	DeepScan Kind = "deep"
+	Metadata Kind = "metadata"
+	Analysis Kind = "analysis"
+	Full     Kind = "full"
 )
 
 type Scope struct {
@@ -58,9 +60,21 @@ type liveProgress struct {
 	progress Progress
 }
 
+// PageTask carries the original job through the optional page phase.
+type PageTask struct {
+	ID      int64
+	Started time.Time
+	Scope   Scope
+	Report  Report
+	Retry   bool
+}
+
+func (t PageTask) Full() bool { return t.Scope.Kind == Full || t.Scope.Kind == DeepScan }
+
 type imageProgress struct {
 	started int64
 	id      int64
+	scope   Scope
 	read    func() Progress
 }
 
@@ -99,6 +113,10 @@ type Status struct {
 type refreshFunc func(libraryID string, retryFailed bool, update func(Progress), directories ...string) (Report, error)
 
 type Jobs struct {
+	// Bound before serving. The catalog owns the page queue, not the directory slot.
+	QueuePages      func(PageTask) bool
+	waiting         sync.Map // Job ID to pending phase; readable with a DB cursor open.
+	fullQueue       []queuedScan
 	live            atomic.Pointer[liveProgress]
 	image           atomic.Pointer[imageProgress]
 	db, reads       *sql.DB
@@ -141,6 +159,11 @@ func NewJobs(db, reads *sql.DB, refresh refreshFunc, maintenance ...map[Kind]fun
 			}
 		}
 	}
+	// Older standalone image records covered the enabled catalog. Keep their
+	// original counts and warnings while folding them into full scan history.
+	if _, err := db.Exec(`UPDATE scan_jobs SET kind='full',report=json_set(report,'$.indexed',coalesce(json_extract(report,'$.books'),0)) WHERE kind='imageIndex'`); err != nil {
+		return nil, err
+	}
 	result, err := db.Exec("UPDATE scan_jobs SET state='interrupted',finished=? WHERE state='running'", time.Now().UnixMilli())
 	if err == nil {
 		if count, _ := result.RowsAffected(); count > 0 {
@@ -162,6 +185,38 @@ func (j *Jobs) Start(scope Scope, retryFailed bool) (int64, error) {
 		return j.start(scope, retryFailed, true, []string{scope.Directory}, nil)
 	}
 	return j.start(scope, retryFailed, false, nil, nil)
+}
+
+type queuedScan struct {
+	id    int64
+	scope Scope
+}
+
+// Enabling search is already committed. Unlike a manual request, the scan
+// cannot be rejected as busy or merged with a scan that already visited it.
+func (j *Jobs) QueueFull(libraryID, name string) error {
+	if j.refresh == nil {
+		return errors.New("书库扫描不可用")
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	scope := Scope{Kind: Full, LibraryID: libraryID, LibraryName: name}
+	for _, next := range j.fullQueue {
+		if next.scope.LibraryID == libraryID {
+			return nil
+		}
+	}
+	id, err := j.insert(scope, time.Now())
+	if err != nil {
+		return err
+	}
+	if j.active == 0 {
+		j.launch(id, scope, false, false, nil, nil)
+	} else {
+		j.waiting.Store(id, "waitingScan")
+		j.fullQueue = append(j.fullQueue, queuedScan{id, scope})
+	}
+	return nil
 }
 
 // StartReconcile requires a fresh scan because the active scan may have missed the change.
@@ -188,7 +243,7 @@ type changeJob struct {
 func (j *Jobs) start(scope Scope, retryFailed, exclusive bool, directories []string, changes *changeJob) (int64, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	if scope.Kind != Scan && j.maintenance[scope.Kind] == nil {
+	if scope.Kind != Scan && scope.Kind != Full && j.maintenance[scope.Kind] == nil {
 		return 0, errors.New("书库维护操作不可用")
 	}
 	if j.active != 0 {
@@ -201,44 +256,66 @@ func (j *Jobs) start(scope Scope, retryFailed, exclusive bool, directories []str
 		obs.Event(context.Background(), "scan.coalesced", time.Now(), nil, slog.Int64("job_id", j.active), slog.Bool("retry_failed", retryFailed))
 		return j.active, nil
 	}
-	id, err := j.insert(scope)
+	id, err := j.insert(scope, time.Now())
 	if err != nil {
 		return 0, err
 	}
+	j.launch(id, scope, retryFailed, exclusive, directories, changes)
+	return id, nil
+}
+
+func (j *Jobs) launch(id int64, scope Scope, retryFailed, exclusive bool, directories []string, changes *changeJob) {
 	j.active = id
 	j.activeScope = scope
 	j.activeExclusive = exclusive
 	j.retryRequested = retryFailed
 	j.workers.Add(1)
 	go j.run(id, scope, retryFailed, directories, changes)
-	return id, nil
 }
 
-func (j *Jobs) insert(scope Scope) (int64, error) {
-	result, err := j.db.Exec("INSERT INTO scan_jobs(state,started,library_id,library_name,kind,directory) VALUES('running',?,?,?,?,?)", time.Now().UnixMilli(), scope.LibraryID, scope.LibraryName, scope.Kind, scope.Directory)
+func (j *Jobs) insert(scope Scope, started time.Time) (int64, error) {
+	result, err := j.db.Exec("INSERT INTO scan_jobs(state,started,library_id,library_name,kind,directory) VALUES('running',?,?,?,?,?)", started.UnixMilli(), scope.LibraryID, scope.LibraryName, scope.Kind, scope.Directory)
 	if err != nil {
 		return 0, err
 	}
 	return result.LastInsertId()
 }
 
-// The image writer is owned by the catalog and can run alongside a scan.
-// Keep counters in memory; only the two task boundaries write to SQLite.
-func (j *Jobs) BeginImageIndex(read func() Progress) (int64, error) {
-	id, err := j.insert(Scope{Kind: ImageIndex})
-	if err == nil {
-		j.image.Store(&imageProgress{time.Now().UnixMilli(), id, read})
+// Hand off after publishing the catalog, without waiting for a previous
+// scan to finish indexing. No database write is needed at this boundary.
+func (j *Jobs) queuePages(task PageTask) bool {
+	if j.QueuePages == nil {
+		return false
 	}
-	return id, err
+	j.waiting.Store(task.ID, "waitingPages")
+	if j.QueuePages(task) {
+		return true
+	}
+	j.waiting.Delete(task.ID)
+	return false
 }
 
-func (j *Jobs) FinishImageIndex(id int64, report Report, interrupted bool, failure error) error {
+func (j *Jobs) BeginPages(task *PageTask, read func() Progress) error {
+	if task.ID == 0 {
+		id, err := j.insert(task.Scope, task.Started)
+		if err != nil {
+			return err
+		}
+		task.ID = id
+	}
+	j.image.Store(&imageProgress{task.Started.UnixMilli(), task.ID, task.Scope, read})
+	j.waiting.Delete(task.ID)
+	return nil
+}
+
+func (j *Jobs) FinishPages(task PageTask, interrupted bool, failure error) error {
 	defer j.image.Store(nil)
-	state, encoded := scanResult(report, failure)
+	state, encoded := scanResult(task.Report, failure)
 	if interrupted {
 		state = "interrupted"
 	}
-	return j.finish(id, state, encoded)
+	reportJob(task.ID, task.Scope, task.Started, state, task.Report, failure)
+	return j.finish(task.ID, state, encoded)
 }
 
 func (j *Jobs) finish(id int64, state string, encoded []byte) error {
@@ -267,17 +344,18 @@ func (j *Jobs) run(id int64, scope Scope, retryFailed bool, directories []string
 			obs.Event(context.Background(), "scan.reconcile", started, err, slog.Int64("job_id", id))
 			report, err = j.refresh(scope.LibraryID, false, update)
 		}
-	} else if scope.Kind == Scan {
+	} else if scope.Kind == Scan || scope.Kind == Full {
 		report, err = j.refresh(scope.LibraryID, retryFailed, update, directories...)
 	} else {
 		report, err = j.maintenance[scope.Kind](scope.LibraryID)
 	}
 	j.mu.Lock()
-	if scope.Kind == Scan && j.retryRequested && !retryFailed {
+	if (scope.Kind == Scan || scope.Kind == Full) && j.retryRequested && !retryFailed {
 		j.mu.Unlock()
 		first := report
 		obs.Event(context.Background(), "scan.retry", started, err, slog.Int64("job_id", id), slog.String("run_id", report.RunID))
 		report, err = j.refresh(scope.LibraryID, true, update)
+		report.ImageIDs = append(first.ImageIDs, report.ImageIDs...)
 		report.Opened += first.Opened
 		report.Directories += first.Directories
 		for reason, count := range first.OpenReasons {
@@ -289,13 +367,24 @@ func (j *Jobs) run(id int64, scope Scope, retryFailed bool, directories []string
 		j.mu.Lock()
 	}
 	defer j.mu.Unlock()
+	defer func() {
+		j.live.Store(nil)
+		j.active = 0
+		if len(j.fullQueue) != 0 {
+			next := j.fullQueue[0]
+			j.fullQueue = j.fullQueue[1:]
+			j.waiting.Delete(next.id)
+			j.launch(next.id, next.scope, false, false, nil, nil)
+		}
+	}()
+	if err == nil && j.queuePages(PageTask{ID: id, Started: started, Scope: scope, Report: report, Retry: j.retryRequested}) {
+		return
+	}
 	state, encoded := scanResult(report, err)
 	reportJob(id, scope, started, state, report, err)
 	if err = j.finish(id, state, encoded); err != nil {
 		obs.Event(context.Background(), "scan.persist", started, err, slog.Int64("job_id", id))
 	}
-	j.live.Store(nil)
-	j.active = 0
 }
 
 func (scope Scope) kindName() string {
@@ -305,7 +394,7 @@ func (scope Scope) kindName() string {
 	return string(scope.Kind)
 }
 func reportJob(id int64, scope Scope, started time.Time, state string, report Report, err error) {
-	obs.Event(context.Background(), "scan.finish", started, err, slog.Int64("job_id", id), slog.String("run_id", report.RunID), slog.String("kind", scope.kindName()), slog.String("library_id", scope.LibraryID), slog.String("state", state), slog.Int("books", report.Books), slog.Int("opened", report.Opened), slog.Any("open_reasons", report.OpenReasons), slog.Int("directories", report.Directories), slog.Int("warnings", len(report.Errors)))
+	obs.Event(context.Background(), "scan.finish", started, err, slog.Int64("job_id", id), slog.String("run_id", report.RunID), slog.String("kind", scope.kindName()), slog.String("library_id", scope.LibraryID), slog.String("state", state), slog.Int("books", report.Books), slog.Int("opened", report.Opened), slog.Int("indexed", report.Indexed), slog.Int("pages", report.Pages), slog.Any("open_reasons", report.OpenReasons), slog.Int("directories", report.Directories), slog.Int("warnings", len(report.Errors)))
 }
 
 func scanResult(report Report, err error) (string, []byte) {
@@ -321,13 +410,17 @@ func scanResult(report Report, err error) (string, []byte) {
 }
 
 func (j *Jobs) RecordStartup(started time.Time, report Report) error {
-	state, encoded := scanResult(report, nil)
-	res, err := j.db.Exec("INSERT INTO scan_jobs(state,started,finished,report) VALUES(?,?,?,?)", state, started.UnixMilli(), time.Now().UnixMilli(), string(encoded))
-	if err == nil {
-		id, _ := res.LastInsertId()
-		reportJob(id, Scope{}, started, state, report, nil)
+	scope := Scope{Kind: Full}
+	id, err := j.insert(scope, started)
+	if err != nil {
+		return err
 	}
-	return err
+	if j.queuePages(PageTask{ID: id, Started: started, Scope: scope, Report: report}) {
+		return nil
+	}
+	state, encoded := scanResult(report, nil)
+	reportJob(id, scope, started, state, report, nil)
+	return j.finish(id, state, encoded)
 }
 
 func (j *Jobs) Wait() { j.workers.Wait() }
@@ -383,7 +476,7 @@ func (j *Jobs) RecentSummaries(ctx context.Context) ([]JobSummary, error) {
 			}
 		}
 		p := live.read()
-		row := JobSummary{jobStatus: jobStatus{Scope: Scope{Kind: ImageIndex}, ID: live.id, Started: live.started, State: "running", Progress: &p}}
+		row := JobSummary{jobStatus: jobStatus{Scope: live.scope, ID: live.id, Started: live.started, State: "running", Progress: &p}}
 		jobs = append([]JobSummary{row}, jobs[:min(len(jobs), HistoryPageSize-1)]...)
 	}
 	return jobs, err
@@ -400,6 +493,9 @@ func (j *Jobs) progress(id int64, state string) *Progress {
 	if image := j.image.Load(); image != nil && image.id == id {
 		p := image.read()
 		return &p
+	}
+	if phase, ok := j.waiting.Load(id); ok {
+		return &Progress{Phase: phase.(string)}
 	}
 	if live := j.live.Load(); live != nil && live.id == id {
 		return &live.progress
@@ -439,6 +535,7 @@ func (j *Jobs) Status(ctx context.Context, id int64) (*Status, error) {
 			s.ScanRunning = true
 			s.Running[active] = j.progress(active, "running")
 		}
+		j.waiting.Range(func(id, phase any) bool { s.Running[id.(int64)] = &Progress{Phase: phase.(string)}; return true })
 		if image := j.image.Load(); image != nil {
 			p := image.read()
 			s.Running[image.id] = &p

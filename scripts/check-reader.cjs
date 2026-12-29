@@ -326,7 +326,7 @@ async function startDelayedScan(page) {
     const fetch = window.fetch.bind(window)
     const gate = new Promise(resolve => { window.releaseBookScan = resolve })
     window.fetch = async (...args) => {
-      if (args[0] === '/api/library/scan') await gate
+      if (args[0] === '/api/library/scan?kind=full') await gate
       return fetch(...args)
     }
   })
@@ -1290,7 +1290,7 @@ async function verifyScanWarning(page, base, temp) {
   fs.copyFileSync(path.join(temp, '.local/library/Fern Valley.cbz'), file)
   await page.goto(base + '/#/tasks')
   const nextJob = page.waitForResponse(response => response.request().method() === 'POST' &&
-    response.url().endsWith('/api/library/scan'))
+    response.url().endsWith('/api/library/scan?kind=full'))
   await page.getByRole('button', {name:'扫描全部书库', exact:true}).click()
   await page.getByRole('button',{name:'确认扫描',exact:true}).click()
   const job = await (await nextJob).json()
@@ -1342,7 +1342,7 @@ async function verifyOPDSCollectionPages(admin, reader, base, temp, primary, pri
   await admin.goto(base + '/#/library')
   let starts = 0
   const countStarts = request => {
-    if (request.method() === 'POST' && request.url() === base + '/api/library/scan') starts++
+    if (request.method() === 'POST' && request.url() === base + '/api/library/scan?kind=full') starts++
   }
   admin.on('request', countStarts)
   await admin.route('**/api/tasks/status?jobId=*', route => route.fulfill({status:503}), {times:1})
@@ -2633,14 +2633,14 @@ with ZipFile(sys.argv[1], 'a') as book:
       await admin.goto(base+'/#/manage/libraries')
       let scans=0, logouts=0
       admin.on('request',r=>{
-        if (r.url().endsWith('/api/library/scan')) scans++
+        if (r.url().endsWith('/api/library/scan?kind=full')) scans++
         if (r.url().endsWith('/api/logout')) logouts++
       })
       await button('扫描全部').click()
       await button('确认扫描').press('Escape')
       assert.equal(scans,0)
       await button('扫描全部').click()
-      const started=admin.waitForResponse(r=>r.url().endsWith('/api/library/scan'))
+      const started=admin.waitForResponse(r=>r.url().endsWith('/api/library/scan?kind=full'))
       await button('确认扫描').click()
       assert.equal((await started).status(),202)
       assert.equal(scans,1)
@@ -3894,7 +3894,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       assert(await feature.evaluate(el=>el===document.activeElement))
       assert.equal(await admin.locator('.batch-toolbar').count(),0)
       await admin.goto(base+'/#/tasks')
-      const index = admin.locator('.task-row').filter({hasText:'以图搜漫索引'}).first()
+      const index = admin.locator('.task-row').filter({hasText:'我的书库 · 全量扫描'}).first()
       await index.getByText('已完成',{exact:true}).waitFor()
       assert.match(await index.innerText(),/已索引/)
       assert.equal(uploads,1,'进度刷新不应重复上传')
@@ -4020,6 +4020,22 @@ with sqlite3.connect(sys.argv[1]) as db:
       assert.equal(jobs,1,'刷新进度不应重复提交任务')
       await cacheToggle.click()
       await cache.waitFor({state:'hidden'})
+      await admin.goto(base+'/#/manage/libraries')
+      await admin.locator('.lib-checkbox').check()
+      fs.copyFileSync(path.join(libraryPath,'Aurora 1.cbz'),path.join(libraryPath,'New arrival.cbz'))
+      for (const [name,kind,count] of [['增量扫描',undefined,1],['全量扫描','full',0]]) {
+        const request = admin.waitForResponse(r=>new URL(r.url()).pathname==='/api/library/scan')
+        await admin.getByRole('button',{name,exact:true}).click()
+        const {id} = await (await request).json()
+        await admin.waitForFunction(async id=>(await (await fetch('/api/tasks/status?jobId='+id)).json()).state==='done',id)
+        const tasks = await (await admin.request.get(base+'/api/tasks')).json()
+        assert.equal(tasks[0].id,id)
+        assert.equal(tasks[0].kind,kind)
+        assert.equal(tasks[0].report.indexed ?? 0,count)
+        assert.equal(tasks[0].report.pages ?? 0,count*5)
+        assert(!tasks.some(t=>t.kind==='imageIndex'))
+        assert(await admin.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+      }
       return
     }
     if (process.argv.includes('--mixed-search')) {
@@ -9177,7 +9193,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     assert((await admin.request.delete(detailEndpoint + '/progress')).ok())
     let releaseScan
     const pendingScan = new Promise(resolve => { releaseScan = resolve })
-    await admin.route('**/api/library/scan', async route => {
+    await admin.route('**/api/library/scan?kind=full', async route => {
       await pendingScan
       await route.continue()
     }, {times:1})

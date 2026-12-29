@@ -648,7 +648,7 @@ func TestWarmBatchParallel(t *testing.T) {
 		}
 		return "", "", 0, 0, nil, ""
 	})
-	c.WarmBatch(ctx, map[string]struct{}{"a": {}, "b": {}, "c": {}})
+	c.WarmBatch(ctx, map[string]struct{}{"a": {}, "b": {}, "c": {}}, nil)
 	if ctx.Err() != nil || entered.Load() != 3 {
 		t.Fatal("cover preheating is still serial", entered.Load())
 	}

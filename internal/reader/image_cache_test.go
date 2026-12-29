@@ -177,7 +177,7 @@ func TestWarmBatchSkipsHitsAndRejectsStaleWrites(t *testing.T) {
 		t.Fatal("replaced by obsolete book", err)
 	}
 	first := map[string]struct{}{"pick": {}, "new": {}}
-	c.WarmBatch(ctx, first)
+	c.WarmBatch(ctx, first, nil)
 	if s, err := c.CacheStats(ctx); err != nil || s.Warm.Ready != 1 || s.Warm.Failed != 0 || s.Covers.Count != 2 {
 		t.Fatal(s, err)
 	}

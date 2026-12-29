@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	obs "hamango/internal/observability"
 	"hamango/internal/scan"
@@ -46,6 +47,7 @@ type imageSearchIndex struct {
 	libraries map[string]imageLibrary
 	revision  uint64
 	wake      chan struct{}
+	pending   []scan.PageTask // Guarded by Library.mu, one writer drains in scan order.
 	warm      chan []string
 	warming   PreviewWarmStatus
 	entries   map[string]imageEntry
@@ -81,10 +83,18 @@ func (e imageEntry) current(b *Book) bool {
 
 // ConfigureImageSearch binds the rebuildable cache before serving requests.
 // Library membership comes from the catalog, never from cache contents.
-func (lib *Library) ConfigureImageSearch(dir string) {
+func (lib *Library) ConfigureImageSearch(dir string, jobs *scan.Jobs) {
 	idx := &lib.imageSearch
-	*idx = imageSearchIndex{dir: dir, libraries: idx.libraries, wake: make(chan struct{}, 1), warm: make(chan []string, 1)}
-	idx.notify()
+	*idx = imageSearchIndex{dir: dir, jobs: jobs, libraries: idx.libraries, wake: make(chan struct{}, 1), warm: make(chan []string, 1)}
+	if jobs != nil {
+		jobs.QueuePages = func(task scan.PageTask) bool {
+			lib.mu.Lock()
+			defer lib.mu.Unlock()
+			return lib.queueImagePages(task)
+		}
+	} else {
+		lib.queueImagePages(scan.PageTask{Scope: scan.Scope{Kind: scan.Full}})
+	}
 }
 
 // Called under Library.mu or before publication. Cancel in-flight page reads
@@ -109,12 +119,64 @@ func (idx *imageSearchIndex) setLibrary(id string, enabled bool) bool {
 	return true
 }
 
-func (idx *imageSearchIndex) notify() {
-	if len(idx.libraries) > 0 && idx.dir != "" {
-		select {
-		case idx.wake <- struct{}{}:
-		default:
+// The library setting is already durable. If the task store is unavailable,
+// still make the published books searchable until the next directory scan.
+func (lib *Library) startImageScan(source Source) {
+	started := time.Now()
+	if jobs := lib.imageSearch.jobs; jobs != nil {
+		if err := jobs.QueueFull(source.ID, source.Name); err == nil {
+			return
+		} else {
+			obs.Event(context.Background(), "index.image_task", started, err, slog.String("stage", "queue"), slog.String("library_id", source.ID))
 		}
+	}
+	lib.mu.Lock()
+	defer lib.mu.Unlock()
+	lib.queueImagePages(scan.PageTask{
+		Started: started,
+		Scope:   scan.Scope{Kind: scan.Full, LibraryID: source.ID, LibraryName: source.Name},
+		Report:  scan.Report{Books: lib.libraryStats[source.ID].Books},
+	})
+}
+
+// Caller holds lib.mu or is still configuring the catalog. Only full
+// passes reconcile existing files. Other requests carry actual changed IDs.
+func (lib *Library) queueImagePages(task scan.PageTask) bool {
+	idx := &lib.imageSearch
+	scope := task.Scope
+	if len(idx.libraries) == 0 || idx.dir == "" || scope.LibraryID != "" && idx.libraries[scope.LibraryID] == nil {
+		return false
+	}
+	if task.Full() {
+		task.Report.ImageIDs = nil
+	} else {
+		if task.Retry && scope.Kind == scan.Scan {
+			for id, e := range idx.entries {
+				if !e.failed && !e.partial {
+					continue
+				}
+				b, ok := lib.lookup(id)
+				if ok && (scope.LibraryID == "" || scope.LibraryID == b.LibraryID) && (scope.Directory == "" || inScanDirectories(b.Source, []string{scope.Directory})) {
+					task.Report.ImageIDs = append(task.Report.ImageIDs, id)
+				}
+			}
+		}
+		if len(task.Report.ImageIDs) == 0 {
+			return false
+		}
+	}
+	if task.Started.IsZero() {
+		task.Started = time.Now()
+	}
+	idx.pending = append(idx.pending, task)
+	idx.signal()
+	return true
+}
+
+func (idx *imageSearchIndex) signal() {
+	select {
+	case idx.wake <- struct{}{}:
+	default:
 	}
 }
 
@@ -125,24 +187,46 @@ func (lib *Library) imageBook(id string) (Book, bool) {
 	return b, ok && lib.imageSearch.libraries[b.LibraryID] != nil && searchableImageBook(&b)
 }
 
+// A sample taken ahead of the page scan can supply the same source JPEG.
+// Never refill a cleared cache for a volume with an existing index.
+func (lib *Library) needsImagePages(b Book) bool {
+	lib.mu.RLock()
+	defer lib.mu.RUnlock()
+	idx := &lib.imageSearch
+	e, ok := idx.entries[b.ID]
+	return idx.dir != "" && idx.libraries[b.LibraryID] != nil && searchableImageBook(&b) && (!ok || !e.current(&b))
+}
+
 // Both server shutdown and disabling a library must cancel a page read
 // synchronously, before the worker can advance to the next page.
 func (lib *Library) beginImageBook(parent context.Context, id string) (Book, context.Context, func()) {
 	lib.mu.Lock()
-	defer lib.mu.Unlock()
 	b, ok := lib.lookup(id)
 	active := lib.imageSearch.libraries[b.LibraryID]
 	if !ok || active == nil || !searchableImageBook(&b) {
+		lib.mu.Unlock()
 		return Book{}, nil, nil
 	}
 	ctx, cancel := context.WithCancel(parent)
 	active[b.ID] = cancel
-	return b, ctx, func() {
+	lib.mu.Unlock()
+	unlock, err := lib.AcquireBackgroundBook(ctx, id)
+	release := func() {
 		cancel()
 		lib.mu.Lock()
-		delete(active, b.ID)
+		delete(active, id)
 		lib.mu.Unlock()
+		if unlock != nil {
+			unlock()
+		}
 	}
+	// The catalog may have changed while another owner was reading this book.
+	current, ok := lib.imageBook(id)
+	if err != nil || ctx.Err() != nil || !ok || current.LibraryID != b.LibraryID {
+		release()
+		return Book{}, nil, nil
+	}
+	return current, ctx, release
 }
 
 func (lib *Library) RetryImageSearch(ctx context.Context) error {
@@ -155,16 +239,18 @@ func (lib *Library) RetryImageSearch(ctx context.Context) error {
 	if idx.dir == "" || len(idx.libraries) == 0 {
 		return ErrImageSearchUnavailable
 	}
+	var ids []string
 	for id, e := range idx.entries {
-		if e.partial || e.failed {
+		if !e.retry && (e.partial || e.failed) {
 			if b, ok := lib.lookup(id); !ok || idx.libraries[b.LibraryID] == nil {
 				continue
 			}
 			e.retry = true
 			idx.entries[id] = e
+			ids = append(ids, id)
 		}
 	}
-	idx.notify()
+	lib.queueImagePages(scan.PageTask{Report: scan.Report{ImageIDs: ids}})
 	return nil
 }
 
@@ -318,10 +404,10 @@ func (lib *Library) invalidateImage(e imageEntry) {
 	lib.mu.Lock()
 	defer lib.mu.Unlock()
 	idx := &lib.imageSearch
-	if item, ok := idx.entries[e.id]; ok && item.filename() == e.filename() {
+	if item, ok := idx.entries[e.id]; ok && !item.retry && item.filename() == e.filename() {
 		item.failed = true
 		item.retry = true
 		idx.entries[e.id] = item
-		idx.notify()
+		lib.queueImagePages(scan.PageTask{Report: scan.Report{ImageIDs: []string{e.id}}})
 	}
 }

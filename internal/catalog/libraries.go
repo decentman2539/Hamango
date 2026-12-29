@@ -288,10 +288,11 @@ func (lib *Library) UpdateLibrary(id string, patch LibraryPatch) (Source, error)
 			lib.setWorkParticipation(source)
 			lib.booksChanged("")
 		}
-		if lib.imageSearch.setLibrary(id, source.ImageSearch) {
-			lib.imageSearch.notify()
-		}
+		start := lib.imageSearch.setLibrary(id, source.ImageSearch) && source.ImageSearch
 		lib.mu.Unlock()
+		if start {
+			lib.startImageScan(source)
+		}
 	}
 	return source, err
 }

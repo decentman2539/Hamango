@@ -26,7 +26,7 @@ func (w warmPages) FlushPreviews(context.Context) (int, int64, error) {
 
 func TestPreviewWarm(t *testing.T) {
 	_, lib, _, a, b := recommendationFixture(t)
-	lib.ConfigureImageSearch(t.TempDir())
+	lib.ConfigureImageSearch(t.TempDir(), nil)
 	if err := lib.QueuePreviewWarm(""); !errors.Is(err, ErrPreviewWarmUnavailable) {
 		t.Fatal(err)
 	}

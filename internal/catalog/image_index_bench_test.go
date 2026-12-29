@@ -53,7 +53,7 @@ func BenchmarkBuildImageIndex(b *testing.B) {
 		if err := covers.ClearCache(ctx, "previews", ""); err != nil {
 			b.Fatal(err)
 		}
-		lib.ConfigureImageSearch(b.TempDir())
+		lib.ConfigureImageSearch(b.TempDir(), nil)
 		setImageLibrary(b, lib, lib.primaryID, true)
 		<-lib.imageSearch.wake
 		b.StartTimer()

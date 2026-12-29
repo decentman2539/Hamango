@@ -72,11 +72,46 @@ type Library struct {
 	byID              map[string]int
 	fileChanges       chan map[string]struct{} // Single producer under scanMu.
 	imageSearch       imageSearchIndex
+	backgroundBooks   map[string]chan struct{} // Active background readers only, guarded by mu.
 	comparisons       comparisonCache
 	version           string
 	excludedFromWorks map[string]bool // Guarded by mu, published with the book revision.
 	bookRevision      uint64          // Changes requiring full snapshot comparison.
 	onBooksChanged    func(string)    // Called under mu with an edited ID or "" for a scan.
+}
+
+// AcquireBackgroundBook serializes cold background reads of one volume.
+// Wait before opening the archive or taking a render slot. Foreground
+// requests never take this lock. The next owner rechecks versions/caches.
+func (lib *Library) AcquireBackgroundBook(ctx context.Context, id string) (func(), error) {
+	for {
+		lib.mu.Lock()
+		if err := ctx.Err(); err != nil {
+			lib.mu.Unlock()
+			return nil, err
+		}
+		wait := lib.backgroundBooks[id]
+		if wait == nil {
+			if lib.backgroundBooks == nil {
+				lib.backgroundBooks = make(map[string]chan struct{})
+			}
+			done := make(chan struct{})
+			lib.backgroundBooks[id] = done
+			lib.mu.Unlock()
+			return func() {
+				lib.mu.Lock()
+				delete(lib.backgroundBooks, id)
+				close(done)
+				lib.mu.Unlock()
+			}, nil
+		}
+		lib.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-wait:
+		}
+	}
 }
 
 func Load(root string, db *sql.DB) (*Library, error) {
@@ -584,7 +619,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 			}
 			books = append(books, book)
 			if len(books) == checkpoint && i+1 < len(files) {
-				if err := lib.publishInitialCheckpoint(books, edits, report.RunID); err != nil {
+				if err := lib.publishInitialCheckpoint(books, edits, &report); err != nil {
 					return report, err
 				}
 				// Geometric checkpoints keep total index work linear.
@@ -603,7 +638,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 		update(scan.Progress{Phase: "commit"})
 	}
 	if checkpoint != 0 {
-		if err := lib.publishInitialCheckpoint(books, edits, report.RunID); err != nil {
+		if err := lib.publishInitialCheckpoint(books, edits, &report); err != nil {
 			return report, err
 		}
 		lib.invalidZIP = invalidZIP
@@ -660,15 +695,29 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 		books = append(lib.books, books...)
 	}
 	lib.invalidZIP = invalidZIP
-	lib.publishBooks(books, byID, newSource != nil)
+	report.ImageIDs = lib.publishBooks(books, byID, newSource != nil)
 	report.Books = len(books)
 	if scoped {
 		report.Books = bookCount
 	}
+	// Direct imports and restores have no directory job to carry the page stage.
+	if newSource != nil || update == nil && !force || lib.imageSearch.jobs == nil {
+		var scope scan.Scope
+		if len(sources) == 1 {
+			scope.LibraryID, scope.LibraryName = sources[0].ID, sources[0].Name
+		}
+		if newSource != nil {
+			report.Books = len(books) - offset
+			scope.Kind = scan.Full
+		}
+		lib.mu.Lock()
+		lib.queueImagePages(scan.PageTask{Started: started, Scope: scope, Report: report})
+		lib.mu.Unlock()
+	}
 	return report, nil
 }
 
-func (lib *Library) publishInitialCheckpoint(books []Book, edits map[string]MetadataEdit, runID string) error {
+func (lib *Library) publishInitialCheckpoint(books []Book, edits map[string]MetadataEdit, report *scan.Report) error {
 	// There was no identity history before this scan. Earlier checkpoints
 	// are still present in the prefix, so even identical copies need new IDs.
 	added := books[len(lib.books):]
@@ -684,16 +733,17 @@ func (lib *Library) publishInitialCheckpoint(books []Book, edits map[string]Meta
 	for i := range books {
 		byID[books[i].ID] = i
 	}
-	if err := lib.recordDiscoveries(added, byID, nil, runID, ""); err != nil {
+	if err := lib.recordDiscoveries(added, byID, nil, report.RunID, ""); err != nil {
 		return err
 	}
 	// Only the unpublished suffix is ever written by this scan.
-	lib.publishBooks(books[:len(books):len(books)], byID, false)
+	images := lib.publishBooks(books[:len(books):len(books)], byID, false)
+	report.ImageIDs = append(report.ImageIDs, images...)
 	return nil
 }
 
 // publishBooks requires scanMu.
-func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChanged bool) {
+func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChanged bool) (images []string) {
 	if len(books) == 0 {
 		books = nil // Do not retain the previous scan's allocation on an empty shelf.
 	}
@@ -731,10 +781,13 @@ func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChang
 		for i := range books {
 			b := &books[i]
 			bookPayloadBytes += b.payloadBytes()
-			if lib.fileChanges == nil {
+			if j, ok := lib.byID[b.ID]; ok && lib.books[j].version == b.version && lib.books[j].analysisVersion == b.analysisVersion && lib.books[j].Path == b.Path && lib.books[j].Pages == b.Pages && lib.books[j].ads == b.ads {
 				continue
 			}
-			if j, ok := lib.byID[b.ID]; ok && lib.books[j].version == b.version && lib.books[j].analysisVersion == b.analysisVersion && lib.books[j].Path == b.Path {
+			if lib.imageSearch.libraries[b.LibraryID] != nil && searchableImageBook(b) {
+				images = append(images, b.ID)
+			}
+			if lib.fileChanges == nil {
 				continue
 			}
 			if pending == nil {
@@ -746,7 +799,6 @@ func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChang
 	lib.mu.Lock()
 	if changed {
 		lib.bookPayloadBytes = bookPayloadBytes
-		lib.imageSearch.notify()
 		lib.booksChanged("")
 		lib.version = strconv.FormatInt(time.Now().UnixNano(), 36)
 	}
@@ -759,6 +811,7 @@ func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChang
 	if pending != nil {
 		lib.fileChanges <- pending
 	}
+	return images
 }
 
 func appendDocument(documents map[string][]string, book *Book) int64 {

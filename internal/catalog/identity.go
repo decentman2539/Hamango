@@ -334,15 +334,18 @@ func (lib *Library) BackfillDigests(ctx context.Context) (result error) {
 	var firstErr error
 	var digester archiveDigester
 	for _, id := range pending {
-		if err := ctx.Err(); err != nil {
+		release, err := lib.AcquireBackgroundBook(ctx, id)
+		if err != nil {
 			return err
 		}
 		b, ok := lib.Lookup(id)
 		if !ok || b.digest != "" {
+			release()
 			continue
 		}
 		fileStart := time.Now()
 		ids, err := digester.identify(ctx, b.Path)
+		release()
 		if err == nil {
 			bytes += b.Bytes
 			err = lib.saveBackfilledDigest(ctx, b, ids)

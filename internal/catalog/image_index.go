@@ -32,10 +32,9 @@ func newImageEntry(b *Book) imageEntry {
 	return imageEntry{id: b.ID, version: version, name: hex.EncodeToString(sum[:16]) + ".pages", pages: b.bodyCount()}
 }
 
-// RunImageSearch owns the single background writer. New publications are
-// coalesced; completed volumes are immediately searchable, even mid-pass.
-func (lib *Library) RunImageSearch(ctx context.Context, preview workPreview, jobs *scan.Jobs) {
-	lib.imageSearch.jobs = jobs
+// One page writer serves all scans. Completed volumes become immediately
+// searchable, even while another directory scan publishes new books.
+func (lib *Library) RunImageSearch(ctx context.Context, preview workPreview) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -48,13 +47,101 @@ func (lib *Library) RunImageSearch(ctx context.Context, preview workPreview, job
 	}
 }
 
-func (lib *Library) imageQueue(ctx context.Context) (queue []imageEntry, cached int, err error) {
+func (lib *Library) imageQueue(ctx context.Context, task scan.PageTask) (queue []imageEntry, cached int, err error) {
 	idx := &lib.imageSearch
 	lib.mu.RLock()
 	enabled := len(idx.libraries) > 0
 	lib.mu.RUnlock()
-	if !enabled {
+	if !enabled || ctx.Err() != nil {
 		return nil, 0, nil
+	}
+	books, have, err := lib.imageCandidates(ctx, task)
+	lib.mu.Lock()
+	entries := idx.entries
+	if task.Full() {
+		entries = make(map[string]imageEntry, len(lib.books))
+		if task.Scope.LibraryID != "" {
+			for id, e := range idx.entries {
+				if i, ok := lib.byID[id]; ok && lib.books[i].LibraryID != task.Scope.LibraryID {
+					entries[id] = e
+				}
+			}
+		}
+	}
+	for _, e := range books {
+		prev := idx.entries[e.id]
+		if err != nil {
+			e.failed = true
+			entries[e.id] = e
+			continue
+		}
+		// Keep a partial result available while an explicit repair reads
+		// only its missing pages. A restart does not retry bad pages.
+		e.partial = !have[e.name] && have[e.name+".partial"]
+		if have[e.filename()] && !(prev.name == e.name && prev.failed) {
+			delete(have, e.filename())
+			if !e.partial {
+				delete(have, e.name+".prints")
+			}
+			e.retry = e.partial && (prev.name == e.name && prev.retry || task.Retry)
+			entries[e.id] = e
+			if !e.retry {
+				cached++
+				continue
+			}
+		} else {
+			delete(entries, e.id)
+			e.partial = false
+		}
+		queue = append(queue, e)
+	}
+	idx.entries = entries
+	lib.mu.Unlock()
+	if err != nil {
+		return nil, 0, err
+	}
+	if task.Full() {
+		err = retireImageFiles(ctx, idx.dir, have)
+	}
+	slices.SortStableFunc(queue, func(a, b imageEntry) int { return a.pages - b.pages })
+	return queue, cached, err
+}
+
+// Only a full scan inventories the cache directory. For an incremental
+// scan, probe the changed versions directly (including restored volumes).
+func (lib *Library) imageCandidates(ctx context.Context, task scan.PageTask) ([]imageEntry, map[string]bool, error) {
+	idx := &lib.imageSearch
+	if !task.Full() {
+		ids := task.Report.ImageIDs
+		seen := make(map[string]bool, len(ids))
+		have := make(map[string]bool, len(ids))
+		books := make([]imageEntry, 0, len(ids))
+		err := os.MkdirAll(idx.dir, 0700)
+		for _, id := range ids {
+			if ctx.Err() != nil {
+				return nil, nil, ctx.Err()
+			}
+			if seen[id] {
+				continue
+			}
+			seen[id] = true
+			b, ok := lib.imageBook(id)
+			if !ok || task.Scope.LibraryID != "" && task.Scope.LibraryID != b.LibraryID {
+				continue
+			}
+			e := newImageEntry(&b)
+			books = append(books, e)
+			if err != nil {
+				continue
+			}
+			for _, name := range []string{e.name, e.name + ".partial"} {
+				if info, statErr := os.Lstat(filepath.Join(idx.dir, name)); statErr == nil && info.Mode().IsRegular() {
+					have[name] = true
+					break
+				}
+			}
+		}
+		return books, have, err
 	}
 	idx.printMu.Lock()
 	files, err := os.ReadDir(idx.dir)
@@ -76,7 +163,7 @@ func (lib *Library) imageQueue(ctx context.Context) (queue []imageEntry, cached 
 			continue
 		}
 		e := newImageEntry(b)
-		if idx.libraries[b.LibraryID] == nil {
+		if idx.libraries[b.LibraryID] == nil || task.Scope.LibraryID != "" && task.Scope.LibraryID != b.LibraryID {
 			// Keep the current version for a later opt-in without opening
 			// the archive or exposing it in the searchable manifest.
 			delete(have, e.name)
@@ -87,44 +174,14 @@ func (lib *Library) imageQueue(ctx context.Context) (queue []imageEntry, cached 
 		books = append(books, e)
 	}
 	lib.mu.RUnlock()
-	entries := make(map[string]imageEntry, len(books))
-	lib.mu.Lock()
-	for _, e := range books {
-		prev := idx.entries[e.id]
-		if err != nil {
-			e.failed = true
-			entries[e.id] = e
-			continue
-		}
-		// A partial file stays searchable while an explicit repair reads
-		// just the missing pages. A restart alone must not revisit bad pages.
-		e.partial = !have[e.name] && have[e.name+".partial"]
-		if have[e.filename()] && !(prev.name == e.name && prev.failed) {
-			delete(have, e.filename())
-			if !e.partial {
-				delete(have, e.name+".prints")
-			}
-			e.retry = e.partial && prev.retry
-			entries[e.id] = e
-			if !e.retry {
-				cached++
-				continue
-			}
-		} else {
-			e.partial = false
-		}
-		queue = append(queue, e)
-	}
-	idx.entries = entries
-	lib.mu.Unlock()
-	if err != nil {
-		return nil, 0, err
-	}
+	return books, have, err
+}
 
+func retireImageFiles(ctx context.Context, dir string, have map[string]bool) (err error) {
 	// Only retire keys owned by this index, including interrupted writes.
 	for name := range have {
 		if ctx.Err() != nil {
-			return nil, 0, ctx.Err()
+			return ctx.Err()
 		}
 		if !strings.HasPrefix(name, ".writing-") {
 			key := strings.TrimSuffix(name, ".partial")
@@ -138,12 +195,11 @@ func (lib *Library) imageQueue(ctx context.Context) (queue []imageEntry, cached 
 				continue
 			}
 		}
-		if e := os.Remove(filepath.Join(idx.dir, name)); e != nil && !os.IsNotExist(e) && err == nil {
+		if e := os.Remove(filepath.Join(dir, name)); e != nil && !os.IsNotExist(e) && err == nil {
 			err = e
 		}
 	}
-	slices.SortStableFunc(queue, func(a, b imageEntry) int { return a.pages - b.pages })
-	return queue, cached, err
+	return err
 }
 
 // Optional cache writes never block publication of search features.
@@ -154,6 +210,17 @@ type indexPreviewWriter interface {
 
 type imageBuild struct {
 	attempted, saved, bytes, cacheErrors atomic.Int64
+}
+
+// The cache is optional for both search and early collection samples.
+func (build *imageBuild) flush(ctx context.Context, cache indexPreviewWriter, id string) {
+	start := time.Now()
+	n, size, err := cache.FlushPreviews(ctx)
+	build.saved.Add(int64(n))
+	build.bytes.Add(size)
+	if err != nil && ctx.Err() == nil && build.cacheErrors.Add(1) == 1 {
+		obs.Event(ctx, "cache.index_previews", start, err, slog.String("book_id", id))
+	}
 }
 
 // Re-read the configured width between books/windows, even during a
@@ -183,19 +250,32 @@ func imageWorkers(n int, limit func() int, stop func() bool, run func(int)) int 
 
 func (lib *Library) buildImageIndex(ctx context.Context, preview workPreview) {
 	start := time.Now()
-	queue, cached, firstErr := lib.imageQueue(ctx)
+	lib.mu.Lock()
+	idx := &lib.imageSearch
+	task := idx.pending[0]
+	idx.pending[0] = scan.PageTask{}
+	idx.pending = idx.pending[1:]
+	if len(idx.pending) > 0 {
+		idx.signal()
+	}
+	if idx.entries == nil {
+		idx.entries = make(map[string]imageEntry)
+	}
+	lib.mu.Unlock()
+	queue, cached, firstErr := lib.imageQueue(ctx, task)
 	var build imageBuild
 	var checked, failed, failedPages, completed atomic.Int64
 	var firstID string
 	var jobID int64
 	jobs := lib.imageSearch.jobs
-	if jobs != nil && (len(queue) > 0 || firstErr != nil) {
-		var err error
-		jobID, err = jobs.BeginImageIndex(func() scan.Progress {
+	if jobs != nil && (task.ID != 0 || len(queue) > 0 || firstErr != nil) {
+		err := jobs.BeginPages(&task, func() scan.Progress {
 			return scan.Progress{Phase: "imageIndex", Processed: int(checked.Load()), Total: len(queue), Pages: int(build.attempted.Load())}
 		})
 		if err != nil {
 			obs.Event(ctx, "index.image_task", start, err, slog.String("stage", "start"))
+		} else {
+			jobID = task.ID
 		}
 	}
 	progress := func(name string, err error, id string) {
@@ -259,14 +339,19 @@ func (lib *Library) buildImageIndex(ctx context.Context, preview workPreview) {
 		case <-finished:
 			interrupted := ctx.Err() != nil || int(checked.Load()) < len(queue)
 			if jobID != 0 {
-				report := scan.Report{Books: int(checked.Load()), Pages: int(completed.Load())}
+				report := &task.Report
+				report.Indexed = int(checked.Load())
+				report.Pages = int(completed.Load())
+				if report.Books == 0 && report.RunID == "" {
+					report.Books = report.Indexed
+				}
 				var failure error
 				if firstErr != nil && failed.Load() == 0 {
 					failure = errors.New("无法读取或维护搜图索引目录，请检查权限与可用空间")
 				} else if failed.Load() > 0 {
-					report.Errors = []string{fmt.Sprintf("%d 卷未能完整索引，可在以图搜漫中重试失败页", failed.Load())}
+					report.Errors = append(report.Errors, fmt.Sprintf("%d 卷未能完整索引，可在以图搜漫中重试失败页", failed.Load()))
 				}
-				if err := jobs.FinishImageIndex(jobID, report, interrupted, failure); err != nil {
+				if err := jobs.FinishPages(task, interrupted, failure); err != nil {
 					obs.Event(ctx, "index.image_task", start, err, slog.String("stage", "finish"), slog.Int64("job_id", jobID))
 				}
 			}
@@ -313,15 +398,7 @@ func (lib *Library) writeImageEntry(ctx context.Context, b Book, e imageEntry, p
 	defer window.Close()
 	if cache, ok := window.(indexPreviewWriter); ok {
 		cache.RetainPreviews()
-		start := time.Now()
-		defer func() {
-			n, size, err := cache.FlushPreviews(ctx)
-			build.saved.Add(int64(n))
-			build.bytes.Add(size)
-			if err != nil && ctx.Err() == nil && build.cacheErrors.Add(1) == 1 {
-				obs.Event(ctx, "cache.index_previews", start, err, slog.String("book_id", b.ID))
-			}
-		}()
+		defer build.flush(ctx, cache, b.ID)
 	}
 	missing := 0
 	var firstErr error

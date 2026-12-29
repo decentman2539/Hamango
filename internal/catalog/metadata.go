@@ -287,6 +287,6 @@ func (lib *Library) refreshIndexedBooks(id string, analyze bool) (scan.Report, e
 	if err := lib.recordDiscoveries(books, lib.byID, nil, report.RunID, ""); err != nil {
 		return report, err
 	}
-	lib.publishBooks(books, lib.byID, false)
+	report.ImageIDs = lib.publishBooks(books, lib.byID, false)
 	return report, nil
 }

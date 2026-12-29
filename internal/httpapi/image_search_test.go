@@ -180,7 +180,7 @@ func TestImageSearchAPI(t *testing.T) {
 	}
 	check(request("/status", "reader", "", nil, 200), 0, false, false)
 	check(request("", "reader", "image/jpeg", pic.Bytes(), 200), 0, false, true)
-	lib.ConfigureImageSearch(t.TempDir())
+	lib.ConfigureImageSearch(t.TempDir(), nil)
 	request("/index", "admin", "", nil, 503)
 	change := func(token string, enabled bool, want int) {
 		t.Helper()

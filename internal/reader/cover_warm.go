@@ -66,7 +66,7 @@ func (c *Covers) WarmCover(ctx context.Context, id, path, version string, total 
 
 // WarmBatch takes ownership of the consumer's pending set. Drop hits directly
 // from it while scanning the small manifest. Release both cursors before I/O.
-func (c *Covers) WarmBatch(ctx context.Context, ids map[string]struct{}) {
+func (c *Covers) WarmBatch(ctx context.Context, ids map[string]struct{}, acquire func(context.Context, string) (func(), error)) {
 	start := time.Now()
 	epoch := c.epoch.Load()
 	state := WarmStats{Running: true, Total: len(ids)}
@@ -125,8 +125,17 @@ func (c *Covers) WarmBatch(ctx context.Context, ids map[string]struct{}) {
 		}
 		active++
 		go func() {
-			path, version, pages, _, _, _ := c.current(id, 1, 0)
 			r := result{id: id}
+			if acquire != nil {
+				release, err := acquire(ctx, id)
+				if err != nil {
+					r.err = err
+					done <- r
+					return
+				}
+				defer release()
+			}
+			path, version, pages, _, _, _ := c.current(id, 1, 0)
 			if pages > 0 && c.epoch.Load() == epoch {
 				r.hit, r.err = c.WarmCover(ctx, id, path, version, pages)
 			}

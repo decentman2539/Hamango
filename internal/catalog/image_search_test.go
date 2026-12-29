@@ -103,12 +103,12 @@ func TestImageWorkersAdjustMidPass(t *testing.T) {
 
 func startImageSearch(t *testing.T, lib *Library, dir string, previews workPreview) func() {
 	t.Helper()
-	lib.ConfigureImageSearch(dir)
+	lib.ConfigureImageSearch(dir, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		lib.RunImageSearch(ctx, previews, nil)
+		lib.RunImageSearch(ctx, previews)
 	}()
 	stop := func() {
 		cancel()
@@ -380,7 +380,7 @@ func (fullPreviewStore) FlushPreviews(context.Context) (int, int64, error) {
 
 func TestImageSearchPreviewWriteFailure(t *testing.T) {
 	_, lib, _, _, _ := recommendationFixture(t)
-	lib.ConfigureImageSearch(t.TempDir())
+	lib.ConfigureImageSearch(t.TempDir(), nil)
 	ctx := context.Background()
 	setImageLibrary(t, lib, lib.primaryID, true)
 	raw := workImage(53, 20, false)
@@ -410,14 +410,14 @@ func TestImageSearchLog(t *testing.T) {
 	_, lib, _, left, right := recommendationFixture(t)
 	lib.books[lib.byID[left]].Pages = 3
 	lib.books[lib.byID[right]].Source = "skip.epub"
-	lib.ConfigureImageSearch(t.TempDir())
 	jobs, err := scan.NewJobs(lib.db, lib.db, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	lib.imageSearch.jobs = jobs
+	lib.ConfigureImageSearch(t.TempDir(), nil)
 	ctx := context.Background()
 	setImageLibrary(t, lib, lib.primaryID, true)
+	lib.imageSearch.jobs = jobs
 	raw := workImage(53, 20, false)
 	var logs bytes.Buffer
 	stop := obs.Start(&logs, "info")
@@ -430,7 +430,16 @@ func TestImageSearchLog(t *testing.T) {
 	}))
 	stop()
 	var event map[string]any
-	if err := json.Unmarshal(logs.Bytes(), &event); err != nil || strings.Contains(logs.String(), "private-archive-name") ||
+	checkLog := func() {
+		t.Helper()
+		decoder := json.NewDecoder(bytes.NewReader(logs.Bytes()))
+		var finished map[string]any
+		if decoder.Decode(&finished) != nil || finished["msg"] != "scan.finish" || decoder.Decode(&event) != nil || finished["job_id"] != event["job_id"] || decoder.More() {
+			t.Fatal("expected one scan and page summary for same ID", logs.String())
+		}
+	}
+	checkLog()
+	if strings.Contains(logs.String(), "private-archive-name") ||
 		event["msg"] != "index.image_search" || event["result"] != "failed" || event["failed_pages"] != float64(1) ||
 		event["checked"] != float64(1) || event["attempted_pages"] != float64(3) || event["first_failed_book"] != left || event["duration_ms"] == nil {
 		t.Fatal("missing, duplicated or unsafe index logs", err)
@@ -468,7 +477,8 @@ func TestImageSearchLog(t *testing.T) {
 	}))
 	stop()
 	event = nil
-	if err := json.Unmarshal(logs.Bytes(), &event); err != nil || event["pages"] != float64(3) || event["attempted_pages"] != float64(1) {
+	checkLog()
+	if event["pages"] != float64(3) || event["attempted_pages"] != float64(1) {
 		t.Fatal("repair cost must exclude previously indexed pages", logs.String())
 	}
 	history, _, err = jobs.History(ctx, scan.HistoryWindow{})
@@ -484,20 +494,20 @@ func TestImageLibraryScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	lib.ConfigureImageSearch(dir)
+	lib.ConfigureImageSearch(dir, nil)
 	set := func(on bool) {
 		if _, err := lib.UpdateLibrary(lib.primaryID, LibraryPatch{ImageSearch: &on}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	set(true)
-	lib.ConfigureImageSearch(dir)
-	q, _, err := lib.imageQueue(context.Background())
+	lib.ConfigureImageSearch(dir, nil)
+	q, _, err := lib.imageQueue(context.Background(), scan.PageTask{Scope: scan.Scope{Kind: scan.Full}})
 	if err != nil || len(q) != 2 || lib.ImageSearchStatus(func(id string) bool { return id == other.ID }).Enabled {
 		t.Fatal(q, err)
 	}
 	set(false)
-	lib.ConfigureImageSearch(dir)
+	lib.ConfigureImageSearch(dir, nil)
 	if s := lib.ImageSearchStatus(func(string) bool { return true }); s.Enabled || s.Building || s.Total != 0 {
 		t.Fatal(s)
 	}
@@ -537,7 +547,7 @@ func TestImageLibraryMigration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	lib.ConfigureImageSearch(path + ".search")
+	lib.ConfigureImageSearch(path+".search", nil)
 	sources, err = lib.Sources()
 	if err != nil || len(sources) != 2 || sources[0].ImageSearch || sources[1].ImageSearch || len(lib.imageSearch.wake) != 0 {
 		t.Fatal(sources, err)
@@ -562,12 +572,12 @@ func TestImageIndexTaskAndOptOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	jobs, err := scan.NewJobs(lib.db, lib.db, func(_ string, _ bool, _ func(scan.Progress), _ ...string) (scan.Report, error) {
-		return scan.Report{}, nil
+		return scan.Report{Books: 2}, nil
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	lib.ConfigureImageSearch(filepath.Join(t.TempDir(), "new.search"))
+	lib.ConfigureImageSearch(filepath.Join(t.TempDir(), "new.search"), jobs)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	done := make(chan struct{})
 	opened := make(chan struct{})
@@ -584,7 +594,7 @@ func TestImageIndexTaskAndOptOut(t *testing.T) {
 				return nil, ctx.Err()
 			}
 			return workImage(82, 20, false), nil
-		}), jobs)
+		}))
 	}()
 	defer func() { cancel(); <-done }()
 	setImageLibrary(t, lib, lib.primaryID, true)
@@ -597,7 +607,7 @@ func TestImageIndexTaskAndOptOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	before, err := jobs.RecentSummaries(ctx)
-	if err != nil || len(before) != 1 || before[0].Kind != scan.ImageIndex || before[0].State != "running" || before[0].Progress == nil || before[0].Progress.Total != 1 {
+	if err != nil || len(before) != 1 || before[0].Kind != scan.Full || before[0].State != "running" || before[0].Progress == nil || before[0].Progress.Total != 1 {
 		t.Fatal(before, err)
 	}
 	if _, err := jobs.Start(scan.Scope{}, false); err != nil {
@@ -613,9 +623,10 @@ func TestImageIndexTaskAndOptOut(t *testing.T) {
 		t.Fatal(job, err)
 	}
 	for range scan.HistoryPageSize {
-		if err := jobs.RecordStartup(time.Now(), scan.Report{}); err != nil {
+		if _, err := jobs.Start(scan.Scope{}, false); err != nil {
 			t.Fatal(err)
 		}
+		jobs.Wait()
 	}
 	visible, err := jobs.RecentSummaries(ctx)
 	if err != nil || len(visible) != scan.HistoryPageSize || visible[0].ID != job.ID || visible[0].Progress == nil {
@@ -629,7 +640,7 @@ func TestImageIndexTaskAndOptOut(t *testing.T) {
 	setImageLibrary(t, lib, lib.primaryID, true)
 	awaitIndex(t, func() bool {
 		h, _, err := jobs.History(ctx, scan.HistoryWindow{})
-		return err == nil && len(h) == scan.HistoryPageSize && h[0].State == "done" && h[0].Report.Books == 1 && h[0].Report.Pages == 3
+		return err == nil && len(h) == scan.HistoryPageSize && h[0].State == "done" && h[0].Report.Books == 2 && h[0].Report.Indexed == 1 && h[0].Report.Pages == 3
 	})
 	setImageLibrary(t, lib, lib.primaryID, false)
 	if s := lib.ImageSearchStatus(func(string) bool { return true }); s != (ImageSearchStatus{}) {

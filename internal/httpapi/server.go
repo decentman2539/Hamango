@@ -546,12 +546,12 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			}
 		}
 		switch scope.Kind {
-		case scan.Scan, scan.DeepScan, scan.Metadata, scan.Analysis:
+		case scan.Scan, scan.Full, scan.DeepScan, scan.Metadata, scan.Analysis:
 		default:
 			http.Error(w, "无效的书库维护操作", 400)
 			return
 		}
-		if scope.Kind != scan.Scan && scope.LibraryID == "" {
+		if scope.Kind != scan.Scan && scope.Kind != scan.Full && scope.LibraryID == "" {
 			http.Error(w, "请选择书库", 400)
 			return
 		}

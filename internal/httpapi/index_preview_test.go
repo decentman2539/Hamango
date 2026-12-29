@@ -81,14 +81,14 @@ func TestImageIndexServesPageAndCoverPicker(t *testing.T) {
 		if _, err := cache.Exec("INSERT INTO index_previews(version,book_id,thumbnail,source) VALUES(?,?,?,?)", key, book.ID, broken, stamp); err != nil {
 			t.Fatal(err)
 		}
-		lib.ConfigureImageSearch(t.TempDir())
+		lib.ConfigureImageSearch(t.TempDir(), nil)
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
 			lib.RunImageSearch(ctx, func(b catalog.Book, stamp string) catalog.WorkPreviews {
 				return c.IndexPreviews(b.ID, b.Path, b.CoverVersion(b.FileVersion()), stamp)
-			}, nil)
+			})
 		}()
 		defer func() { cancel(); <-done }()
 		enabled := true

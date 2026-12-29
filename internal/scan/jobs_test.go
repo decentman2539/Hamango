@@ -183,6 +183,54 @@ func TestMaintenanceKindMigratesOldHistory(t *testing.T) {
 			t.Fatalf("job %d kind %q, want %q", history[i].ID, history[i].Kind, want)
 		}
 	}
+	_, err = db.Exec(`UPDATE scan_jobs SET kind='imageIndex',state='warning',report='{"books":3,"pages":45,"errors":["missing"]}' WHERE id=4`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs, err = NewJobs(db, db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	history, _, err = jobs.History(context.Background(), HistoryWindow{})
+	if err != nil || history[0].Kind != Full || history[0].Report.Indexed != 3 || history[0].Report.Pages != 45 || len(history[0].Report.Errors) != 1 || history[0].State != "warning" {
+		t.Fatal(history, err)
+	}
+}
+
+func TestActivationQueuesBehindScan(t *testing.T) {
+	db, err := sql.Open("sqlite3", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	resume := make(chan struct{})
+	calls := make(chan string, 3)
+	jobs, err := NewJobs(db, db, func(id string, _ bool, _ func(Progress), _ ...string) (Report, error) {
+		calls <- id
+		<-resume
+		return Report{Books: 2}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = jobs.Start(Scope{}, false); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err = jobs.QueueFull("A0000001", "primary"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	latest, err := jobs.Status(context.Background(), 0)
+	close(resume)
+	jobs.Wait()
+	if err != nil || latest == nil || latest.Progress == nil || latest.Progress.Phase != "waitingScan" || latest.Kind != Full || len(latest.Running) != 2 {
+		t.Fatal(latest, err)
+	}
+	if len(calls) != 2 || <-calls != "" || <-calls != "A0000001" {
+		t.Fatal("activation lost or duplicated")
+	}
 }
 
 func TestRecentShowsLiveScanProgress(t *testing.T) {

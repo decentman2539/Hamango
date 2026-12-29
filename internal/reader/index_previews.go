@@ -17,8 +17,8 @@ type indexPreview struct {
 	data    []byte
 }
 
-// Retention is opt-in for the search pass. Sample windows in the edition
-// matcher and page comparison read the same cache without filling it.
+// Retention is opt-in for the search pass and samples ahead of that pass.
+// Foreground page comparison reads the same cache without filling it.
 type indexPreviewBatch struct {
 	epoch     uint64
 	freeBytes func(string) (uint64, error)
