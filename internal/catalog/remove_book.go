@@ -70,7 +70,7 @@ func (lib *Library) removalScope(selection RemovalSelection) (map[string]bool, [
 		for i := range lib.books {
 			book := &lib.books[i]
 			ref := SeriesRef{book.LibraryID, book.Series}
-			if groups[ref] && (!book.isLoose() || !lib.series[ref]) {
+			if groups[ref] && (!book.isLoose() || lib.series[ref].directories == 0) {
 				ids[book.ID] = true
 			}
 		}

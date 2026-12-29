@@ -37,7 +37,7 @@ func preview(t *testing.T, img image.Image) []byte {
 	if err := jpeg.Encode(&b, imaging.Resize(img, 320, 0, imaging.Box), &jpeg.Options{Quality: 78}); err != nil {
 		t.Fatal(err)
 	}
-	data, _, err := Extract(b.Bytes())
+	data, _, err := new(Extractor).Extract(b.Bytes(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,9 +70,21 @@ func TestCropFromRenderedPixels(t *testing.T) {
 		crop := img.(interface {
 			SubImage(image.Rectangle) image.Image
 		}).SubImage(rect)
-		data, plane := ExtractPixels(crop)
-		if q.Score(data) == 0 || !q.Candidate(Coarse(data)) || plane.Bounds() != rect {
+		data, plane, err := new(Extractor).Extract(nil, crop)
+		if err != nil || q.Score(data) == 0 || !q.Candidate(Coarse(data)) || plane.Bounds() != rect {
 			t.Fatalf("missed crop from %T", img)
+		}
+	}
+}
+
+func TestExtractorDoesNotReuseBorrowedPlane(t *testing.T) {
+	var x Extractor
+	g := image.NewGray(image.Rect(0, 0, 320, 480))
+	g.Pix[0] = 245
+	for _, img := range []image.Image{g, image.NewRGBA(g.Bounds()), g} {
+		_, plane, err := x.Extract(nil, img)
+		if err != nil || g.Pix[0] != 245 || plane.Bounds() != img.Bounds() {
+			t.Fatal("input changed", err)
 		}
 	}
 }
@@ -83,8 +95,8 @@ func TestSearchTallPagePanel(t *testing.T) {
 		draw.Draw(im, image.Rect(0, i*240, 168, i*240+240), imaging.Resize(panels(int64(i)), 168, 240, imaging.Box), image.Point{}, draw.Src)
 	}
 	q := NewQuery(im.SubImage(image.Rect(0, 1200, 168, 1488)))
-	grid := grid(im)
-	if !q.Candidate(Coarse(grid)) || q.Score(grid) == 0 {
+	grid, _, err := new(Extractor).Extract(nil, im)
+	if err != nil || !q.Candidate(Coarse(grid)) || q.Score(grid) == 0 {
 		t.Fatal("missed a panel near the bottom of an uncropped long thumbnail")
 	}
 }
@@ -92,7 +104,7 @@ func TestSearchTallPagePanel(t *testing.T) {
 func TestRejectEmptyOrBroken(t *testing.T) {
 	blank := image.NewGray(image.Rect(0, 0, 320, 450))
 	data := preview(t, panels(9))
-	if _, _, err := Extract([]byte("not a preview")); err == nil {
+	if _, _, err := new(Extractor).Extract([]byte("not a preview"), nil); err == nil {
 		t.Fatal("accepted invalid preview")
 	}
 	if NewQuery(blank).Score(data) != 0 || NewQuery(panels(9)).Score(preview(t, blank)) != 0 {
@@ -113,8 +125,9 @@ func BenchmarkExtract(b *testing.B) {
 	}
 	b.ReportAllocs()
 	b.ResetTimer()
+	var x Extractor
 	for i := 0; i < b.N; i++ {
-		if _, _, err := Extract(buf.Bytes()); err != nil {
+		if _, _, err := x.Extract(buf.Bytes(), nil); err != nil {
 			b.Fatal(err)
 		}
 	}

@@ -27,33 +27,41 @@ const (
 	stride = step / sample
 )
 
-// Extract returns the local contrast grid and the same decoded preview
-// for computing whole-page fingerprints without a second JPEG decode.
-func Extract(preview []byte) ([]byte, image.Image, error) {
-	img, err := jpeg.Decode(bytes.NewReader(preview))
-	if err != nil {
-		return nil, nil, err
-	}
-	return grid(img), img, nil
+// Extractor belongs to one sequential pass over a volume. Never write
+// into a borrowed gray or YCbCr plane: only rgb is our own storage.
+type Extractor struct {
+	rgb, cells, dense []byte
+	gray              image.Gray
 }
 
-// ExtractPixels shares one luminance plane between both feature consumers.
-// Fresh thumbnails need no round trip through the lossy JPEG cache.
-func ExtractPixels(img image.Image) ([]byte, image.Image) {
-	plane, pitch := Luminance(img)
-	gray := &image.Gray{Pix: plane, Stride: pitch, Rect: img.Bounds()}
-	return grid(gray), gray
+// Extract uses fresh pixels when available, decoding cached JPEGs once.
+// Both results are borrowed until the next call.
+func (x *Extractor) Extract(preview []byte, img image.Image) ([]byte, image.Image, error) {
+	if img == nil {
+		var err error
+		img, err = jpeg.Decode(bytes.NewReader(preview))
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	plane, pitch := x.luminance(img)
+	x.gray = image.Gray{Pix: plane, Stride: pitch, Rect: img.Bounds()}
+	return x.grid(), &x.gray, nil
 }
 
 // Luminance returns a read-only plane starting at img.Bounds().Min and
 // its row stride. Gray and YCbCr subimages already offset their slices.
 func Luminance(img image.Image) ([]byte, int) {
+	return new(Extractor).luminance(img)
+}
+
+func (x *Extractor) luminance(img image.Image) ([]byte, int) {
 	switch im := img.(type) {
 	case *image.RGBA:
-		return rgbPlane(im.Pix, im.Stride, im.Bounds())
+		return x.rgbPlane(im.Pix, im.Stride, im.Bounds())
 	case *image.NRGBA:
 		if im.Opaque() {
-			return rgbPlane(im.Pix, im.Stride, im.Bounds())
+			return x.rgbPlane(im.Pix, im.Stride, im.Bounds())
 		}
 	case *image.Gray:
 		return im.Pix, im.Stride
@@ -66,16 +74,31 @@ func Luminance(img image.Image) ([]byte, int) {
 	return g.Pix, g.Stride
 }
 
+func buffer(buf []byte, n int) []byte {
+	if cap(buf) < n {
+		return make([]byte, n)
+	}
+	return buf[:n]
+}
+
 // Same Y coefficients as color.RGBToYCbCr, without per-pixel interface calls.
-func rgbPlane(src []byte, pitch int, rect image.Rectangle) ([]byte, int) {
+func (x *Extractor) rgbPlane(src []byte, pitch int, rect image.Rectangle) ([]byte, int) {
 	w, h := rect.Dx(), rect.Dy()
-	dst := make([]byte, w*h)
+	x.rgb = buffer(x.rgb, w*h)
+	dst := x.rgb
+	luma := func(p []byte) byte {
+		return byte((19595*uint32(p[0]) + 38470*uint32(p[1]) + 7471*uint32(p[2]) + 32768) >> 16)
+	}
 	for y := range h {
 		row := src[y*pitch : y*pitch+w*4]
 		out := dst[y*w : y*w+w]
+		for len(out) >= 4 {
+			p := row[:16]
+			out[0], out[1], out[2], out[3] = luma(p), luma(p[4:]), luma(p[8:]), luma(p[12:])
+			out, row = out[4:], row[16:]
+		}
 		for i := range out {
-			p := row[i*4 : i*4+3]
-			out[i] = byte((19595*int(p[0]) + 38470*int(p[1]) + 7471*int(p[2]) + 32768) >> 16)
+			out[i] = luma(row[i*4:])
 		}
 	}
 	return dst, w
@@ -83,33 +106,34 @@ func rgbPlane(src []byte, pitch int, rect image.Rectangle) ([]byte, int) {
 
 // grid encodes a regular grid of half-overlapping tiles. Position
 // is implicit: the page only needs two dimensions and eight bytes per tile.
-func grid(img image.Image) []byte {
-	w, h := img.Bounds().Dx(), img.Bounds().Dy()
+func (x *Extractor) grid() []byte {
+	w, h := x.gray.Rect.Dx(), x.gray.Rect.Dy()
 	// The encoded grid uses one byte per axis. A narrow, uncropped strip
 	// can be taller than a query while still using fewer than 256 rows.
 	if min(w, h) < tile || (max(w, h)-tile)/step >= 255 || w*h > QuerySide*QuerySide {
 		return nil
 	}
 	// Average each block once, reusing it across adjacent tiles.
-	plane, pitch := Luminance(img)
+	plane, pitch := x.gray.Pix, x.gray.Stride
 	width := w / cell
-	values := make([]byte, width*(h/cell))
+	x.cells = buffer(x.cells, width*(h/cell))
+	values := x.cells
 	for j := range h / cell {
 		for i := range width {
 			start := (j*pitch + i) * cell
 			total := 0
 			for range cell {
 				row := plane[start : start+cell]
-				for _, v := range row {
-					total += int(v)
-				}
+				// A tiles-2 cell has exactly six samples per row.
+				total += int(row[0]) + int(row[1]) + int(row[2]) + int(row[3]) + int(row[4]) + int(row[5])
 				start += pitch
 			}
 			values[j*width+i] = byte(total / (cell * cell))
 		}
 	}
 	cols, rows := (w-tile)/step+1, (h-tile)/step+1
-	data := make([]byte, 2+cols*rows*8)
+	x.dense = buffer(x.dense, 2+cols*rows*8)
+	data := x.dense
 	data[0], data[1] = byte(cols), byte(rows)
 	for y := range rows {
 		for x := range cols {
@@ -158,15 +182,14 @@ func (s integral) area(x, y, r, b int) int {
 // Reject flat backgrounds, straight panel borders and very sparse tiles.
 func pattern(values []byte, pitch, spacing int) uint64 {
 	var c [64]int
+	var total, squares int
 	for j := range 8 {
 		for k := range 8 {
-			c[j*8+k] = int(values[(j*pitch+k)*spacing])
+			v := int(values[(j*pitch+k)*spacing])
+			c[j*8+k] = v
+			total += v
+			squares += v * v
 		}
-	}
-	var total, squares int
-	for _, v := range c {
-		total += v
-		squares += v * v
 	}
 	if 64*squares-total*total < 64*64*8*8 {
 		return 0

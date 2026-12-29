@@ -246,7 +246,7 @@ func (lib *Library) refreshIndexedBooks(id string, analyze bool) (scan.Report, e
 			result, err = archive.Analyze(book.Path)
 			var ids archiveIDs
 			if err == nil && analyze {
-				ids, err = digester.identify(context.Background(), book.Path)
+				ids, err = digester.identify(context.Background(), book.Path, before.Size())
 			}
 			if err == nil && !analyze {
 				err = result.MetadataError
@@ -284,7 +284,7 @@ func (lib *Library) refreshIndexedBooks(id string, analyze bool) (scan.Report, e
 			report.Errors = append(report.Errors, fmt.Sprintf("%s: %v", book.Source, err))
 		}
 	}
-	if err := lib.recordDiscoveries(books, lib.byID, nil, report.RunID, ""); err != nil {
+	if err := lib.recordDiscoveries(books, lib.byID, scanCommit{previous: lib.byID, runID: report.RunID}); err != nil {
 		return report, err
 	}
 	report.ImageIDs = lib.publishBooks(books, lib.byID, false)

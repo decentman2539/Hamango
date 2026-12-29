@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"path"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -230,14 +229,20 @@ var shelfFormats = map[string][]string{
 	"epub": {".epub"},
 }
 
-func shelfFormat(source string) string {
-	ext := strings.ToLower(path.Ext(source))
+// The SQL filter starts with a format, whereas image eligibility and
+// details start with a filename. Keep both lookups on the same rules.
+var formatByExtension = func() map[string]string {
+	byExt := make(map[string]string)
 	for format, extensions := range shelfFormats {
-		if slices.Contains(extensions, ext) {
-			return format
+		for _, ext := range extensions {
+			byExt[ext] = format
 		}
 	}
-	return ""
+	return byExt
+}()
+
+func shelfFormat(source string) string {
+	return formatByExtension[strings.ToLower(path.Ext(source))]
 }
 
 // MaxShelfPageSize bounds a single grid request, including large desktop displays.

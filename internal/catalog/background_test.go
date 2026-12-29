@@ -149,9 +149,9 @@ func TestScanIncludesPages(t *testing.T) {
 	awaitIndex(t, func() bool { return lib.ImageSearchStatus(func(string) bool { return true }).Indexed == 3 })
 	workFixture(t, root, "added.cbz")
 	scope := scan.Scope{LibraryID: lib.primaryID}
-	id, err := jobs.StartChanges(scope, true, func(update func(scan.Progress)) (scan.Report, error) {
+	id, err := jobs.StartChanges(scope, scan.ChangeJob{Scheduled: true, Run: func(update func(scan.Progress)) (scan.Report, error) {
 		return lib.ScanChanges(lib.primaryID, update, []string{"added.cbz"})
-	})
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +210,7 @@ func TestPageReservationReleased(t *testing.T) {
 				}
 				lib.ConfigureImageSearch(t.TempDir(), jobs)
 				workFixture(t, root, "added.cbz")
-				_, err = jobs.StartChanges(scan.Scope{LibraryID: lib.primaryID}, true, func(update func(scan.Progress)) (scan.Report, error) {
+				_, err = jobs.StartChanges(scan.Scope{LibraryID: lib.primaryID}, scan.ChangeJob{Scheduled: true, Run: func(update func(scan.Progress)) (scan.Report, error) {
 					r, err := lib.ScanChanges(lib.primaryID, update, []string{"added.cbz"})
 					if err != nil || len(r.ImageIDs) != 1 {
 						t.Error(r, err)
@@ -218,7 +218,7 @@ func TestPageReservationReleased(t *testing.T) {
 					}
 					id = r.ImageIDs[0]
 					return r, os.ErrInvalid
-				})
+				}})
 				if err != nil {
 					t.Fatal(err)
 				}

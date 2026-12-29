@@ -49,8 +49,14 @@ func (active watchSet) sync(ctx context.Context, sources []catalog.Source, watch
 		case <-w.done:
 			active.stop(id)
 		default:
-			if !ok || s.Path != w.source.Path || s.Name != w.source.Name {
+			if !ok || s.Path != w.source.Path {
 				active.stop(id)
+			} else if s.Name != w.source.Name {
+				// Labels are not watch identities. Keep the subscription,
+				// its baseline and any pending changes across a rename.
+				w.mu.Lock()
+				w.source.Name = s.Name
+				w.mu.Unlock()
 			}
 		}
 	}
@@ -68,21 +74,15 @@ func (active watchSet) sync(ctx context.Context, sources []catalog.Source, watch
 func scopeFor(s catalog.Source) scan.Scope { return scan.Scope{LibraryID: s.ID, LibraryName: s.Name} }
 
 func (w *libraryWatch) observe(ctx context.Context, lib *catalog.Library, jobs *scan.Jobs, live bool) {
-	scope := scopeFor(w.source)
 	var submit func([]string) error
 	if live {
 		submit = func(names []string) error {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
-			if len(names) == 1 && names[0] == "." {
-				_, err := jobs.StartReconcile(scope)
-				return err
-			}
-			_, err := jobs.StartChanges(scope, false, func(update func(scan.Progress)) (scan.Report, error) {
-				return lib.ScanChanges(scope.LibraryID, update, names)
-			})
-			return err
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			return w.start(lib, jobs, names, false)
 		}
 	}
 	// A remote writer may not generate local events. On such mounts
@@ -92,11 +92,19 @@ func (w *libraryWatch) observe(ctx context.Context, lib *catalog.Library, jobs *
 		reliable := scan.ReliableNotifications(w.source.Path)
 		if live || reliable {
 			changed := func(name string) {
-				w.mu.Lock()
-				if name == "." {
-					w.fallback = !scan.ReliableNotifications(w.source.Path)
+				// Live watchers already retain the batch until accepted.
+				// Only unresolved failures belong to the next deadline.
+				if name != "." {
+					if !live {
+						w.mark(name)
+					}
+					return
 				}
-				w.pending.Add(name)
+				w.mu.Lock()
+				w.fallback = !scan.ReliableNotifications(w.source.Path)
+				if !live {
+					w.pending.Reconcile()
+				}
 				w.mu.Unlock()
 			}
 			err := scan.WatchLibrary(ctx, w.source.Path, live, submit, changed)
@@ -106,7 +114,7 @@ func (w *libraryWatch) observe(ctx context.Context, lib *catalog.Library, jobs *
 			w.mu.Lock()
 			w.fallback = true
 			w.mu.Unlock()
-			obs.Event(ctx, "scan.watch", start, err, slog.String("library_id", scope.LibraryID))
+			obs.Event(ctx, "scan.watch", start, err, slog.String("library_id", w.source.ID))
 		}
 		// Do not reinstall an entire watch tree every second after an
 		// inotify limit or an overflow. Deadlines can still reconcile.
@@ -116,6 +124,43 @@ func (w *libraryWatch) observe(ctx context.Context, lib *catalog.Library, jobs *
 		case <-time.After(time.Minute):
 		}
 	}
+}
+
+// Both observers submit under w.mu. The completion callback runs after
+// reconciliation so a successful live fallback does not schedule another.
+func (w *libraryWatch) start(lib *catalog.Library, jobs *scan.Jobs, names []string, scheduled bool) error {
+	scope := scopeFor(w.source)
+	job := scan.ChangeJob{Scheduled: scheduled, Done: func(report scan.Report, err error, fallback bool) {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		if fallback {
+			// A failed live batch expanded to the whole library. Only
+			// unresolved failures from this baseline still need a retry.
+			w.pending.Covered([]string{"."})
+		}
+		if err != nil || report.WalkFailed {
+			w.pending.Reconcile()
+		} else {
+			w.pending.Add(report.RetryPaths...)
+		}
+	}}
+	if len(names) != 1 || names[0] != "." {
+		job.Run = func(update func(scan.Progress)) (scan.Report, error) {
+			return lib.ScanChanges(scope.LibraryID, update, names)
+		}
+	}
+	started := time.Now()
+	_, err := jobs.StartChanges(scope, job)
+	if !scheduled {
+		if err == nil {
+			w.pending.Covered(names)
+		} else if !errors.Is(err, scan.ErrBusy) && !errors.Is(err, context.Canceled) {
+			// No job row exists for a rejected batch. The watcher retains
+			// it for retry, so report the cause through the bounded logger.
+			obs.Event(context.Background(), "scan.watch", started, err, slog.String("stage", "submit"), slog.String("library_id", scope.LibraryID))
+		}
+	}
+	return err
 }
 
 // Detach a batch only once the exclusive job has been accepted. Events
@@ -134,24 +179,7 @@ func (w *libraryWatch) submit(ctx context.Context, lib *catalog.Library, jobs *s
 	idle := true
 	err := w.pending.Submit(func(names []string) error {
 		idle = false
-		_, err := jobs.StartChanges(scope, true, func(update func(scan.Progress)) (scan.Report, error) {
-			var report scan.Report
-			var err error
-			if len(names) == 1 && names[0] == "." {
-				report, err = lib.ScanLibraryWithProgress(scope.LibraryID, false, update)
-			} else {
-				report, err = lib.ScanChanges(scope.LibraryID, update, names)
-			}
-			if err != nil || report.WalkFailed {
-				w.mark(".")
-			} else {
-				for _, name := range report.RetryPaths {
-					w.mark(name)
-				}
-			}
-			return report, err
-		})
-		return err
+		return w.start(lib, jobs, names, true)
 	})
 	if err != nil {
 		if !errors.Is(err, scan.ErrBusy) {

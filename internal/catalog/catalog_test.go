@@ -877,12 +877,12 @@ func TestPDFAnalyzerUnavailableDuringRefresh(t *testing.T) {
 
 func BenchmarkKOReaderDuplicateLookup(b *testing.B) {
 	const copies = 5000
-	lib := Library{books: make([]Book, copies), byID: make(map[string]int, copies), documents: map[string][]string{"same": make([]string, copies)}}
+	lib := Library{books: make([]Book, copies), byID: make(map[string]int, copies), documents: newBookRefs()}
 	for i := range copies {
 		id := fmt.Sprint(i)
 		lib.books[i] = Book{ID: id, LibraryID: testLibrary}
 		lib.byID[id] = i
-		lib.documents["same"][i] = id
+		lib.documents.add("same", id)
 	}
 	b.ReportAllocs()
 	b.ResetTimer()

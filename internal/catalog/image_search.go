@@ -52,6 +52,7 @@ type imageSearchIndex struct {
 	warm      chan []string
 	warming   PreviewWarmStatus
 	entries   map[string]imageEntry
+	swept     imageSweep // Last successful inventory; owned by the page writer.
 
 	printMu    sync.Mutex // Keep on-demand writes out of the orphan sweep.
 	printError sync.Once
@@ -107,10 +108,30 @@ func (lib *Library) pageWait(id string) chan struct{} {
 	return wait
 }
 
+// Compare the immutable inputs without allocating a formatted version on
+// every status poll or reconciliation. The disk key still uses CoverVersion.
+type imageVersion struct {
+	stamp, mask string
+	analysis    int
+}
+
+func imageVersionOf(b *Book) imageVersion {
+	v := imageVersion{stamp: b.version.Stamp, analysis: b.analysisVersion}
+	if v.stamp == "" {
+		v.stamp = b.FileVersion()
+	}
+	if b.ads != nil {
+		v.mask = b.ads.key
+	}
+	return v
+}
+
 type imageEntry struct {
-	id, version, name      string
+	id, name               string
+	version                imageVersion
 	pages                  int
 	partial, failed, retry bool
+	unchecked              bool // Directory unavailable, not proof of a bad file.
 }
 
 func (e imageEntry) filename() string {
@@ -125,7 +146,7 @@ func searchableImageBook(b *Book) bool {
 }
 
 func (e imageEntry) current(b *Book) bool {
-	return e.pages == b.bodyCount() && e.version == b.CoverVersion(b.FileVersion())
+	return e.pages == b.bodyCount() && e.version == imageVersionOf(b)
 }
 
 // ConfigureImageSearch binds the rebuildable cache before serving requests.
@@ -208,27 +229,27 @@ func (lib *Library) startImageScan(source Source) {
 func (lib *Library) queueImagePages(task scan.PageTask) bool {
 	idx := &lib.imageSearch
 	scope := task.Scope
-	if len(idx.libraries) == 0 || idx.dir == "" || scope.LibraryID != "" && idx.libraries[scope.LibraryID] == nil {
+	if !idx.enabled(scope.LibraryID) {
 		return false
 	}
 	if task.Full() {
 		task.Report.ImageIDs = nil
-		for i := range lib.books {
-			b := &lib.books[i]
-			if scope.LibraryID == "" || scope.LibraryID == b.LibraryID {
-				if _, ok := idx.entries[b.ID]; !ok {
-					idx.plan(b)
-				}
+		lib.eachImageBook(scope.LibraryID, func(b *Book) {
+			// Re-enabling a library can expose a stale entry if a source
+			// changed while its page work was disabled.
+			e, ok := idx.entries[b.ID]
+			if !ok || !e.current(b) || e.failed || e.partial && (e.retry || task.Retry) {
+				idx.plan(b)
 			}
-		}
+		})
 	} else {
 		if task.Retry && scope.Kind == scan.Scan {
 			for id, e := range idx.entries {
 				if !e.failed && !e.partial {
 					continue
 				}
-				b, ok := lib.lookup(id)
-				if ok && (scope.LibraryID == "" || scope.LibraryID == b.LibraryID) && (scope.Directory == "" || inScanDirectories(b.Source, []string{scope.Directory})) {
+				b := lib.lookupImage(id, scope.LibraryID)
+				if b != nil && (scope.Directory == "" || inScanDirectories(b.Source, []string{scope.Directory})) {
 					task.Report.ImageIDs = append(task.Report.ImageIDs, id)
 				}
 			}
@@ -237,7 +258,7 @@ func (lib *Library) queueImagePages(task scan.PageTask) bool {
 			return false
 		}
 		for _, id := range task.Report.ImageIDs {
-			if i, ok := lib.byID[id]; ok {
+			if i, ok := lib.byID[id]; ok && (scope.LibraryID == "" || scope.LibraryID == lib.books[i].LibraryID) {
 				idx.plan(&lib.books[i])
 			}
 		}
@@ -250,6 +271,25 @@ func (lib *Library) queueImagePages(task scan.PageTask) bool {
 	return true
 }
 
+func (idx *imageSearchIndex) enabled(scope string) bool {
+	return idx.dir != "" && len(idx.libraries) > 0 && (scope == "" || idx.libraries[scope] != nil)
+}
+
+func (lib *Library) eachImageBook(scope string, visit func(*Book)) {
+	if groups := lib.order; scope != "" && groups != nil {
+		for _, i := range groups[scope] {
+			visit(&lib.books[i])
+		}
+		return
+	}
+	// Restored catalogs need not have a scan order yet.
+	for i := range lib.books {
+		if scope == "" || scope == lib.books[i].LibraryID {
+			visit(&lib.books[i])
+		}
+	}
+}
+
 func (idx *imageSearchIndex) signal() {
 	select {
 	case idx.wake <- struct{}{}:
@@ -257,25 +297,41 @@ func (idx *imageSearchIndex) signal() {
 	}
 }
 
+// The returned book is borrowed until the caller releases Library.mu.
+func (lib *Library) lookupImage(id, scope string) *Book {
+	i, ok := lib.byID[id]
+	if !ok {
+		return nil
+	}
+	b := &lib.books[i]
+	if scope != "" && scope != b.LibraryID || lib.imageSearch.libraries[b.LibraryID] == nil || !searchableImageBook(b) {
+		return nil
+	}
+	return b
+}
+
 func (lib *Library) imageBook(id string) (Book, bool) {
 	lib.mu.RLock()
 	defer lib.mu.RUnlock()
-	b, ok := lib.lookup(id)
-	return b, ok && lib.imageSearch.libraries[b.LibraryID] != nil && searchableImageBook(&b)
+	if b := lib.lookupImage(id, ""); b != nil {
+		return *b, true
+	}
+	return Book{}, false
 }
 
 // Both server shutdown and disabling a library must cancel a page read
 // synchronously, before the worker can advance to the next page.
 func (lib *Library) beginImageBook(parent context.Context, id string) (Book, context.Context, func()) {
 	lib.mu.Lock()
-	b, ok := lib.lookup(id)
-	library := lib.imageSearch.libraries[b.LibraryID]
-	if !ok || library == nil || !searchableImageBook(&b) {
+	b := lib.lookupImage(id, "")
+	if b == nil {
 		lib.mu.Unlock()
 		return Book{}, nil, nil
 	}
+	libraryID := b.LibraryID
+	library := lib.imageSearch.libraries[libraryID]
 	ctx, cancel := context.WithCancel(parent)
-	library.active[b.ID] = cancel
+	library.active[id] = cancel
 	lib.mu.Unlock()
 	unlock, err := lib.acquireBackgroundBook(ctx, id, false)
 	release := func() {
@@ -289,7 +345,7 @@ func (lib *Library) beginImageBook(parent context.Context, id string) (Book, con
 	}
 	// The catalog may have changed while another owner was reading this book.
 	current, ok := lib.imageBook(id)
-	if err != nil || ctx.Err() != nil || !ok || current.LibraryID != b.LibraryID {
+	if err != nil || ctx.Err() != nil || !ok || current.LibraryID != libraryID {
 		release()
 		return Book{}, nil, nil
 	}
@@ -309,7 +365,7 @@ func (lib *Library) RetryImageSearch(ctx context.Context) error {
 	var ids []string
 	for id, e := range idx.entries {
 		if !e.retry && (e.partial || e.failed) {
-			if b, ok := lib.lookup(id); !ok || idx.libraries[b.LibraryID] == nil {
+			if lib.lookupImage(id, "") == nil {
 				continue
 			}
 			e.retry = true
@@ -333,8 +389,12 @@ func (lib *Library) imageScope(canRead func(string) bool, search bool) (ImageSea
 	defer lib.mu.RUnlock()
 	idx := &lib.imageSearch
 	status := ImageSearchStatus{Libraries: []string{}}
+	var readable []string
+	var volumes int
 	for id, library := range idx.libraries {
 		if canRead(id) {
+			readable = append(readable, id)
+			volumes += lib.libraryStats[id].Books
 			status.Libraries = append(status.Libraries, library.name)
 		}
 	}
@@ -345,18 +405,17 @@ func (lib *Library) imageScope(canRead func(string) bool, search bool) (ImageSea
 	}
 	var candidates []imageCandidate
 	if search {
-		candidates = make([]imageCandidate, 0, len(idx.entries))
+		candidates = make([]imageCandidate, 0, min(volumes, len(idx.entries)))
 	}
-	for i := range lib.books {
-		b := &lib.books[i]
-		if idx.libraries[b.LibraryID] == nil || !canRead(b.LibraryID) || !searchableImageBook(b) {
-			continue
+	visit := func(b *Book) {
+		if !searchableImageBook(b) {
+			return
 		}
 		status.Total++
 		e, ok := idx.entries[b.ID]
 		if !ok || !e.current(b) {
 			status.Building = true
-			continue
+			return
 		}
 		if e.retry {
 			status.Building = true
@@ -365,12 +424,15 @@ func (lib *Library) imageScope(canRead func(string) bool, search bool) (ImageSea
 			status.Failed++
 		}
 		if e.failed {
-			continue
+			return
 		}
 		status.Indexed++
 		if search {
 			candidates = append(candidates, imageCandidate{imageEntry: e})
 		}
+	}
+	for _, id := range readable {
+		lib.eachImageBook(id, visit)
 	}
 	return status, candidates, idx.revision
 }

@@ -29,7 +29,15 @@ import (
 func newImageEntry(b *Book) imageEntry {
 	version := b.CoverVersion(b.FileVersion())
 	sum := sha256.Sum256([]byte(visual.Version + "\x00" + b.ID + "\x00" + version + "\x00" + strconv.Itoa(b.Pages)))
-	return imageEntry{id: b.ID, version: version, name: hex.EncodeToString(sum[:16]) + ".pages", pages: b.bodyCount()}
+	return imageEntry{id: b.ID, version: imageVersionOf(b), name: hex.EncodeToString(sum[:16]) + ".pages", pages: b.bodyCount()}
+}
+
+func (idx *imageSearchIndex) entry(b *Book) (imageEntry, bool) {
+	if prev, ok := idx.entries[b.ID]; ok && prev.current(b) {
+		e := imageEntry{id: b.ID, name: prev.name, version: prev.version, pages: prev.pages}
+		return e, !prev.failed && !prev.partial && !prev.retry
+	}
+	return newImageEntry(b), false
 }
 
 // One page writer serves all scans. Completed volumes become immediately
@@ -54,45 +62,90 @@ func (lib *Library) RunImageSearch(ctx context.Context, preview workPreview) {
 	}
 }
 
+type imageSweep struct {
+	version  string
+	revision uint64
+}
+
 func (lib *Library) imageQueue(ctx context.Context, task scan.PageTask) (queue []imageEntry, cached int, err error) {
 	idx := &lib.imageSearch
+	scope := task.Scope.LibraryID
+	var books []imageEntry
+	var have map[string]imageFiles
 	lib.mu.RLock()
-	enabled := len(idx.libraries) > 0
-	lib.mu.RUnlock()
-	if !enabled || ctx.Err() != nil {
+	if !idx.enabled(scope) || ctx.Err() != nil {
+		lib.mu.RUnlock()
 		return nil, 0, nil
 	}
-	books, have, err := lib.imageCandidates(ctx, task)
+	snapshot := imageSweep{lib.version, idx.revision}
+	// Bound random stats on a NAS. Only tiny, unchanged libraries may
+	// skip a directory walk, and only after a successful orphan sweep.
+	count := lib.libraryStats[scope].Books
+	small := scope != "" && count > 0 && count <= 128 && count <= len(idx.entries)/16
+	sweep := task.Full() && (!small || lib.version == "" || snapshot != idx.swept)
+	n := len(lib.books)
+	if !sweep {
+		books = lib.imageProbes(task)
+	}
+	lib.mu.RUnlock()
+	// A large import is cheaper to check with one sequential directory
+	// read. Even then, only a full scan may retire files or unrelated IDs.
+	if sweep || len(books) >= 256 && len(books) >= n/3 {
+		have, err = idx.inventory(ctx, n)
+	} else {
+		have, err = idx.probe(ctx, books, task.Full())
+	}
+	if sweep {
+		lib.mu.RLock()
+		if !idx.enabled(scope) || ctx.Err() != nil {
+			lib.mu.RUnlock()
+			return nil, 0, nil
+		}
+		snapshot = imageSweep{lib.version, idx.revision}
+		books, cached = lib.imageMisses(scope, have)
+		lib.mu.RUnlock()
+	}
+
 	lib.mu.Lock()
+	if !idx.enabled(scope) || ctx.Err() != nil {
+		lib.mu.Unlock()
+		return nil, 0, nil
+	}
 	entries := idx.entries
-	if task.Full() {
-		entries = make(map[string]imageEntry, len(lib.books))
-		if task.Scope.LibraryID != "" {
-			for id, e := range idx.entries {
-				if i, ok := lib.byID[id]; ok && lib.books[i].LibraryID != task.Scope.LibraryID {
-					entries[id] = e
-				}
+	if len(entries) == 0 {
+		entries = make(map[string]imageEntry, len(books))
+	} else if sweep && snapshot != idx.swept {
+		for id := range entries {
+			if lib.lookupImage(id, "") == nil {
+				delete(entries, id)
 			}
 		}
 	}
+	changed := lib.version != snapshot.version || idx.revision != snapshot.revision
+	if len(have) == 0 {
+		queue = books[:0] // First import: compact the work list in place.
+	}
 	for _, e := range books {
-		prev := idx.entries[e.id]
+		if changed {
+			if b := lib.lookupImage(e.id, scope); b == nil || !e.current(b) {
+				continue
+			}
+		}
+		prev := entries[e.id]
+		damaged := prev.name == e.name && prev.failed && !prev.unchecked
 		if err != nil {
-			e.failed = true
+			e.failed, e.unchecked = true, !damaged
 			entries[e.id] = e
 			lib.pageReady(e)
 			continue
 		}
 		// Keep a partial result available while an explicit repair reads
 		// only its missing pages. A restart does not retry bad pages.
-		e.partial = !have[e.name] && have[e.name+".partial"]
-		if have[e.filename()] && !(prev.name == e.name && prev.failed) {
-			delete(have, e.filename())
-			if !e.partial {
-				delete(have, e.name+".prints")
-			}
+		if !damaged && e.keepFiles(have) {
 			e.retry = e.partial && (prev.name == e.name && prev.retry || task.Retry)
-			entries[e.id] = e
+			if prev != e {
+				entries[e.id] = e
+			}
 			if !e.retry {
 				cached++
 				lib.pageReady(e)
@@ -100,7 +153,6 @@ func (lib *Library) imageQueue(ctx context.Context, task scan.PageTask) (queue [
 			}
 		} else {
 			delete(entries, e.id)
-			e.partial = false
 		}
 		if i, ok := lib.byID[e.id]; ok {
 			idx.plan(&lib.books[i])
@@ -112,103 +164,218 @@ func (lib *Library) imageQueue(ctx context.Context, task scan.PageTask) (queue [
 	if err != nil {
 		return nil, 0, err
 	}
-	if task.Full() {
-		err = retireImageFiles(ctx, idx.dir, have)
+	if task.Full() && !changed {
+		err = idx.retireImageFiles(ctx, have)
+		if sweep && err == nil {
+			idx.swept = snapshot
+		}
 	}
 	slices.SortStableFunc(queue, func(a, b imageEntry) int { return a.pages - b.pages })
 	return queue, cached, err
 }
 
-// Only a full scan inventories the cache directory. For an incremental
-// scan, probe the changed versions directly (including restored volumes).
-func (lib *Library) imageCandidates(ctx context.Context, task scan.PageTask) ([]imageEntry, map[string]bool, error) {
-	idx := &lib.imageSearch
-	if !task.Full() {
-		ids := task.Report.ImageIDs
-		seen := make(map[string]bool, len(ids))
-		have := make(map[string]bool, len(ids))
-		books := make([]imageEntry, 0, len(ids))
-		err := os.MkdirAll(idx.dir, 0700)
-		for _, id := range ids {
-			if ctx.Err() != nil {
-				return nil, nil, ctx.Err()
-			}
-			if seen[id] {
-				continue
-			}
-			seen[id] = true
-			b, ok := lib.imageBook(id)
-			if !ok || task.Scope.LibraryID != "" && task.Scope.LibraryID != b.LibraryID {
-				continue
-			}
-			e := newImageEntry(&b)
-			books = append(books, e)
-			if err != nil {
-				continue
-			}
-			for _, name := range []string{e.name, e.name + ".partial"} {
-				if info, statErr := os.Lstat(filepath.Join(idx.dir, name)); statErr == nil && info.Mode().IsRegular() {
-					have[name] = true
-					break
-				}
-			}
-		}
-		return books, have, err
+// A complete volume usually owns both a page and a print file. Track them
+// under one key, without allocating suffixes for every cache hit.
+type imageFiles uint8
+
+const (
+	pageFile imageFiles = 1 << iota
+	partialFile
+	printFile
+	writingFile
+)
+
+// Prefer a complete file and its optional prints. Leave only redundant
+// sidecars in the inventory for the next cleanup step.
+func (e *imageEntry) keepFiles(have map[string]imageFiles) bool {
+	files := have[e.name]
+	switch {
+	case files&pageFile != 0:
+		files &^= pageFile | printFile
+	case files&partialFile != 0:
+		e.partial = true
+		files &^= partialFile
+	default:
+		return false
 	}
-	idx.printMu.Lock()
-	files, err := os.ReadDir(idx.dir)
+	if files == 0 {
+		delete(have, e.name)
+	} else {
+		have[e.name] = files
+	}
+	return true
+}
+
+// Sorting the entire directory is unnecessary: work order comes from the
+// catalog, and only file names and regular-file type matter here.
+func (idx *imageSearchIndex) inventory(ctx context.Context, expected int) (map[string]imageFiles, error) {
+	dir, err := os.Open(idx.dir)
 	if os.IsNotExist(err) {
-		err = os.MkdirAll(idx.dir, 0700)
+		return nil, os.MkdirAll(idx.dir, 0700)
 	}
-	idx.printMu.Unlock()
-	have := make(map[string]bool, len(files))
-	for _, f := range files {
-		if f.Type().IsRegular() {
-			have[f.Name()] = true
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	have := make(map[string]imageFiles, expected)
+	for {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		files, err := dir.ReadDir(256)
+		for _, f := range files {
+			if !f.Type().IsRegular() {
+				continue
+			}
+			name := f.Name()
+			switch {
+			case strings.HasPrefix(name, ".writing-"):
+				have[name] = writingFile
+			case strings.HasSuffix(name, ".pages"):
+				have[name] |= pageFile
+			case strings.HasSuffix(name, ".pages.partial"):
+				have[strings.TrimSuffix(name, ".partial")] |= partialFile
+			case strings.HasSuffix(name, ".pages.prints"):
+				have[strings.TrimSuffix(name, ".prints")] |= printFile
+			}
+		}
+		if err == io.EOF {
+			return have, nil
+		}
+		if err != nil {
+			return nil, err
 		}
 	}
-	lib.mu.RLock()
-	books := make([]imageEntry, 0, len(lib.books))
-	for i := range lib.books {
-		b := &lib.books[i]
-		if !searchableImageBook(b) {
+}
+
+// Under Library.mu, resolve changed IDs (including restored volumes) or
+// the complete scope of a small library before issuing any disk reads.
+func (lib *Library) imageProbes(task scan.PageTask) []imageEntry {
+	idx := &lib.imageSearch
+	scope := task.Scope.LibraryID
+	if task.Full() {
+		books := make([]imageEntry, 0, lib.libraryStats[scope].Books)
+		lib.eachImageBook(scope, func(b *Book) {
+			if searchableImageBook(b) {
+				e, _ := idx.entry(b)
+				books = append(books, e)
+			}
+		})
+		return books
+	}
+	ids := task.Report.ImageIDs
+	seen := make(map[string]bool, len(ids))
+	books := make([]imageEntry, 0, len(ids))
+	for _, id := range ids {
+		if seen[id] {
 			continue
 		}
-		e := newImageEntry(b)
-		if idx.libraries[b.LibraryID] == nil || task.Scope.LibraryID != "" && task.Scope.LibraryID != b.LibraryID {
-			// Keep the current version for a later opt-in without opening
-			// the archive or exposing it in the searchable manifest.
+		seen[id] = true
+		if b := lib.lookupImage(id, scope); b != nil {
+			e, _ := idx.entry(b)
+			books = append(books, e)
+		}
+	}
+	return books
+}
+
+func (idx *imageSearchIndex) probe(ctx context.Context, books []imageEntry, full bool) (map[string]imageFiles, error) {
+	if err := os.MkdirAll(idx.dir, 0700); err != nil {
+		return nil, err
+	}
+	regular := func(path string) bool {
+		info, err := os.Lstat(path)
+		return err == nil && info.Mode().IsRegular()
+	}
+	have := make(map[string]imageFiles, len(books))
+	for _, e := range books {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		path := filepath.Join(idx.dir, e.name)
+		complete := regular(path)
+		if complete {
+			have[e.name] = pageFile
+		}
+		if (full || !complete) && regular(path+".partial") {
+			have[e.name] |= partialFile
+		}
+		if full && !complete && regular(path+".prints") {
+			have[e.name] |= printFile
+		}
+	}
+	return have, nil
+}
+
+// Healthy, already published entries only need an existence check. Keep
+// them off the write path unless a consumer is waiting for their pages.
+func (lib *Library) imageMisses(scope string, have map[string]imageFiles) ([]imageEntry, int) {
+	idx := &lib.imageSearch
+	var books []imageEntry
+	if len(idx.entries) == 0 {
+		n := len(lib.books)
+		if scope != "" {
+			n = lib.libraryStats[scope].Books
+		}
+		books = make([]imageEntry, 0, n)
+	}
+	cached := 0
+	for i := range lib.books {
+		b := &lib.books[i]
+		library := idx.libraries[b.LibraryID]
+		inScope := library != nil && (scope == "" || scope == b.LibraryID)
+		if !inScope && len(have) == 0 || !searchableImageBook(b) {
+			continue
+		}
+		e, complete := idx.entry(b)
+		if !inScope {
+			// Retain the current version for a later opt-in.
 			delete(have, e.name)
-			delete(have, e.name+".partial")
-			delete(have, e.name+".prints")
+			continue
+		}
+		if _, planned := library.planned[b.ID]; !planned && complete && have[e.name]&(pageFile|partialFile) == pageFile {
+			delete(have, e.name)
+			cached++
 			continue
 		}
 		books = append(books, e)
 	}
-	lib.mu.RUnlock()
-	return books, have, err
+	return books, cached
 }
 
-func retireImageFiles(ctx context.Context, dir string, have map[string]bool) (err error) {
+func (idx *imageSearchIndex) retireImageFiles(ctx context.Context, have map[string]imageFiles) (err error) {
+	remove := func(name string) {
+		if e := os.Remove(filepath.Join(idx.dir, name)); e != nil && !os.IsNotExist(e) && err == nil {
+			err = e
+		}
+	}
 	// Only retire keys owned by this index, including interrupted writes.
-	for name := range have {
+	for name, files := range have {
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if !strings.HasPrefix(name, ".writing-") {
-			key := strings.TrimSuffix(name, ".partial")
-			if key == name {
-				key = strings.TrimSuffix(name, ".prints")
-			}
-			if len(key) != 32+len(".pages") || !strings.HasSuffix(key, ".pages") {
-				continue
-			}
-			if _, e := hex.DecodeString(name[:32]); e != nil {
-				continue
-			}
+		if files == writingFile {
+			// A concurrent comparison may have used this temporary name.
+			// Wait for its rename only here, not during the directory walk.
+			idx.printMu.Lock()
+			remove(name)
+			idx.printMu.Unlock()
+			continue
 		}
-		if e := os.Remove(filepath.Join(dir, name)); e != nil && !os.IsNotExist(e) && err == nil {
-			err = e
+		if len(name) != 32+len(".pages") || !strings.HasSuffix(name, ".pages") {
+			continue
+		}
+		if _, e := hex.DecodeString(name[:32]); e != nil {
+			continue
+		}
+		if files&pageFile != 0 {
+			remove(name)
+		}
+		if files&partialFile != 0 {
+			remove(name + ".partial")
+		}
+		if files&printFile != 0 {
+			remove(name + ".prints")
 		}
 	}
 	return err
@@ -422,7 +589,7 @@ func (lib *Library) writeImageEntry(ctx context.Context, b Book, e imageEntry, p
 	}
 	defer os.Remove(tmp.Name())
 	defer tmp.Close()
-	var draft imageFeatureFile
+	draft := imageFeatureFile{pages: e.pages}
 	defer draft.close()
 	window := preview(b, stamp)
 	defer window.Close()
@@ -453,6 +620,7 @@ func (lib *Library) writeImageEntry(ctx context.Context, b Book, e imageEntry, p
 	if previous == nil && e.pages <= maxComparisonPages {
 		prints = make([]pagePrint, e.pages)
 	}
+	var extractor visual.Extractor
 	for i, n := range pages {
 		if err := ctx.Err(); err != nil {
 			return 0, err
@@ -469,11 +637,7 @@ func (lib *Library) writeImageEntry(ctx context.Context, b Book, e imageEntry, p
 			build.attempted.Add(1)
 			err = window.DecodePage(ctx, n, func(data []byte, img image.Image) error {
 				var decodeErr error
-				if img != nil {
-					features, img = visual.ExtractPixels(img)
-				} else {
-					features, img, decodeErr = visual.Extract(data)
-				}
+				features, img, decodeErr = extractor.Extract(data, img)
 				if decodeErr == nil && prints != nil {
 					prints[i] = fingerprintImage(img)
 				}

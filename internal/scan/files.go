@@ -2,8 +2,8 @@
 package scan
 
 import (
+	"errors"
 	"fmt"
-	"hamango/internal/archive"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"hamango/internal/archive"
 )
 
 type File struct {
@@ -24,8 +26,11 @@ func Files(root string, previousCount int) ([]File, int, error) {
 	return FilesInDirectory(root, ".", previousCount)
 }
 
-// MaxWorkers bounds concurrent filesystem metadata calls on large batches.
-const MaxWorkers = 16
+const (
+	// MaxWorkers bounds concurrent filesystem metadata calls on large batches.
+	MaxWorkers    = 16
+	statBatchSize = 256
+)
 
 // Walker reads the current concurrency cap at each metadata batch.
 type Walker struct{ Limit func() int }
@@ -34,39 +39,50 @@ func FilesInDirectory(root, directory string, previousCount int) ([]File, int, e
 	return Walker{}.FilesInDirectory(root, directory, previousCount)
 }
 
-// FilesInDirectory discovers a subtree and returns paths relative to the library.
-func (w Walker) FilesInDirectory(root, directory string, previousCount int) ([]File, int, error) {
-	relative := filepath.FromSlash(directory)
-	if !fs.ValidPath(directory) || !filepath.IsLocal(relative) || filepath.ToSlash(relative) != directory {
-		return nil, 0, fmt.Errorf("无效的扫描目录: %q", directory)
+func validateScanPath(name string) error {
+	local := filepath.FromSlash(name)
+	if !fs.ValidPath(name) || !filepath.IsLocal(local) || filepath.ToSlash(local) != name {
+		return fmt.Errorf("无效的扫描目录: %q", name)
 	}
-	root, err := filepath.EvalSymlinks(root)
-	if err != nil {
-		return nil, 0, err
+	for rest := name; rest != ""; {
+		component, tail, _ := strings.Cut(rest, "/")
+		if archive.FilesystemMetadata(component) {
+			return fmt.Errorf("目录属于文件系统元数据: %s", name)
+		}
+		rest = tail
 	}
-	info, err := os.Stat(root)
+	return nil
+}
+
+func resolveRoot(root string) (string, fs.FileInfo, error) {
+	base, err := filepath.EvalSymlinks(root)
 	if err != nil {
-		return nil, 0, err
+		return "", nil, err
+	}
+	info, err := os.Lstat(base)
+	if err != nil {
+		return "", nil, err
 	}
 	if !info.IsDir() {
-		return nil, 0, fmt.Errorf("书库路径不是目录: %s", root)
+		return "", nil, fmt.Errorf("书库路径不是目录: %s", base)
 	}
-	start := root
+	return base, info, nil
+}
+
+// FilesInDirectory discovers a subtree and returns paths relative to the library.
+func (w Walker) FilesInDirectory(root, directory string, previousCount int) ([]File, int, error) {
+	if err := validateScanPath(directory); err != nil {
+		return nil, 0, err
+	}
+	start, info, err := resolveRoot(root)
+	if err != nil {
+		return nil, 0, err
+	}
 	if directory != "." {
-		for _, component := range strings.Split(directory, "/") {
-			if archive.FilesystemMetadata(component) {
-				return nil, 0, fmt.Errorf("目录属于文件系统元数据: %s", directory)
-			}
-		}
-		start = filepath.Join(root, relative)
-		resolved, err := filepath.EvalSymlinks(start)
-		if err != nil {
-			return nil, 0, err
-		}
-		if resolved != start {
+		start, info, err = statChild(start, directory, nil)
+		if errors.Is(err, fs.ErrInvalid) {
 			return nil, 0, fmt.Errorf("扫描目录经过符号链接: %s", directory)
 		}
-		info, err := os.Stat(start)
 		if err != nil {
 			return nil, 0, err
 		}
@@ -76,44 +92,113 @@ func (w Walker) FilesInDirectory(root, directory string, previousCount int) ([]F
 	}
 	// Leave room for the usual incremental scan after a few volumes arrive.
 	files := make([]File, 0, previousCount+min(24, previousCount))
-	var pending [256]fs.DirEntry
+	return w.walk(start, directory, files)
+}
+
+type checkedDir struct {
+	info   fs.FileInfo // nil if this parent was already gone
+	reused bool
+}
+
+func statNoLink(path string) (fs.FileInfo, error) {
+	info, err := os.Lstat(path)
+	if err == nil && info.Mode()&fs.ModeSymlink != 0 {
+		return nil, fs.ErrInvalid
+	}
+	return info, err
+}
+
+// statChild checks every component below a resolved root without following
+// links. For a batch (dirs != nil), a nil FileInfo on success defers the
+// leaf lookup to the worker pool. Only defer under parents that the caller
+// revalidates at the end; check one-off paths immediately.
+func statChild(root, relative string, dirs map[string]checkedDir) (string, fs.FileInfo, error) {
+	full := filepath.Join(root, filepath.FromSlash(relative))
+	deferLeaf := dirs != nil
+	for {
+		_, rest, more := strings.Cut(relative, "/")
+		if !more {
+			if deferLeaf {
+				return full, nil, nil
+			}
+			info, err := statNoLink(full)
+			return full, info, err
+		}
+		relative = rest
+		// The validated relative path is already clean. Its native form
+		// has the same byte length; take prefixes instead of joining again.
+		current := full[:len(full)-len(rest)-1]
+		if dir, ok := dirs[current]; ok {
+			if !dir.reused {
+				dir.reused = true
+				dirs[current] = dir
+			}
+			if dir.info == nil {
+				return "", nil, fs.ErrNotExist
+			}
+			continue
+		}
+		deferLeaf = false
+		info, err := statNoLink(current)
+		if err != nil {
+			if dirs != nil && errors.Is(err, fs.ErrNotExist) {
+				dirs[current] = checkedDir{}
+			}
+			return "", nil, err
+		}
+		if dirs != nil && info.IsDir() {
+			dirs[current] = checkedDir{info: info}
+		}
+	}
+}
+
+// walk appends a validated subtree. ReadDir supplies the same sibling order
+// as WalkDir. Keep the library-relative prefix as we descend so leaves don't
+// need an absolute Join followed by a Rel to undo it.
+func (w Walker) walk(start, directory string, files []File) ([]File, int, error) {
+	var pending [statBatchSize]fs.DirEntry
 	n := 0
 	directories := 0
-	err = filepath.WalkDir(start, func(path string, entry fs.DirEntry, err error) error {
+	var visit func(string, string) error
+	visit = func(dir, prefix string) error {
+		directories++
+		entries, err := os.ReadDir(dir)
 		if err != nil {
 			return err
 		}
-		if path != root && archive.FilesystemMetadata(entry.Name()) {
-			if entry.IsDir() {
-				return filepath.SkipDir
+		for _, entry := range entries {
+			name := entry.Name()
+			if archive.FilesystemMetadata(name) {
+				continue
 			}
-			return nil
-		}
-		if entry.IsDir() {
-			directories++
-			return nil
-		}
-		if !entry.Type().IsRegular() {
-			return nil
-		}
-		if !archive.Supported(entry.Name()) {
-			return nil
-		}
-		relative, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		files = append(files, File{Relative: filepath.ToSlash(relative)})
-		pending[n] = entry
-		n++
-		if n == len(pending) {
-			n = 0
-			return w.statBatch(files[len(files)-len(pending):], pending[:])
+			if entry.IsDir() {
+				if err := visit(filepath.Join(dir, name), prefix+name+"/"); err != nil {
+					return err
+				}
+				continue
+			}
+			if !entry.Type().IsRegular() || !archive.Supported(name) {
+				continue
+			}
+			files = append(files, File{Relative: prefix + name})
+			pending[n] = entry
+			n++
+			if n == len(pending) {
+				if err := w.statFiles(files[len(files)-n:], pending[:]); err != nil {
+					return err
+				}
+				n = 0
+			}
 		}
 		return nil
-	})
+	}
+	prefix := ""
+	if directory != "." {
+		prefix = directory + "/"
+	}
+	err := visit(start, prefix)
 	if err == nil && n > 0 {
-		err = w.statBatch(files[len(files)-n:], pending[:n])
+		err = w.statFiles(files[len(files)-n:], pending[:n])
 	}
 	if err != nil {
 		return nil, directories, err
@@ -121,16 +206,42 @@ func (w Walker) FilesInDirectory(root, directory string, previousCount int) ([]F
 	return files, directories, nil
 }
 
-// Keep WalkDir order and bound both pending entries and concurrent metadata I/O.
-func (w Walker) statBatch(files []File, entries []fs.DirEntry) error {
+func fileFromInfo(relative string, info fs.FileInfo) File {
+	return File{Relative: relative, Size: info.Size(), Modified: info.ModTime(), Stamp: archive.FileVersion(info)}
+}
+
+func (w Walker) statFiles(files []File, entries []fs.DirEntry) error {
+	return w.statBatch(len(entries), func(i int) error {
+		info, err := entries[i].Info()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return fmt.Errorf("扫描期间文件类型发生变化: %s", files[i].Relative)
+		}
+		files[i] = fileFromInfo(files[i].Relative, info)
+		return nil
+	})
+}
+
+// Tree walks and event batches share one bound on concurrent metadata I/O.
+func (w Walker) statBatch(n int, stat func(int) error) error {
 	// On a 32-thread Unraid share, 16 workers matched the latency of 32
 	// with less CPU. Small batches avoid spawning a worker per entry.
-	workers := min(MaxWorkers, runtime.GOMAXPROCS(0), max(1, len(entries)/16))
+	workers := min(MaxWorkers, runtime.GOMAXPROCS(0), max(1, n/16))
 	if w.Limit != nil {
 		workers = min(workers, max(1, w.Limit()))
 	}
+	run := func(i int) error {
+		for k := i * n / workers; k < (i+1)*n/workers; k++ {
+			if err := stat(k); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 	if workers == 1 {
-		return statFiles(files, entries)
+		return run(0)
 	}
 	var wg sync.WaitGroup
 	var errs [MaxWorkers]error
@@ -138,33 +249,15 @@ func (w Walker) statBatch(files []File, entries []fs.DirEntry) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			start, end := i*len(files)/workers, (i+1)*len(files)/workers
-			errs[i] = statFiles(files[start:end], entries[start:end])
+			errs[i] = run(i)
 		}()
 	}
-	end := len(files) / workers
-	errs[0] = statFiles(files[:end], entries[:end])
+	errs[0] = run(0)
 	wg.Wait()
 	for _, err := range errs {
 		if err != nil {
 			return err
 		}
-	}
-	return nil
-}
-
-func statFiles(files []File, entries []fs.DirEntry) error {
-	for i, entry := range entries {
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		if !info.Mode().IsRegular() {
-			return fmt.Errorf("扫描期间文件类型发生变化: %s", files[i].Relative)
-		}
-		files[i].Size = info.Size()
-		files[i].Modified = info.ModTime()
-		files[i].Stamp = archive.FileVersion(info)
 	}
 	return nil
 }

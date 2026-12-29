@@ -1,9 +1,42 @@
 package catalog
 
 import (
+	"slices"
+	"strings"
+
 	"hamango/internal/archive"
 	"hamango/internal/scan"
 )
+
+// A removed subtree has no on-disk entries left. Its index interval
+// still identifies exactly the old volumes to remove or match as moves.
+func (lib *Library) selectedSlots(group []int, changes scan.Changes, directories []string) []int {
+	if changes == nil && (len(directories) == 0 || slices.Contains(directories, ".")) {
+		return group
+	}
+	var selected []int
+	add := func(name string) {
+		start := lib.pathPosition(group, name)
+		for _, slot := range group[start:] {
+			path := lib.books[slot].Source
+			if path != name && !strings.HasPrefix(path, name+"/") {
+				break
+			}
+			selected = append(selected, slot)
+		}
+	}
+	for name := range changes {
+		add(name)
+	}
+	for _, dir := range directories {
+		add(dir)
+	}
+	if len(changes)+len(directories) > 1 {
+		slices.SortFunc(selected, func(a, b int) int { return compareScanPaths(lib.books[a].Source, lib.books[b].Source) })
+		selected = slices.Compact(selected)
+	}
+	return selected
+}
 
 // Under scanMu, recheck only the additional names sharing a changed inode.
 func (lib *Library) filesChanged(source Source, changes scan.Changes) ([]scan.File, int, error) {
@@ -38,23 +71,18 @@ func (lib *Library) linkedChanges(libraryID string, changes scan.Changes, files 
 			keys[archive.LinkKey(f.Stamp)] = struct{}{}
 		}
 	}
-	for i := range lib.books {
-		b := &lib.books[i]
-		if b.LibraryID == libraryID && b.version.Stamp != "" && changes.Includes(b.Source) {
-			keys[archive.LinkKey(b.version.Stamp)] = struct{}{}
+	for _, i := range lib.selectedSlots(lib.order[libraryID], changes, nil) {
+		if stamp := lib.books[i].version.Stamp; stamp != "" {
+			keys[archive.LinkKey(stamp)] = struct{}{}
 		}
-	}
-	if len(keys) == 0 {
-		return nil, nil
 	}
 	linked := make(scan.Changes)
-	for i := range lib.books {
-		b := &lib.books[i]
-		if b.LibraryID != libraryID {
-			continue
-		}
-		if _, ok := keys[archive.LinkKey(b.version.Stamp)]; ok && !changes.Includes(b.Source) {
-			linked[b.Source] = struct{}{}
+	for key := range keys {
+		for _, id := range lib.links.ids(key) {
+			b := &lib.books[lib.byID[id]]
+			if b.LibraryID == libraryID && !changes.Includes(b.Source) {
+				linked[b.Source] = struct{}{}
+			}
 		}
 	}
 	return linked, keys

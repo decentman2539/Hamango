@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -54,6 +55,47 @@ func TestWatcherSubmitsBothMovePaths(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("move did not submit a batch")
+	}
+}
+
+func TestWatcherSettlesFilesDuringDirectoryRebind(t *testing.T) {
+	root := t.TempDir()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ready := make(chan struct{})
+	batches := make(chan []string, 2)
+	done := make(chan error, 1)
+	go func() {
+		done <- watchDirectory(ctx, root, func(names []string) error {
+			batches <- names
+			return nil
+		}, ready, false, nil)
+	}()
+	defer func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}()
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		t.Fatal("watcher did not start")
+	}
+	if err := os.Mkdir(filepath.Join(root, "series"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond)
+	written := time.Now()
+	if err := os.WriteFile(filepath.Join(root, "one.cbz"), []byte("sample"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case names := <-batches:
+		if elapsed := time.Since(written); elapsed < 200*time.Millisecond || !reflect.DeepEqual(names, []string{"one.cbz", "series"}) {
+			t.Fatalf("directory rebind interrupted archive settlement: %v after %v", names, elapsed)
+		}
+	case <-ctx.Done():
+		t.Fatal("missing archive or directory event")
 	}
 }
 
@@ -112,8 +154,15 @@ func TestWatcherRecoversUnavailableRoot(t *testing.T) {
 	}
 }
 
-func TestWatcherIgnoresTemporaryFileCreation(t *testing.T) {
+func TestWatcherIgnoresTemporaryFilesAndExcludedDirectories(t *testing.T) {
 	root := t.TempDir()
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(root, "shortcut")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "@eaDir"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	ready := make(chan struct{})
@@ -139,12 +188,14 @@ func TestWatcherIgnoresTemporaryFileCreation(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("watcher did not start")
 	}
-	if err := os.WriteFile(filepath.Join(root, "download.part"), []byte("partial"), 0600); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"download.part", "shortcut/hidden.cbz", "@eaDir/ignored.cbz"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("partial"), 0600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	select {
 	case dirs := <-batches:
-		t.Fatalf("temporary file triggered a scan: %v", dirs)
+		t.Fatalf("excluded file triggered a scan: %v", dirs)
 	case <-time.After(600 * time.Millisecond):
 	}
 	if err := os.Mkdir(filepath.Join(root, "series.cbz"), 0700); err != nil {
@@ -168,6 +219,36 @@ func TestWatcherIgnoresTemporaryFileCreation(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("directory with archive suffix was not watched")
+	}
+}
+
+func BenchmarkWatchRegistration50000(b *testing.B) {
+	for _, volumesPerDir := range []int{50000, 100} {
+		b.Run(strconv.Itoa(volumesPerDir)+"_per_dir", func(b *testing.B) {
+			root := b.TempDir()
+			dir := root
+			for i := range 50000 {
+				if i%volumesPerDir == 0 && volumesPerDir < 50000 {
+					dir = filepath.Join(root, "series-"+strconv.Itoa(i/volumesPerDir))
+					if err := os.Mkdir(dir, 0700); err != nil {
+						b.Fatal(err)
+					}
+				}
+				if err := os.WriteFile(filepath.Join(dir, strconv.Itoa(i)+".cbz"), nil, 0600); err != nil {
+					b.Fatal(err)
+				}
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for range b.N {
+				ctx, cancel := context.WithCancel(context.Background())
+				err := WatchLibrary(ctx, root, false, nil, func(string) { cancel() })
+				cancel()
+				if err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
 	}
 }
 

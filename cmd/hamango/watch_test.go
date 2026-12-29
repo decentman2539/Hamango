@@ -32,6 +32,12 @@ func TestWatchSourcesReload(t *testing.T) {
 		}
 	}
 	expect("/old")
+	current := active["A0000001"]
+	active.sync(ctx, []catalog.Source{{ID: "A0000001", Path: "/old", Name: "Renamed"}}, watch)
+	if active["A0000001"] != current || current.source.Name != "Renamed" {
+		cancel()
+		t.Fatal("renaming a library discarded its subscription or kept its stale name")
+	}
 	active.sync(ctx, []catalog.Source{{ID: "A0000001", Path: "/new"}}, watch)
 	expect("stop /old")
 	expect("/new")

@@ -3,6 +3,7 @@ package scan
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -45,6 +46,31 @@ func watchDirectory(ctx context.Context, root string, submit func([]string) erro
 	}
 }
 
+// Registration needs only directory names, not sorted entries or a complete
+// path per archive. Close each parent before opening any of its children.
+func watchChildren(ctx context.Context, dir string, pending []string) ([]string, error) {
+	f, err := os.Open(dir)
+	if err != nil {
+		return pending, err
+	}
+	defer f.Close()
+	for ctx.Err() == nil {
+		entries, err := f.ReadDir(256)
+		for _, entry := range entries {
+			if entry.IsDir() && !archive.FilesystemMetadata(entry.Name()) {
+				pending = append(pending, filepath.Join(dir, entry.Name()))
+			}
+		}
+		if err == io.EOF {
+			return pending, nil
+		}
+		if err != nil {
+			return pending, err
+		}
+	}
+	return pending, ctx.Err()
+}
+
 func watchTree(ctx context.Context, path string, submit func([]string) error, ready *chan<- struct{}, recovering bool, changed func(string)) error {
 	root, err := filepath.EvalSymlinks(path)
 	if err != nil {
@@ -57,34 +83,38 @@ func watchTree(ctx context.Context, path string, submit func([]string) error, re
 	defer watcher.Close()
 	trees := make(map[string]bool)
 	addTree := func(start string) error {
-		return filepath.WalkDir(start, func(path string, entry fs.DirEntry, err error) error {
+		pending := []string{start}
+		for len(pending) > 0 {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			// A disappearing child must not stop registration of its siblings.
-			if path != root && errors.Is(err, fs.ErrNotExist) {
-				return nil
-			}
-			if err != nil {
-				return err
-			}
-			if !entry.IsDir() {
-				return nil
-			}
-			if archive.FilesystemMetadata(entry.Name()) && path != root {
-				return filepath.SkipDir
-			}
-			if err := watcher.Add(path); err != nil {
-				if path != root && errors.Is(err, fs.ErrNotExist) {
-					return filepath.SkipDir
+			dir := pending[len(pending)-1]
+			pending = pending[:len(pending)-1]
+			// A pending directory may have disappeared or become a link.
+			if dir != root {
+				info, err := os.Lstat(dir)
+				if errors.Is(err, fs.ErrNotExist) {
+					continue
 				}
+				if err != nil {
+					return err
+				}
+				if !info.IsDir() || archive.FilesystemMetadata(info.Name()) {
+					continue
+				}
+			}
+			err := watcher.Add(dir)
+			if err == nil {
+				trees[dir] = true
+				pending, err = watchChildren(ctx, dir, pending)
+			}
+			if err != nil && (dir == root || !errors.Is(err, fs.ErrNotExist)) {
 				return err
 			}
-			trees[path] = true
-			return nil
-		})
+		}
+		return nil
 	}
-	rootInfo, err := os.Stat(root)
+	rootInfo, err := os.Lstat(root)
 	if err != nil {
 		return err
 	}
@@ -149,20 +179,21 @@ func watchTree(ctx context.Context, path string, submit func([]string) error, re
 	}
 	var flush *time.Timer
 	var flushAt <-chan time.Time
+	var settleUntil time.Time
 	defer func() {
 		if flush != nil {
 			flush.Stop()
 		}
 	}()
-	scheduleFlush := func() {
+	scheduleFlush := func(delay time.Duration) {
 		if flush == nil {
-			flush = time.NewTimer(quietPeriod)
+			flush = time.NewTimer(delay)
 		} else {
 			// Go 1.22 timers can leave a tick waiting on the channel.
 			if !flush.Stop() && flushAt != nil {
 				<-flush.C
 			}
-			flush.Reset(quietPeriod)
+			flush.Reset(delay)
 		}
 		flushAt = flush.C
 	}
@@ -172,7 +203,7 @@ func watchTree(ctx context.Context, path string, submit func([]string) error, re
 	}
 	if recovering && submit != nil {
 		batch.Reconcile()
-		scheduleFlush()
+		scheduleFlush(quietPeriod)
 	}
 	for {
 		select {
@@ -198,10 +229,17 @@ func watchTree(ctx context.Context, path string, submit func([]string) error, re
 				return err
 			}
 			name := filepath.ToSlash(relative)
-			// Descendant events may still arrive under the old name after a
-			// move. The pending subtree will be reconciled as a whole.
-			if len(pendingTrees.paths) > 0 && pendingTrees.paths.Includes(name) {
-				continue
+			if len(pendingTrees.paths) > 0 {
+				// Install watches on time even during a download, but do not
+				// publish the batch until the latest archive write settles.
+				if submit != nil && supported && !treeChanged {
+					settleUntil = time.Now().Add(quietPeriod)
+				}
+				// Descendants may still arrive under the old name. The
+				// pending subtree will be reconciled as a whole.
+				if pendingTrees.paths.Includes(name) {
+					continue
+				}
 			}
 			if event.Has(fsnotify.Create) {
 				info, err := os.Lstat(event.Name)
@@ -217,11 +255,11 @@ func watchTree(ctx context.Context, path string, submit func([]string) error, re
 				if pendingTrees.full {
 					return fsnotify.ErrEventOverflow
 				}
-				scheduleFlush()
+				scheduleFlush(quietPeriod)
 			} else if supported {
 				notify(name)
 				if submit != nil && len(pendingTrees.paths) == 0 {
-					scheduleFlush()
+					scheduleFlush(quietPeriod)
 				}
 			}
 		case err, ok := <-watcher.Errors:
@@ -243,8 +281,12 @@ func watchTree(ctx context.Context, path string, submit func([]string) error, re
 			if err := pendingTrees.Submit(rebind); err != nil {
 				return err
 			}
+			if delay := time.Until(settleUntil); delay > 0 {
+				scheduleFlush(delay)
+				continue
+			}
 			if err := batch.Submit(submit); err != nil {
-				scheduleFlush()
+				scheduleFlush(quietPeriod)
 			}
 		}
 	}

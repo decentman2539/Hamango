@@ -9,6 +9,16 @@ import (
 	"hamango/internal/scan"
 )
 
+func publishLinkFixture(lib *Library) {
+	ids := make(map[string]int, len(lib.books))
+	for i := range lib.books {
+		b := &lib.books[i]
+		b.ID = b.LibraryID + "/" + b.Source
+		ids[b.ID] = i
+	}
+	lib.publishBooks(lib.books, ids, false)
+}
+
 func TestLinkedChangesScope(t *testing.T) {
 	book := func(library, source, stamp string) Book {
 		return Book{LibraryID: library, Source: source, version: scan.File{Stamp: stamp}}
@@ -23,6 +33,7 @@ func TestLinkedChangesScope(t *testing.T) {
 		book("main", "series/no-stamp.cbz", ""),
 		book("main", "unknown.cbz", ""),
 	}}
+	publishLinkFixture(&lib)
 	changes := scan.Changes{"series": {}}
 	linked, _ := lib.linkedChanges("main", changes, nil)
 	if !maps.Equal(linked, scan.Changes{"outside.cbz": {}}) {
@@ -130,6 +141,7 @@ func TestScanChangesIgnoresRecycledInode(t *testing.T) {
 	for _, name := range []string{"gone.cbz", "other.cbz"} {
 		lib.books = append(lib.books, Book{LibraryID: "main", Source: name, version: files[0]})
 	}
+	publishLinkFixture(&lib)
 	got, _, err := lib.filesChanged(Source{ID: "main", Path: root}, changes)
 	if err != nil || len(got) != 1 || len(changes) != 1 {
 		t.Fatalf("expanded unrelated paths: %+v, %v", changes, err)

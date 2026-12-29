@@ -46,7 +46,7 @@ func benchmarkVolumeIdentities(b *testing.B, add bool) {
 		if add {
 			staged[len(staged)-1].ID = ""
 		}
-		if err := lib.assignIdentities(staged, edits, nil); err != nil {
+		if err := lib.assignIdentities(staged, edits, scanCommit{previous: lib.byID}); err != nil {
 			b.Fatal(err)
 		}
 		if add && staged[len(staged)-1].ID == "" {

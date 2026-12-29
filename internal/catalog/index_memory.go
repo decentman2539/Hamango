@@ -17,7 +17,10 @@ func (lib *Library) IndexMemory(tags *Tags) IndexMemory {
 	var m IndexMemory
 	lib.mu.RLock()
 	m.CatalogBytes = sliceBytes(lib.books) + mapBytes(lib.byID) + mapBytes(lib.series) +
-		mapBytes(lib.documents) + mapBytes(lib.libraryStats) + lib.bookPayloadBytes + lib.documentListBytes
+		lib.links.bytes() + lib.documents.bytes() + mapBytes(lib.libraryStats) + lib.bookPayloadBytes + mapBytes(lib.order)
+	for _, group := range lib.order {
+		m.CatalogBytes += sliceBytes(group)
+	}
 	lib.mu.RUnlock()
 	if tags == nil {
 		return m

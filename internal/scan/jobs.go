@@ -56,8 +56,27 @@ type Progress struct {
 }
 
 type liveProgress struct {
+	mu       sync.Mutex // History can read this with a DB cursor open. Never wait for Jobs.mu here.
 	id       int64
 	progress Progress
+}
+
+// Scans update once per archive, whereas clients poll roughly once per
+// second. Allocate snapshots only for readers, not for every update.
+func (live *liveProgress) set(id int64, p Progress) {
+	live.mu.Lock()
+	live.id, live.progress = id, p
+	live.mu.Unlock()
+}
+
+func (live *liveProgress) snapshot(id int64) *Progress {
+	live.mu.Lock()
+	defer live.mu.Unlock()
+	if live.id != id {
+		return nil
+	}
+	p := live.progress
+	return &p
 }
 
 // PageTask carries the original job through the optional page phase.
@@ -118,13 +137,13 @@ type Jobs struct {
 	DiscardPages    func([]string) // Unblock consumers of already published checkpoints on failure.
 	waiting         sync.Map       // Job ID to pending phase; readable with a DB cursor open.
 	fullQueue       []queuedScan
-	live            atomic.Pointer[liveProgress]
+	live            liveProgress
 	image           atomic.Pointer[imageProgress]
 	db, reads       *sql.DB
 	refresh         refreshFunc
 	maintenance     map[Kind]func(string) (Report, error)
 	mu              sync.Mutex
-	active          int64
+	active          atomic.Int64 // Written under mu; status polls must not wait for page handoff.
 	activeScope     Scope
 	activeExclusive bool
 	retryRequested  bool
@@ -211,7 +230,7 @@ func (j *Jobs) QueueFull(libraryID, name string) error {
 	if err != nil {
 		return err
 	}
-	if j.active == 0 {
+	if j.active.Load() == 0 {
 		j.launch(id, scope, false, false, nil, nil)
 	} else {
 		j.waiting.Store(id, "waitingScan")
@@ -220,42 +239,37 @@ func (j *Jobs) QueueFull(libraryID, name string) error {
 	return nil
 }
 
-// StartReconcile requires a fresh scan because the active scan may have missed the change.
-func (j *Jobs) StartReconcile(scope Scope) (int64, error) {
-	if scope.Kind != Scan || scope.LibraryID == "" || scope.Directory != "" || j.refresh == nil {
-		return 0, errors.New("无效的书库核对任务")
-	}
-	return j.start(scope, false, true, nil, nil)
+// ChangeJob owns one notification batch. A nil Run requests a baseline.
+// Done sees the final directory result, including any live fallback.
+type ChangeJob struct {
+	Scheduled bool
+	Run       func(func(Progress)) (Report, error)
+	Done      func(report Report, err error, fallback bool)
 }
 
-// A due change set must not coalesce with a scan already past its paths.
-func (j *Jobs) StartChanges(scope Scope, scheduled bool, run func(func(Progress)) (Report, error)) (int64, error) {
-	if scope.Kind != Scan || scope.LibraryID == "" || scope.Directory != "" || run == nil {
+// StartChanges must not coalesce with a scan already past these paths.
+func (j *Jobs) StartChanges(scope Scope, changes ChangeJob) (int64, error) {
+	if scope.Kind != Scan || scope.LibraryID == "" || scope.Directory != "" || changes.Run == nil && j.refresh == nil {
 		return 0, errors.New("无效的增量扫描任务")
 	}
-	return j.start(scope, false, true, nil, &changeJob{scheduled, run})
+	return j.start(scope, false, true, nil, &changes)
 }
 
-type changeJob struct {
-	scheduled bool
-	run       func(func(Progress)) (Report, error)
-}
-
-func (j *Jobs) start(scope Scope, retryFailed, exclusive bool, directories []string, changes *changeJob) (int64, error) {
+func (j *Jobs) start(scope Scope, retryFailed, exclusive bool, directories []string, changes *ChangeJob) (int64, error) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	if scope.Kind != Scan && scope.Kind != Full && j.maintenance[scope.Kind] == nil {
 		return 0, errors.New("书库维护操作不可用")
 	}
-	if j.active != 0 {
+	if active := j.active.Load(); active != 0 {
 		if j.activeExclusive || exclusive || j.activeScope.LibraryID != scope.LibraryID || j.activeScope.Kind != scope.Kind {
 			return 0, ErrBusy
 		}
 		if retryFailed {
 			j.retryRequested = true
 		}
-		obs.Event(context.Background(), "scan.coalesced", time.Now(), nil, slog.Int64("job_id", j.active), slog.Bool("retry_failed", retryFailed))
-		return j.active, nil
+		obs.Event(context.Background(), "scan.coalesced", time.Now(), nil, slog.Int64("job_id", active), slog.Bool("retry_failed", retryFailed))
+		return active, nil
 	}
 	id, err := j.insert(scope, time.Now())
 	if err != nil {
@@ -265,8 +279,11 @@ func (j *Jobs) start(scope Scope, retryFailed, exclusive bool, directories []str
 	return id, nil
 }
 
-func (j *Jobs) launch(id int64, scope Scope, retryFailed, exclusive bool, directories []string, changes *changeJob) {
-	j.active = id
+func (j *Jobs) launch(id int64, scope Scope, retryFailed, exclusive bool, directories []string, changes *ChangeJob) {
+	// Publish the new owner before dropping a queued task's waiting marker,
+	// and drop the marker before its worker can report live progress.
+	j.active.Store(id)
+	j.waiting.Delete(id)
 	j.activeScope = scope
 	j.activeExclusive = exclusive
 	j.retryRequested = retryFailed
@@ -324,13 +341,13 @@ func (j *Jobs) finish(id int64, state string, encoded []byte) error {
 	return err
 }
 
-func (j *Jobs) run(id int64, scope Scope, retryFailed bool, directories []string, changes *changeJob) {
+func (j *Jobs) run(id int64, scope Scope, retryFailed bool, directories []string, changes *ChangeJob) {
 	defer j.workers.Done()
 	started := time.Now()
-	obs.Event(context.Background(), "scan.start", started, nil, slog.Int64("job_id", id), slog.String("library_id", scope.LibraryID), slog.String("kind", scope.kindName()), slog.Bool("retry_failed", retryFailed), slog.Bool("directory_batch", len(directories) != 0), slog.Bool("explicit_directory", scope.Directory != ""), slog.Bool("scheduled", changes != nil && changes.scheduled))
+	obs.Event(context.Background(), "scan.start", started, nil, slog.Int64("job_id", id), slog.String("library_id", scope.LibraryID), slog.String("kind", scope.kindName()), slog.Bool("retry_failed", retryFailed), slog.Bool("directory_batch", len(directories) != 0), slog.Bool("explicit_directory", scope.Directory != ""), slog.Bool("scheduled", changes != nil && changes.Scheduled))
 	last := started
 	update := func(progress Progress) {
-		j.live.Store(&liveProgress{id, progress})
+		j.live.set(id, progress)
 		if time.Since(last) >= 30*time.Second {
 			last = time.Now()
 			obs.Event(context.Background(), "scan.progress", started, nil, slog.Int64("job_id", id), slog.String("phase", progress.Phase), slog.Int("processed", progress.Processed), slog.Int("total", progress.Total))
@@ -338,17 +355,24 @@ func (j *Jobs) run(id int64, scope Scope, retryFailed bool, directories []string
 	}
 	var report Report
 	var err error
-	if changes != nil {
-		report, err = changes.run(update)
+	var fallback bool
+	if changes != nil && changes.Run != nil {
+		report, err = changes.Run(update)
 		// A live notification has no future deadline to recover missed events.
-		if err != nil && !changes.scheduled {
+		if err != nil && !changes.Scheduled && j.refresh != nil {
 			obs.Event(context.Background(), "scan.reconcile", started, err, slog.Int64("job_id", id))
+			fallback = true
 			report, err = j.refresh(scope.LibraryID, false, update)
 		}
 	} else if scope.Kind == Scan || scope.Kind == Full {
 		report, err = j.refresh(scope.LibraryID, retryFailed, update, directories...)
 	} else {
 		report, err = j.maintenance[scope.Kind](scope.LibraryID)
+	}
+	// Completion may lock the watcher, which can submit work under its
+	// own lock. Hand back retries before locking Jobs or admitting another scan.
+	if changes != nil && changes.Done != nil {
+		changes.Done(report, err, fallback)
 	}
 	j.mu.Lock()
 	if (scope.Kind == Scan || scope.Kind == Full) && j.retryRequested && !retryFailed {
@@ -369,14 +393,14 @@ func (j *Jobs) run(id int64, scope Scope, retryFailed bool, directories []string
 	}
 	defer j.mu.Unlock()
 	defer func() {
-		j.live.Store(nil)
-		j.active = 0
-		if len(j.fullQueue) != 0 {
-			next := j.fullQueue[0]
-			j.fullQueue = j.fullQueue[1:]
-			j.waiting.Delete(next.id)
-			j.launch(next.id, next.scope, false, false, nil, nil)
+		j.live.set(0, Progress{})
+		if len(j.fullQueue) == 0 {
+			j.active.Store(0)
+			return
 		}
+		next := j.fullQueue[0]
+		j.fullQueue = j.fullQueue[1:]
+		j.launch(next.id, next.scope, false, false, nil, nil)
 	}()
 	if err == nil && j.queuePages(PageTask{ID: id, Started: started, Scope: scope, Report: report, Retry: j.retryRequested}) {
 		return
@@ -501,10 +525,7 @@ func (j *Jobs) progress(id int64, state string) *Progress {
 	if phase, ok := j.waiting.Load(id); ok {
 		return &Progress{Phase: phase.(string)}
 	}
-	if live := j.live.Load(); live != nil && live.id == id {
-		return &live.progress
-	}
-	return nil
+	return j.live.snapshot(id)
 }
 
 // Status reads one job by primary key, or the latest one when id is zero.
@@ -528,22 +549,31 @@ func (j *Jobs) Status(ctx context.Context, id int64) (*Status, error) {
 	if err != nil {
 		return nil, err
 	}
-	s.Progress = j.progress(s.ID, s.State)
-	if id == 0 {
-		// An older job may still be running after the newest job finishes.
-		s.Running = make(map[int64]*Progress, 2)
-		j.mu.Lock()
-		active := j.active
-		j.mu.Unlock()
-		if active != 0 {
-			s.ScanRunning = true
-			s.Running[active] = j.progress(active, "running")
+	if id != 0 {
+		s.Progress = j.progress(s.ID, s.State)
+		return &s, nil
+	}
+	// An older job may still be running after the newest job finishes.
+	s.Running = make(map[int64]*Progress, 2)
+	j.waiting.Range(func(id, phase any) bool { s.Running[id.(int64)] = &Progress{Phase: phase.(string)}; return true })
+	if active := j.active.Load(); active != 0 && (active != s.ID || s.State == "running") {
+		s.ScanRunning = true
+		if _, waiting := s.Running[active]; !waiting {
+			s.Running[active] = j.live.snapshot(active)
 		}
-		j.waiting.Range(func(id, phase any) bool { s.Running[id.(int64)] = &Progress{Phase: phase.(string)}; return true })
-		if image := j.image.Load(); image != nil {
-			p := image.read()
-			s.Running[image.id] = &p
-		}
+	}
+	if image := j.image.Load(); image != nil {
+		p := image.read()
+		s.Running[image.id] = &p
+	}
+	// A transition can fall between the SQL read and the live snapshot.
+	// Match the latest row: running with no progress is represented by null.
+	if s.State != "running" {
+		delete(s.Running, s.ID)
+	} else if progress, ok := s.Running[s.ID]; ok {
+		s.Progress = progress
+	} else {
+		s.Running[s.ID] = nil
 	}
 	return &s, nil
 }

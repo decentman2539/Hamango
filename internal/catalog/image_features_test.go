@@ -3,6 +3,8 @@ package catalog
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"image"
 	"image/color"
 	"image/draw"
@@ -16,16 +18,46 @@ import (
 	"hamango/internal/visual"
 )
 
+func TestImageFeatureCompatibility(t *testing.T) {
+	// Version tiles-2, including odd grids and non-contiguous rows.
+	draft := imageFeatureFile{pages: 5}
+	var extractor visual.Extractor
+	defer draft.close()
+	dir := t.TempDir()
+	sum := sha256.New()
+	for _, size := range []image.Point{{320, 480}, {168, 1800}, {44, 86}, {287, 433}, {320, 480}} {
+		r := image.Rectangle{Min: image.Pt(3, 7), Max: size.Add(image.Pt(3, 7))}
+		img := image.NewRGBA(r.Inset(-3)).SubImage(r).(*image.RGBA)
+		for i := 0; i < len(img.Pix); i += 4 {
+			img.Pix[i], img.Pix[i+1], img.Pix[i+2], img.Pix[i+3] = byte(i/29), byte(i/93), byte(i%133), 255
+		}
+		data, gray, err := extractor.Extract(nil, img)
+		if err != nil {
+			t.Fatal(err)
+		}
+		print := fingerprintImage(gray)
+		sum.Write(print[:])
+		if err := draft.append(dir, data, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sum.Write(draft.prefix)
+	sum.Write(draft.dense)
+	if got := hex.EncodeToString(sum.Sum(nil)); got != "a73fbec2a4f7eaf1f3a9fe69c7b372f11a50e287ea731c8917997b9a46bf69ab" {
+		t.Fatal("index bytes changed", got)
+	}
+}
+
 // A missed candidate must not cause a dense read. A hit near the end of
 // a long volume still needs the correct offset across failed and blank pages.
 func TestImageSearchTwoStage(t *testing.T) {
 	dir := t.TempDir()
 	file := imageCandidate{imageEntry: imageEntry{name: "search.pages", pages: 4096}}
-	first, _, err := visual.Extract(workImage(139, 20, false))
+	first, _, err := new(visual.Extractor).Extract(workImage(139, 20, false), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, _, err := visual.Extract(workImage(53, 24, false))
+	second, _, err := new(visual.Extractor).Extract(workImage(53, 24, false), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -121,12 +153,12 @@ func benchmarkImageSearchVolume(b *testing.B, page func(int) []byte) {
 	query := visual.NewQuery(img)
 	var samples [32][]byte
 	for i := range samples {
-		samples[i], _, err = visual.Extract(page(i*7 + 3))
+		samples[i], _, err = new(visual.Extractor).Extract(page(i*7+3), nil)
 		if err != nil {
 			b.Fatal(err)
 		}
 	}
-	source, _, err := visual.Extract(raw)
+	source, _, err := new(visual.Extractor).Extract(raw, nil)
 	if err != nil {
 		b.Fatal(err)
 	}

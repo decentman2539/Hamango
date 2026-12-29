@@ -261,3 +261,70 @@ func benchmarkAddOne(b *testing.B, root string, data []byte, volumes int, nested
 		}
 	}
 }
+
+// BenchmarkScanChanges measures one live event in an already published
+// library. The other library must remain untouched by a scoped refresh.
+func BenchmarkScanChanges(b *testing.B) {
+	for _, n := range []int{5000, 50000} {
+		b.Run(fmt.Sprint(n), func(b *testing.B) {
+			root, data := benchmarkCBZFiles(b, n, true)
+			db, err := OpenDatabase(filepath.Join(b.TempDir(), "db"))
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer db.Close()
+			lib, err := Load(root, db)
+			if err != nil {
+				b.Fatal(err)
+			}
+			other := b.TempDir()
+			fixture(b, other, "other.cbz")
+			if _, err = lib.AddLibrary("other", other, false); err != nil {
+				b.Fatal(err)
+			}
+			for _, action := range []string{"Full", "Event", "Replace", "Add"} {
+				b.Run(action, func(b *testing.B) {
+					var r scan.Report
+					var err error
+					const existing = "series-001/00123.cbz"
+					const added = "series-001/new.cbz"
+					update := func(scan.Progress) {}
+					b.ReportAllocs()
+					b.ResetTimer()
+					for i := range b.N {
+						name := existing
+						if action == "Add" {
+							name = added
+						}
+						change := action == "Replace" || action == "Add"
+						if change {
+							b.StopTimer()
+							if err = os.WriteFile(filepath.Join(root, name), fmt.Appendf(append([]byte(nil), data...), "%s-%08d", action, i), 0600); err != nil {
+								b.Fatal(err)
+							}
+							b.StartTimer()
+						}
+						if action == "Full" {
+							r, err = lib.ScanLibraryWithProgress("", false, update)
+						} else {
+							r, err = lib.ScanChanges(lib.primaryID, update, []string{name})
+						}
+						if err != nil || len(r.Errors) != 0 || (r.Opened == 1) != change || action == "Full" && r.Books != n+1 || action != "Full" && r.Books != 1 {
+							b.Fatal(r, err)
+						}
+						if action == "Add" {
+							b.StopTimer()
+							if err = os.Remove(filepath.Join(root, name)); err != nil {
+								b.Fatal(err)
+							}
+							if r, err = lib.ScanChanges(lib.primaryID, update, []string{name}); err != nil || r.Books != 0 {
+								b.Fatal(r, err)
+							}
+							b.StartTimer()
+						}
+					}
+				})
+			}
+		})
+	}
+}

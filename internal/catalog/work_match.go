@@ -85,7 +85,12 @@ func fingerprintImage(img image.Image) pagePrint {
 			sum := 0
 			for row := top; row < bottom; row++ {
 				start := row * stride
-				for _, v := range plane[start+left : start+right] {
+				p := plane[start+left : start+right]
+				for len(p) >= 4 {
+					sum += int(p[0]) + int(p[1]) + int(p[2]) + int(p[3])
+					p = p[4:]
+				}
+				for _, v := range p {
 					sum += int(v)
 				}
 			}

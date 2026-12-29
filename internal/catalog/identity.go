@@ -64,10 +64,10 @@ type archiveIDs struct {
 	digest, documentID string
 }
 
-// Both halves are reused across the scan. Only one goroutine reads the file.
-type archiveDigester struct{ buffer []byte }
+// Reuse the two read buffers within a scan. Small volumes need only one.
+type archiveDigester struct{ first, next []byte }
 
-func (d *archiveDigester) identify(ctx context.Context, path string) (archiveIDs, error) {
+func (d *archiveDigester) identify(ctx context.Context, path string, size int64) (archiveIDs, error) {
 	if err := ctx.Err(); err != nil {
 		return archiveIDs{}, err
 	}
@@ -76,13 +76,17 @@ func (d *archiveDigester) identify(ctx context.Context, path string) (archiveIDs
 		return archiveIDs{}, err
 	}
 	defer f.Close()
-	return d.identifyStream(ctx, f)
+	return d.identifyStream(ctx, f, size)
 }
 
-func (d *archiveDigester) identifyStream(ctx context.Context, src io.Reader) (archiveIDs, error) {
-	f := contextReader{ctx, src}
-	if d.buffer == nil {
-		d.buffer = make([]byte, 1<<20)
+func (d *archiveDigester) identifyStream(ctx context.Context, src io.Reader, size int64) (archiveIDs, error) {
+	f := &contextReader{ctx, src}
+	const block = 512 << 10
+	// Size is a hint, not a limit. Leave room for EOF on a small file,
+	// and grow geometrically when a scan encounters larger volumes.
+	need := max(4096, 1+int(min(size, block-1)))
+	if len(d.first) < need {
+		d.first = make([]byte, min(block, max(need, 2*len(d.first))))
 	}
 	h := sha256.New()
 	var samples archive.KOReaderSamples
@@ -90,9 +94,12 @@ func (d *archiveDigester) identifyStream(ctx context.Context, src io.Reader) (ar
 		samples.Add(p)
 		h.Write(p)
 	}
-	const block = 512 << 10
-	n, err := io.ReadFull(f, d.buffer[:block])
+	chunk := d.first
+	n, err := io.ReadFull(f, chunk)
 	if err == nil {
+		if d.next == nil {
+			d.next = make([]byte, block)
+		}
 		// An unbuffered handoff means the previous slice is free for reuse
 		// when the next send completes. Join before reusing the scan buffer.
 		chunks := make(chan []byte)
@@ -103,18 +110,18 @@ func (d *archiveDigester) identifyStream(ctx context.Context, src io.Reader) (ar
 				hash(p)
 			}
 		}()
-		for start := 0; n > 0 && ctx.Err() == nil; {
-			chunks <- d.buffer[start : start+n]
+		for next := d.next; n > 0 && ctx.Err() == nil; {
+			chunks <- chunk[:n]
 			if err != nil {
 				break
 			}
-			start = block - start
-			n, err = io.ReadFull(f, d.buffer[start:start+block])
+			chunk, next = next, chunk
+			n, err = io.ReadFull(f, chunk)
 		}
 		close(chunks)
 		<-done
 	} else {
-		hash(d.buffer[:n])
+		hash(chunk[:n])
 	}
 	if ctx.Err() != nil {
 		return archiveIDs{}, ctx.Err()
@@ -147,16 +154,16 @@ func newVolumeID() (string, error) {
 	return hex.EncodeToString(key[:]), nil
 }
 
-// Reconcile the complete scan before publishing any path changes. Rows remain
+// Reconcile the selected scan before publishing any path changes. Rows remain
 // after a volume disappears, so a later scan can recover its reader state.
-func (lib *Library) assignIdentities(books []Book, edits map[string]MetadataEdit, source *Source) error {
+func (lib *Library) assignIdentities(books []Book, edits map[string]MetadataEdit, scope scanCommit) error {
 	// A restored path with the same digest already carries its published ID.
 	// Only consult offline volumes if at least one file needs matching.
 	for i := range books {
 		b := &books[i]
 		index, exists := lib.byID[b.ID]
 		if !exists || lib.books[index].digest != b.digest {
-			return lib.matchVolumeIdentities(books, edits, source, i)
+			return lib.matchVolumeIdentities(books, edits, scope, i)
 		}
 		b.Added = lib.books[index].Added
 		b.SourceMetadata = lib.imported[b.ID]
@@ -165,7 +172,7 @@ func (lib *Library) assignIdentities(books []Book, edits map[string]MetadataEdit
 	return nil
 }
 
-func (lib *Library) matchVolumeIdentities(books []Book, edits map[string]MetadataEdit, source *Source, firstChanged int) error {
+func (lib *Library) matchVolumeIdentities(books []Book, edits map[string]MetadataEdit, scope scanCommit, firstChanged int) error {
 	query := "SELECT id,library_id,source,digest FROM volume_identity"
 	var args []any
 	// A duplicate elsewhere must not borrow a deliberately removed identity.
@@ -187,7 +194,7 @@ func (lib *Library) matchVolumeIdentities(books []Book, edits map[string]Metadat
 		}
 		filters = append(filters, "digest IN ("+strings.TrimSuffix(strings.Repeat("?,", len(digests)), ",")+")")
 	}
-	if source != nil {
+	if source := scope.newSource; source != nil {
 		filters = append(filters, "library_id=?")
 		args = append(args, source.ID)
 	}
@@ -207,6 +214,13 @@ func (lib *Library) matchVolumeIdentities(books []Book, edits map[string]Metadat
 		var r identityRecord
 		if err := rows.Scan(&r.id, &r.path.library, &r.path.source, &r.digest); err != nil {
 			return err
+		}
+		// Live volumes outside the scan already own their IDs. A copy
+		// inside the scope cannot claim one as an offline move.
+		if _, live := lib.byID[r.id]; live {
+			if _, selected := scope.previous[r.id]; !selected {
+				continue
+			}
 		}
 		records = append(records, r)
 		k := exact{r.path, r.digest}
@@ -344,7 +358,7 @@ func (lib *Library) BackfillDigests(ctx context.Context) (result error) {
 			continue
 		}
 		fileStart := time.Now()
-		ids, err := digester.identify(ctx, b.Path)
+		ids, err := digester.identify(ctx, b.Path, b.Bytes)
 		release()
 		if err == nil {
 			bytes += b.Bytes
@@ -403,7 +417,7 @@ func (lib *Library) saveBackfilledDigest(ctx context.Context, b Book, ids archiv
 	if book.documentID == "" {
 		book.documentID = ids.documentID
 		lib.bookPayloadBytes += int64(len(ids.documentID))
-		lib.documentListBytes += appendDocument(lib.documents, book)
+		lib.documents.add(book.documentID, book.ID)
 	}
 	lib.mu.Unlock()
 	return nil

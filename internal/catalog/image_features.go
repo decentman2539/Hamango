@@ -28,12 +28,20 @@ const (
 type imageFeatureFile struct {
 	prefix, dense []byte
 	spill         *os.File
+	pages         int
 }
 
 func (draft *imageFeatureFile) append(dir string, data []byte, missing bool) error {
 	coarse := visual.Coarse(data)
 	if len(data) > maxImageFeatures || len(coarse) > 65535 || uint64(len(draft.prefix))+uint64(len(coarse))+6 > 1<<32-1 {
 		return ErrImageSearchUnavailable
+	}
+	// Most pages have similar dimensions. Bound the first-page estimate
+	// so a large cover or a very long book cannot reserve the whole file.
+	if draft.prefix == nil && draft.pages > 1 {
+		n := min(draft.pages, 256)
+		draft.prefix = make([]byte, 0, min(1<<20, n*(6+len(coarse))))
+		draft.dense = make([]byte, 0, min(2<<20, n*(4+len(data))))
 	}
 	size := uint32(len(data))
 	if missing {

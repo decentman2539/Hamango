@@ -492,6 +492,274 @@ func TestImageSearchLog(t *testing.T) {
 	}
 }
 
+func TestImageFormatEligibility(t *testing.T) {
+	for source, want := range map[string]string{"a.CBZ": "zip", "a.ZIP": "zip", "series.01/a.cbr": "rar", "a.rar": "rar", "a.Pdf": "pdf", "a.cbz.EPUB": "epub", "x.epub/text": ""} {
+		book := Book{Source: source, Pages: 1}
+		if got := shelfFormat(source); got != want || searchableImageBook(&book) != (want != "epub") {
+			t.Fatal(source, got, want)
+		}
+		book.Pages = 0
+		if searchableImageBook(&book) {
+			t.Fatal("zero page entry", source)
+		}
+	}
+}
+
+func TestImageQueueScopeAndRetirement(t *testing.T) {
+	lib := imageCacheFixture(t, 40, 2)
+	idx := &lib.imageSearch
+	ctx := context.Background()
+	file := func(name string) string { return filepath.Join(idx.dir, name) }
+	seed := func(name string) {
+		t.Helper()
+		if err := os.WriteFile(file(name), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(present bool, names ...string) {
+		t.Helper()
+		for _, name := range names {
+			_, err := os.Lstat(file(name))
+			if (present && err != nil) || (!present && !os.IsNotExist(err)) {
+				t.Fatalf("expected %q present=%t: %v", name, present, err)
+			}
+		}
+	}
+	queue := func(task scan.PageTask, hits int, want ...string) {
+		t.Helper()
+		got, cached, err := lib.imageQueue(ctx, task)
+		if err != nil || cached != hits || len(got) != len(want) {
+			t.Fatalf("hits=%d, queue=%v, err=%v", cached, got, err)
+		}
+		for i, e := range got {
+			if e.id != want[i] {
+				t.Fatal(e.id, want)
+			}
+		}
+	}
+	main, extra := &lib.books[0], &lib.books[38]
+	complete, partial := idx.entries[main.ID].name, idx.entries[extra.ID].name
+	if err := os.Rename(file(partial), file(partial+".partial")); err != nil {
+		t.Fatal(err)
+	}
+	seed(complete + ".partial")
+	seed(".writing-interrupted")
+	seed("not-a-hash.pages")
+	old := strings.Repeat("a", 32) + ".pages"
+	seed(old)
+	seed(old + ".prints")
+	link := strings.Repeat("b", 32) + ".pages"
+	if err := os.Symlink(file(complete), file(link)); err != nil {
+		t.Fatal(err)
+	}
+	scope := scan.PageTask{Scope: scan.Scope{Kind: scan.Full, LibraryID: "extra"}}
+	// An already queued library can be disabled while another one remains enabled.
+	idx.setLibrary(Source{ID: "extra"})
+	queue(scope, 0)
+	check(true, old, ".writing-interrupted", partial+".partial")
+	queue(scan.PageTask{Scope: scan.Scope{Kind: scan.Full}}, 38)
+	check(true, complete, complete+".prints", partial+".partial", "not-a-hash.pages", link)
+	check(false, old, old+".prints", ".writing-interrupted", complete+".partial")
+	idx.setLibrary(Source{ID: "extra", ImageSearch: true})
+	queue(scope, 2)
+	check(false, partial+".prints")
+	if got := lib.ImageSearchStatus(func(id string) bool { return id == "extra" }); got.Indexed != 2 || got.Failed != 1 {
+		t.Fatal(got)
+	}
+	scope.Retry = true
+	queue(scope, 1, extra.ID)
+	// Changing library versions twice must not promote the old entries or
+	// leave stale versions indefinitely after scoped full passes.
+	scope.Retry = false
+	for _, version := range []string{"two", "three"} {
+		lib.version = version
+		extra.version.Stamp = version
+		queue(scope, 1, extra.ID)
+		check(false, partial+".partial", partial)
+		partial = newImageEntry(extra).name
+		seed(partial)
+		queue(scope, 2)
+		if err := os.Remove(file(partial)); err != nil {
+			t.Fatal(err)
+		}
+		queue(scope, 1, extra.ID)
+		seed(partial)
+		queue(scope, 2)
+	}
+}
+
+func TestImageBulkChanges(t *testing.T) {
+	lib := imageCacheFixture(t, 260, 2)
+	idx := &lib.imageSearch
+	other := lib.books[259].ID
+	ids := []string{lib.books[0].ID, "gone", other}
+	for i := range 258 {
+		ids = append(ids, lib.books[i].ID)
+	}
+	// Neither duplicate IDs nor a removed or out-of-scope ID can reserve
+	// a book indefinitely. Even a large delta does not retire cache files.
+	task := scan.PageTask{Scope: scan.Scope{LibraryID: "main"}, Report: scan.Report{ImageIDs: ids}}
+	if !lib.queueImagePages(task) || lib.pageWait(other) != nil {
+		t.Fatal("incorrect reservations")
+	}
+	orphan := filepath.Join(idx.dir, ".writing-interrupted")
+	if err := os.WriteFile(orphan, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if q, n, err := lib.imageQueue(context.Background(), task); err != nil || n != 258 || len(q) != 0 {
+		t.Fatal(n, len(q), err)
+	}
+	if _, err := os.Stat(orphan); err != nil || len(idx.libraries["main"].planned) != 0 {
+		t.Fatal("unexpected sweep or stuck reservations", err)
+	}
+}
+
+func TestImageCacheRecheck(t *testing.T) {
+	lib := imageCacheFixture(t, 40, 2)
+	idx := &lib.imageSearch
+	ctx := context.Background()
+	full := scan.PageTask{Scope: scan.Scope{Kind: scan.Full}}
+	b := &lib.books[39]
+	dir := idx.dir
+	name := filepath.Join(dir, idx.entries[b.ID].name)
+	// A directory outage is not proof that any file needs rebuilding.
+	idx.dir = name
+	if _, _, err := lib.imageQueue(ctx, full); err == nil {
+		t.Fatal("missing directory error")
+	}
+	idx.dir = dir
+	if q, n, err := lib.imageQueue(ctx, full); err != nil || n != len(lib.books) || len(q) != 0 {
+		t.Fatal("healthy cache lost after directory recovery", n, len(q), err)
+	}
+	for _, scope := range []string{"", "extra"} {
+		full.Scope.LibraryID = scope
+		idx.plan(b)
+		wait := lib.pageWait(b.ID)
+		if q, _, err := lib.imageQueue(ctx, full); err != nil || len(q) > 0 {
+			t.Fatal(q, err)
+		}
+		select {
+		case <-wait:
+		default:
+			t.Fatal("cache hit left a consumer blocked", scope)
+		}
+	}
+	if err := os.Remove(name); err != nil {
+		t.Fatal(err)
+	}
+	if q, n, err := lib.imageQueue(ctx, full); err != nil || n != 1 || len(q) != 1 || q[0].id != b.ID {
+		t.Fatal("missing file was not repaired", n, q, err)
+	}
+}
+
+func TestImageChangedWhileDisabled(t *testing.T) {
+	lib := imageCacheFixture(t, 3, 2)
+	idx := &lib.imageSearch
+	idx.setLibrary(Source{ID: "extra"})
+	lib.books[2].version.Stamp = "replacement"
+	idx.setLibrary(Source{ID: "extra", ImageSearch: true})
+	task := scan.PageTask{Scope: scan.Scope{Kind: scan.Full, LibraryID: "extra"}}
+	if !lib.queueImagePages(task) || lib.pageWait(lib.books[2].ID) == nil || lib.pageWait(lib.books[1].ID) != nil {
+		t.Fatal("only the replacement should own the next page pass")
+	}
+}
+
+func TestImageCheckWhileSavingPrints(t *testing.T) {
+	lib := imageCacheFixture(t, 1, 0)
+	idx := &lib.imageSearch
+	b := &lib.books[0]
+	idx.plan(b)
+	wait := lib.pageWait(b.ID)
+	tmp := filepath.Join(idx.dir, ".writing-comparison")
+	target := filepath.Join(idx.dir, idx.entries[b.ID].name+".prints")
+	if err := os.WriteFile(tmp, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	// A foreground comparison may be saving a print file. Release page
+	// consumers immediately, but do not reclaim its temporary file.
+	idx.printMu.Lock()
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := lib.imageQueue(context.Background(), scan.PageTask{Scope: scan.Scope{Kind: scan.Full}})
+		done <- err
+	}()
+	var err error
+	select {
+	case <-wait:
+		err = os.Rename(tmp, target)
+	case <-time.After(time.Second):
+		err = errors.New("blocked on an optional cache write")
+	}
+	idx.printMu.Unlock()
+	if scanErr := <-done; err != nil || scanErr != nil {
+		t.Fatal(err, scanErr)
+	}
+}
+
+func TestImageEntryVersion(t *testing.T) {
+	for _, stamp := range []string{"", "same-stamp"} {
+		b := Book{ID: "a", Pages: 8, analysisVersion: 3}
+		b.version.Stamp = stamp
+		b.ads, _ = newMask([]int{2}, b.Pages)
+		e := newImageEntry(&b)
+		if !e.current(&b) {
+			t.Fatal("new entry not current")
+		}
+		b.ads, _ = newMask([]int{2}, b.Pages)
+		if !e.current(&b) {
+			t.Fatal("equivalent mask not recognized")
+		}
+		for _, change := range []func(*Book){
+			func(b *Book) { b.Pages++ },
+			func(b *Book) { b.ads, _ = newMask([]int{3}, b.Pages) },
+			func(b *Book) { b.analysisVersion++ },
+			func(b *Book) {
+				if b.version.Stamp == "" {
+					b.Bytes++
+				} else {
+					b.version.Stamp = "different"
+				}
+			},
+		} {
+			changed := b
+			change(&changed)
+			if e.current(&changed) || newImageEntry(&changed).name == e.name {
+				t.Fatal("stale entry reused")
+			}
+		}
+	}
+}
+
+func TestImageScopeUsesOnlyReadableLibraries(t *testing.T) {
+	lib := imageCacheFixture(t, 40, 2)
+	// A reader only sees the two volumes in the smaller library. The other
+	// library's failed entries must not affect its counts or reservations.
+	first := lib.books[0].ID
+	e := lib.imageSearch.entries[first]
+	e.failed = true
+	lib.imageSearch.entries[first] = e
+	lib.imageSearch.libraries["extra"].name = "Main"
+	for _, ordered := range []bool{true, false} {
+		if !ordered {
+			lib.order = nil
+		}
+		calls := 0
+		status, candidates, _ := lib.imageScope(func(id string) bool {
+			calls++
+			return id == "extra"
+		}, true)
+		if status.Total != 2 || status.Indexed != 2 || status.Failed != 0 || status.Building ||
+			len(status.Libraries) != 1 || len(candidates) != 2 || calls != 2 || cap(candidates) > 2 {
+			t.Fatal(ordered, status, len(candidates), cap(candidates), calls)
+		}
+		for _, c := range candidates {
+			if lib.books[lib.byID[c.id]].LibraryID != "extra" {
+				t.Fatal("candidate outside the readable scope")
+			}
+		}
+	}
+}
+
 func TestImageLibraryScope(t *testing.T) {
 	_, lib, _, _, _ := recommendationFixture(t)
 	other, err := lib.AddLibrary("other", t.TempDir(), false)

@@ -4,8 +4,6 @@ import (
 	"errors"
 	"io/fs"
 	"os"
-	"path"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -22,30 +20,36 @@ func ChangedPaths(names []string) (Changes, error) {
 	}
 	changes := make(Changes, len(names))
 	for _, name := range names {
-		if !fs.ValidPath(name) || name == "." || !filepath.IsLocal(filepath.FromSlash(name)) || filepath.ToSlash(filepath.FromSlash(name)) != name {
+		if name == "." || validateScanPath(name) != nil {
 			return nil, fs.ErrInvalid
-		}
-		for _, part := range strings.Split(name, "/") {
-			if archive.FilesystemMetadata(part) {
-				return nil, fs.ErrInvalid
-			}
 		}
 		changes[name] = struct{}{}
 	}
-	for name := range changes {
-		if changes.Includes(path.Dir(name)) {
-			delete(changes, name)
-		}
-	}
+	changes.compact()
 	return changes, nil
 }
 
+// A directory notification covers all descendants, even missing ones.
+func (c Changes) compact() {
+	for name := range c {
+		if i := strings.LastIndexByte(name, '/'); i >= 0 && c.Includes(name[:i]) {
+			delete(c, name)
+		}
+	}
+}
+
+// The watcher and catalog pass clean, slash-separated relative paths.
+// Truncate at component boundaries instead of re-cleaning every ancestor.
 func (c Changes) Includes(name string) bool {
-	for name != "." && name != "/" {
+	for name != "." && name != "" && name != "/" {
 		if _, ok := c[name]; ok {
 			return true
 		}
-		name = path.Dir(name)
+		i := strings.LastIndexByte(name, '/')
+		if i < 0 {
+			return false
+		}
+		name = name[:i]
 	}
 	return false
 }
@@ -53,45 +57,45 @@ func (c Changes) Includes(name string) bool {
 // FilesChanged does not enumerate an archive's neighbours, even for a
 // loose book in the root. Only a newly added or moved tree needs a walk.
 func (w Walker) FilesChanged(root string, changes Changes) ([]File, int, error) {
-	base, err := filepath.EvalSymlinks(root)
+	base, before, err := resolveRoot(root)
 	if err != nil {
 		return nil, 0, err
-	}
-	before, err := os.Stat(base)
-	if err != nil {
-		return nil, 0, err
-	}
-	if !before.IsDir() {
-		return nil, 0, fs.ErrInvalid
 	}
 	files := make([]File, 0, len(changes))
 	count := 0
-next:
-	for name := range changes {
-		full := base
-		var info fs.FileInfo
-		for _, part := range strings.Split(name, "/") {
-			full = filepath.Join(full, part)
-			info, err = os.Lstat(full)
-			if errors.Is(err, fs.ErrNotExist) {
-				continue next
-			}
-			if err != nil {
-				return nil, count, err
-			}
-			if info.Mode()&fs.ModeSymlink != 0 {
-				return nil, count, fs.ErrInvalid
-			}
-		}
+	// Events for a downloaded series often share all their ancestors.
+	// Check each parent once, and revalidate its identity before returning.
+	dirs := make(map[string]checkedDir)
+	collect := func(name, full string, info fs.FileInfo) error {
 		if info.IsDir() {
-			found, n, err := w.FilesInDirectory(base, name, 0)
+			dirs[full] = checkedDir{info: info}
+			var n int
+			files, n, err = w.walk(full, name, files)
 			count += n
-			if err != nil {
-				return nil, count, err
-			}
-			files = append(files, found...)
-		} else if info.Mode().IsRegular() && archive.Supported(name) {
-			files = append(files, File{Relative: name, Size: info.Size(), Modified: info.ModTime(), Stamp: archive.FileVersion(info)})
+			return err
+		}
+		if info.Mode().IsRegular() && archive.Supported(name) {
+			files = append(files, fileFromInfo(name, info))
+		}
+		return nil
+	}
+	err = w.visitChanges(base, changes, dirs, collect)
+	if err != nil {
+		return nil, count, err
+	}
+	for path, initial := range dirs {
+		if !initial.reused && count == 0 {
+			continue
+		}
+		now, err := os.Lstat(path)
+		if initial.info == nil && errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, count, err
+		}
+		if initial.info == nil || !now.IsDir() || !os.SameFile(initial.info, now) {
+			return nil, count, fs.ErrInvalid
 		}
 	}
 	after, err := os.Stat(root)
@@ -103,4 +107,67 @@ next:
 	}
 	slices.SortFunc(files, func(a, b File) int { return strings.Compare(a.Relative, b.Relative) })
 	return files, count, nil
+}
+
+// Batch sibling lookups, then visit serially: a changed directory may itself
+// need every available worker. Missing entries are removals, not walk errors.
+func (w Walker) visitChanges(base string, changes Changes, dirs map[string]checkedDir, visit func(string, string, fs.FileInfo) error) error {
+	type change struct {
+		name, full string
+		info       fs.FileInfo
+	}
+	var pending []change
+	flush := func() error {
+		err := w.statBatch(len(pending), func(i int) error {
+			info, err := statNoLink(pending[i].full)
+			if errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			pending[i].info = info
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		for _, p := range pending {
+			if p.info != nil {
+				if err := visit(p.name, p.full, p.info); err != nil {
+					return err
+				}
+			}
+		}
+		pending = pending[:0]
+		return nil
+	}
+	for name := range changes {
+		if name == "." || validateScanPath(name) != nil {
+			return fs.ErrInvalid
+		}
+		full, info, err := statChild(base, name, dirs)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		if info != nil {
+			if err := visit(name, full, info); err != nil {
+				return err
+			}
+			continue
+		}
+		if pending == nil {
+			pending = make([]change, 0, min(len(changes), statBatchSize))
+		}
+		pending = append(pending, change{name: name, full: full})
+		if len(pending) == statBatchSize {
+			if err := flush(); err != nil {
+				return err
+			}
+		}
+	}
+	if len(pending) > 0 {
+		return flush()
+	}
+	return nil
 }
