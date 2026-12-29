@@ -12,10 +12,11 @@ const RARDictionary = 64 << 20
 
 type rarMember struct {
 	*rardecode.File
-	path   string
-	index  int // physical entry number, including non-pages and duplicate names
-	size   uint64
-	window int64
+	path    string
+	observe IOObserver
+	index   int // physical entry number, including non-pages and duplicate names
+	size    uint64
+	window  int64
 }
 
 func (m rarMember) Open() (io.ReadCloser, error) {
@@ -23,7 +24,7 @@ func (m rarMember) Open() (io.ReadCloser, error) {
 		return m.File.Open()
 	}
 	var stream SolidReader
-	if err := stream.advance(context.Background(), m.path, m.index); err != nil {
+	if err := stream.advance(context.Background(), m.path, m.index, m.observe); err != nil {
 		return nil, err
 	}
 	return stream.stream, nil
@@ -86,12 +87,12 @@ func (s *SolidReader) Close() {
 	}
 }
 
-func (s *SolidReader) advance(ctx context.Context, path string, index int) error {
+func (s *SolidReader) advance(ctx context.Context, path string, index int, observe IOObserver) error {
 	if index < s.next {
 		s.Close()
 	}
 	if s.stream == nil {
-		stream, err := rardecode.OpenReader(path, rardecode.MaxDictionarySize(RARDictionary))
+		stream, err := rardecode.OpenReader(path, rardecode.MaxDictionarySize(RARDictionary), rardecode.FileSystem(observe))
 		if err != nil {
 			return err
 		}
@@ -123,7 +124,7 @@ func (s *SolidReader) Open(ctx context.Context, page int) (io.ReadCloser, error)
 	file := s.v.Pages[page-1].memberSource.(rarMember)
 	err := s.broken
 	if err == nil || file.index < s.brokenAt {
-		err = s.advance(ctx, file.path, file.index)
+		err = s.advance(ctx, file.path, file.index, file.observe)
 	}
 	if err != nil {
 		// A damaged chain does not make independent entries unreadable.
@@ -145,17 +146,17 @@ func (m member) PreviewBytes() (size uint64, window int64) {
 	return m.ImageBytes(), 0
 }
 
-func openRAR(path string, order pageOrder) (*Volume, error) {
+func (o IOObserver) openRAR(path string, order pageOrder) (*Volume, error) {
 	v := new(Volume)
-	if err := v.loadRAR(path); err != nil {
+	if err := v.loadRAR(path, o); err != nil {
 		return nil, err
 	}
 	return v.ordered(order)
 }
 
-func (v *Volume) loadRAR(path string) error {
+func (v *Volume) loadRAR(path string, observe IOObserver) error {
 	dictionary := rardecode.MaxDictionarySize(RARDictionary)
-	files, err := rardecode.List(path, dictionary)
+	files, err := rardecode.List(path, dictionary, rardecode.FileSystem(observe))
 	if err != nil {
 		return err
 	}
@@ -163,7 +164,7 @@ func (v *Volume) loadRAR(path string) error {
 		if !file.Mode().IsRegular() {
 			continue
 		}
-		source := rarMember{File: file, path: path, index: index, window: RARDictionary}
+		source := rarMember{File: file, path: path, observe: observe, index: index, window: RARDictionary}
 		if !file.UnKnownSize && file.UnPackedSize > 0 {
 			source.size = uint64(file.UnPackedSize)
 			// rardecode bounds a fresh dictionary by the unpacked length
@@ -185,7 +186,7 @@ func readSolidRAR(ctx context.Context, path string, pending map[int]int, visit f
 	var stream SolidReader
 	defer stream.Close()
 	for index := 0; len(pending) != 0 && ctx.Err() == nil; index++ {
-		if err := stream.advance(ctx, path, index); err != nil {
+		if err := stream.advance(ctx, path, index, nil); err != nil {
 			return
 		}
 		if i, ok := pending[index]; ok {

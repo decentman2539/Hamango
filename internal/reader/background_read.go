@@ -87,7 +87,7 @@ func (b *renderBudget) openVolume(ctx context.Context, path string, priority ren
 		return archive.OpenForReading(ctx, path)
 	}
 	// One-off scans should not evict the reader's active books.
-	return archive.Open(path)
+	return archive.IOObserver(b.observeIO).OpenVolume(path)
 }
 
 func (b *renderBudget) renderPDF(ctx context.Context, path string, page, size int, priority renderPriority) ([]byte, error) {

@@ -306,10 +306,15 @@ func describeAdministration(paths *apiPaths) {
 		"traffic": object{"bucketMinutes": 1, "ended": int64(1800000020000), "minutes": []object{{"started": int64(1800000000000), "count": 2, "failed": 0}}, "routes": []object{{"route": "GET /api/books", "count": 2, "failed": 0, "rejected": 0, "canceled": 0, "slow": 0, "bytes": int64(8152), "avgMs": 3.5, "maxMs": 4.2, "latencySamples": 2, "p95Ms": 4.2, "p99Ms": 4.2, "canceledSamples": 0, "slowCanceled": 0}}},
 	})
 	limits := object{"scan": 8, "background": 4, "transcodes": 8, "previews": 8}
-	concurrency := object{"threads": 16, "defaults": limits, "limits": limits, "maximum": object{"scan": 16, "background": 16, "transcodes": 16, "previews": 16}}
-	description := "threads 为可用逻辑线程数，defaults 为默认值，limits 为生效值，maximum 为可调上限。后台图片处理 background 默认占四分之一线程，扫描归档、补录摘要、搜图索引、内页补齐、封面预热和作品比对共用该后台读取上限。目录属性扫描 scan、阅读转码 transcodes、预览和封面请求 previews 默认各占一半，均向上取整。范围 1 至 threads，scan 最高 16。前台阅读与缩略图请求优先于后台任务。"
+	concurrency := object{"threads": 16, "automatic": true, "defaults": limits, "limits": limits,
+		"effective": object{"scan": 4, "background": 2, "transcodes": 8, "previews": 8}, "backgroundReads": 2,
+		"maximum": object{"scan": 16, "background": 16, "transcodes": 16, "previews": 16}}
+	description := "threads 为可用逻辑线程数，defaults 为默认上限，limits 为设定上限，maximum 为可调上限，effective 为当前派发上限，backgroundReads 为当前后台读取上限（阅读期间收至 1）。" +
+		"automatic 为自动调节：按实际文件响应时间调整目录扫描 scan 和后台图片处理 background，不影响阅读转码 transcodes 和预览加载 previews。未保存过设置时默认开启，旧设置保留固定模式。" +
+		"后台图片处理默认上限为四分之一线程，扫描归档、补录摘要、搜图索引、内页补齐、封面预热和作品比对共用该后台读取额度。其余三项默认上限为一半线程，均向上取整。范围 1 至 threads，scan 最高 16。"
 	g.add("GET admin/concurrency", adminOnly, "读取并发设置", "", nil, 200, description).example(concurrency)
-	g.add("PUT admin/concurrency", adminOnly, "调整并发上限", "", limits, 200, description+"四项必填。保存后对新任务和下一批扫描生效，不中断在途任务。").example(concurrency)
+	settings := object{"automatic": true, "scan": 8, "background": 4, "transcodes": 8, "previews": 8}
+	g.add("PUT admin/concurrency", adminOnly, "调整并发上限", "", settings, 200, description+"四项并发数必填，automatic 可选，省略为固定模式。保存后对新任务和下一批扫描生效，不中断在途任务。").example(concurrency)
 	cache := g.add("GET admin/image-cache", adminOnly, "查询图片缓存使用情况", "", nil, 200,
 		"全库统计，private, no-store。covers（封面与书卡）、previews（内页缩略图）、reading（阅读转码）分别返回 count、bytes、hits 和 misses；fileBytes 是图片缓存的磁盘占用，不含搜图索引。"+
 			"previewStorage.limitMiB 为所有书库共用的内页缩略图上限（MiB，0 不限），已用量为 previews.bytes。availableBytes 为图片库所在文件系统可用字节数，无法获取时为 null。state 为 ready（可写）、limit（达到上限）、lowSpace（可用空间不足）、writeFull（写入时磁盘或配额已满）或 unavailable（无法确认可用空间）。暂停新增时仍可读取已有缓存。"+

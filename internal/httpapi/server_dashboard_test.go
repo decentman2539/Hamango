@@ -204,7 +204,12 @@ func TestServerDashboard(t *testing.T) {
 		t.Fatalf("missing preview capacity in server dashboard: %+v", st)
 	}
 	var config reader.Concurrency
-	if err := json.Unmarshal(request(limitsPath, keys[1], 200).Body.Bytes(), &config); err != nil || config.Threads < 1 || config.Maximum.Background != config.Threads || config.Defaults.Background != (config.Threads+3)/4 || config.Limits != (reader.Limits{Scan: 1, Background: 1, Transcodes: 1, Previews: 1}) {
+	if err := json.Unmarshal(request(limitsPath, keys[1], 200).Body.Bytes(), &config); err != nil || config.Automatic || config.Effective != config.Limits || config.Threads < 1 || config.Maximum.Background != config.Threads || config.Defaults.Background != (config.Threads+3)/4 || config.Limits != (reader.Limits{Scan: 1, Background: 1, Transcodes: 1, Previews: 1}) {
+		t.Fatal(config, err)
+	}
+	put(limitsPath, keys[1], one[:len(one)-1]+`,"automatic":"true"}`, 400)
+	put(limitsPath, keys[1], one[:len(one)-1]+`,"automatic":true}`, 200)
+	if err := json.Unmarshal(request(limitsPath, keys[1], 200).Body.Bytes(), &config); err != nil || !config.Automatic || config.BackgroundReads != 1 {
 		t.Fatal(config, err)
 	}
 	put("/api/me/avatar", keys[1], "invalid", 401)

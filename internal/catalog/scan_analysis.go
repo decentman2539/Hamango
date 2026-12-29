@@ -43,12 +43,15 @@ func (lib *Library) analyzeArchive(path string, size int64, digester *archiveDig
 		return archive.Analysis{}, archiveIDs{}, slog.Attr{}, err
 	}
 	defer release()
+	if digester != nil {
+		digester.observe = lib.Scanner.ObserveIO
+	}
 	var result archive.Analysis
 	var ids archiveIDs
 	if digester != nil && size <= digestBlock && archive.IsComicZIP(path) {
 		result, ids, err = digester.analyzeSmallZIP(path, size)
 	} else {
-		result, err = archive.Analyze(path)
+		result, err = lib.Scanner.ObserveIO.Analyze(path)
 	}
 	analyze := obs.Elapsed("analyze_ms", started)
 	if err == nil && digester != nil && ids.digest == "" {

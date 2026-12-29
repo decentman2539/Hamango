@@ -28,14 +28,17 @@ func registerImageCache(mux routes, lib *catalog.Library, covers *reader.Covers)
 			}
 			if r.Method == http.MethodPut {
 				start := time.Now()
-				var l reader.Limits
+				var l struct {
+					reader.Limits
+					Automatic bool `json:"automatic"`
+				}
 				dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 512))
 				dec.DisallowUnknownFields()
 				if dec.Decode(&l) != nil || dec.Decode(new(any)) != io.EOF {
 					http.Error(w, "请提供四项并发数", 400)
 					return
 				}
-				if err := covers.SetLimits(r.Context(), l); err != nil {
+				if err := covers.SetLimits(r.Context(), l.Limits, l.Automatic); err != nil {
 					if errors.Is(err, reader.ErrLimits) {
 						http.Error(w, err.Error(), 400)
 						return
@@ -43,7 +46,7 @@ func registerImageCache(mux routes, lib *catalog.Library, covers *reader.Covers)
 					obs.Fail(w, err, "无法保存并发设置", 500)
 					return
 				}
-				obs.Event(r.Context(), "library.concurrency", start, nil, slog.Int("scan", l.Scan), slog.Int("background", l.Background), slog.Int("transcodes", l.Transcodes), slog.Int("previews", l.Previews))
+				obs.Event(r.Context(), "library.concurrency", start, nil, slog.Bool("automatic", l.Automatic), slog.Int("scan", l.Scan), slog.Int("background", l.Background), slog.Int("transcodes", l.Transcodes), slog.Int("previews", l.Previews))
 			}
 			writeNegotiatedJSON(w, r, covers.Concurrency(), useGzip)
 		})

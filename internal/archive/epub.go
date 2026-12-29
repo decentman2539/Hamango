@@ -399,12 +399,12 @@ func readEPUBPackage(files []*zip.File) (map[string]*zip.File, string, epubPacka
 }
 
 // A zero page requests full validation and metadata during catalog analysis.
-func openEPUB(filename string, page int) (*Volume, error) {
-	z, err := zip.OpenReader(filename)
+func (o IOObserver) openEPUB(filename string, page int) (*Volume, error) {
+	z, file, err := o.openZIP(filename)
 	if err != nil {
 		return nil, err
 	}
-	v := &Volume{closer: z}
+	v := &Volume{closer: file}
 	if err := v.loadEPUB(z.File, page); err != nil {
 		v.Close()
 		return nil, err

@@ -102,7 +102,7 @@ func TestBackgroundLimits(t *testing.T) {
 	b := newRenderBudget(8)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	b.applyLimits(Limits{1, 1, 1, 1})
+	b.applyLimits(Limits{1, 1, 1, 1}, false)
 	// Low background limits must not consume foreground thumbnail capacity.
 	if _, err := b.run(ctx, "", backfill, func() ([]byte, error) {
 		return b.run(ctx, "", foreground, func() ([]byte, error) { return nil, nil })
@@ -115,7 +115,7 @@ func TestBackgroundUsesIdleCores(t *testing.T) {
 	b := newRenderBudget(8)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	b.applyLimits(Limits{1, 8, 1, 1})
+	b.applyLimits(Limits{1, 8, 1, 1}, false)
 	var start func() ([]byte, error)
 	entered := 0
 	start = func() ([]byte, error) {
@@ -132,7 +132,7 @@ func TestBackgroundUsesIdleCores(t *testing.T) {
 
 func TestIndexBackfillYieldsToReading(t *testing.T) {
 	b := newRenderBudget(8)
-	b.applyLimits(Limits{Background: 4})
+	b.applyLimits(Limits{Background: 4}, false)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	started := make(chan renderPriority, 4)
@@ -183,12 +183,12 @@ func TestIndexBackfillYieldsToReading(t *testing.T) {
 
 func TestIndexBackfillLeavesPreviewRoom(t *testing.T) {
 	b := newRenderBudget(8)
-	b.applyLimits(defaults(8))
+	b.applyLimits(defaults(8), false)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	render := func() ([]byte, error) { return nil, nil }
 	_, err := b.run(ctx, "", backfill, func() ([]byte, error) {
-		b.applyLimits(Limits{Background: 1})
+		b.applyLimits(Limits{Background: 1}, false)
 		short, stop := context.WithTimeout(ctx, 30*time.Millisecond)
 		defer stop()
 		if _, err := b.run(short, "", backfill, render); !errors.Is(err, context.DeadlineExceeded) {
@@ -203,7 +203,7 @@ func TestIndexBackfillLeavesPreviewRoom(t *testing.T) {
 
 func TestIndexBackfillSingleSlot(t *testing.T) {
 	b := newRenderBudget(1)
-	b.applyLimits(defaults(1))
+	b.applyLimits(defaults(1), false)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	var previewed atomic.Bool
@@ -541,7 +541,7 @@ func TestLiveConcurrency(t *testing.T) {
 	c.budget = newRenderBudget(4)
 	ctx := context.Background()
 	l := Limits{Scan: 1, Background: 1, Transcodes: 1, Previews: 1}
-	if err := c.SetLimits(ctx, l); err != nil {
+	if err := c.SetLimits(ctx, l, false); err != nil {
 		t.Fatal(err)
 	}
 	if c.ScanLimit() != 1 {
@@ -574,7 +574,7 @@ func TestLiveConcurrency(t *testing.T) {
 	l.Previews = 2
 	done := make(chan error, 1)
 	go func() { done <- c.AcquirePreview(ctx) }()
-	if err := c.SetLimits(ctx, l); err != nil {
+	if err := c.SetLimits(ctx, l, false); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -588,7 +588,7 @@ func TestLiveConcurrency(t *testing.T) {
 	}
 	bad := l
 	bad.Background = 5
-	if err := c.SetLimits(ctx, bad); !errors.Is(err, ErrLimits) {
+	if err := c.SetLimits(ctx, bad, false); !errors.Is(err, ErrLimits) {
 		t.Fatal(err)
 	}
 	again, err := NewCovers(c.db)
@@ -619,11 +619,11 @@ func TestMigrateBackgroundLimits(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg := c.Concurrency()
-		if cfg.Limits != (Limits{6, 11, 7, 3}) || cfg.Maximum != (Limits{16, 16, 16, 16}) || cfg.Defaults != (Limits{8, 4, 8, 8}) {
+		if cfg.Automatic || cfg.Effective != cfg.Limits || cfg.Limits != (Limits{6, 11, 7, 3}) || cfg.Maximum != (Limits{16, 16, 16, 16}) || cfg.Defaults != (Limits{8, 4, 8, 8}) {
 			t.Fatal(cfg)
 		}
 	}
-	if err := c.SetLimits(context.Background(), c.Concurrency().Defaults); err != nil {
+	if err := c.SetLimits(context.Background(), c.Concurrency().Defaults, false); err != nil {
 		t.Fatal(err)
 	}
 	if err := c.loadLimits(); err != nil || c.Concurrency().Limits != defaults(16) {
@@ -633,7 +633,7 @@ func TestMigrateBackgroundLimits(t *testing.T) {
 func TestWarmBatchParallel(t *testing.T) {
 	c := testCovers(t)
 	c.budget = newRenderBudget(8)
-	c.budget.applyLimits(Limits{Background: 3})
+	c.budget.applyLimits(Limits{Background: 3}, false)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	var entered atomic.Int32

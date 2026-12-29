@@ -59,6 +59,7 @@ function togglePanel(next: SettingsPanel) {
 
 // Multi-select state for contextual top action bar
 const selectedIds = ref<string[]>([])
+const concurrencyExpanded = computed(() => expanded.value === 'concurrency' && !selectedIds.value.length)
 const cacheExpanded = computed(() => expanded.value === 'cache' && !selectedIds.value.length)
 const viewingRemoved = ref(false)
 const selectedLibraries = computed(() =>
@@ -327,7 +328,7 @@ async function addLibrary() {
             <span><Clock3 :size="15" aria-hidden="true"/>定时扫描</span>
             <span class="plan" :class="{failed:schedulePanel?.loadError}">{{ schedulePanel?.compact || '读取中…' }}</span>
           </button>
-          <button ref="concurrencyTrigger" type="button" :aria-expanded="expanded === 'concurrency'"
+          <button ref="concurrencyTrigger" type="button" :aria-expanded="concurrencyExpanded"
             aria-controls="concurrency-panel" :disabled="savingPanel" @click="togglePanel('concurrency')">
             <SlidersHorizontal :size="15" aria-hidden="true"/>并发管理
           </button>
@@ -347,7 +348,7 @@ async function addLibrary() {
       </div>
 
       <LibrarySchedule id="schedule-panel" ref="schedulePanel" :expanded="expanded === 'schedule' && !selectedIds.length" @dismiss="collapsePanel"/>
-      <ConcurrencyPanel v-if="concurrencyMounted" v-show="expanded === 'concurrency' && !selectedIds.length"
+      <ConcurrencyPanel v-if="concurrencyMounted" v-show="concurrencyExpanded" :expanded="concurrencyExpanded"
         id="concurrency-panel" ref="concurrencyPanel" @dismiss="collapsePanel"/>
       <PreviewStoragePanel v-if="cacheMounted" v-show="cacheExpanded" :expanded="cacheExpanded"
         id="cache-panel" ref="cachePanel" @dismiss="collapsePanel"/>

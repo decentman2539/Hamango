@@ -1400,3 +1400,35 @@ func TestInitialScanResumesFromCommittedVolume(t *testing.T) {
 
 const testLibrary = "A0000001"
 const testOtherLibrary = "B0000002"
+
+func TestScanObservedIO(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "1.cbz")
+	lib, books := pendingDigests(t, root)
+	var metadata, read int
+	lib.Scanner.ObserveIO = func(_ time.Duration, n int) {
+		if n == 0 {
+			metadata++
+		}
+		read += n
+	}
+	if err := lib.BackfillDigests(context.Background()); err != nil || int64(read) != books[0].Bytes {
+		t.Fatal("digest did not read the archive exactly once", read, err)
+	}
+	for _, event := range []bool{false, true} {
+		metadata, read = 0, 0
+		var err error
+		if event {
+			_, err = lib.ScanChanges(books[0].LibraryID, nil, []string{"1.cbz"})
+		} else {
+			_, err = lib.Refresh()
+		}
+		if err != nil || metadata == 0 || read != 0 {
+			t.Fatal("unchanged archive", event, metadata, read, err)
+		}
+	}
+	fixture(t, root, "2.cbz")
+	if _, err := lib.Refresh(); err != nil || int64(read) != books[0].Bytes {
+		t.Fatal("new small ZIP should share a single read for parsing and hashing", read, err)
+	}
+}

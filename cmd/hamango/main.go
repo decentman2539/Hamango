@@ -94,6 +94,7 @@ func run() int {
 		return failed("catalog", err)
 	}
 	lib.Scanner.Limit = covers.ScanLimit
+	lib.Scanner.ObserveIO = covers.ObserveIO
 	lib.BackgroundLimit = covers.BackgroundLimit
 	lib.AcquireBackgroundRead = covers.AcquireBackgroundRead
 	covers.BindCoverSource(lib.CoverSource)

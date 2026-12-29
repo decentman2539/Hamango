@@ -33,7 +33,10 @@ const (
 )
 
 // Walker reads the current concurrency cap at each metadata batch.
-type Walker struct{ Limit func() int }
+type Walker struct {
+	Limit     func() int
+	ObserveIO archive.IOObserver
+}
 
 func FilesInDirectory(root, directory string, previousCount int) ([]File, int, error) {
 	return Walker{}.FilesInDirectory(root, directory, previousCount)
@@ -267,9 +270,17 @@ func (w Walker) statBatch(n int, stat func(int) error) error {
 	if w.Limit != nil {
 		workers = min(workers, max(1, w.Limit()))
 	}
+	// Sample one lookup in eight, including the first in a small batch.
+	// Timing every cached stat would add work to the hottest scan path.
 	run := func(i int) error {
 		for k := i * n / workers; k < (i+1)*n/workers; k++ {
-			if err := stat(k); err != nil {
+			if w.ObserveIO != nil && k%8 == 0 {
+				start := time.Now()
+				if err := stat(k); err != nil {
+					return err
+				}
+				w.ObserveIO(time.Since(start), 0)
+			} else if err := stat(k); err != nil {
 				return err
 			}
 		}

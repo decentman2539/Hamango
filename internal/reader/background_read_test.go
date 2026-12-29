@@ -12,7 +12,7 @@ import (
 func TestBackgroundReadSharedWithImages(t *testing.T) {
 	c := testCovers(t)
 	c.budget = newRenderBudget(4)
-	c.budget.applyLimits(defaults(4))
+	c.budget.applyLimits(defaults(4), false)
 	ctx, stop := context.WithTimeout(context.Background(), 3*time.Second)
 	defer stop()
 	path := stripBook(t, 100, 140, 420, 520)
@@ -221,7 +221,7 @@ func TestBackgroundReadLimitsAndCancellation(t *testing.T) {
 		t.Helper()
 		l := defaults(4)
 		l.Background = n
-		if err := c.SetLimits(ctx, l); err != nil {
+		if err := c.SetLimits(ctx, l, false); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -65,7 +65,10 @@ type archiveIDs struct {
 }
 
 // Reuse the two read buffers within a scan. Small volumes need only one.
-type archiveDigester struct{ first, next []byte }
+type archiveDigester struct {
+	first, next []byte
+	observe     archive.IOObserver
+}
 
 const digestBlock = 512 << 10
 
@@ -80,7 +83,7 @@ func (d *archiveDigester) buffer(size int64) []byte {
 
 // The caller rechecks the file version before publishing either result.
 func (d *archiveDigester) analyzeSmallZIP(path string, size int64) (archive.Analysis, archiveIDs, error) {
-	f, err := os.Open(path)
+	f, err := d.observe.OpenFile(path)
 	if err != nil {
 		return archive.Analysis{}, archiveIDs{}, err
 	}
@@ -90,7 +93,7 @@ func (d *archiveDigester) analyzeSmallZIP(path string, size int64) (archive.Anal
 	if err != nil {
 		return archive.Analysis{}, archiveIDs{}, err
 	}
-	analysis, err := archive.AnalyzeZIPBytes(path, data)
+	analysis, err := d.observe.AnalyzeZIPBytes(path, data)
 	if err != nil {
 		return analysis, archiveIDs{}, err
 	}
@@ -104,7 +107,7 @@ func (d *archiveDigester) identify(ctx context.Context, path string, size int64)
 	if err := ctx.Err(); err != nil {
 		return archiveIDs{}, err
 	}
-	f, err := os.Open(path)
+	f, err := d.observe.OpenFile(path)
 	if err != nil {
 		return archiveIDs{}, err
 	}
@@ -411,7 +414,7 @@ func (lib *Library) BackfillDigests(ctx context.Context) (result error) {
 	}()
 	last := started
 	var firstErr error
-	var digester archiveDigester
+	digester := archiveDigester{observe: lib.Scanner.ObserveIO}
 	for _, id := range pending {
 		releaseBook, err := lib.AcquireBackgroundBook(ctx, id)
 		if err != nil {

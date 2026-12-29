@@ -177,16 +177,20 @@ func splitDigits(name string) (digits, rest string) {
 }
 
 func Open(filename string) (*Volume, error) {
+	return IOObserver(nil).OpenVolume(filename)
+}
+
+func (o IOObserver) OpenVolume(filename string) (*Volume, error) {
 	v := new(Volume)
 	switch strings.ToLower(filepath.Ext(filename)) {
 	case ".cbr", ".rar":
-		return openRAR(filename, standardOrder)
+		return o.openRAR(filename, standardOrder)
 	case ".epub":
-		return openEPUB(filename, 0)
+		return o.openEPUB(filename, 0)
 	default:
-		z, file, err := openZIP(filename)
+		z, file, err := o.openZIP(filename)
 		if err == errRenamedRAR {
-			return openRAR(filename, renamedRAROrder)
+			return o.openRAR(filename, renamedRAROrder)
 		}
 		if err != nil {
 			return nil, err

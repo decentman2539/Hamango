@@ -37,7 +37,10 @@ type renderJob struct {
 }
 
 type renderBudget struct {
-	limits              Limits
+	configured          Limits
+	limits              Limits // effective admission limits
+	automatic           bool
+	pressure            ioPressure
 	transcodeJobs       int
 	previewLoads        renderQueue
 	backgroundReads     renderQueue
@@ -81,6 +84,7 @@ func newRenderBudget(cores int) *renderBudget {
 	b := &renderBudget{jobs: make(map[string]*renderJob)}
 	b.cpu.limit = int64(cores)
 	b.limits.Background = defaults(cores).Background
+	b.configured = b.limits
 	b.backgroundReads.limit = int64(b.limits.Background)
 	b.memory.limit = decodeBudget()
 	b.largeWebP.limit = 1 // fallback for large VP8L when no byte budget is configured

@@ -2,11 +2,14 @@ package archive
 
 import (
 	"archive/zip"
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func analysisZIP(t testing.TB, entries func(*zip.Writer)) string {
@@ -135,5 +138,56 @@ func benchmarkAnalysis(b *testing.B, filename string, want int) {
 		if err != nil || got.Pages == 0 || (want != 0 && got.Pages != want) {
 			b.Fatalf("pages = %d, error = %v", got.Pages, err)
 		}
+	}
+}
+
+func TestObservedArchiveReads(t *testing.T) {
+	page := strings.Repeat("image", 30000)
+	cbz := analysisZIP(t, func(z *zip.Writer) {
+		w, err := z.Create("01.jpg")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = io.WriteString(w, page); err != nil {
+			t.Fatal(err)
+		}
+	})
+	cbr := solidSizeFixture(t, []rarSizeEntry{{name: "01.jpg", data: []byte(page)}, {name: "02.jpg", data: []byte(page)}})
+	for _, path := range []string{cbz, cbr} {
+		t.Run(filepath.Ext(path), func(t *testing.T) {
+			var read int
+			observe := IOObserver(func(_ time.Duration, n int) { read += n })
+			analysis, err := observe.Analyze(path)
+			if err != nil || analysis.Pages == 0 || read == 0 {
+				t.Fatalf("analysis: %v, read %d", err, read)
+			}
+			v, err := observe.OpenVolume(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer v.Close()
+			check := func(r io.ReadCloser, err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+				data, err := io.ReadAll(r)
+				r.Close()
+				if err != nil || string(data) != page || read == 0 {
+					t.Fatalf("page: %v, read %d", err, read)
+				}
+			}
+			read = 0
+			check(v.Pages[0].Open())
+			if path == cbz && read >= len(page) {
+				t.Fatal("measured decompressed bytes")
+			}
+			if path == cbr {
+				seq := v.SolidReader()
+				defer seq.Close()
+				read = 0
+				check(seq.Open(context.Background(), 2))
+			}
+		})
 	}
 }

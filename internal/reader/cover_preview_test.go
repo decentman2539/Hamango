@@ -116,7 +116,7 @@ func TestCoverUsesCachedPage(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c := testCovers(t)
-			c.budget.applyLimits(Limits{Background: 1})
+			c.budget.applyLimits(Limits{Background: 1}, false)
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
 			// The archive has headers but no decodable pixels. Only the

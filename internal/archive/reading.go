@@ -78,7 +78,7 @@ func OpenForReading(ctx context.Context, path string) (*Volume, error) {
 		v, err := reading.open(ctx, path)
 		if err == errRenamedRAR && ctx.Err() == nil {
 			obs.Note(ctx, slog.String("archive_format", "rar"))
-			return openRAR(path, renamedRAROrder)
+			return IOObserver(nil).openRAR(path, renamedRAROrder)
 		}
 		return v, err
 	default:

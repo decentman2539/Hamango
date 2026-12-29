@@ -50,17 +50,21 @@ func IsComicZIP(path string) bool {
 }
 
 func Analyze(path string) (Analysis, error) {
+	return IOObserver(nil).Analyze(path)
+}
+
+func (o IOObserver) Analyze(path string) (Analysis, error) {
 	if IsPDF(path) {
 		return analyzePDF(path)
 	}
 	if IsComicZIP(path) {
-		z, file, err := openZIP(path)
+		z, file, err := o.openZIP(path)
 		if file != nil {
 			defer file.Close()
 		}
-		return analyzeZIP(path, z, file, err)
+		return o.analyzeZIP(path, z, file, err)
 	}
-	volume, err := Open(path)
+	volume, err := o.OpenVolume(path)
 	if err != nil {
 		return Analysis{}, err
 	}
@@ -71,14 +75,18 @@ func Analyze(path string) (Analysis, error) {
 // AnalyzeZIPBytes uses an entire CBZ/ZIP already read for hashing. Only a
 // verified RAR with the wrong extension needs to reopen the original path.
 func AnalyzeZIPBytes(path string, data []byte) (Analysis, error) {
-	r := bytes.NewReader(data)
-	z, err := zipDirectory(r, int64(len(data)))
-	return analyzeZIP(path, z, r, err)
+	return IOObserver(nil).AnalyzeZIPBytes(path, data)
 }
 
-func analyzeZIP(path string, z *zip.Reader, r io.ReaderAt, err error) (Analysis, error) {
+func (o IOObserver) AnalyzeZIPBytes(path string, data []byte) (Analysis, error) {
+	r := bytes.NewReader(data)
+	z, err := zipDirectory(r, int64(len(data)))
+	return o.analyzeZIP(path, z, r, err)
+}
+
+func (o IOObserver) analyzeZIP(path string, z *zip.Reader, r io.ReaderAt, err error) (Analysis, error) {
 	if err == errRenamedRAR {
-		v, err := openRAR(path, renamedRAROrder)
+		v, err := o.openRAR(path, renamedRAROrder)
 		if err != nil {
 			return Analysis{}, err
 		}
@@ -238,7 +246,7 @@ func LookupPage(ctx context.Context, path string, page int) (PageSource, error) 
 	var volume *Volume
 	var err error
 	if strings.EqualFold(filepath.Ext(path), ".epub") {
-		volume, err = openEPUB(path, page)
+		volume, err = IOObserver(nil).openEPUB(path, page)
 		page = 1 // openEPUB returned just the selected spine entry.
 	} else {
 		volume, err = OpenForReading(ctx, path)

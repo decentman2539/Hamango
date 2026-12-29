@@ -6,7 +6,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
-	"os"
 	"path"
 	"slices"
 	"strings"
@@ -32,8 +31,8 @@ func zipDirectory(r io.ReaderAt, size int64) (*zip.Reader, error) {
 	return z, err
 }
 
-func openZIP(filename string) (*zip.Reader, *os.File, error) {
-	f, err := os.Open(filename)
+func (o IOObserver) openZIP(filename string) (*zip.Reader, sourceFile, error) {
+	f, err := o.OpenFile(filename)
 	if err != nil {
 		return nil, nil, err
 	}

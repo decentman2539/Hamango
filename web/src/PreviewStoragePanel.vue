@@ -1,20 +1,17 @@
 <script setup lang="ts">
-import {computed, onUnmounted, ref, shallowRef, watch} from 'vue'
+import {computed, onUnmounted, ref, watch} from 'vue'
 import {Images} from '@lucide/vue'
+import {usePanelSnapshot} from './panelSnapshot'
 import LibrarySettingsPanel from './LibrarySettingsPanel.vue'
 import LoadingIndicator from './LoadingIndicator.vue'
-import {formatBytes, imageCacheURL, previewPauseReason, readImageCache, type ImageCacheStats} from './library'
+import {formatBytes, imageCacheURL, previewPauseReason, readImageCache} from './library'
 import {accountError, connectionError} from './session'
 
 const props = defineProps<{expanded:boolean}>()
 const emit = defineEmits<{dismiss: []}>()
-const stats = shallowRef<ImageCacheStats>()
-const paused = computed(() => stats.value && previewPauseReason(stats.value.previewStorage))
 const busy = ref(false)
 const saved = ref(false)
-const loadError = ref('')
 const saveError = ref('')
-const retry = ref(0)
 defineExpose({busy})
 
 const custom = ref(false)
@@ -35,49 +32,18 @@ function edit() {
   saveError.value = ''
 }
 
-// Refresh usage while visible, without replacing an unsaved form. Stop the
-// previous read before a PUT and take a fresh snapshot after it returns.
-watch([() => props.expanded, busy, retry], ([open, saving], _, cleanup) => {
-  if (!open || saving) return
-  const controller = new AbortController()
-  const {signal} = controller
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let fetching = false
-  async function refresh() {
-    clearTimeout(timer)
-    if (document.hidden || fetching || signal.aborted) return
-    fetching = true
-    try {
-      const next = await readImageCache(signal)
-      if (signal.aborted) return
-      const limit = next.previewStorage.limitMiB
-      if (!edited && limit !== stats.value?.previewStorage.limitMiB) {
-        custom.value = limit !== 0
-        unit.value = limit % 1024 ? 'MiB' : 'GiB'
-        amount.value = limit / factor.value || 1
-        saved.value = false
-      }
-      stats.value = next
-      loadError.value = ''
-    } catch (cause) {
-      if (signal.aborted) return
-      const message = cause instanceof Response ? await accountError(cause) : connectionError
-      if (signal.aborted) return
-      loadError.value = message
-      if (cause instanceof Response && (cause.status === 401 || cause.status === 403)) stats.value = undefined
-    } finally {
-      fetching = false
-      if (!signal.aborted && !document.hidden && stats.value) timer = setTimeout(refresh, 5000)
-    }
+const {snapshot:stats, loadError, retry} = usePanelSnapshot(() => props.expanded && !busy.value, readImageCache)
+const paused = computed(() => stats.value && previewPauseReason(stats.value.previewStorage))
+watch(stats, (next, previous) => {
+  if (!next) return
+  const limit = next.previewStorage.limitMiB
+  if (!edited && limit !== previous?.previewStorage.limitMiB) {
+    custom.value = limit !== 0
+    unit.value = limit % 1024 ? 'MiB' : 'GiB'
+    amount.value = limit / factor.value || 1
+    saved.value = false
   }
-  document.addEventListener('visibilitychange', refresh)
-  cleanup(() => {
-    controller.abort()
-    clearTimeout(timer)
-    document.removeEventListener('visibilitychange', refresh)
-  })
-  void refresh()
-}, {immediate:true})
+})
 
 const request = new AbortController()
 onUnmounted(() => request.abort())
