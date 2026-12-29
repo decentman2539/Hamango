@@ -14,7 +14,7 @@ import {useRouter, useRoute} from 'vue-router'
 import AccountForm from "./AccountForm.vue"
 import {waitForLibraryWrites} from './bookEdits'
 import {user, refreshSession} from "./session"
-import {canOpenShelf, checkCatalogVersion, completedScan, initializeLibraries, libraries, libraryLoadFailed, load, loading, message, scan, scanning} from './library'
+import {canOpenShelf, checkCatalogVersion, completedScan, initializeLibraries, libraries, libraryLoadFailed, load, loading, message, scan, scanning, shelfScanning} from './library'
 
 const guide = ref<InstanceType<typeof GettingStarted>>()
 const guidingReader = ref(false)
@@ -164,7 +164,7 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
     } finally {
       if (request === current) {
         request = undefined
-        timer = setTimeout(check, interval)
+        timer = setTimeout(check, shelfScanning.value ? 1000 : interval)
       }
     }
   }
@@ -175,7 +175,14 @@ watch([() => route.meta.watchCatalogVersion, startup, user, scanning], ([enabled
   }
   document.addEventListener('visibilitychange', visibilityChanged)
   window.addEventListener('focus', check)
+  // Returning from a long reading session must not inherit its 10s idle delay.
+  const stopShelf = watch(shelfScanning, active => {
+    if (!active || request || document.hidden) return
+    clearTimeout(timer)
+    timer = setTimeout(check, 1000)
+  })
   cleanup(() => {
+    stopShelf()
     stop()
     document.removeEventListener('visibilitychange', visibilityChanged)
     window.removeEventListener('focus', check)

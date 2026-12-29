@@ -57,6 +57,17 @@ func TestAnalyzeZIP(t *testing.T) {
 			if err != nil || got.Pages != 3 || (got.MetadataError != nil) != tc.warning || (!tc.warning && got.Metadata.Title != "First") {
 				t.Fatalf("Analyze = %+v, %v", got, err)
 			}
+			data, err := os.ReadFile(filename)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filename); err != nil {
+				t.Fatal(err)
+			}
+			buffered, err := AnalyzeZIPBytes(filename, data)
+			if err != nil || buffered.Pages != got.Pages || buffered.Metadata != got.Metadata || (buffered.MetadataError != nil) != tc.warning {
+				t.Fatalf("buffered analysis reopened the file or changed metadata: %+v, %v", buffered, err)
+			}
 		})
 	}
 	t.Run("no pages", func(t *testing.T) {

@@ -133,8 +133,12 @@ func warmPreviewBook(ctx context.Context, b Book, preview workPreview) (int, int
 	}
 	cache.RetainPreviews()
 	pages, _ := b.BodyPages(0, b.Pages)
+	order := sourceOrder(ctx, window, pages)
 	var firstErr error
-	for _, n := range pages {
+	for i, n := range pages {
+		if order != nil {
+			n = pages[order[i]]
+		}
 		if ctx.Err() != nil {
 			break
 		}

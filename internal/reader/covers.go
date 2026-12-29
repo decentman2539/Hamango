@@ -163,7 +163,7 @@ func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, pri
 	if archive.IsPDF(path) {
 		var ordinary []byte
 		if thumb.firstPreview == nil && !thumb.strip {
-			data, err := archive.RenderPDF(ctx, path, page, 320)
+			data, err := b.renderPDF(ctx, path, page, 320, priority)
 			if err != nil || !thumb.index {
 				return data, err
 			}
@@ -180,7 +180,7 @@ func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, pri
 		if thumb.strip || thumb.index {
 			size = stripMaxHeight
 		}
-		data, err := archive.RenderPDF(ctx, path, page, size)
+		data, err := b.renderPDF(ctx, path, page, size, priority)
 		if err != nil {
 			return nil, err
 		}
@@ -199,15 +199,10 @@ func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, pri
 	var volume *archive.Volume
 	var err error
 	if window != nil {
-		if window.volume == nil {
-			window.volume, err = archive.Open(path)
-		}
+		err = window.openVolume(ctx)
 		volume = window.volume
-	} else if priority == backfill {
-		// One-off scans should not evict the reader's active books.
-		volume, err = archive.Open(path)
 	} else {
-		volume, err = archive.OpenForReading(ctx, path)
+		volume, err = b.openVolume(ctx, path, priority)
 	}
 	if err != nil {
 		return nil, err
@@ -247,14 +242,24 @@ func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, pri
 		}
 		ctx = context.WithValue(ctx, warmPageKey{}, warmPage{id, page})
 	}
-	data, err := b.withDecode(ctx, priority, size, memory, func(opts archive.DecodeOptions) ([]byte, error) {
+	var solid *archive.SolidReader
+	source := file.Open
+	if window != nil && window.solid != nil {
+		solid = window.solid
+		memory = archive.RARDictionary
+		source = func() (io.ReadCloser, error) { return solid.Open(ctx, page) }
+	}
+	open := func() (io.ReadCloser, error) {
+		return b.openPageStream(ctx, source, priority)
+	}
+	data, err := b.withArchiveDecode(ctx, priority, size, memory, solid, func(opts archive.DecodeOptions) ([]byte, error) {
 		var check *archive.JPEGCheck
 		opts.RowThreads = hooks.rowThreads
 		opts.HasReadWorker = hooks.hasReadWorker
 		if hooks.verify != nil {
 			opts.Deferred = &check
 		}
-		data, err := b.decodeImage(file.Open, archive.MaxScaledPagePixels, priority, opts, thumb)
+		data, err := b.decodeImage(open, archive.MaxScaledPagePixels, priority, opts, thumb)
 		if check == nil {
 			return data, err
 		}
@@ -279,7 +284,7 @@ func (b *renderBudget) thumbnail(ctx context.Context, path string, page int, pri
 	// A codec can stop before ZIP verifies the checksum. A truncated
 	// DEFLATE stream can also fail before reaching the CRC. Independently
 	// verify only the failed bounded ZIP entry while its volume is open.
-	src, openErr := file.Open()
+	src, openErr := open()
 	if openErr != nil {
 		return nil, err
 	}
@@ -380,8 +385,16 @@ func (b *renderBudget) renderImage(ctx context.Context, open func() (io.ReadClos
 }
 
 func (b *renderBudget) withDecode(ctx context.Context, priority renderPriority, size uint64, window int64, decode func(archive.DecodeOptions) ([]byte, error)) ([]byte, error) {
+	return b.withArchiveDecode(ctx, priority, size, window, nil, decode)
+}
+
+func (b *renderBudget) withArchiveDecode(ctx context.Context, priority renderPriority, size uint64, window int64, solid *archive.SolidReader, decode func(archive.DecodeOptions) ([]byte, error)) ([]byte, error) {
 	opts := archive.DecodeOptions{Context: ctx, Size: size}
+	retained := solid != nil && b.takeRAR(solid)
 	if b.memory.limit == 0 {
+		if solid != nil {
+			defer b.parkRAR(ctx, solid, window)
+		}
 		// Without a container budget, serialize only large lossless WebP.
 		// The codec requests this slot after identifying the actual frame.
 		var acquired bool
@@ -415,7 +428,9 @@ func (b *renderBudget) withDecode(ctx context.Context, priority renderPriority, 
 		return ctx.Err()
 	}
 	defer func() {
-		if held != 0 {
+		if held != 0 && solid != nil {
+			b.parkRAR(ctx, solid, held)
+		} else if held != 0 {
 			b.releaseDecode(held)
 		}
 	}()
@@ -439,7 +454,7 @@ func (b *renderBudget) withDecode(ctx context.Context, priority renderPriority, 
 		return nil
 	}
 	for next := window; ; next = retry {
-		if next > 0 {
+		if next > 0 && !retained {
 			if err := b.acquireDecode(ctx, priority, next); err != nil {
 				return nil, err
 			}
@@ -448,6 +463,10 @@ func (b *renderBudget) withDecode(ctx context.Context, priority renderPriority, 
 		data, err := decode(opts)
 		if !errors.Is(err, errDecodeGrowth) {
 			return data, err
+		}
+		if solid != nil {
+			solid.Close()
+			retained = false
 		}
 		b.releaseDecode(held)
 		held = 0
@@ -690,7 +709,7 @@ func straightPixels(src image.Image, opaque bool) *image.NRGBA {
 }
 
 func codecResult(ctx context.Context, started time.Time, err error, format, stage string, cfg image.Config, size uint64, output int, decode, encode time.Duration) {
-	if errors.Is(err, errDecodeGrowth) {
+	if errors.Is(err, errDecodeGrowth) || errors.Is(err, errBusy) {
 		return
 	}
 	decoded := slog.Int64("decode_us", decode.Microseconds())

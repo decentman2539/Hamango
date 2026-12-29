@@ -29,6 +29,21 @@ type imageFeatureFile struct {
 	prefix, dense []byte
 	spill         *os.File
 	pages         int
+	records       []imageRecord // only when the decoder visits pages out of order
+	spilled       int64
+}
+
+type imageRecord struct {
+	prefix int
+	dense  int64
+	size   int
+}
+
+func (draft *imageFeatureFile) appendPage(dir string, i int, data []byte, missing bool) error {
+	if draft.records != nil {
+		draft.records[i] = imageRecord{len(draft.prefix), draft.spilled + int64(len(draft.dense)), 4 + len(data)}
+	}
+	return draft.append(dir, data, missing)
 }
 
 func (draft *imageFeatureFile) append(dir string, data []byte, missing bool) error {
@@ -65,6 +80,7 @@ func (draft *imageFeatureFile) append(dir string, data []byte, missing bool) err
 		draft.spill = f
 	}
 	_, err := draft.spill.Write(draft.dense)
+	draft.spilled += int64(len(draft.dense))
 	draft.dense = draft.dense[:0]
 	return err
 }
@@ -74,6 +90,9 @@ func (draft *imageFeatureFile) write(to *os.File) error {
 	binary.LittleEndian.PutUint32(header[:], uint32(len(draft.prefix)))
 	if _, err := to.Write(header[:]); err != nil {
 		return err
+	}
+	if draft.records != nil {
+		return draft.writeOrdered(to)
 	}
 	if _, err := to.Write(draft.prefix); err != nil {
 		return err
@@ -88,6 +107,38 @@ func (draft *imageFeatureFile) write(to *os.File) error {
 	}
 	_, err := to.Write(draft.dense)
 	return err
+}
+
+// Spill boundaries are always between records. Reassemble both sections
+// by body position without holding a second copy of the dense features.
+func (draft *imageFeatureFile) writeOrdered(to *os.File) error {
+	out := bufio.NewWriterSize(to, 128<<10)
+	for _, r := range draft.records {
+		data := draft.prefix[r.prefix:]
+		size := int(binary.LittleEndian.Uint16(data[4:]))
+		if _, err := out.Write(data[:6+size]); err != nil {
+			return err
+		}
+	}
+	var buf []byte
+	for _, r := range draft.records {
+		var data []byte
+		if r.dense < draft.spilled {
+			if buf == nil {
+				buf = make([]byte, 4+maxImageFeatures)
+			}
+			data = buf[:r.size]
+			if _, err := draft.spill.ReadAt(data, r.dense); err != nil {
+				return err
+			}
+		} else {
+			data = draft.dense[r.dense-draft.spilled:][:r.size]
+		}
+		if _, err := out.Write(data); err != nil {
+			return err
+		}
+	}
+	return out.Flush()
 }
 
 func (draft *imageFeatureFile) close() {

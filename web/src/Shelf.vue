@@ -20,7 +20,7 @@ import {computed,nextTick,ref,watch} from 'vue'
 import {useRoute,useRouter} from 'vue-router'
 import {useShelfRevision,completedScan,libraries,cardSeries,seriesVolumeTitle,cardSubtitles,coverURL,seriesCoverURL,refreshSeriesCover} from './library'
 import {loadShelfPage,ShelfFilterError,type ShelfCard} from './shelfPages'
-import EmptyShelfStatus from './EmptyShelfStatus.vue'
+import ShelfScanStatus from './ShelfScanStatus.vue'
 import ShelfFilters from './ShelfFilters.vue'
 import {appendShelfFilters, shelfFilters} from './shelfFilters'
 import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
@@ -116,7 +116,7 @@ watch([query,retry,scanRevision],async ([params],_,onCleanup)=>{
   }
  }
 },{immediate:true})
-const showScanStatus = computed(() => user.value?.admin && !loading.value && !error.value && total.value === 0 && query.value === 'page=1&pageSize='+pageSize.value)
+const filtered = computed(() => !!series.value || !!route.query.q || Object.values(shelfFilters(route.query)).some(Boolean) || page.value !== 1)
 const filtersReady = ref(true)
 const layoutReady=computed(()=>!loading.value && !error.value && filtersReady.value)
 const keepVisibleDuringRefresh = computed(() => results.value.length > 0 &&
@@ -166,15 +166,13 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
 </ShelfFilters>
 <GridCapacity v-model="pageSize" :page="page" :ready="layoutReady" :paused="!!selectedBooks.length || savingSelection" :sort="sort"/>
 <SelectionActions :key="query" v-model="selectedBooks" v-model:saving="savingSelection" :books="results" @changed="afterVolumeProgressChange" @removed="afterRemoval"/>
+<ShelfScanStatus :library="series ? '' : library" :empty="!loading && !error && !total" :filtered="filtered" fallback="没有找到书籍"/>
 <p v-if="error" role="alert">{{error.message}} <button v-if="!(error instanceof ShelfFilterError)" @click="retryShelf">重试</button></p>
 <LoadingIndicator v-else-if="loading && !keepVisibleDuringRefresh" label="正在加载书架"/>
 <template v-else>
 <div ref="shelfGrid" class="grid" :class="{'shelf-ready':layoutReady}"><div class="volume-card selectable-card" v-for="b in results" :key="b.id">
 <label class="cover-select"><input type="checkbox" v-model="selectedBooks" :value="b.id" :aria-label="'选择 '+b.title" :disabled="savingSelection"></label>
 <RouterLink class="card" @click.capture="rememberKeyboardLink" :to="{path:'/book/'+b.id, query:{list:route.query.readList, shelf:route.fullPath}}"><div class="card-cover"><img v-nearby-cover="coverURL(b)" alt=""><ReadBadge v-if="b.completed"/></div><strong class="card-title" :title="b.title">{{series ? seriesVolumeTitle(b) : b.title}}</strong><small class="card-meta"><span v-if="subtitles.get(b)" class="series-name" :title="subtitles.get(b)">{{subtitles.get(b)}}</span><span>{{subtitles.get(b) ? '· ' : ''}}{{b.pages}} 页</span></small><SortNote :sort="sort" :item="b"/></RouterLink></div></div>
-<template v-if="!total">
-  <EmptyShelfStatus :active="!!showScanStatus" fallback="没有找到书籍"/>
-</template>
 </template></div></template>
 
 <style scoped>

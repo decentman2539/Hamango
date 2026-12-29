@@ -1,6 +1,7 @@
 package archive
 
 import (
+	"archive/zip"
 	"bytes"
 	"context"
 	"errors"
@@ -40,33 +41,24 @@ type Analysis struct {
 	MetadataError error
 }
 
+func IsComicZIP(path string) bool {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".zip", ".cbz":
+		return true
+	}
+	return false
+}
+
 func Analyze(path string) (Analysis, error) {
 	if IsPDF(path) {
 		return analyzePDF(path)
 	}
-	switch strings.ToLower(filepath.Ext(path)) {
-	case ".zip", ".cbz":
+	if IsComicZIP(path) {
 		z, file, err := openZIP(path)
-		if err == errRenamedRAR {
-			v, err := openRAR(path, renamedRAROrder)
-			if err != nil {
-				return Analysis{}, err
-			}
-			defer v.Close()
-			return v.analysis(len(v.Pages)), nil
+		if file != nil {
+			defer file.Close()
 		}
-		if err != nil {
-			return Analysis{}, err
-		}
-		defer file.Close()
-		// Catalog analysis needs the count and ComicInfo, not a sorted page index.
-		var volume Volume
-		var count int
-		volume.visitZIP(z, func(member) { count++ })
-		if count == 0 {
-			return Analysis{}, noZIPPages(z, file)
-		}
-		return volume.analysis(count), nil
+		return analyzeZIP(path, z, file, err)
 	}
 	volume, err := Open(path)
 	if err != nil {
@@ -74,6 +66,36 @@ func Analyze(path string) (Analysis, error) {
 	}
 	defer volume.Close()
 	return volume.analysis(len(volume.Pages)), nil
+}
+
+// AnalyzeZIPBytes uses an entire CBZ/ZIP already read for hashing. Only a
+// verified RAR with the wrong extension needs to reopen the original path.
+func AnalyzeZIPBytes(path string, data []byte) (Analysis, error) {
+	r := bytes.NewReader(data)
+	z, err := zipDirectory(r, int64(len(data)))
+	return analyzeZIP(path, z, r, err)
+}
+
+func analyzeZIP(path string, z *zip.Reader, r io.ReaderAt, err error) (Analysis, error) {
+	if err == errRenamedRAR {
+		v, err := openRAR(path, renamedRAROrder)
+		if err != nil {
+			return Analysis{}, err
+		}
+		defer v.Close()
+		return v.analysis(len(v.Pages)), nil
+	}
+	if err != nil {
+		return Analysis{}, err
+	}
+	// Catalog analysis needs the count and ComicInfo, not a sorted page index.
+	var volume Volume
+	var count int
+	volume.visitZIP(z, func(member) { count++ })
+	if count == 0 {
+		return Analysis{}, noZIPPages(z, r)
+	}
+	return volume.analysis(count), nil
 }
 
 func (v *Volume) analysis(pages int) Analysis {

@@ -6,31 +6,36 @@ import RemovedBooks from './RemovedBooks.vue'
 import ConcurrencyPanel from './ConcurrencyPanel.vue'
 import LibraryCover from './LibraryCover.vue'
 import LibrarySchedule from './LibrarySchedule.vue'
+import LibrarySettingsPanel from './LibrarySettingsPanel.vue'
 import {Plus, Folder, Layers, ScanSearch, SlidersHorizontal, Pencil, Check, X, RefreshCw, Clock3} from '@lucide/vue'
 import {computed, nextTick, ref, watch} from 'vue'
 import {useRouter} from 'vue-router'
 import {useVolumeImport} from './volumeImport'
 import {user} from './session'
-import {completedScan, libraries, scan, scanning, type LibrarySource, type MaintenanceKind} from './library'
+import {completedScan, libraries, libraryPath, scan, scanning, trackLibraryScan, type LibrarySource, type MaintenanceKind} from './library'
 
 const router = useRouter()
-type SettingsPanel = 'schedule' | 'concurrency'
+type SettingsPanel = 'schedule' | 'concurrency' | 'add'
 const expanded = ref<SettingsPanel>()
+const addTrigger = ref<HTMLButtonElement>()
 const scheduleTrigger = ref<HTMLButtonElement>()
 const schedulePanel = ref<InstanceType<typeof LibrarySchedule>>()
 const concurrencyTrigger = ref<HTMLButtonElement>()
 const concurrencyPanel = ref<InstanceType<typeof ConcurrencyPanel>>()
 const concurrencyMounted = ref(false)
-const savingPanel = computed(() => schedulePanel.value?.busy || concurrencyPanel.value?.busy)
+const savingPanel = computed(() => saving.value || schedulePanel.value?.busy || concurrencyPanel.value?.busy)
 
 function collapsePanel() {
   if (savingPanel.value) return
   if (expanded.value === 'schedule') {
     schedulePanel.value?.reset()
     scheduleTrigger.value?.focus({preventScroll:true})
-  } else {
+  } else if (expanded.value === 'concurrency') {
     concurrencyMounted.value = false
     concurrencyTrigger.value?.focus({preventScroll:true})
+  } else {
+    resetAdd()
+    addTrigger.value?.focus({preventScroll:true})
   }
   expanded.value = undefined
 }
@@ -84,53 +89,35 @@ const features = [
 ] as const
 type Feature = typeof features[number]['key']
 
-// Add library modal + live path autocomplete
-const showAddModal = ref(false)
+// Add library and suggest directories only while editing the path.
 const options = ref({autoCollections:false, imageSearch:false})
 const name = ref('')
 const path = ref('')
 const error = ref('')
 const saving = ref(false)
 const pathSuggestions = ref<string[]>([])
-const showSuggestions = ref(false)
-let suggestTimer: ReturnType<typeof setTimeout> | undefined
-
-async function fetchPathSuggestions(prefix: string) {
-  try {
-    const res = await fetch('/api/filesystem?prefix=' + encodeURIComponent(prefix || '/'))
-    if (res.ok) {
+const editingPath = ref(false)
+watch([path, editingPath], ([prefix, focused], _, cleanup) => {
+  pathSuggestions.value = []
+  if (!focused) return
+  const request = new AbortController()
+  const timer = setTimeout(async () => {
+    try {
+      const res = await fetch('/api/filesystem?prefix=' + encodeURIComponent(prefix || '/'), {signal:request.signal})
+      if (!res.ok) return
       const dirs: string[] = await res.json()
-      pathSuggestions.value = Array.isArray(dirs) ? dirs : []
-    } else {
-      pathSuggestions.value = []
-    }
-  } catch {
-    pathSuggestions.value = []
-  }
-}
-
-watch(path, (val) => {
-  if (!showAddModal.value) return
-  clearTimeout(suggestTimer)
-  suggestTimer = setTimeout(() => {
-    void fetchPathSuggestions(val)
+      if (!request.signal.aborted && Array.isArray(dirs)) pathSuggestions.value = dirs
+    } catch { /* A path can always be entered directly. */ }
   }, 120)
+  cleanup(() => {clearTimeout(timer); request.abort()})
 })
 
-function openAddModal() {
+function resetAdd() {
+  name.value = ''
+  path.value = ''
+  options.value = {autoCollections:false, imageSearch:false}
   error.value = ''
-  showAddModal.value = true
-  void fetchPathSuggestions(path.value || '/')
-}
-
-function pickSuggestion(dir: string) {
-  path.value = dir + '/'
-  showSuggestions.value = true
-  void fetchPathSuggestions(path.value)
-}
-
-function hideSuggestions() {
-  window.setTimeout(() => { showSuggestions.value = false }, 160)
+  editingPath.value = false
 }
 
 const {importing, results, activeFile, skippedUploads, retryBatch, retryUpload, resultLibrary, importVolume, uploadPercent, cancelUpload} = useVolumeImport()
@@ -274,17 +261,20 @@ async function addLibrary() {
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify({name: name.value, path: path.value, ...options.value}),
     })
-    if (!response.ok) throw Error((await response.text()).trim() || '无法添加书库，请重试')
+    if (!response.ok) {
+      error.value = (response.status < 500 && (await response.text()).trim()) || '无法添加书库，请重试'
+      return
+    }
     const library: LibrarySource = await response.json()
     if (user.value !== creator) return
     libraries.value = [...libraries.value.filter(source => source.id !== library.id), library]
-    name.value = ''
-    path.value = ''
-    options.value = {autoCollections:false, imageSearch:false}
-    showAddModal.value = false
-    if (router.currentRoute.value === origin) await router.push('/library/' + library.id)
-  } catch (e) {
-    error.value = e instanceof Error ? e.message : '无法添加书库'
+    const job = Number(response.headers.get('X-Scan-Job-Id'))
+    trackLibraryScan(library.id, job)
+    resetAdd()
+    expanded.value = undefined
+    if (router.currentRoute.value === origin) await router.push(libraryPath(library.id))
+  } catch {
+    error.value = '无法确认添加结果，请刷新书库列表后重试'
   } finally {
     saving.value = false
   }
@@ -335,7 +325,8 @@ async function addLibrary() {
           <ConfirmButton class="primary" confirm="确认扫描" :disabled="scanning" @confirm="scan()">
             <RefreshCw :size="15" aria-hidden="true"/>{{ scanning ? '扫描中…' : '扫描全部' }}
           </ConfirmButton>
-          <button type="button" class="primary" @click="openAddModal">
+          <button type="button" class="primary" ref="addTrigger" :aria-expanded="expanded === 'add'"
+            aria-controls="add-panel" :disabled="savingPanel" @click="togglePanel('add')">
             <Plus :size="15" aria-hidden="true"/>
             添加书库
           </button>
@@ -345,6 +336,30 @@ async function addLibrary() {
       <LibrarySchedule id="schedule-panel" ref="schedulePanel" :expanded="expanded === 'schedule' && !selectedIds.length" @dismiss="collapsePanel"/>
       <ConcurrencyPanel v-if="concurrencyMounted" v-show="expanded === 'concurrency' && !selectedIds.length"
         id="concurrency-panel" ref="concurrencyPanel" @dismiss="collapsePanel"/>
+      <LibrarySettingsPanel v-if="expanded === 'add' && !selectedIds.length" id="add-panel" label="添加书库"
+        :busy="saving" :saved="false" action="添加并扫描" pending="添加中…" @dismiss="collapsePanel" @save="addLibrary">
+        <template #summary>
+          <Folder :size="17" aria-hidden="true"/>
+          <strong>添加书库</strong>
+        </template>
+        <div class="add-fields" @input="error = ''">
+          <label>书库名称
+            <input required v-model="name" :readonly="saving" placeholder="例如：漫画收藏">
+          </label>
+          <label>服务器上的绝对目录
+            <input required v-model="path" :readonly="saving" autocomplete="off" placeholder="/books/comics"
+              list="library-folders" @focus="editingPath = true" @blur="editingPath = false">
+          </label>
+          <datalist id="library-folders">
+            <option v-for="dir in pathSuggestions" :key="dir" :value="dir + '/'"/>
+          </datalist>
+          <button v-for="item in features" :key="item.key" type="button" class="feature-switch" role="switch"
+            :aria-checked="options[item.key]" :title="item.hint" :disabled="saving"
+            @click="options[item.key] = !options[item.key]">{{ item.label }}</button>
+        </div>
+        <p v-if="error" role="alert" class="form-error">{{ error }}</p>
+        <template #hint>添加后进入书架，已上架的漫画可直接阅读。<template v-if="options.imageSearch">{{ imageHint }}</template></template>
+      </LibrarySettingsPanel>
 
       <div class="lib-grid">
         <article
@@ -421,51 +436,6 @@ async function addLibrary() {
         </article>
       </div>
     </template>
-
-    <!-- Add Library Modal with Directory Path Autocomplete -->
-    <Teleport to="body">
-      <AdminDialog v-if="showAddModal" title="添加书库" :busy="saving" @dismiss="showAddModal = false">
-        <form @submit.prevent="addLibrary">
-          <div class="modal-body form-stack">
-            <label>
-              <span>书库名称</span>
-              <input autofocus required v-model="name" placeholder="例如：漫画收藏">
-            </label>
-            <label class="path-field">
-              <span>服务器上的绝对目录</span>
-              <input
-                required
-                v-model="path"
-                autocomplete="off"
-                placeholder="/books/comics"
-                @focus="showSuggestions = true; fetchPathSuggestions(path || '/')"
-                @blur="hideSuggestions"
-              >
-              <ul v-if="showSuggestions && pathSuggestions.length" class="path-suggestions" role="listbox">
-                <li
-                  v-for="dir in pathSuggestions"
-                  :key="dir"
-                  role="option"
-                  @mousedown.prevent="pickSuggestion(dir)"
-                >
-                  <Folder :size="14" aria-hidden="true"/>
-                  <span>{{ dir }}</span>
-                </li>
-              </ul>
-            </label>
-            <button v-for="item in features" :key="item.key" type="button" class="feature-switch" role="switch"
-              :aria-checked="options[item.key]" :title="item.hint" :disabled="saving"
-              @click="options[item.key] = !options[item.key]">{{ item.label }}</button>
-            <small v-if="options.imageSearch">{{ imageHint }}</small>
-            <p v-if="error" role="alert" class="form-error">{{ error }}</p>
-          </div>
-          <div class="modal-footer">
-            <button type="button" :disabled="saving" @click="showAddModal = false">取消</button>
-            <button type="submit" class="primary" :disabled="saving">{{ saving ? '添加中…' : '添加并扫描' }}</button>
-          </div>
-        </form>
-      </AdminDialog>
-    </Teleport>
 
     <!-- Remove Confirmation Modal -->
     <Teleport to="body">
@@ -691,59 +661,24 @@ button.feature-switch {
 .import-result {display:flex; align-items:center; gap:8px; justify-content:space-between; width:100%}
 .import-result a {flex:none; color:var(--accent-hover)}
 
-/* Path Autocomplete */
-.path-field {
-  position: relative;
+.add-fields {display:grid; grid-template-columns:minmax(130px,1fr) minmax(160px,2fr) auto auto; gap:10px 22px;
+  align-items:end; margin:10px 0 14px}
+.add-fields label {min-width:0; display:grid; gap:6px; font-size:13px; color:var(--text-secondary)}
+.add-fields input {width:100%; min-width:0}
+.add-fields .feature-switch {gap:10px; min-height:38px; color:var(--text-primary)}
+#add-panel .form-error {margin-bottom:12px}
+@container(max-width:720px) {
+  .add-fields {grid-template-columns:repeat(2,minmax(0,1fr)); column-gap:16px}
 }
-
-.path-suggestions {
-  position: relative;
-  left: 0;
-  right: 0;
-  max-height: 180px;
-  overflow-y: auto;
-  margin: 0;
-  padding: 4px;
-  list-style: none;
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--shadow-lg);
-  z-index: 100;
+@container(max-width:460px) {
+  .add-fields label {grid-column:1/-1}
 }
-
-.path-suggestions li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 7px 10px;
-  border-radius: 5px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  font-size: 12.5px;
-  color: var(--text-primary);
-  cursor: pointer;
-}
-.path-suggestions li:hover {
-  background: var(--bg-hover);
-  color: var(--accent-hover);
+@container(max-width:310px) {
+  .add-fields {grid-template-columns:minmax(0,1fr); gap:6px}
 }
 
 .modal-body {
   padding: 18px;
-}
-
-.form-stack {
-  display: grid;
-  gap: 14px;
-}
-.form-stack label {
-  display: grid;
-  gap: 6px;
-  font-size: 13px;
-  color: var(--text-secondary);
-}
-.form-stack input {
-  width: 100%;
 }
 
 .form-error {

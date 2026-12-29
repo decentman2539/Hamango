@@ -2,18 +2,14 @@
 package catalog
 
 import (
-	"archive/zip"
 	"cmp"
 	"context"
-	"crypto/sha256"
 	"database/sql"
 	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -52,32 +48,42 @@ type Book struct {
 }
 
 type Library struct {
-	Scanner           scan.Walker
-	BackgroundLimit   func() int // Bound before startup; reads the live image limit.
-	primaryID         string
-	imported          map[string]*SourceMetadata    // Loaded once, keyed by stable volume identity.
-	invalidZIP        map[string]scan.File          // Previous scan, guarded by scanMu.
-	restoredIndex     map[string]restoredShelfEntry // Released after the startup scan reconciles the on-disk index.
-	db                *sql.DB
-	sourceReader      *sql.DB
-	scanMu            sync.Mutex
-	mu                sync.RWMutex
-	books             []Book
-	documents         bookRefs
-	links             bookRefs                    // Device/inode to live IDs; the key is a view of the version stamp.
-	series            map[SeriesRef]seriesMembers // Immutable for SeriesLookup readers.
-	libraryStats      map[string]LibraryStats
-	order             map[string][]int // Physical book slots in WalkDir order, by library.
-	bookPayloadBytes  int64
-	byID              map[string]int
-	fileChanges       chan map[string]struct{} // Single producer under scanMu.
-	imageSearch       imageSearchIndex
-	backgroundBooks   map[string]chan struct{} // Active background readers only, guarded by mu.
-	comparisons       comparisonCache
-	version           string
-	excludedFromWorks map[string]bool // Guarded by mu, published with the book revision.
-	bookRevision      uint64          // Changes requiring full snapshot comparison.
-	onBooksChanged    func(string)    // Called under mu with an edited ID or "" for a scan.
+	Scanner               scan.Walker
+	BackgroundLimit       func() int // Bound before startup; reads the live image limit.
+	AcquireBackgroundRead func(context.Context) (func(), error)
+	digestWake            chan struct{}
+	sourceMu              sync.RWMutex
+	primaryID             string
+	imported              map[string]*SourceMetadata    // Loaded once, keyed by stable volume identity.
+	invalidZIP            map[string]scan.File          // Previous scan, guarded by scanMu.
+	restoredIndex         map[string]restoredShelfEntry // Released after the startup scan reconciles the on-disk index.
+	db                    *sql.DB
+	sourceReader          *sql.DB
+	scanMu                sync.Mutex
+	mu                    sync.RWMutex
+	books                 []Book
+	documents             bookRefs
+	links                 bookRefs                    // Device/inode to live IDs; the key is a view of the version stamp.
+	series                map[SeriesRef]seriesMembers // Immutable for SeriesLookup readers.
+	libraryStats          map[string]LibraryStats
+	order                 map[string][]int // Physical book slots in WalkDir order, by library.
+	bookPayloadBytes      int64
+	byID                  map[string]int
+	fileChanges           chan map[string]struct{} // Single producer under scanMu.
+	imageSearch           imageSearchIndex
+	backgroundBooks       map[string]chan struct{} // Active background readers only, guarded by mu.
+	comparisons           comparisonCache
+	version               string
+	excludedFromWorks     map[string]bool // Guarded by mu, published with the book revision.
+	bookRevision          uint64          // Changes requiring full snapshot comparison.
+	onBooksChanged        func(string)    // Called under mu with an edited ID or "" for a scan.
+}
+
+func (lib *Library) acquireBackgroundRead(ctx context.Context) (func(), error) {
+	if lib.AcquireBackgroundRead != nil {
+		return lib.AcquireBackgroundRead(ctx)
+	}
+	return func() {}, ctx.Err()
 }
 
 // AcquireBackgroundBook serializes cold background reads of one volume.
@@ -193,7 +199,7 @@ func OpenWithReader(root string, db, reads *sql.DB) (*Library, error) {
 	if err != nil {
 		return nil, err
 	}
-	lib := &Library{db: db, sourceReader: reads, primaryID: primary, excludedFromWorks: make(map[string]bool)}
+	lib := &Library{db: db, sourceReader: reads, primaryID: primary, excludedFromWorks: make(map[string]bool), digestWake: make(chan struct{}, 1)}
 	sources, err := lib.Sources()
 	if err != nil {
 		return nil, err
@@ -304,12 +310,12 @@ func (lib *Library) scanLibrary(libraryID string, retryFailed, force bool, updat
 	if libraryID != "" {
 		for _, source := range sources {
 			if source.ID == libraryID {
-				return lib.refresh([]Source{source}, retryFailed, force, nil, true, target, update, directories...)
+				return lib.refresh([]Source{source}, retryFailed, force, true, target, update, directories...)
 			}
 		}
 		return scan.Report{}, sql.ErrNoRows
 	}
-	return lib.refresh(sources, retryFailed, force, nil, false, nil, update)
+	return lib.refresh(sources, retryFailed, force, false, nil, update)
 }
 
 func inScanDirectories(path string, directories []string) bool {
@@ -327,7 +333,7 @@ type scanTarget struct {
 	validate  func([]Book) error
 }
 
-func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource *Source, scoped bool, target *scanTarget, update func(scan.Progress), directories ...string) (report scan.Report, resultErr error) {
+func (lib *Library) refresh(sources []Source, retryFailed, force, scoped bool, target *scanTarget, update func(scan.Progress), directories ...string) (report scan.Report, resultErr error) {
 	started := time.Now()
 	report = scan.Report{RunID: strconv.FormatInt(started.UnixNano(), 36), Errors: []string{}, OpenReasons: make(map[string]int)}
 	defer func() {
@@ -348,7 +354,16 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 		}
 		return inScanDirectories(name, directories)
 	}
-	if newSource == nil {
+	// A fresh library has no missing identities to reconcile. Its first
+	// batches are safe to commit before later directories have been read.
+	fresh := false
+	if !partial && target == nil && !force && len(sources) == 1 && (scoped || update != nil) &&
+		lib.libraryStats[sources[0].ID].Books == 0 && (lib.restoredIndex == nil || len(lib.books) == 0) {
+		if err := lib.db.QueryRow("SELECT NOT EXISTS(SELECT 1 FROM volume_identity WHERE library_id=?)", sources[0].ID).Scan(&fresh); err != nil {
+			return report, err
+		}
+	}
+	if !fresh {
 		removed, err := lib.RemovedBooks(context.Background(), "")
 		if err != nil {
 			return report, err
@@ -364,22 +379,8 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 			return report, err
 		}
 	}
-	checkpoint := 0
-	if update != nil && !scoped && newSource == nil && len(sources) == 1 && len(lib.books) == 0 {
-		var hasHistory bool
-		if err := lib.db.QueryRow("SELECT EXISTS(SELECT 1 FROM volume_identity)").Scan(&hasHistory); err != nil {
-			return report, err
-		}
-		if !hasHistory {
-			checkpoint = 1
-		}
-	}
 	books := []Book{}
 	invalidZIP := make(map[string]scan.File)
-	if newSource != nil {
-		// Stage new volumes separately until the database transaction commits.
-		maps.Copy(invalidZIP, lib.invalidZIP)
-	}
 	if scoped {
 		for path, version := range lib.invalidZIP {
 			if !slices.ContainsFunc(sources, func(source Source) bool {
@@ -400,26 +401,32 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 	var readableSource bool
 	// Reconcile a warm scan against the published path order. Startup,
 	// imports, explicit restores and forced analysis still need a full pass.
-	delta := !force && newSource == nil && (target == nil || changes != nil) && lib.order != nil && lib.restoredIndex == nil
-	commit := scanCommit{previous: lib.byID, newSource: newSource, runID: report.RunID, restoreID: restoreID}
+	delta := !force && (target == nil || changes != nil) && lib.order != nil && lib.restoredIndex == nil
+	commit := scanCommit{previous: lib.byID, runID: report.RunID, restoreID: restoreID}
 	var previousPaths map[volumePath]int
-	if newSource != nil {
-		commit.previous = nil
-	}
 	if delta {
 		commit.previous = make(map[string]int)
 		previousPaths = make(map[volumePath]int)
 	}
-	const maxCachedDigests = 4096
-	var digester archiveDigester
-	startup := update != nil && !scoped && newSource == nil && !force && lib.restoredIndex != nil
-	digestsByVersion := make(map[string]archiveIDs)
+	startup := update != nil && !scoped && !force && lib.restoredIndex != nil
+	analysis := scanAnalysis{
+		lib: lib, report: &report, retryFailed: retryFailed, force: force, scoped: scoped,
+		excluded: excluded, restoreID: restoreID, invalidZIP: invalidZIP, digests: make(map[string]archiveIDs),
+	}
 	for _, source := range sources {
 		previousCount := lib.libraryStats[source.ID].Books
 		if update != nil {
 			update(scan.Progress{Phase: "directories", LibraryName: source.Name})
 		}
 		walkStart := time.Now()
+		if fresh && update != nil {
+			err := analysis.importFresh(source, update)
+			if err == nil {
+				lib.invalidZIP = invalidZIP
+				lib.restoredIndex = nil
+			}
+			return report, err
+		}
 		var files []scan.File
 		var count int
 		var err error
@@ -450,7 +457,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 		report.Directories += count
 		if err != nil {
 			report.WalkFailed = true
-			if newSource != nil || partial {
+			if partial {
 				return report, err
 			}
 			// A failed walk cannot establish which files have changed or disappeared.
@@ -501,7 +508,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 			if len(files) == 0 {
 				continue
 			}
-		} else if previousPaths == nil && newSource == nil {
+		} else if previousPaths == nil {
 			previousPaths = make(map[volumePath]int, len(lib.books))
 			for i, b := range lib.books {
 				previousPaths[volumePath{b.LibraryID, b.Source}] = i
@@ -515,140 +522,17 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 				return report, err
 			}
 		}
-		deferred := 0
-
-		var fileStart time.Time
-		fileRef := func(relative string) slog.Attr {
-			hash := sha256.Sum256([]byte(relative))
-			return slog.String("file_ref", fmt.Sprintf("%x", hash[:8]))
-		}
-		addWarning := func(relative string, err error) {
-			// Check the download marker even for a cached invalid ZIP. It may
-			// disappear independently of the archive's file version.
-			if errors.Is(err, zip.ErrFormat) {
-				if marker, statErr := os.Lstat(filepath.Join(source.Path, relative) + ".aria2"); statErr == nil && marker.Mode().IsRegular() {
-					err = errors.New("ZIP 无法读取，检测到 .aria2 文件，请确认下载完成后重试")
-				}
-			}
-			report.Errors = append(report.Errors, fmt.Sprintf("[%s] %s: %v", source.Name, relative, err))
-		}
-		reportFileError := func(relative string, err error) {
-			obs.Event(context.Background(), "scan.file_error", fileStart, err,
-				slog.String("run_id", report.RunID), slog.String("library_id", source.ID), fileRef(relative))
-			addWarning(relative, err)
-		}
+		analysis.previous = previousPaths
+		before := analysis.deferred
 		for i, file := range files {
-			fileStart = time.Now()
 			if update != nil {
 				update(scan.Progress{Phase: "archives", LibraryName: source.Name, Processed: i, Total: len(files)})
 			}
-			index, exists := previousPaths[volumePath{source.ID, file.Relative}]
-			var book Book
-			if exists {
-				book = lib.books[index]
-			}
-			id := book.ID
-			if restoreID != "" && excluded[volumePath{source.ID, file.Relative}] == restoreID {
-				id = restoreID
-			}
-			path := filepath.Join(source.Path, file.Relative)
-			file.Modified = file.Modified.UTC()
-			previous, wasInvalid := lib.invalidZIP[path]
-			unchangedInvalid := wasInvalid && previous == file
-			if unchangedInvalid && !retryFailed {
-				invalidZIP[path] = file
-				reportFileError(file.Relative, zip.ErrFormat)
-				continue
-			}
-			reason := ""
-			switch {
-			case unchangedInvalid:
-				reason = "retry"
-			case !exists:
-				reason = "unindexed"
-			case book.version != file || book.Path != path:
-				reason = "changed"
-			case book.analysisVersion != archive.AnalysisVersion(path):
-				reason = "analyzer"
-			case force:
-				reason = "forced"
-			case retryFailed && book.metadataWarning != "":
-				reason = "retry"
-			}
-			if reason != "" {
-				report.OpenReasons[reason]++
-				report.Opened++
-				openStart := time.Now()
-				analysis, err := archive.Analyze(path)
-				analyze := obs.Elapsed("analyze_ms", openStart)
-				ids := digestsByVersion[file.Stamp]
-				if err == nil && ids.digest == "" && !(deferNew && !exists) {
-					ids, err = digester.identify(context.Background(), path, file.Size)
-				}
-				infoAfter, statErr := os.Stat(path)
-				unstable := statErr != nil || infoAfter.Size() != file.Size || !infoAfter.ModTime().Equal(file.Modified) || archive.FileVersion(infoAfter) != file.Stamp
-				if unstable {
-					err = errors.New("分析期间文件发生变化，请重新扫描")
-					if statErr != nil {
-						err = statErr
-					}
-				}
-				obs.Measure(context.Background(), "scan.archive", openStart, err,
-					slog.String("run_id", report.RunID), slog.String("library_id", source.ID), fileRef(file.Relative),
-					slog.String("reason", reason), slog.Int("pages", analysis.Pages), slog.Int64("bytes", file.Size), analyze)
-				if err != nil {
-					if errors.Is(err, zip.ErrFormat) {
-						invalidZIP[path] = file
-					} else if scoped && (unstable || errors.Is(err, fs.ErrPermission) || errors.Is(err, exec.ErrNotFound)) {
-						report.RetryPaths = append(report.RetryPaths, file.Relative)
-					}
-					addWarning(file.Relative, err)
-					if exists && (unstable || errors.Is(err, fs.ErrPermission) || errors.Is(err, exec.ErrNotFound)) {
-						// Retain the last readable version so the next scan retries analysis.
-						books = append(books, book)
-					}
-					continue
-				}
-
-				// Publish only after verifying this path still refers to the scanned file.
-				if ids.digest == "" {
-					deferred++
-				} else if file.Stamp != "" && len(digestsByVersion) < maxCachedDigests {
-					digestsByVersion[file.Stamp] = ids
-				}
-				name := filepath.Base(path)
-				title := strings.TrimSuffix(name, filepath.Ext(name))
-				series := filepath.Base(filepath.Dir(file.Relative))
-				if series == "." {
-					series = title
-				}
-				info, metadataErr := analysis.Metadata, analysis.MetadataError
-
-				book = Book{ArchiveMetadata: archiveDefaults(info, title), LibraryID: source.ID, Source: file.Relative, Bytes: file.Size, Modified: file.Modified.Format(time.RFC3339Nano), ID: id, Series: series, Path: path, Pages: analysis.Pages, digest: ids.digest, documentID: ids.documentID, analysisVersion: archive.AnalysisVersion(path), version: file}
-				if metadataErr != nil {
-					book.metadataWarning = metadataErr.Error()
-				}
-			}
-			if book.metadataWarning != "" {
-				reportFileError(file.Relative, errors.New(book.metadataWarning))
-			}
-			if reason == "" && book.documentID == "" && book.digest != "" {
-				hash, err := archive.KOReaderDocumentID(path)
-				if err != nil {
-					reportFileError(file.Relative, err)
-				} else {
-					book.documentID = hash
-				}
-			}
-			books = append(books, book)
-			if len(books) == checkpoint && i+1 < len(files) {
-				if err := lib.publishInitialCheckpoint(books, edits, &report); err != nil {
-					return report, err
-				}
-				// Geometric checkpoints keep total index work linear.
-				checkpoint = max(64, checkpoint*2)
+			if book, ok := analysis.read(source, file, deferNew); ok {
+				books = append(books, book)
 			}
 		}
+		deferred := analysis.deferred - before
 		if deferred > 0 {
 			obs.Event(context.Background(), "scan.deferred", walkStart, nil, slog.String("run_id", report.RunID),
 				slog.String("library_id", source.ID), slog.Int("pending", deferred))
@@ -663,14 +547,6 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 	}
 	if update != nil {
 		update(scan.Progress{Phase: "commit"})
-	}
-	if checkpoint != 0 {
-		if err := lib.publishInitialCheckpoint(books, edits, &report); err != nil {
-			return report, err
-		}
-		lib.invalidZIP = invalidZIP
-		report.Books = len(books)
-		return report, nil
 	}
 	bookCount := len(books)
 	if partial && !delta {
@@ -694,13 +570,8 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 		slices.SortStableFunc(books, func(a, b Book) int { return cmp.Compare(a.LibraryID, b.LibraryID) })
 	}
 	byID := make(map[string]int, len(books))
-	offset := 0
-	if newSource != nil {
-		maps.Copy(byID, lib.byID)
-		offset = len(lib.books)
-	}
 	for i, b := range books {
-		byID[b.ID] = i + offset
+		byID[b.ID] = i
 	}
 	if target != nil && target.validate != nil {
 		if err := target.validate(books); err != nil {
@@ -710,65 +581,29 @@ func (lib *Library) refresh(sources []Source, retryFailed, force bool, newSource
 	if err := lib.recordDiscoveries(books, byID, commit); err != nil {
 		return report, err
 	}
-	if newSource != nil {
-		lib.mu.Lock()
-		lib.setWorkParticipation(*newSource)
-		lib.imageSearch.setLibrary(*newSource)
-		lib.mu.Unlock()
-		books = append(lib.books, books...)
-	}
 	lib.invalidZIP = invalidZIP
 	// No surviving slot needs to be patched if the entire shelf vanished.
 	// Let a full publication release the old maps and their capacity.
 	if delta && (len(books) > 0 || len(commit.previous) < len(lib.books)) {
 		report.ImageIDs = lib.publishDelta(books, byID, commit.previous)
 	} else {
-		report.ImageIDs = lib.publishBooks(books, byID, newSource != nil)
+		report.ImageIDs = lib.publishBooks(books, byID, false)
 	}
 	report.Books += len(books)
 	if scoped && !delta {
 		report.Books = bookCount
 	}
 	// Direct imports and restores have no directory job to carry the page stage.
-	if newSource != nil || update == nil && !force && lib.imageSearch.jobs != nil {
+	if update == nil && !force && lib.imageSearch.jobs != nil {
 		var scope scan.Scope
 		if len(sources) == 1 {
 			scope.LibraryID, scope.LibraryName = sources[0].ID, sources[0].Name
-		}
-		if newSource != nil {
-			report.Books = len(books) - offset
-			scope.Kind = scan.Full
 		}
 		lib.mu.Lock()
 		lib.queueImagePages(scan.PageTask{Started: started, Scope: scope, Report: report})
 		lib.mu.Unlock()
 	}
 	return report, nil
-}
-
-func (lib *Library) publishInitialCheckpoint(books []Book, edits map[string]MetadataEdit, report *scan.Report) error {
-	// There was no identity history before this scan. Earlier checkpoints
-	// are still present in the prefix, so even identical copies need new IDs.
-	added := books[len(lib.books):]
-	for i := range added {
-		id, err := newVolumeID()
-		if err != nil {
-			return err
-		}
-		added[i].ID = id
-		added[i].apply(edits[id])
-	}
-	byID := make(map[string]int, len(books))
-	for i := range books {
-		byID[books[i].ID] = i
-	}
-	if err := lib.recordDiscoveries(added, byID, scanCommit{runID: report.RunID}); err != nil {
-		return err
-	}
-	// Only the unpublished suffix is ever written by this scan.
-	images := lib.publishBooks(books[:len(books):len(books)], byID, false)
-	report.ImageIDs = append(report.ImageIDs, images...)
-	return nil
 }
 
 // publishBooks requires scanMu.
@@ -795,7 +630,7 @@ func (lib *Library) publishBooks(books []Book, byID map[string]int, sourcesChang
 		}
 		order = scanOrder(books, totals)
 	}
-	changed := lib.version == "" || sourcesChanged || !reflect.DeepEqual(lib.books, books)
+	changed := lib.Version() == "" || sourcesChanged || !reflect.DeepEqual(lib.books, books)
 	var notify scanNotifications
 	var bookPayloadBytes int64
 	if changed {
@@ -1051,7 +886,6 @@ func (w *scanWrite) exec(tx *sql.Tx, args ...any) (sql.Result, error) {
 // first-scan checkpoint starts with an empty set.
 type scanCommit struct {
 	previous         map[string]int
-	newSource        *Source
 	runID, restoreID string
 }
 
@@ -1067,18 +901,13 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, scope s
 	}
 	defer tx.Rollback()
 	// First-scan checkpoints contain only the new suffix, with fresh IDs.
-	if len(books) == len(byID) {
+	if scope.previous != nil {
 		if err := restoreAds(tx, books, byID); err != nil {
 			return err
 		}
 	}
 	if restoreID := scope.restoreID; restoreID != "" {
 		if _, err := tx.Exec("DELETE FROM removed_books WHERE book_id=?", restoreID); err != nil {
-			return err
-		}
-	}
-	if newSource := scope.newSource; newSource != nil {
-		if _, err := tx.Exec("INSERT INTO library_roots(id,name,path,auto_collections,image_search_opt_in) VALUES(?,?,?,?,?)", newSource.ID, newSource.Name, newSource.Path, newSource.AutoCollections, newSource.ImageSearch); err != nil {
 			return err
 		}
 	}

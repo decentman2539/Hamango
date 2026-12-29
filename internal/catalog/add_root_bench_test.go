@@ -7,16 +7,22 @@ import (
 	"testing"
 )
 
-// Measure the database commit for an added empty library with an existing shelf.
+// Measure registration independent of the number of books already published.
 func BenchmarkCommitAddedLibrary50k(b *testing.B) {
 	lib := libraryWith50kBooks(b)
+	dir := b.TempDir()
+	b.ReportAllocs()
 	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		name := fmt.Sprint(i)
-		source := Source{ID: fmt.Sprintf("A%07d", i+2), Name: name, Path: "/benchmark/" + name}
-		if err := lib.recordDiscoveries(nil, lib.byID, scanCommit{newSource: &source, runID: "test"}); err != nil {
+	for range b.N {
+		source, _, err := lib.RegisterLibrary(nil, "extra", dir, true, false)
+		if err != nil {
 			b.Fatal(err)
 		}
+		b.StopTimer()
+		if _, err := lib.db.Exec("DELETE FROM library_roots WHERE id=?", source.ID); err != nil {
+			b.Fatal(err)
+		}
+		b.StartTimer()
 	}
 }
 
@@ -32,12 +38,13 @@ func libraryWith50kBooks(b *testing.B) *Library {
 		b.Fatal(err)
 	}
 	books := make([]Book, 50000)
+	byID := make(map[string]int, len(books))
 	for i := range books {
 		id := fmt.Sprint(i)
-		lib.byID[id] = i
+		byID[id] = i
 		books[i] = Book{ID: id, Added: 1, LibraryID: lib.primaryID}
 	}
-	lib.publishBooks(books, lib.byID, false)
+	lib.publishBooks(books, byID, false)
 	return lib
 }
 

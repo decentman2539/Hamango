@@ -15,6 +15,8 @@ func (lib *Library) RemoveLibrary(id string, cleanup ...func(*sql.Tx, string) er
 	}
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
+	lib.sourceMu.Lock()
+	defer lib.sourceMu.Unlock()
 	tx, err := lib.db.Begin()
 	if err != nil {
 		return err

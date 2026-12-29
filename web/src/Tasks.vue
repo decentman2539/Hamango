@@ -3,7 +3,7 @@ import ConfirmButton from './ConfirmButton.vue'
 import LoadingIndicator from './LoadingIndicator.vue'
 import {RefreshCw} from '@lucide/vue'
 import {computed, ref, shallowRef, watch} from 'vue'
-import {taskHistory, taskStatus, scan, scanning, scanStateLabels, taskProgress, taskTitle, type ScanJob} from './library'
+import {taskHistory, taskStatus, scan, scanning, scanStateLabels, taskProgress, taskTitle, processingPages, type ScanJob} from './library'
 import {user} from './session'
 
 const reasonLabels: Record<string, string> = {
@@ -41,7 +41,7 @@ const displayed = computed(() => {
   const index = tasks.value.find(t=>t.progress?.phase==='imageIndex' && t.state==='running') ?? pinned.value
   return index ? [index,...tasks.value.filter(t=>t.id!==index.id)] : tasks.value
 })
-const scanActive = computed(() => scanning.value || tasks.value.some(task => task.state === 'running' && task.progress?.phase !== 'imageIndex' && task.progress?.phase !== 'waitingPages'))
+const scanActive = computed(() => scanning.value || tasks.value.some(task => task.state === 'running' && !processingPages(task.progress)))
 const busy = computed(() => scanActive.value || !!pinned.value || tasks.value.some(task => task.state === 'running'))
 const error = ref('')
 const loaded = ref(false)
@@ -219,7 +219,7 @@ function startScan(task?:ScanJob) {
 
             <div class="task-metrics">
               <template v-if="task.progress">
-                <span class="metric-chip metric-active">{{ taskProgress(task.progress) }}</span>
+                <span class="metric-chip metric-active">{{ taskProgress(task.progress,!!task.libraryId) }}</span>
                 <progress v-if="task.progress.total && ['archives','imageIndex'].includes(task.progress.phase)" class="inline-progress" :aria-label="taskTitle(task)" :value="task.progress.processed" :max="task.progress.total"/>
               </template>
 

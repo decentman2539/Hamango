@@ -94,8 +94,10 @@ func (lib *Library) insertSlots(group []int, books []Book) []int {
 // Observe versions before changing the published snapshot, then reserve the
 // page work before waking any other consumers. Both commit paths use this.
 type scanNotifications struct {
-	images  []string
-	pending map[string]struct{}
+	images        []string
+	pending       map[string]struct{}
+	libraryID     string
+	searchEnabled bool
 }
 
 func (n *scanNotifications) observe(lib *Library, b *Book) {
@@ -105,7 +107,15 @@ func (n *scanNotifications) observe(lib *Library, b *Book) {
 			return
 		}
 	}
-	if lib.imageSearch.libraries[b.LibraryID] != nil && searchableImageBook(b) {
+	// Registration can enable another library during a scan. The current
+	// library's settings stay fixed under scanMu, so read once per group.
+	if n.libraryID != b.LibraryID {
+		lib.mu.RLock()
+		n.searchEnabled = lib.imageSearch.libraries[b.LibraryID] != nil
+		lib.mu.RUnlock()
+		n.libraryID = b.LibraryID
+	}
+	if n.searchEnabled && searchableImageBook(b) {
 		n.images = append(n.images, b.ID)
 	}
 	if lib.fileChanges != nil {
@@ -134,7 +144,6 @@ func (n *scanNotifications) publish(lib *Library, dirty []string, sourcesChanged
 	lib.version = strconv.FormatInt(time.Now().UnixNano(), 36)
 	// Standalone catalogs have no Jobs handoff. Each committed checkpoint
 	// (including the last successful one before a failure) owns its pages.
-	// Adding a library schedules its own scoped full pass after publication.
 	if len(n.images) > 0 && lib.imageSearch.jobs == nil && !sourcesChanged {
 		lib.queueImagePages(scan.PageTask{Report: scan.Report{ImageIDs: n.images}})
 	}

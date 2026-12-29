@@ -5,13 +5,14 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"hamango/internal/scan"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"hamango/internal/scan"
 )
 
 func fixture(t testing.TB, dir, name string) {
@@ -605,18 +606,18 @@ func TestAddLibraryIndexesOnlyNewSourceAndCanRetry(t *testing.T) {
 	if _, err := db.Exec("CREATE TRIGGER fail_index BEFORE INSERT ON shelf BEGIN SELECT RAISE(ABORT,'index failed'); END"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lib.AddLibrary("Second", second, true); err == nil {
+	source, err := lib.AddLibrary("Second", second, true)
+	if err == nil {
 		t.Fatal("expected index failure")
 	}
 	sources, err := lib.Sources()
-	if err != nil || len(sources) != 1 || len(lib.List()) != 1 {
-		t.Fatalf("partial creation: %+v, %v", sources, err)
+	if err != nil || len(sources) != 2 || sources[1] != source || len(lib.List()) != 1 {
+		t.Fatalf("failed scan lost registration: %+v, %v", sources, err)
 	}
 	if _, err := db.Exec("DROP TRIGGER fail_index"); err != nil {
 		t.Fatal(err)
 	}
-	source, err := lib.AddLibrary("Second", second, true)
-	if err != nil {
+	if _, err := lib.ScanLibrary(source.ID, false); err != nil {
 		t.Fatal(err)
 	}
 	books := lib.List()
@@ -653,6 +654,91 @@ func TestAddLibraryDoesNotLoadOtherLibraryEdits(t *testing.T) {
 	books := lib.List()
 	if len(books) != 2 || books[0].ID != original.ID || books[1].LibraryID != source.ID {
 		t.Fatalf("unexpected volumes after adding library: %+v", books)
+	}
+}
+
+func TestRegisteredLibraryKeepsOneScanThroughImageProcessing(t *testing.T) {
+	_, lib, covers, _ := sampleBooks(t, 1, 1)
+	jobs, err := scan.NewJobs(lib.db, lib.db, lib.ScanLibraryWithProgress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer jobs.Wait()
+	lib.ConfigureImageSearch(t.TempDir(), jobs)
+	dir := t.TempDir()
+	fixture(t, dir, "first.cbz")
+	source, job, err := lib.RegisterLibrary(jobs, "First", dir, false, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs.Wait()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	status, err := jobs.Status(ctx, job)
+	if err != nil || status == nil || status.Progress == nil || status.Progress.Phase != "waitingPages" {
+		t.Fatalf("first scan not awaiting its pages: %+v, %v", status, err)
+	}
+	// Admin actions and another registration must not wait on a page read.
+	entered, resume, done := make(chan struct{}, 1), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		lib.RunImageSearch(ctx, testWorkPages(func(ctx context.Context, b Book, _ int) ([]byte, error) {
+			if b.LibraryID != source.ID {
+				t.Error("unexpected book in page phase", b.LibraryID)
+			}
+			entered <- struct{}{}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-resume:
+				return workImage(42, 8, false), nil
+			}
+		}))
+	}()
+	defer func() { cancel(); <-done }()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("page processing did not start")
+	}
+	other := t.TempDir()
+	results := make(chan error, 3)
+	go func() { results <- covers.ClearCache(ctx, "all", source.ID) }()
+	go func() {
+		name := "Renamed"
+		_, err := lib.UpdateLibrary(source.ID, LibraryPatch{Name: &name})
+		results <- err
+	}()
+	go func() {
+		added, _, err := lib.RegisterLibrary(jobs, "Second", other, true, false)
+		if err == nil {
+			jobs.Wait()
+			err = lib.RemoveLibrary(added.ID, covers.RemoveLibraryCovers)
+		}
+		results <- err
+	}()
+	for range 3 {
+		select {
+		case err := <-results:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-ctx.Done():
+			t.Fatal("library management blocked by page processing")
+		}
+	}
+	close(resume)
+	awaitIndex(t, func() bool {
+		status, err := jobs.Status(ctx, job)
+		return err == nil && status != nil && status.State == "done"
+	})
+	history, total, err := jobs.History(ctx, scan.HistoryWindow{})
+	if err != nil || total != 2 || len(history) != 2 || history[1].ID != job || history[1].Report.Indexed != 1 {
+		t.Fatalf("expected one scan per registration: %+v, %v", history, err)
+	}
+	sources, err := lib.Sources()
+	if err != nil || len(sources) != 2 || sources[1].Name != "Renamed" || !sources[1].ImageSearch || sources[1].AutoCollections {
+		t.Fatalf("incorrect settings after concurrent edits: %+v, %v", sources, err)
 	}
 }
 

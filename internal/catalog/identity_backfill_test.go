@@ -1,16 +1,283 @@
 package catalog
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	obs "hamango/internal/observability"
 	"hamango/internal/scan"
 )
+
+// Reopen with pending entries to exercise the exact startup path, without
+// generating enough data to trigger a bulk import for each test.
+func pendingDigests(t *testing.T, root string) (*Library, []Book) {
+	t.Helper()
+	db, err := OpenDatabase(filepath.Join(t.TempDir(), "catalog.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`UPDATE volume_identity SET digest='';
+		UPDATE archive_analysis SET metadata=json_set(metadata,'$.DocumentID','')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return reopened, lib.List()
+}
+
+func TestBackfillReusesHardLinkWithoutSharingBookID(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "A.cbz")
+	if err := os.Link(filepath.Join(root, "A.cbz"), filepath.Join(root, "B.cbz")); err != nil {
+		t.Skip(err)
+	}
+	lib, original := pendingDigests(t, root)
+	if len(original) != 2 || original[0].ID == original[1].ID {
+		t.Fatal("hard links need independent identities")
+	}
+	if original[0].version.Stamp == "" {
+		t.Skip("filesystem stamps unavailable")
+	}
+	var logs bytes.Buffer
+	stop := obs.Start(&logs, "debug")
+	err := lib.BackfillDigests(context.Background())
+	stop()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range original {
+		if got, ok := lib.Lookup(b.ID); !ok || got.digest != b.digest || got.documentID != b.documentID {
+			t.Fatal("hard link was not restored", b.Source)
+		}
+	}
+	var summary struct {
+		Msg     string
+		Bytes   int64
+		Checked int
+	}
+	if err := json.NewDecoder(&logs).Decode(&summary); err != nil || summary.Msg != "catalog.digests" || summary.Checked != 2 || summary.Bytes != original[0].Bytes {
+		t.Fatal("expected one full read for two volumes", summary, err)
+	}
+}
+
+func startDigestWorker(t *testing.T, lib *Library) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		lib.RunDigests(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Error("digester did not exit")
+		}
+	})
+}
+
+func TestRunDigestsIncludesNewLibraryDuringPass(t *testing.T) {
+	root, other := t.TempDir(), t.TempDir()
+	fixture(t, root, "Old.cbz")
+	lib, original := pendingDigests(t, root)
+	if _, err := lib.Refresh(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(original[0].Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sparseArchive(t, filepath.Join(other, "New.cbz"), data)
+	source, _, err := lib.RegisterLibrary(nil, "New", other, false, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entered, resume := make(chan struct{}), make(chan struct{})
+	first := true
+	lib.AcquireBackgroundRead = func(ctx context.Context) (func(), error) {
+		if first {
+			first = false
+			close(entered)
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-resume:
+			}
+		}
+		return func() {}, nil
+	}
+	startDigestWorker(t, lib)
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("startup did not resume the unfinished volume")
+	}
+	report, err := lib.ScanLibraryWithProgress(source.ID, false, func(scan.Progress) {})
+	if err != nil || report.Books != 1 {
+		t.Fatal(report, err)
+	}
+	published := lib.List()
+	if len(published) != 2 {
+		t.Fatal("missing published volumes")
+	}
+	for _, b := range published {
+		if b.digest != "" || b.documentID != "" || b.Pages != 1 {
+			t.Fatal("both volumes should be readable before hashing")
+		}
+	}
+	close(resume)
+	ready := func(l *Library) bool {
+		for _, b := range published {
+			if got, ok := l.Lookup(b.ID); !ok || got.digest == "" || got.documentID == "" || got.Added != b.Added {
+				return false
+			}
+		}
+		return true
+	}
+	awaitIndex(t, func() bool { return ready(lib) })
+	reopened, err := Open(root, lib.db)
+	if err != nil || !ready(reopened) {
+		t.Fatal("lost identities after restart", err)
+	}
+}
+
+func TestRunDigestsCoalescesWakeDuringFailedPass(t *testing.T) {
+	root := t.TempDir()
+	workFixture(t, root, "A.cbz")
+	workFixture(t, root, "B.cbz")
+	lib, original := pendingDigests(t, root)
+	if _, err := lib.db.Exec(`CREATE TRIGGER reject_a BEFORE INSERT ON volume_identity
+		WHEN NEW.source='A.cbz' BEGIN SELECT RAISE(ABORT,'failed'); END`); err != nil {
+		t.Fatal(err)
+	}
+	reads := make(chan struct{}, 4)
+	first := true
+	lib.AcquireBackgroundRead = func(ctx context.Context) (func(), error) {
+		if first {
+			first = false
+			// New work arrived after the startup snapshot was taken.
+			for range 32 {
+				lib.wakeDigests()
+			}
+		}
+		return func() {
+			select {
+			case reads <- struct{}{}:
+			case <-ctx.Done():
+			}
+		}, nil
+	}
+	startDigestWorker(t, lib)
+	// Startup attempts both volumes; the queued pass retries only A.
+	awaitIndex(t, func() bool { return len(reads) >= 3 })
+	for range 3 {
+		<-reads
+	}
+	select {
+	case <-reads:
+		t.Fatal("retried a failed file without a notification")
+	case <-time.After(50 * time.Millisecond):
+	}
+	if _, err := lib.db.Exec("DROP TRIGGER reject_a"); err != nil {
+		t.Fatal(err)
+	}
+	lib.wakeDigests()
+	awaitIndex(t, func() bool {
+		for _, b := range original {
+			if got, ok := lib.Lookup(b.ID); !ok || got.digest != b.digest || got.documentID != b.documentID {
+				return false
+			}
+		}
+		return true
+	})
+	if len(reads) != 1 {
+		t.Fatal("expected only the missing digest to be read", len(reads))
+	}
+}
+
+func TestBackfillRechecksAfterWaitingForRead(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "A.cbz")
+	lib, original := pendingDigests(t, root)
+	b := original[0]
+	scanned, released := false, false
+	lib.AcquireBackgroundRead = func(context.Context) (func(), error) {
+		if scanned {
+			return func() {}, nil
+		}
+		scanned = true
+		if _, err := lib.DeepScanLibrary(b.LibraryID); err != nil {
+			t.Fatal(err)
+		}
+		// The scan already filled this digest. Any second read will fail.
+		if err := os.Remove(b.Path); err != nil {
+			t.Fatal(err)
+		}
+		return func() { released = true }, nil
+	}
+	if err := lib.BackfillDigests(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := lib.Lookup(b.ID); !released || !ok || got.digest != b.digest || got.documentID != b.documentID {
+		t.Fatal("lost the scan's completed version or leaked the read slot")
+	}
+}
+
+func TestBackfillCanceledReadReleasesBook(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "A.cbz")
+	lib, original := pendingDigests(t, root)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	lib.AcquireBackgroundRead = func(wait context.Context) (func(), error) {
+		cancel()
+		return nil, wait.Err()
+	}
+	if err := lib.BackfillDigests(ctx); err != context.Canceled {
+		t.Fatal(err)
+	}
+	if got, _ := lib.Lookup(original[0].ID); got.digest != "" || got.documentID != "" {
+		t.Fatal("published canceled work")
+	}
+	check, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
+	release, err := lib.AcquireBackgroundBook(check, original[0].ID)
+	if err != nil {
+		t.Fatal("leaked background book lock", err)
+	}
+	release()
+}
+
+// A ZIP with a prefix is still readable. Keep the test data sparse.
+func sparseArchive(t *testing.T, path string, data []byte) {
+	t.Helper()
+	f, err := os.Create(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.WriteAt(data, 4<<20)
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestBulkStartupBackfillsDocumentAndDigest(t *testing.T) {
 	root := t.TempDir()
@@ -30,17 +297,8 @@ func TestBulkStartupBackfillsDocumentAndDigest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// A ZIP with a prefix is still readable. Keep the test data sparse.
 	for i := range 16 {
-		f, err := os.Create(filepath.Join(root, fmt.Sprintf("%02d.cbz", i)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, err = f.WriteAt(data, 4<<20)
-		f.Close()
-		if err != nil {
-			t.Fatal(err)
-		}
+		sparseArchive(t, filepath.Join(root, fmt.Sprintf("%02d.cbz", i)), data)
 	}
 	startup := func() *Library {
 		l, err := Open(root, db)

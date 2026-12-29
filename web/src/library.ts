@@ -104,6 +104,8 @@ export const message=ref('')
 export const loading=ref(true)
 export const libraryLoadFailed = ref(false)
 export const scanning=ref(false)
+export const shelfScanning = ref(false)
+export const catalogCheck = ref(0)
 export const completedScan = ref(0)
 // Keep the current selection mounted until the action ends.
 export function useShelfRevision(busy:Ref<boolean>) {
@@ -154,7 +156,7 @@ export interface ScanJob {
  libraryRemoved?:boolean
  id:number
  state:'running'|'done'|'warning'|'failed'|'interrupted'
- progress?:{phase:'waitingScan'|'directories'|'archives'|'commit'|'waitingPages'|'imageIndex';pages?:number;libraryName?:string;processed:number;total:number}
+ progress?:{phase:'waitingScan'|'directories'|'archives'|'commit'|'waitingPages'|'imageIndex';pages?:number;libraryName?:string;processed:number;total:number;discovered?:number;published?:number}
  started:number
  finished:number
  report:{openReasons?:Record<string,number>;directories?:number;books:number;indexed?:number;pages?:number;opened:number;errors:string[]|null}
@@ -171,13 +173,20 @@ export function taskTitle(task: Pick<ScanJob, 'kind' | 'libraryId' | 'libraryNam
  return name + ' · ' + (task.kind && labels[task.kind] || '增量扫描')
 }
 
-export function taskProgress(progress: NonNullable<ScanJob['progress']>) {
+export function processingPages(progress: ScanJob['progress']) {
+ return progress?.phase === 'waitingPages' || progress?.phase === 'imageIndex'
+}
+
+export function taskProgress(progress: NonNullable<ScanJob['progress']>, scoped=false) {
  if (progress.phase === 'waitingScan') return '等待检查目录'
  if (progress.phase === 'waitingPages') return '等待处理正文页'
  if (progress.phase === 'imageIndex') return '以图搜漫 · ' + progress.processed + '/' + progress.total + ' 卷 · 已读 ' + (progress.pages ?? 0) + ' 页'
- const phase = progress.phase === 'directories' ? '检查目录' : progress.phase === 'archives'
-  ? '归档 ' + progress.processed + '/' + progress.total : '更新书目'
- return progress.libraryName ? progress.libraryName + ' · ' + phase : phase
+ const prefix = !scoped && progress.libraryName ? progress.libraryName + ' · ' : ''
+ if (progress.discovered || progress.published) {
+  return prefix + '已发现 ' + (progress.discovered ?? 0) + ' 本 · 已处理 ' + progress.processed + ' 本 · 已上架 ' + (progress.published ?? 0) + ' 本'
+ }
+ if (progress.phase === 'archives') return prefix + '归档 ' + progress.processed + (progress.total ? '/' + progress.total : '')
+ return prefix + (progress.phase === 'directories' ? '检查目录' : '更新书目')
 }
 
 export async function taskHistory({before, signal}: {
@@ -189,9 +198,32 @@ export async function taskHistory({before, signal}: {
  return {items,total:Number(response.headers.get('X-Total-Count') ?? items.length)}
 }
 
-type TaskStatus = Pick<ScanJob,'id'|'state'|'progress'|'kind'> & {
+export type TaskStatus = Pick<ScanJob,'id'|'state'|'progress'|'kind'> & {
  running?:Record<number,ScanJob['progress'] | null>; scanRunning?:boolean
  books:number; opened:number; unindexed:number; activeLibraries?:Record<string,boolean>
+}
+
+// Remember only the job number, never the server directory. Reloading or
+// switching shelf modes must follow this library even if another job starts.
+const addedScans = new Map<string,number>()
+const scanKey = (library:string) => 'hamango.scan.' + user.value?.id + '.' + library
+export function trackLibraryScan(library:string, id?:number) {
+ const key = scanKey(library)
+ if (id && Number.isSafeInteger(id) && id>0) {
+  addedScans.set(key,id)
+  try { sessionStorage.setItem(key,String(id)) } catch { /* Tab memory only. */ }
+ } else {
+  addedScans.delete(key)
+  try { sessionStorage.removeItem(key) } catch { /* Tab memory only. */ }
+ }
+}
+export function libraryScanID(library:string) {
+ const key = scanKey(library)
+ let id = addedScans.get(key)
+ if (id === undefined) {
+  try { id = Number(sessionStorage.getItem(key)) } catch { return }
+ }
+ if (Number.isSafeInteger(id) && id>0) return id
 }
 
 export async function taskStatus({id, signal, retryTransient = false}: {
@@ -236,6 +268,9 @@ export async function checkCatalogVersion(signal?: AbortSignal) {
 }
 
 async function refreshCatalogVersion(signal?: AbortSignal) {
+ // Both manual scans and idle checks can drive a queued library's status.
+ catalogCheck.value++
+ const adding = shelfScanning.value
  const owner = user.value
  const next = await readCatalogVersion(signal)
  if (signal?.aborted || owner !== user.value) return
@@ -249,7 +284,8 @@ async function refreshCatalogVersion(signal?: AbortSignal) {
  }
  if (!await load(signal) || signal?.aborted || owner !== user.value) return
  catalog = next
- coverScanRevision.value++
+ // Fresh batches append independent IDs. Keep the already visible covers.
+ if (!adding) coverScanRevision.value++
  completedScan.value++
  return true
 }
@@ -262,6 +298,7 @@ export async function initializeCatalogVersion() {
 
 watch(user, () => {
  scanning.value = false
+ addedScans.clear()
  catalog = undefined
 }, {flush:'sync'})
 
@@ -291,13 +328,16 @@ export async function scan(retryFailed = false, libraryId?: string, kind?: Maint
   if(!Number.isSafeInteger(job.id) || job.id<1)throw Error()
   if (owner !== user.value) return
   jobID=job.id
+  if (libraryId && !directory) trackLibraryScan(libraryId)
   message.value='正在扫描书库，可在后台任务中查看结果'
   while (owner === user.value) {
    const task=await taskStatus({id:jobID,retryTransient:true})
    if (owner !== user.value) return
    if(!task || task.id!==jobID)throw Error()
-   const pages = task.progress?.phase==='imageIndex' || task.progress?.phase==='waitingPages'
+   const pages = processingPages(task.progress)
    if(task.state!=='running' || pages){
+    // The scan slot may have just passed to the new library on screen.
+    catalogCheck.value++
     if (pages || task.opened > task.unindexed) coverScanRevision.value++
     await initializeCatalogVersion()
     if (owner !== user.value) return

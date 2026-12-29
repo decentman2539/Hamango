@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import {Check, ChevronUp} from '@lucide/vue'
 
-defineProps<{label:string; busy:boolean; saved:boolean; invalid?:boolean}>()
+defineProps<{label:string; busy:boolean; saved:boolean; invalid?:boolean; action?:string; pending?:string}>()
 defineEmits<{dismiss: []; save: []}>()
 </script>
 
@@ -20,7 +20,7 @@ defineEmits<{dismiss: []; save: []}>()
         <slot name="secondary"/>
         <button class="primary" type="submit" :disabled="invalid" :aria-disabled="busy || saved">
           <Check v-if="saved" :size="15" aria-hidden="true"/>
-          <span aria-live="polite">{{busy ? '保存中…' : saved ? '已保存' : '保存'}}</span>
+          <span aria-live="polite">{{busy ? pending || '保存中…' : saved ? '已保存' : action || '保存'}}</span>
         </button>
       </footer>
     </form>

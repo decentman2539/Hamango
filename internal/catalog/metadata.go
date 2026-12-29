@@ -242,12 +242,13 @@ func (lib *Library) refreshIndexedBooks(id string, analyze bool) (scan.Report, e
 		if err == nil {
 			report.Opened++
 			report.OpenReasons[reason]++
-			var result archive.Analysis
-			result, err = archive.Analyze(book.Path)
-			var ids archiveIDs
-			if err == nil && analyze {
-				ids, err = digester.identify(context.Background(), book.Path, before.Size())
+			var digest *archiveDigester
+			if analyze {
+				digest = &digester
 			}
+			var result archive.Analysis
+			var ids archiveIDs
+			result, ids, _, err = lib.analyzeArchive(book.Path, before.Size(), digest)
 			if err == nil && !analyze {
 				err = result.MetadataError
 			}

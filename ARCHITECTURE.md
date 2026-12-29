@@ -18,11 +18,11 @@ GitHub 主线由 `.github/workflows/docker.yml` 构建并验证两种架构。�
 
 catalog 在书架事务内用触发器更新 `shelf_totals`，首次创建时用 `shelf_by_kind` 回填。仅限定可读书库的卷册分页直接汇总各库本数，附加筛选仍共用列表条件计数。扫描和 Komga 导入用 `bookIndexWriter` 分批更新卷册，在提交前写入最后一批。
 
-catalog 在创建书库时分配 8 位字母数字 ID。添加书库时在扫描锁内排除已有 ID，发生碰撞就重新生成。library_roots.id 是唯一的书库标识，使用 TEXT 主键和 WITHOUT ROWID。所有关联字段、合集成员、接口与浏览器路由共用这个值。is_primary 表示启动目录绑定的主库，access 按该标记计算默认权限，显式授权或拒绝优先。httpapi 的 readableSources 和 libraryScope 限定可读范围。Vue 用 library.ts 生成地址并校验可读书库。登录状态、可读书库和版本可由 `/api/session?catalog=1` 一次取得。旧库离线转换使用 `scripts/migrate_library_ids.py`。
+catalog 在独立的书库配置锁内检查名称和目录重叠，分配 8 位字母数字 ID，发生碰撞就重新生成。新库登记无需等候扫描锁。library_roots.id 是唯一的书库标识，使用 TEXT 主键和 WITHOUT ROWID。所有关联字段、合集成员、接口与浏览器路由共用这个值。is_primary 表示启动目录绑定的主库，access 按该标记计算默认权限，显式授权或拒绝优先。httpapi 的 readableSources 和 libraryScope 限定可读范围。Vue 用 library.ts 生成地址并校验可读书库。登录状态、可读书库和版本可由 `/api/session?catalog=1` 一次取得。旧库离线转换使用 `scripts/migrate_library_ids.py`。
 
 本地阅读使用 Go、SQLite、从 SQLite 分析记录和扫描结果恢复的内存书目，以及 Vue 3、TypeScript 和 Vite 构建的前端。access 管理账号、角色和登录会话，reader 按用户和书籍保存页码。管理员维护书库目录和读者授权。access 按会话取得书库范围，HTTP 在书目、历史、页面和下载入口检查范围。目录和授权保存在 SQLite。scan 发现文件，catalog 按扫描到的文件版本判断是否需要重新分析，Linux 还核对设备、inode 和状态变更时间，HTTP 读取最新快照。按业务能力组织 Go 包，先从一个包内的函数和文件开始。
 
-扫描发布的书目版本由 catalog 维护，HTTP 将版本提供给已登录用户。Vue 在书架和搜索中检查版本并复用现有刷新流程。
+扫描发布的书目版本由 catalog 维护，HTTP 将版本提供给已登录用户。Vue 在书架和搜索中检查版本并复用现有刷新流程。Libraries 在工具栏内添加新库，library.ts 按账号和书库在当前标签页记录首次任务号。Shelf 和 SeriesBrowser 共用 ShelfScanStatus，借用 App 的版本检查节奏按编号更新进度，任务页和看板共用 taskProgress。
 
 Komga 的只读导出由 `scripts/export_komga.py` 处理。`cmd/import-komga` 调用 `catalog.ImportKomga`，通过在线卷册的库名、相对路径和字节数确认身份。catalog 在启动时按稳定 ID 恢复 source_metadata。资料优先级依次为手工设置、导入值、归档值。book_tags 存储可筛选的标签，tag_aliases 提供中英文双向查询。转译、筛选和计数均在 catalog，HTTP 限定可见库，ShelfFilters 和 BookTags 沿用书架 URL。
 
@@ -36,7 +36,9 @@ catalog.FileChanges 合并启动、添加书库、扫描发布和管理员请求
 
 ZIP/CBZ 的原图、尺寸、在线封面、预览和 Mihon 页列表共用 archive.OpenForReading。Linux 下按 archive.FileVersion 复用只读目录和已确认的原页显示尺寸。连续阅读长 ZIP 时，Reader 按正文页序分批请求原页尺寸，Webtoon 补齐尺寸时保持阅读位置。局部查询和条漫识别共用 SamplePageSizes。仅发布成功的批次，后续窗口和全卷请求只补缺页。 内页预览和预热通过 archive.WithReadingVersion 传入本次请求刚核对的路径与版本，有读者持有同版本文件时可直接借用。最后一个读者关闭文件，空闲索引按最近使用顺序淘汰。后台补封面走 archive.Open，不占阅读缓存。nativeimages 使用 zlib 流式解压 Deflate 条目，archive/zip 继续负责条目边界、长度与 CRC。
 
-scan 分批读取文件属性，事件批次只复核公共父目录和命中的子树。catalog 以各库的路径顺序对照上次书目，在同一事务中处理新增、变化和删除；首次分批发布前检查身份历史。archive.Analyze 与阅读共用 ZIP 条目筛选，扫描只计页数、取资料。catalog.archiveDigester 顺序计算整卷 SHA-256 时由 archive.KOReaderSamples 提取文档标识。
+scan 分批读取文件属性，事件批次只复核公共父目录和命中的子树。catalog 以各库的路径顺序对照上次书目，在同一事务中处理新增、变化和删除。无卷册身份历史的单库扫描任务通过 Walker.WalkBatches 交给 scan_analysis.go，首本及后续批次用 recordDiscoveries、publishDelta 提交并发布。重启走正常身份核对。cmd 在启动扫描前订阅 FileChanges，空库可以随首批预热，已有书目先等启动核对。
+
+archive.Analyze 与阅读共用 ZIP 条目筛选，扫描只计页数、取资料。catalog.analyzeArchive 统一扫描和手工分析。需计算摘要且不超过 512 KiB 的 CBZ/ZIP 复用同一缓冲，SHA-256 与 KOReaderSamples 一次读取得出。新库首次上架时把不小于 1 MiB 的卷册留给 RunDigests，合并唤醒，后台按书目缺失项补录并复核文件版本。
 
 | 位置 | 负责的规则与数据 | 谁来调用 |
 | --- | --- | --- |
@@ -62,6 +64,8 @@ scan 分批读取文件属性，事件批次只复核公共父目录和命中的
 | `internal/archive/` | 文件版本、阅读目录与尺寸缓存，分析 ZIP、CBZ、RAR、CBR、PDF 和含图像或正文章节的 EPUB，确定页序和页面方向、计算 KOReader 文档标识、读取原图或渲染 PDF 页面 | scan、catalog、HTTP 和阅读流程共用文件版本规则，扫描分析与阅读共用归档读取行为。zip_diagnostics.go 对无页 ZIP 有界核对本地文件头和视频条目；ZIP 目录格式错误时检查 RAR 签名，确认后分析、预热和阅读复用同一 RAR 入口 |
 | `internal/httpapi/koreader.go` | KOReader 同步协议、重复上报保护 | keyUser 和 catalog.DocumentBook 鉴权定位后调用 reader.Progress。按账号、设备密钥 ID、卷册在进程内保留至多 1024 个上报或拉取位置。同一设备重发旧位置时返回当前记录，不更新阅读时间。 |
 | `internal/reader/` | 页面与封面交付、缩略图缓存失效、按用户和书籍保存进度、按用户保存阅读设置 | 阅读接口调用，书籍身份取自 catalog，页面取自 archive |
+| `internal/reader/background_read.go` | 归档后台读取共用 renderQueue，复用 background 上限，不按挂载路径分组。目录属性、解码和数据库各自保留原限制 | cmd 将 Covers.AcquireBackgroundRead 注入 catalog。图片任务在开卷、打开成员和读流时申请，读完即还。HTTP 原页和尺寸请求、前台渲染使后续后台读取收至一路，不抢占在途读取。 |
+| `internal/archive/rar.go`、`internal/reader/index_solid.go`、`internal/catalog/image_features.go` | 固实 RAR 的顺读、字典预算及索引页序 | IndexWindow 独占 SolidReader，页间可回收字典。catalog 按物理顺序处理正文和补图，按阅读顺序写指纹和索引，部分修复沿用成功记录。 |
 | `internal/archive/jpeg_orientation.go`、`jpeg_profile.go`、`color_profile.go`、`color_native.go` | 解析 JPEG 方向和分段、PNG 头、静态 WebP 的 ICC、常见 SDR 颜色参数；配置上限 256 KiB | reader 的 decodeImage、cardImage、convertPNG 复用 ColorProfile。输出颜色空间匹配时写回 ICC；原生构建用 Little CMS 2 在逐行解码 CMYK 时或缩放后合成透明度前转换，灰度 PNG 可保留灰度 ICC。PNG 头同时判断是否允许省流。 |
 | `internal/archive/avif_boxes.go`、`avif_native.go`、`images_portable.go` | AVIF 尺寸、像素和主图颜色属性 | DecodeOptions.DecodeAVIF 由 reader 在缩图和转 PNG 时调用。原生构建复用 libavif 主图元数据；普通构建从有界头部读取常用短编号关联。AVIF 属性定位与空 pixi 兼容共用分层解析。 |
 | `internal/reader/image_cache.go`、`cache_migrate.go` | 图片库生命周期、旧图迁移、统计、清理和回收 | cmd 创建 Covers。管理操作按主库 volume_identity 限定卷册。书库和离线卷册删除沿用原清理入口 |
@@ -104,7 +108,7 @@ scan 分批读取文件属性，事件批次只复核公共父目录和命中的
 | `internal/catalog/work_variants.go`、`work_chapters.go`、`work_volumes.go` | 按署名和有旁证的分支、角色、遮字、连续卷号、章节格式和合订出处生成关联。chapterBranch 识别短名分篇；work_volumes 识别副题前后的罗马卷号、特装附册、英文分期与话数。recommendation_index 解析章节与排序，推荐快照保存匹配依赖，变动后由后台重新计算 | localTitleEvidence 汇总标题证据；work_match 复用按库见证，在开头比对时核对简称合订本和异写标题。work_series 为列表、详情和收藏选出可见主名。 |
 | `internal/catalog/work_title.go` | 在推荐快照中保存主标题边界，按署名、独立书名与明确的分卷或合订标记生成关联。 | recommendation_index 在书目变化时更新特征。recommendation_title 复用长标题匹配计算相关度。work_match 按书库保存直接证据，work_series 按权限选主标题，版本由 work_editions 核对 |
 | `internal/catalog/work_match.go`、`collection_filter.go` | 推荐索引发布后由单个后台任务查各个标题和署名，复用首页起和合订本末卷附近的五页亮度指纹。按书库保存可验证的同作品关联。workCache 由 RunWorkMatching 独占，保留上次完整匹配的指纹、无署名候选和版本关系。可读版本的标签取并集，先筛选后分页 | cmd/hamango 将 reader.Covers.IndexPreviews 接到 Tags.RunWorkMatching。发布书目和入队时为启用搜图的卷登记正文处理。后台采样、封面预热和摘要补录通过 Library.AcquireBackgroundBook 等待该卷输出，等待不占解码名额，前台独立。catalog 在窗口前后核对文件版本，reader 按窗口复用打开的归档，逐页释放计算资源。采样优先使用整卷指纹，不可用时按需取页。压缩包摘要仍从文件原始字节计算。相同文件先用扫描摘要建立直接证据，再按权限选代表。后台和 HTTP 共用 reader.PageValidator。开头、内页和版本由 readWindows 统一调度，采样后批量写入 work_prints。work_series 和 recommendations 按当前权限调用 family，手动合集与目录合集共用标签规则。 |
-| `internal/catalog/libraries.go`、`web/src/Libraries.vue` | 书库增改、自动合集和以图搜漫开关。library_roots 持久化设置，Library 在书目锁内发布排除范围，资格变更唤醒 RunIndexes | 管理员通过 POST /api/libraries 和 PATCH /api/libraries/{id} 设置 autoCollections 和 imageSearch。首次升级移除预览版 image_search 列，忽略全局标记；新列 image_search_opt_in 默认关闭，之后保留手动选择。推荐快照仅为参与者生成作品键，workCandidates 从有键的书构建署名、摘要和页面证据。 |
+| `internal/catalog/libraries.go`、`web/src/Libraries.vue` | 书库增改、自动合集和以图搜漫开关。library_roots 持久化设置，Library 在书目锁内发布排除范围，资格变更唤醒 RunIndexes | 管理员通过 POST /api/libraries 和 PATCH /api/libraries/{id} 设置 autoCollections 和 imageSearch。创建时 RegisterLibrary 通过 scan.Jobs.QueueFullWith 在同一事务登记库和首轮全量任务，发布配置后返回 201 和 X-Scan-Job-Id。后台复用按库扫描及正文阶段。首次升级移除预览版 image_search 列，忽略全局标记；新列 image_search_opt_in 默认关闭，之后保留手动选择。推荐快照仅为参与者生成作品键，workCandidates 从有键的书构建署名、摘要和页面证据。 |
 | `internal/catalog/readlists.go`、`readlist_members.go`、`internal/httpapi/readlists.go` | 有序书单、归属、公开范围、成员与续读 | 仅 readlists 表带 owner_id 和 public。旧共享书单归首位管理员，保留原公开状态。HTTP 按登录账号调用 ForUser，写入同时校验归属与 revision。书架、搜索、OPDS 和 Mihon 复用可见书单和书库权限，CBL 仅匹配可读卷册。access.DeleteReader 在账号事务内回调 catalog.RemoveReaderLists。 |
 | `web/src/ReadLists.vue`、`ReadListDialog.vue`、`ReadListImport.vue`、`readlists.ts` | 书单目录、创建、设置、成员排序、按书单顺序阅读与 CBL 交换 | Detail 和 SelectionActions 共用加入书单弹窗。ReadLists 用 CollectionEditor 分页选书，excludeList 在查询时排除现有成员。创建与导入走 saveReadList，批量添加走 appendRequest。 |
 | `internal/catalog/work_series.go`、`manual_series.go`、`collections.go` | 自动合集随推荐索引更新。work_series 通过 lockWorks 校对书目版本并锁定已发布的推荐索引，按参与遍历的书库权限复用最多四份列表快照，书目和匹配结果发布时由 invalidateWorkLists 统一失效并递增 workVersion。会话与书目版本接口携带该值，前端只刷新自动合集、对应搜索行和推荐。手动合集复用有序书单的 SQLite 存储与版本检查。目录合集引用书库及目录系列 | HTTP 的 work-series、manual-series、collections 分别提供可见成员。Collections 和 Search 调用列表，CollectionEditor 分页选书或选目录。手动修改提交后更新推荐反查。 |

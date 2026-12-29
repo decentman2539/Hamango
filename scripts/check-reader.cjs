@@ -321,6 +321,98 @@ async function scanAll(page) {
   await page.getByRole('menuitem',{name:'确认扫描',exact:true}).click()
 }
 
+async function createdLibrary(response) {
+  assert.equal(response.status(), 201)
+  const source = await response.json()
+  assert.match(source.id, /^[0-9A-HJKMNP-TV-Z]{8}$/)
+  const jobId = Number(response.headers()['x-scan-job-id'])
+  assert(Number.isSafeInteger(jobId) && jobId > 0, '添加书库应返回首次扫描编号')
+  return {source, jobId}
+}
+
+async function addLibraryFromForm(page, base) {
+  const [added] = await Promise.all([
+    page.waitForResponse(r => r.url() === base + '/api/libraries' && r.request().method() === 'POST'),
+    page.getByRole('button', {name:'添加并扫描'}).click(),
+  ])
+  const created = await createdLibrary(added)
+  await page.waitForURL(base + '/#/library/' + created.source.id)
+  return created
+}
+
+async function waitForScan(page, jobId) {
+  const finished = await page.waitForFunction(async id => {
+    const response = await fetch('/api/tasks/status?jobId=' + id)
+    if (response.status !== 200) throw Error('无法读取扫描进度：' + response.status)
+    const {state} = await response.json()
+    return state !== 'running' && state
+  }, jobId, {polling:100, timeout:10000})
+  assert.equal(await finished.jsonValue(), 'done', '扫描任务 ' + jobId + ' 未正常完成')
+}
+
+async function verifyFirstImport(page, base, temp) {
+  // Pause real archive analysis on either side of the CBZ batch. The HTTP
+  // response and the first readable card must not depend on scan completion.
+  const directory = path.join(temp, 'first-import')
+  fs.mkdirSync(directory)
+  const gates = ['0.pdf', '2.pdf'].map(name => {
+    const pdf = path.join(directory, name)
+    fs.copyFileSync(path.join(temp, '.local/library/Colors.pdf'), pdf)
+    fs.writeFileSync(pdf + '.hold', '')
+    return pdf + '.hold'
+  })
+  const batch = 512
+  for (let i = 0; i < batch; i++) {
+    fs.copyFileSync(path.join(temp, '.local/library/Fern Valley.cbz'), path.join(directory, (1000+i)+'.cbz'))
+  }
+  page.setDefaultTimeout(6000)
+  await page.goto(base + '/#/manage/libraries')
+  await page.locator('main').getByRole('button', {name:'添加书库'}).click()
+  await page.getByRole('region', {name:'添加书库', exact:true}).waitFor()
+  assert.equal(await page.getByRole('dialog').count(), 0)
+  await page.getByLabel('书库名称', {exact:true}).fill('首次导入')
+  await page.getByLabel('服务器上的绝对目录').fill(directory)
+  try {
+    const {source, jobId} = await addLibraryFromForm(page, base)
+    assert.equal(source.name, '首次导入')
+    const progress = page.getByRole('link', {name:'查看扫描进度', exact:true})
+    await progress.waitFor()
+    async function checkTask(state) {
+      const response = await page.request.get(base + '/api/tasks')
+      assert(response.ok())
+      const tasks = (await response.json()).filter(task => task.libraryId === source.id)
+      assert.equal(tasks.length, 1, '添加书库只能安排一次扫描')
+      assert.equal(tasks[0].id, jobId)
+      assert.equal(tasks[0].kind, 'full')
+      assert.equal(tasks[0].state, state)
+      return tasks[0]
+    }
+    await checkTask('running')
+    const cards = page.locator('.shelf-ready .card')
+    await page.locator('.shelf-ready').waitFor({state:'attached'})
+    assert.equal(await cards.count(), 0)
+    fs.unlinkSync(gates[0])
+    await cards.first().waitFor()
+    // Keep the original shelf mounted while opening its first book in another tab.
+    const href = await cards.first().evaluate(link => link.href)
+    const reader = await page.context().browser().newPage({storageState:await page.context().storageState()})
+    try {
+      reader.setDefaultTimeout(6000)
+      await reader.goto(href)
+      await reader.getByRole('link', {name:'阅读', exact:true}).click()
+      await reader.getByAltText('第 1 页', {exact:true}).evaluate(image => image.decode())
+      await checkTask('running')
+    } finally { await reader.close() }
+    fs.unlinkSync(gates[1])
+    await page.getByText('散本 ' + (batch + gates.length) + ' 本', {exact:true}).waitFor()
+    await progress.waitFor({state:'hidden'})
+    const finished = await checkTask('done')
+    assert.equal(finished.report.opened, batch + gates.length)
+  } finally {
+    for (const gate of gates) fs.rmSync(gate, {force:true})
+  }
+}
+
 async function startDelayedScan(page) {
   await page.evaluate(() => {
     const fetch = window.fetch.bind(window)
@@ -1467,7 +1559,7 @@ updated.replace(volume)
   await page.getByRole('alert').filter({hasText:'无法添加书库'}).waitFor({timeout:2000})
   assert.equal(await page.getByLabel('书库名称', {exact:true}).inputValue(), '第二书库')
   assert.equal(await page.getByLabel('服务器上的绝对目录').inputValue(), directory)
-  await page.getByRole('button', {name:'添加并扫描'}).click()
+  const {source:secondLibrary} = await addLibraryFromForm(page, base)
   await page.getByRole('heading', {name:'第二书库', exact:true}).waitFor()
   await page.getByRole('link', {name:'按卷册浏览'}).click()
   const card = page.locator('.volume-card .card')
@@ -1538,8 +1630,6 @@ updated.replace(volume)
   await readerLinks.first().waitFor()
   assert.equal(await readerLinks.count(), 1)
   const {user} = await (await reader.request.get(base + '/api/session')).json()
-  const sources = await (await page.request.get(base + '/api/libraries')).json()
-  const secondLibrary = sources.find(source => source.name === '第二书库')
   const primaryKey = primary.libraryId
   await verifyOPDSCollectionPages(page, reader, base, temp, primary, primaryKey, secondLibrary)
   const grant = await page.request.patch(base + '/api/readers/' + user.id + '/libraries', {data:{[secondLibrary.id]:true}})
@@ -2398,6 +2488,14 @@ with ZipFile(".local/library/Chapter Study.epub", "a") as book:
     book.comment = bytes(8192)
 `], {cwd:temp})
     const env = preparePdf(temp)
+    const firstImport = process.argv.includes('--library-first-import')
+    if (firstImport) {
+      env.HAMANGO_PDFINFO = execFileSync('which', ['pdfinfo'], {encoding:'utf8'}).trim()
+      fs.writeFileSync(path.join(temp, 'bin/pdfinfo'), `#!/bin/sh
+while [ -f "$3.hold" ]; do sleep 0.02; done
+exec "$HAMANGO_PDFINFO" "$@"
+`, {mode:0o755})
+    }
     if (!process.env.HAMANGO_CHECK_SERVER) execFileSync('go', ['build', '-o', executable, './cmd/hamango'], {cwd: root})
     const probe = net.createServer()
     probe.listen(0, '127.0.0.1')
@@ -4989,6 +5087,7 @@ with sqlite3.connect(sys.argv[1]) as db:
       execFileSync(process.execPath, [...args, '--all-read'], options)
       return
     }
+    if (firstImport) return await verifyFirstImport(admin, base, temp)
     if (process.argv.includes('--scan-checkpoint-refresh')) {
       await admin.locator('.shelf-ready .volume-card .card').first().waitFor()
       const title = '分批入库样书'
@@ -5012,7 +5111,7 @@ with sqlite3.connect(sys.argv[1]) as db:
     if (process.argv.includes('--empty-shelf-scan')) {
       await admin.locator('.volume-card .card').first().waitFor()
       await admin.route(/\/api\/books\?/, route => route.fulfill({json:{items:[], total:0}}))
-      await admin.route('**/api/tasks/status', route => route.fulfill({json:{state:'running', id:1}}))
+      await admin.route('**/api/tasks/status', route => route.fulfill({json:{state:'running', id:1, scanRunning:true}}))
       await admin.route('**/api/tasks/status', route => route.fulfill({status:503}), {times:1})
       await admin.reload()
       await admin.getByRole('link', {name:'查看扫描进度', exact:true}).waitFor({timeout:4000})
@@ -5083,12 +5182,9 @@ with sqlite3.connect(sys.argv[1]) as db:
       const createImage = admin.getByRole('switch',{name:'以图搜漫',exact:true})
       assert(!(await createImage.isChecked()))
       await createImage.click()
-      const added = admin.waitForResponse(r => r.url() === librariesURL && r.request().method() === 'POST')
-      await admin.getByRole('button', {name:'添加并扫描'}).click()
-      const gallery = await (await added).json()
+      const {source:gallery} = await addLibraryFromForm(admin, base)
       assert.equal(gallery.autoCollections, false)
       assert.equal(gallery.imageSearch, true)
-      await admin.waitForURL(base + '/#/library/' + gallery.id)
       await admin.locator('main .card').first().waitFor()
       assert.equal((await (await admin.request.get(base+'/api/work-series')).json()).total, 0)
       await admin.goto(base + '/#/manage/libraries')
@@ -5411,8 +5507,9 @@ with sqlite3.connect(sys.argv[1]) as db:
       const endpoint = base+'/api/libraries'
       async function add() {
         const response = await admin.request.post(endpoint, {data:{name:'可移除书库',path:directory}})
-        assert(response.ok(), await response.text())
-        return response.json()
+        const {source, jobId} = await createdLibrary(response)
+        await waitForScan(admin, jobId)
+        return source
       }
       const source = await add()
       const credentials = {email:'remove-check@example.test',password:'reader-check'}
@@ -7532,8 +7629,8 @@ with ZipFile(sys.argv[1]) as series:
       const restricted = path.join(temp, 'restricted-scan-library')
       fs.mkdirSync(restricted)
       const created = await admin.request.post(base + '/api/libraries', {data:{name:'受限书库', path:restricted}})
-      assert(created.ok())
-      const {id:libraryID} = await created.json()
+      const {source:{id:libraryID}, jobId} = await createdLibrary(created)
+      await waitForScan(admin, jobId)
       const {user: readerUser} = await (await reader.request.get(base + '/api/session')).json()
       assert((await admin.request.patch(base + `/api/readers/${readerUser.id}/libraries`, {data:{[libraryID]:false}})).ok())
       const view = checkExternalSeries ? 'browse-series' : checkExternalDashboard ? '' : checkExternalSearch ? 'search' : 'library'
@@ -7548,10 +7645,7 @@ with ZipFile(sys.argv[1]) as series:
         const response = await admin.request.post(base + '/api/library/scan')
         assert(response.ok())
         const {id} = await response.json()
-        await admin.waitForFunction(async id => {
-          const tasks = await (await fetch('/api/tasks')).json()
-          return tasks.some(task => task.id === id && task.state === 'done')
-        }, id)
+        await waitForScan(admin, id)
         return id
       }
       assert.equal((await fetch(base + '/api/library/version')).status, 401)
@@ -8413,8 +8507,9 @@ with ZipFile(sys.argv[1]) as series:
       await admin.locator('main').getByRole('button', {name:'添加书库'}).click()
       await admin.getByLabel('书库名称', {exact:true}).fill('扫描范围验收')
       await admin.getByLabel('服务器上的绝对目录').fill(secondary)
-      await admin.getByRole('button', {name:'添加并扫描'}).click()
+      const {jobId} = await addLibraryFromForm(admin, base)
       await admin.getByRole('heading', {name:'扫描范围验收', exact:true}).waitFor()
+      await waitForScan(admin, jobId)
       const titles = async () => (await fixtureBooks(admin, base)).map(book => book.title)
       if (checkOfflineScanScope) {
         const heldPrimary = path.join(temp, 'held-primary')
@@ -8699,8 +8794,8 @@ with sqlite3.connect(sys.argv[1]) as db:
         fs.mkdirSync(seriesDirectory, {recursive:true})
         fs.copyFileSync(path.join(library, other.source), path.join(seriesDirectory, '01.cbz'))
         const created = await admin.request.post(base + '/api/libraries', {data:{name:'目标书库', path:directory}})
-        assert(created.ok())
-        const target = await created.json()
+        const {source:target, jobId} = await createdLibrary(created)
+        await waitForScan(admin, jobId)
         const {user} = await (await reader.request.get(base + '/api/session')).json()
         const permission = base + '/api/readers/' + user.id + '/libraries'
         assert((await admin.request.patch(permission, {data:{[target.id]:false}})).ok())

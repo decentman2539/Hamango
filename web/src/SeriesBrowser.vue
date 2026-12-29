@@ -7,7 +7,7 @@ import ShelfSort from './ShelfSort.vue'
 import {Layers} from '@lucide/vue'
 import ShelfMode from './ShelfMode.vue'
 import ShelfScan from './ShelfScan.vue'
-import EmptyShelfStatus from './EmptyShelfStatus.vue'
+import ShelfScanStatus from './ShelfScanStatus.vue'
 import ShelfFilters from './ShelfFilters.vue'
 import {appendShelfFilters, shelfFilters} from './shelfFilters'
 import GridCapacity from './GridCapacity.vue'
@@ -153,10 +153,10 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
   </div>
   <GridCapacity v-model="pageSize" :page="page" :ready="!loading && filtersReady" :paused="!!selected.length || saving" :sort="sort"/>
   <SelectionActions :key="requestQuery" v-model="selected" v-model:saving="saving" :books="volumes" :series="folders" @changed="retry++" @removed="completedScan++"/>
+  <ShelfScanStatus :library="library" :empty="!loading && !error && !total" :filtered="!!query || !!filterParams || page !== 1" fallback="没有找到系列"/>
   <p v-if="error" role="alert">{{error.message}} <button v-if="!(error instanceof ShelfFilterError)" @click="retrySeries">重试</button></p>
   <LoadingIndicator v-else-if="loading && !keepVisibleDuringRefresh" label="正在加载书架"/>
   <template v-else>
-    <EmptyShelfStatus v-if="!total" :active="!!user?.admin && !library && !query && !filterParams && page === 1" fallback="没有找到系列"/>
     <div ref="seriesGrid" class="grid" :class="{'shelf-ready': filtersReady && !loading}">
     <div class="selectable-card" v-for="s in items" :key="key(s)">
       <label class="cover-select"><input type="checkbox" v-model="selected" :value="key(s)"

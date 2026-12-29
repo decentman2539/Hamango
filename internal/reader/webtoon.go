@@ -51,11 +51,11 @@ func isStrip(sizes []archive.PageSize) bool {
 
 // InspectStrip is advisory. A failed probe must not block ordinary reading.
 func InspectStrip(ctx context.Context, path string, total int, pages []int) bool {
-	strip, _ := inspectStrip(ctx, path, total, pages, foreground, nil)
+	strip, _ := inspectStrip(ctx, path, total, pages, nil, nil)
 	return strip
 }
 
-func inspectStrip(ctx context.Context, path string, total int, pages []int, priority renderPriority, window *IndexWindow) (bool, []archive.PageSize) {
+func inspectStrip(ctx context.Context, path string, total int, pages []int, background *renderBudget, window *IndexWindow) (bool, []archive.PageSize) {
 	start := time.Now()
 	pages = pages[:min(len(pages), StripSample)]
 	if len(pages) > stripOpening+stripBody {
@@ -63,10 +63,18 @@ func inspectStrip(ctx context.Context, path string, total int, pages []int, prio
 	}
 	var sizes []archive.PageSize
 	var err error
-	if window != nil && window.volume != nil {
-		sizes, err = window.volume.SamplePageSizes(ctx, path, total, pages)
-	} else {
-		sizes, err = archive.SamplePageSizes(ctx, path, total, pages, priority == backfill)
+	if background != nil {
+		err = background.acquireRead(ctx, backfill)
+	}
+	if err == nil {
+		if window != nil && window.volume != nil {
+			sizes, err = window.volume.SamplePageSizes(ctx, path, total, pages)
+		} else {
+			sizes, err = archive.SamplePageSizes(ctx, path, total, pages, background != nil)
+		}
+		if background != nil {
+			background.releaseRead()
+		}
 	}
 	strip := isStrip(sizes)
 	obs.Measure(ctx, "reader.strip", start, err, slog.Int("items", len(pages)), slog.Bool("strip", strip))
@@ -87,7 +95,11 @@ func (c *Covers) stripCover(ctx context.Context, k coverKey, path string, total 
 	if len(pages) < 2 {
 		return nil
 	}
-	strip, sizes := inspectStrip(ctx, path, total, pages, priority, window)
+	var background *renderBudget
+	if priority == backfill {
+		background = c.budget
+	}
+	strip, sizes := inspectStrip(ctx, path, total, pages, background, window)
 	if !strip {
 		return nil
 	}

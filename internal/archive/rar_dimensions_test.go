@@ -113,6 +113,14 @@ func TestSolidRARPageSizes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer v.Close()
+	reader := v.SolidReader()
+	defer reader.Close()
+	if order := reader.PageOrder([]int{1, 2, 3, 5, 7}); !slices.Equal(order, []int{4, 1, 2, 3, 0}) {
+		t.Fatalf("duplicate names interleaved with sidecars: %v", order)
+	}
+	if _, err := reader.Open(ctx, 1); !errors.Is(err, context.Canceled) {
+		t.Fatal("canceled open", err)
+	}
 	ctx, cancel = context.WithCancel(context.Background())
 	defer cancel()
 	var visited []int
@@ -133,6 +141,22 @@ func TestSolidRARPageSizesBrokenStream(t *testing.T) {
 		{name: "4.jpg", data: rarSizeJPEG(t, 40)},
 	})
 	want := []PageSize{{10, 30}, {}, {20, 30}, {}}
+	v, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	seq := v.SolidReader()
+	defer seq.Close()
+	stream, err := seq.Open(context.Background(), 3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := io.ReadAll(stream)
+	stream.Close()
+	if err != nil || !bytes.Equal(data, rarSizeJPEG(t, 20)) {
+		t.Fatal("independent page after broken solid chain", err)
+	}
 	got, err := PageSizes(context.Background(), path, len(want))
 	if err != nil || !slices.Equal(got, want) {
 		t.Fatalf("sizes %v, want %v: %v", got, want, err)
@@ -153,5 +177,94 @@ func BenchmarkSolidRARPageSizes(b *testing.B) {
 		if err != nil || sizes[0] != (PageSize{40, 30}) || sizes[len(entries)-1] != sizes[0] {
 			b.Fatalf("sizes %v: %v", sizes, err)
 		}
+	}
+}
+
+// RAR5 solid (-s -ds -m4), three 32px-tall JPEGs stored in reverse order.
+// The first and last share three 48,000-byte JPEG comments. The last refers
+// back beyond 256 KiB even though each individual file is smaller than that.
+func TestSolidRARCrossFileDictionary(t *testing.T) {
+	v, err := Open("testdata/solid.cbr")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer v.Close()
+	stream := v.SolidReader()
+	if stream == nil || len(v.Pages) != 3 {
+		t.Fatal("expected three solid pages")
+	}
+	defer stream.Close()
+	check := func(page int, r io.ReadCloser, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer r.Close()
+		// Read through EOF to check each stored checksum.
+		data, err := io.ReadAll(r)
+		if err != nil {
+			t.Fatalf("page %d: %v", page, err)
+		}
+		cfg, err := jpeg.DecodeConfig(bytes.NewReader(data))
+		if err != nil || cfg.Width != 28-page || cfg.Height != 32 {
+			t.Fatalf("page %d: %v, %v", page, cfg, err)
+		}
+	}
+	for page := 3; page >= 1; page-- {
+		r, err := stream.Open(context.Background(), page)
+		check(page, r, err)
+	}
+	r, err := v.Pages[0].Open()
+	check(1, r, err)
+}
+
+func BenchmarkSolidRARBody(b *testing.B) {
+	page := rarSizeJPEG(b, 40)
+	entries := make([]rarSizeEntry, 128)
+	for i := range entries {
+		entries[i] = rarSizeEntry{name: strconv.Itoa(len(entries)-i) + ".jpg", data: page}
+	}
+	v, err := Open(solidSizeFixture(b, entries))
+	if err != nil {
+		b.Fatal(err)
+	}
+	defer v.Close()
+	pages := make([]int, len(entries))
+	for i := range pages {
+		pages[i] = i + 1
+	}
+	ctx := context.Background()
+	for _, name := range []string{"replay", "ordered"} {
+		b.Run(name, func(b *testing.B) {
+			b.ReportAllocs()
+			for range b.N {
+				var reader *SolidReader
+				var order []int
+				if name == "ordered" {
+					reader = v.SolidReader()
+					order = reader.PageOrder(pages)
+				}
+				for i := range pages {
+					var r io.ReadCloser
+					var err error
+					if reader == nil {
+						r, err = v.Pages[i].Open()
+					} else {
+						r, err = reader.Open(ctx, pages[order[i]])
+					}
+					if err != nil {
+						b.Fatal(err)
+					}
+					n, err := io.Copy(io.Discard, r)
+					r.Close()
+					if err != nil || n != int64(len(page)) {
+						b.Fatal(n, err)
+					}
+				}
+				if reader != nil {
+					reader.Close()
+				}
+			}
+		})
 	}
 }

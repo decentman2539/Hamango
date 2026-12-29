@@ -67,6 +67,39 @@ type archiveIDs struct {
 // Reuse the two read buffers within a scan. Small volumes need only one.
 type archiveDigester struct{ first, next []byte }
 
+const digestBlock = 512 << 10
+
+func (d *archiveDigester) buffer(size int64) []byte {
+	// Leave room for EOF on small volumes, and grow geometrically.
+	need := max(4096, 1+int(min(size, digestBlock-1)))
+	if len(d.first) < need {
+		d.first = make([]byte, min(digestBlock, max(need, 2*len(d.first))))
+	}
+	return d.first
+}
+
+// The caller rechecks the file version before publishing either result.
+func (d *archiveDigester) analyzeSmallZIP(path string, size int64) (archive.Analysis, archiveIDs, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return archive.Analysis{}, archiveIDs{}, err
+	}
+	data := d.buffer(size)[:size]
+	_, err = io.ReadFull(f, data)
+	f.Close()
+	if err != nil {
+		return archive.Analysis{}, archiveIDs{}, err
+	}
+	analysis, err := archive.AnalyzeZIPBytes(path, data)
+	if err != nil {
+		return analysis, archiveIDs{}, err
+	}
+	hash := sha256.Sum256(data)
+	var samples archive.KOReaderSamples
+	samples.Add(data)
+	return analysis, archiveIDs{hex.EncodeToString(hash[:]), samples.DocumentID()}, nil
+}
+
 func (d *archiveDigester) identify(ctx context.Context, path string, size int64) (archiveIDs, error) {
 	if err := ctx.Err(); err != nil {
 		return archiveIDs{}, err
@@ -81,24 +114,17 @@ func (d *archiveDigester) identify(ctx context.Context, path string, size int64)
 
 func (d *archiveDigester) identifyStream(ctx context.Context, src io.Reader, size int64) (archiveIDs, error) {
 	f := &contextReader{ctx, src}
-	const block = 512 << 10
-	// Size is a hint, not a limit. Leave room for EOF on a small file,
-	// and grow geometrically when a scan encounters larger volumes.
-	need := max(4096, 1+int(min(size, block-1)))
-	if len(d.first) < need {
-		d.first = make([]byte, min(block, max(need, 2*len(d.first))))
-	}
 	h := sha256.New()
 	var samples archive.KOReaderSamples
 	hash := func(p []byte) {
 		samples.Add(p)
 		h.Write(p)
 	}
-	chunk := d.first
+	chunk := d.buffer(size)
 	n, err := io.ReadFull(f, chunk)
 	if err == nil {
 		if d.next == nil {
-			d.next = make([]byte, block)
+			d.next = make([]byte, digestBlock)
 		}
 		// An unbuffered handoff means the previous slice is free for reuse
 		// when the next send completes. Join before reusing the scan buffer.
@@ -193,10 +219,6 @@ func (lib *Library) matchVolumeIdentities(books []Book, edits map[string]Metadat
 			args = append(args, digest)
 		}
 		filters = append(filters, "digest IN ("+strings.TrimSuffix(strings.Repeat("?,", len(digests)), ",")+")")
-	}
-	if source := scope.newSource; source != nil {
-		filters = append(filters, "library_id=?")
-		args = append(args, source.ID)
 	}
 	query += " WHERE " + strings.Join(filters, " AND ")
 	rows, err := lib.db.Query(query, args...)
@@ -316,6 +338,49 @@ func (lib *Library) canDeferDigests(source Source, files []scan.File, previous m
 	return !offline, err
 }
 
+// The shelf, not the channel, records unfinished work. A wake delivered
+// during a pass schedules another snapshot, even if that pass failed.
+func (lib *Library) wakeDigests() {
+	select {
+	case lib.digestWake <- struct{}{}:
+	default:
+	}
+}
+
+// RunDigests is the server's single consumer. Recheck on startup and after
+// publication; individual failures wait for the next wake or restart.
+func (lib *Library) RunDigests(ctx context.Context) {
+	lib.wakeDigests()
+	for ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+			return
+		case <-lib.digestWake:
+			lib.BackfillDigests(ctx)
+		}
+	}
+}
+
+// Recheck the snapshot after both waits. LinkKey only finds candidates;
+// require the full nonempty version and still check the path before saving.
+func (lib *Library) pendingDigest(id string) (Book, archiveIDs) {
+	lib.mu.RLock()
+	defer lib.mu.RUnlock()
+	b, ok := lib.lookup(id)
+	if !ok || b.digest != "" {
+		return Book{}, archiveIDs{}
+	}
+	if stamp := b.version.Stamp; stamp != "" {
+		for _, other := range lib.links.shared[archive.LinkKey(stamp)] {
+			candidate := &lib.books[lib.byID[other]]
+			if candidate.version.Stamp == stamp && candidate.digest != "" && candidate.documentID != "" {
+				return b, archiveIDs{candidate.digest, candidate.documentID}
+			}
+		}
+	}
+	return b, archiveIDs{}
+}
+
 // BackfillDigests upgrades cached volumes individually. Hash outside the scan
 // lock so that a large file cannot stall a reader or a foreground scan.
 func (lib *Library) BackfillDigests(ctx context.Context) (result error) {
@@ -348,20 +413,29 @@ func (lib *Library) BackfillDigests(ctx context.Context) (result error) {
 	var firstErr error
 	var digester archiveDigester
 	for _, id := range pending {
-		release, err := lib.AcquireBackgroundBook(ctx, id)
+		releaseBook, err := lib.AcquireBackgroundBook(ctx, id)
 		if err != nil {
 			return err
 		}
-		b, ok := lib.Lookup(id)
-		if !ok || b.digest != "" {
-			release()
-			continue
+		releaseRead, err := lib.acquireBackgroundRead(ctx)
+		if err != nil {
+			releaseBook()
+			return err
 		}
 		fileStart := time.Now()
-		ids, err := digester.identify(ctx, b.Path, b.Bytes)
-		release()
+		b, ids := lib.pendingDigest(id)
+		if b.ID != "" && ids.digest == "" {
+			ids, err = digester.identify(ctx, b.Path, b.Bytes)
+			if err == nil {
+				bytes += b.Bytes
+			}
+		}
+		releaseRead()
+		releaseBook()
+		if b.ID == "" {
+			continue
+		}
 		if err == nil {
-			bytes += b.Bytes
 			err = lib.saveBackfilledDigest(ctx, b, ids)
 		}
 		if ctx.Err() != nil {
@@ -384,8 +458,14 @@ func (lib *Library) BackfillDigests(ctx context.Context) (result error) {
 }
 
 func (lib *Library) saveBackfilledDigest(ctx context.Context, b Book, ids archiveIDs) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	current, ok := lib.Lookup(b.ID)
 	if !ok || current.digest != "" || b.Path != current.Path || b.version != current.version {
 		return nil

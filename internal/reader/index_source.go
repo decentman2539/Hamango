@@ -145,6 +145,9 @@ func (w *IndexWindow) retainPage(ctx context.Context, key string, data []byte) e
 }
 
 func (w *IndexWindow) renderIndexPage(ctx context.Context, page int, key string) (previewFrame, error) {
+	if err := w.c.budget.waitForRead(ctx); err != nil {
+		return previewFrame{}, err
+	}
 	var pixels image.Image
 	data, _, err := w.c.budget.runImage(ctx, key, backfill, func(hooks previewHooks) ([]byte, bool, error) {
 		data, err := w.c.budget.thumbnail(ctx, w.path, page, backfill, thumbnailOptions{index: true, pixels: &pixels}, w, hooks)

@@ -92,7 +92,22 @@ func (w Walker) FilesInDirectory(root, directory string, previousCount int) ([]F
 	}
 	// Leave room for the usual incremental scan after a few volumes arrive.
 	files := make([]File, 0, previousCount+min(24, previousCount))
-	return w.walk(start, directory, files)
+	return w.walk(start, directory, files, nil)
+}
+
+// WalkBatches hands a new library's first file to the caller immediately.
+// Subsequent batches borrow the same slice until visit returns. Only fresh
+// imports may publish a prefix: reconciliation needs the complete listing.
+func (w Walker) WalkBatches(root string, visit func([]File) error) (int, error) {
+	if visit == nil {
+		return 0, fs.ErrInvalid
+	}
+	start, _, err := resolveRoot(root)
+	if err != nil {
+		return 0, err
+	}
+	_, count, err := w.walk(start, ".", make([]File, 0, statBatchSize), visit)
+	return count, err
 }
 
 type checkedDir struct {
@@ -155,9 +170,30 @@ func statChild(root, relative string, dirs map[string]checkedDir) (string, fs.Fi
 // walk appends a validated subtree. ReadDir supplies the same sibling order
 // as WalkDir. Keep the library-relative prefix as we descend so leaves don't
 // need an absolute Join followed by a Rel to undo it.
-func (w Walker) walk(start, directory string, files []File) ([]File, int, error) {
+func (w Walker) walk(start, directory string, files []File, batch func([]File) error) ([]File, int, error) {
 	var pending [statBatchSize]fs.DirEntry
 	n := 0
+	limit := len(pending)
+	if batch != nil {
+		limit = 1
+	}
+	flush := func() error {
+		if n == 0 {
+			return nil
+		}
+		if err := w.statFiles(files[len(files)-n:], pending[:n]); err != nil {
+			return err
+		}
+		n = 0
+		if batch != nil {
+			if err := batch(files); err != nil {
+				return err
+			}
+			files = files[:0]
+			limit = len(pending)
+		}
+		return nil
+	}
 	directories := 0
 	var visit func(string, string) error
 	visit = func(dir, prefix string) error {
@@ -183,11 +219,10 @@ func (w Walker) walk(start, directory string, files []File) ([]File, int, error)
 			files = append(files, File{Relative: prefix + name})
 			pending[n] = entry
 			n++
-			if n == len(pending) {
-				if err := w.statFiles(files[len(files)-n:], pending[:]); err != nil {
+			if n == limit {
+				if err := flush(); err != nil {
 					return err
 				}
-				n = 0
 			}
 		}
 		return nil
@@ -197,8 +232,8 @@ func (w Walker) walk(start, directory string, files []File) ([]File, int, error)
 		prefix = directory + "/"
 	}
 	err := visit(start, prefix)
-	if err == nil && n > 0 {
-		err = w.statFiles(files[len(files)-n:], pending[:n])
+	if err == nil {
+		err = flush()
 	}
 	if err != nil {
 		return nil, directories, err

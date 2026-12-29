@@ -95,6 +95,7 @@ func run() int {
 	}
 	lib.Scanner.Limit = covers.ScanLimit
 	lib.BackgroundLimit = covers.BackgroundLimit
+	lib.AcquireBackgroundRead = covers.AcquireBackgroundRead
 	covers.BindCoverSource(lib.CoverSource)
 	if err := tags.EnableShelfRevisions(); err != nil {
 		return failed("revisions", err)
@@ -115,6 +116,10 @@ func run() int {
 		}
 	}
 	lib.ConfigureImageSearch(*state+".search", jobs)
+	// Subscribe before starting the scan. A new catalog can warm each batch
+	// immediately; restored books must first be checked for replacements.
+	changes := lib.FileChanges()
+	restored := len(changes) != 0
 	if snapshotReady {
 		if _, err := jobs.Start(scan.Scope{Kind: scan.Full}, false); err != nil {
 			return failed("scan_start", err)
@@ -142,12 +147,14 @@ func run() int {
 	coversDone := make(chan struct{})
 	go func() {
 		defer close(coversDone)
-		select {
-		case <-startupDone:
-		case <-stopping.Done():
-			return
+		if restored {
+			select {
+			case <-startupDone:
+			case <-stopping.Done():
+				return
+			}
 		}
-		warmCovers(stopping, lib, covers)
+		warmCovers(stopping, lib, covers, changes)
 	}()
 	indexesDone := make(chan struct{})
 	preview := func(b catalog.Book, stamp string) catalog.WorkPreviews {
@@ -184,7 +191,7 @@ func run() int {
 		defer close(backfilled)
 		jobs.Wait()
 		close(startupDone)
-		lib.BackfillDigests(stopping)
+		lib.RunDigests(stopping)
 	}()
 	schedulerDone := make(chan struct{})
 	go func() {
@@ -218,8 +225,7 @@ func run() int {
 	return 0
 }
 
-func warmCovers(ctx context.Context, lib *catalog.Library, covers *reader.Covers) {
-	changes := lib.FileChanges()
+func warmCovers(ctx context.Context, lib *catalog.Library, covers *reader.Covers, changes <-chan map[string]struct{}) {
 	for {
 		select {
 		case <-ctx.Done():

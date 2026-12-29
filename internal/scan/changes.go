@@ -70,7 +70,7 @@ func (w Walker) FilesChanged(root string, changes Changes) ([]File, int, error) 
 		if info.IsDir() {
 			dirs[full] = checkedDir{info: info}
 			var n int
-			files, n, err = w.walk(full, name, files)
+			files, n, err = w.walk(full, name, files, nil)
 			count += n
 			return err
 		}

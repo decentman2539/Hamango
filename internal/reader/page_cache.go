@@ -47,6 +47,7 @@ type IndexWindow struct {
 	c                        *Covers
 	id, path, version, stamp string
 	volume                   *archive.Volume
+	solid                    *archive.SolidReader
 	batch                    *indexPreviewBatch
 	opening                  map[int]previewFrame // Full pages produced while warming the cover.
 }
@@ -57,6 +58,13 @@ func (c *Covers) IndexPreviews(id, path, version, stamp string) *IndexWindow {
 
 func (w *IndexWindow) Close() {
 	w.opening = nil
+	if w.solid != nil {
+		if w.c.budget.takeRAR(w.solid) {
+			w.solid.Close()
+			w.c.budget.releaseDecode(archive.RARDictionary)
+		}
+		w.solid = nil
+	}
 	if w.volume != nil {
 		w.volume.Close()
 		w.volume = nil

@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"hamango/internal/archive"
 	obs "hamango/internal/observability"
 )
 
@@ -39,9 +40,12 @@ type renderBudget struct {
 	limits              Limits
 	transcodeJobs       int
 	previewLoads        renderQueue
+	backgroundReads     renderQueue
+	foregroundReads     int
 	mu                  sync.Mutex
 	cpu                 renderQueue
 	memory              renderQueue
+	idleRAR             map[*archive.SolidReader]struct{}
 	largeWebP           renderQueue
 	jobs                map[string]*renderJob
 	pending, background int
@@ -77,6 +81,7 @@ func newRenderBudget(cores int) *renderBudget {
 	b := &renderBudget{jobs: make(map[string]*renderJob)}
 	b.cpu.limit = int64(cores)
 	b.limits.Background = defaults(cores).Background
+	b.backgroundReads.limit = int64(b.limits.Background)
 	b.memory.limit = decodeBudget()
 	b.largeWebP.limit = 1 // fallback for large VP8L when no byte budget is configured
 	// Leave room for an arriving page when we can still run two previews.
@@ -129,6 +134,7 @@ func (b *renderBudget) acquireDecode(ctx context.Context, priority renderPriorit
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.reclaimRAR(bytes)
 	return b.memory.acquire(ctx, &b.mu, priority, bytes)
 }
 
@@ -149,6 +155,7 @@ func (b *renderBudget) growDecode(current, next int64) bool {
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.reclaimRAR(next - current)
 	others := b.memory.used - current
 	if others != 0 && next > b.memory.limit-others {
 		return false
@@ -303,6 +310,10 @@ func (b *renderBudget) previewHooks(priority renderPriority, job *renderJob) pre
 // Requests sharing a render must also share its cacheability decision.
 func (b *renderBudget) runImage(ctx context.Context, key string, priority renderPriority, generate func(previewHooks) ([]byte, bool, error)) ([]byte, bool, error) {
 	started := time.Now()
+	if priority == readingPage || priority == foreground {
+		b.foregroundRead(1)
+		defer b.foregroundRead(-1)
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, false, err
@@ -349,7 +360,7 @@ func (b *renderBudget) runImage(ctx context.Context, key string, priority render
 				return nil, false, ctx.Err()
 			case <-j.done:
 				// An abandoned request must not cancel another reader's image.
-				if errors.Is(j.err, context.Canceled) || errors.Is(j.err, context.DeadlineExceeded) {
+				if errors.Is(j.err, context.Canceled) || errors.Is(j.err, context.DeadlineExceeded) || errors.Is(j.err, errBusy) {
 					continue
 				}
 				obs.Note(ctx, obs.Elapsed("queue_ms", started), slog.String("cache", "shared"))

@@ -52,6 +52,8 @@ type Progress struct {
 	LibraryName string `json:"libraryName,omitempty"`
 	Processed   int    `json:"processed"`
 	Total       int    `json:"total"`
+	Published   int    `json:"published,omitempty"`
+	Discovered  int    `json:"discovered,omitempty"`
 	Pages       int    `json:"pages,omitempty"`
 }
 
@@ -147,7 +149,7 @@ type Jobs struct {
 	activeScope     Scope
 	activeExclusive bool
 	retryRequested  bool
-	workers         sync.WaitGroup
+	drained         chan struct{} // Shared by all directory jobs in one uninterrupted run.
 }
 
 func NewJobs(db, reads *sql.DB, refresh refreshFunc, maintenance ...map[Kind]func(string) (Report, error)) (*Jobs, error) {
@@ -215,20 +217,30 @@ type queuedScan struct {
 // Enabling search is already committed. Unlike a manual request, the scan
 // cannot be rejected as busy or merged with a scan that already visited it.
 func (j *Jobs) QueueFull(libraryID, name string) error {
+	_, err := j.QueueFullWith(libraryID, name, nil)
+	return err
+}
+
+// QueueFullWith commits a new library and its initial scan together. Only
+// already registered libraries (nil callback) can share a pending scan.
+// The caller must serialize source reads until its in-memory settings are ready.
+func (j *Jobs) QueueFullWith(libraryID, name string, register func(*sql.Tx) error) (int64, error) {
 	if j.refresh == nil {
-		return errors.New("书库扫描不可用")
+		return 0, errors.New("书库扫描不可用")
 	}
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	scope := Scope{Kind: Full, LibraryID: libraryID, LibraryName: name}
-	for _, next := range j.fullQueue {
-		if next.scope.LibraryID == libraryID {
-			return nil
+	if register == nil {
+		for _, next := range j.fullQueue {
+			if next.scope.LibraryID == libraryID {
+				return next.id, nil
+			}
 		}
 	}
-	id, err := j.insert(scope, time.Now())
+	id, err := j.insert(scope, time.Now(), register)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if j.active.Load() == 0 {
 		j.launch(id, scope, false, false, nil, nil)
@@ -236,7 +248,7 @@ func (j *Jobs) QueueFull(libraryID, name string) error {
 		j.waiting.Store(id, "waitingScan")
 		j.fullQueue = append(j.fullQueue, queuedScan{id, scope})
 	}
-	return nil
+	return id, nil
 }
 
 // ChangeJob owns one notification batch. A nil Run requests a baseline.
@@ -271,7 +283,7 @@ func (j *Jobs) start(scope Scope, retryFailed, exclusive bool, directories []str
 		obs.Event(context.Background(), "scan.coalesced", time.Now(), nil, slog.Int64("job_id", active), slog.Bool("retry_failed", retryFailed))
 		return active, nil
 	}
-	id, err := j.insert(scope, time.Now())
+	id, err := j.insert(scope, time.Now(), nil)
 	if err != nil {
 		return 0, err
 	}
@@ -287,16 +299,41 @@ func (j *Jobs) launch(id int64, scope Scope, retryFailed, exclusive bool, direct
 	j.activeScope = scope
 	j.activeExclusive = exclusive
 	j.retryRequested = retryFailed
-	j.workers.Add(1)
+	if j.drained == nil {
+		j.drained = make(chan struct{})
+	}
 	go j.run(id, scope, retryFailed, directories, changes)
 }
 
-func (j *Jobs) insert(scope Scope, started time.Time) (int64, error) {
-	result, err := j.db.Exec("INSERT INTO scan_jobs(state,started,library_id,library_name,kind,directory) VALUES('running',?,?,?,?,?)", started.UnixMilli(), scope.LibraryID, scope.LibraryName, scope.Kind, scope.Directory)
+func (j *Jobs) insert(scope Scope, started time.Time, register func(*sql.Tx) error) (int64, error) {
+	exec := j.db.Exec
+	var tx *sql.Tx
+	if register != nil {
+		var err error
+		tx, err = j.db.Begin()
+		if err != nil {
+			return 0, err
+		}
+		defer tx.Rollback()
+		if err := register(tx); err != nil {
+			return 0, err
+		}
+		exec = tx.Exec
+	}
+	result, err := exec("INSERT INTO scan_jobs(state,started,library_id,library_name,kind,directory) VALUES('running',?,?,?,?,?)", started.UnixMilli(), scope.LibraryID, scope.LibraryName, scope.Kind, scope.Directory)
 	if err != nil {
 		return 0, err
 	}
-	return result.LastInsertId()
+	id, err := result.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	if tx != nil {
+		if err := tx.Commit(); err != nil {
+			return 0, err
+		}
+	}
+	return id, nil
 }
 
 // Hand off after publishing the catalog, without waiting for a previous
@@ -315,7 +352,7 @@ func (j *Jobs) queuePages(task PageTask) bool {
 
 func (j *Jobs) BeginPages(task *PageTask, read func() Progress) error {
 	if task.ID == 0 {
-		id, err := j.insert(task.Scope, task.Started)
+		id, err := j.insert(task.Scope, task.Started, nil)
 		if err != nil {
 			return err
 		}
@@ -342,7 +379,6 @@ func (j *Jobs) finish(id int64, state string, encoded []byte) error {
 }
 
 func (j *Jobs) run(id int64, scope Scope, retryFailed bool, directories []string, changes *ChangeJob) {
-	defer j.workers.Done()
 	started := time.Now()
 	obs.Event(context.Background(), "scan.start", started, nil, slog.Int64("job_id", id), slog.String("library_id", scope.LibraryID), slog.String("kind", scope.kindName()), slog.Bool("retry_failed", retryFailed), slog.Bool("directory_batch", len(directories) != 0), slog.Bool("explicit_directory", scope.Directory != ""), slog.Bool("scheduled", changes != nil && changes.Scheduled))
 	last := started
@@ -350,7 +386,8 @@ func (j *Jobs) run(id int64, scope Scope, retryFailed bool, directories []string
 		j.live.set(id, progress)
 		if time.Since(last) >= 30*time.Second {
 			last = time.Now()
-			obs.Event(context.Background(), "scan.progress", started, nil, slog.Int64("job_id", id), slog.String("phase", progress.Phase), slog.Int("processed", progress.Processed), slog.Int("total", progress.Total))
+			obs.Event(context.Background(), "scan.progress", started, nil, slog.Int64("job_id", id), slog.String("phase", progress.Phase),
+				slog.Int("processed", progress.Processed), slog.Int("total", progress.Total), slog.Int("published", progress.Published), slog.Int("discovered", progress.Discovered))
 		}
 	}
 	var report Report
@@ -396,6 +433,8 @@ func (j *Jobs) run(id int64, scope Scope, retryFailed bool, directories []string
 		j.live.set(0, Progress{})
 		if len(j.fullQueue) == 0 {
 			j.active.Store(0)
+			close(j.drained)
+			j.drained = nil
 			return
 		}
 		next := j.fullQueue[0]
@@ -439,7 +478,7 @@ func scanResult(report Report, err error) (string, []byte) {
 
 func (j *Jobs) RecordStartup(started time.Time, report Report) error {
 	scope := Scope{Kind: Full}
-	id, err := j.insert(scope, started)
+	id, err := j.insert(scope, started, nil)
 	if err != nil {
 		return err
 	}
@@ -451,7 +490,16 @@ func (j *Jobs) RecordStartup(started time.Time, report Report) error {
 	return j.finish(id, state, encoded)
 }
 
-func (j *Jobs) Wait() { j.workers.Wait() }
+// A new HTTP request may start another scan just as startup waiters wake.
+// Wait for the current queue without reusing a WaitGroup across that boundary.
+func (j *Jobs) Wait() {
+	j.mu.Lock()
+	done := j.drained
+	j.mu.Unlock()
+	if done != nil {
+		<-done
+	}
+}
 
 const HistoryPageSize = 50
 

@@ -240,6 +240,95 @@ func TestActivationQueuesBehindScan(t *testing.T) {
 	}
 }
 
+func TestQueueFullWithRollsBackRegistrationAndJob(t *testing.T) {
+	db := memoryJobDB(t)
+	jobs, err := NewJobs(db, db, func(string, bool, func(Progress), ...string) (Report, error) {
+		t.Error("ran a scan without a committed registration")
+		return Report{}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`PRAGMA foreign_keys=ON;
+ CREATE TABLE roots(id TEXT PRIMARY KEY, parent TEXT REFERENCES roots(id) DEFERRABLE INITIALLY DEFERRED);
+ CREATE TRIGGER reject_job BEFORE INSERT ON scan_jobs WHEN NEW.library_id='job'
+ BEGIN SELECT RAISE(ABORT, 'task unavailable'); END`); err != nil {
+		t.Fatal(err)
+	}
+	for _, stage := range []string{"register", "job", "commit"} {
+		id, err := jobs.QueueFullWith(stage, stage, func(tx *sql.Tx) error {
+			var parent *string
+			if stage == "commit" {
+				missing := "missing"
+				parent = &missing
+			}
+			_, err := tx.Exec("INSERT INTO roots VALUES(?,?)", stage, parent)
+			if err == nil && stage == "register" {
+				return errors.New("registration failed")
+			}
+			return err
+		})
+		jobs.Wait()
+		if err == nil || id != 0 {
+			t.Fatalf("%s failure returned job %d, error %v", stage, id, err)
+		}
+		var roots, tasks int
+		err = db.QueryRow("SELECT (SELECT count(*) FROM roots), (SELECT count(*) FROM scan_jobs)").Scan(&roots, &tasks)
+		if err != nil || roots != 0 || tasks != 0 {
+			t.Fatalf("%s rollback: roots=%d tasks=%d err=%v", stage, roots, tasks, err)
+		}
+	}
+}
+
+func TestQueueFullWithRegistersWhileBusy(t *testing.T) {
+	db := memoryJobDB(t)
+	if _, err := db.Exec("CREATE TABLE roots(id TEXT PRIMARY KEY)"); err != nil {
+		t.Fatal(err)
+	}
+	release := make(chan struct{})
+	var scanned []string
+	jobs, err := NewJobs(db, db, func(id string, _ bool, _ func(Progress), _ ...string) (Report, error) {
+		if id == "" {
+			<-release
+			return Report{}, nil
+		}
+		scanned = append(scanned, id)
+		var records int
+		if err := db.QueryRow("SELECT count(*) FROM roots JOIN scan_jobs ON library_id=roots.id WHERE roots.id=?", id).Scan(&records); err != nil || records != 1 {
+			t.Errorf("scan before registration: library=%s records=%d err=%v", id, records, err)
+		}
+		return Report{Books: 2}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := jobs.Start(Scope{}, false); err != nil {
+		t.Fatal(err)
+	}
+	register := func(id string) (int64, error) {
+		return jobs.QueueFullWith(id, id, func(tx *sql.Tx) error {
+			_, err := tx.Exec("INSERT INTO roots VALUES(?)", id)
+			return err
+		})
+	}
+	first, errA := register("A0000001")
+	second, errB := register("B0000002")
+	duplicate, errDuplicate := register("A0000001")
+	waiting, err := jobs.Status(context.Background(), first)
+	close(release)
+	jobs.Wait()
+	if errA != nil || errB != nil || first == 0 || second <= first || errDuplicate == nil || duplicate != 0 {
+		t.Fatalf("first=%d (%v) second=%d (%v) duplicate=%d (%v)", first, errA, second, errB, duplicate, errDuplicate)
+	}
+	if err != nil || waiting == nil || waiting.ID != first || waiting.Kind != Full || waiting.Progress == nil || waiting.Progress.Phase != "waitingScan" {
+		t.Fatalf("first queued task: %+v %v", waiting, err)
+	}
+	done, err := jobs.Status(context.Background(), first)
+	if err != nil || done == nil || done.State != "done" || done.Books != 2 || !reflect.DeepEqual(scanned, []string{"A0000001", "B0000002"}) {
+		t.Fatalf("completed=%+v scans=%v err=%v", done, scanned, err)
+	}
+}
+
 func TestRecentShowsLiveScanProgress(t *testing.T) {
 	db, err := sql.Open("sqlite3", filepath.Join(t.TempDir(), "tasks.sqlite"))
 	if err != nil {
@@ -249,11 +338,11 @@ func TestRecentShowsLiveScanProgress(t *testing.T) {
 	published, release := make(chan struct{}), make(chan struct{})
 	advance, updated := make(chan struct{}), make(chan struct{})
 	jobs, err := NewJobs(db, db, func(_ string, _ bool, update func(Progress), _ ...string) (Report, error) {
-		update(Progress{Phase: "archives", LibraryName: "Sample", Processed: 1, Total: 3})
+		update(Progress{Phase: "archives", LibraryName: "Sample", Processed: 1, Total: 3, Published: 1, Discovered: 3})
 		close(published)
 		select {
 		case <-advance:
-			update(Progress{Phase: "archives", LibraryName: "Sample", Processed: 2, Total: 3})
+			update(Progress{Phase: "archives", LibraryName: "Sample", Processed: 2, Total: 3, Published: 2, Discovered: 4})
 			close(updated)
 		case <-release:
 		}
@@ -280,7 +369,9 @@ func TestRecentShowsLiveScanProgress(t *testing.T) {
 	<-updated
 	latest, err := jobs.Status(context.Background(), tasks[0].ID)
 	if err != nil || latest == nil || latest.Progress == nil || latest.Progress.Processed != 2 ||
-		tasks[0].Progress.Processed != 1 || summaries[0].Progress.Processed != 1 {
+		latest.Progress.Published != 2 || latest.Progress.Discovered != 4 ||
+		tasks[0].Progress.Processed != 1 || summaries[0].Progress.Processed != 1 ||
+		tasks[0].Progress.Published != 1 || summaries[0].Progress.Discovered != 3 {
 		t.Fatalf("unstable progress snapshots: first=%+v latest=%+v err=%v", tasks[0].Progress, latest, err)
 	}
 }
@@ -331,7 +422,7 @@ func TestStatusReportsUnpublishedProgressAsNull(t *testing.T) {
 	}
 	// Status can read the committed start just before the worker takes
 	// ownership, or just before completion clears the live snapshot.
-	id, err := jobs.insert(Scope{Kind: Full}, time.Now())
+	id, err := jobs.insert(Scope{Kind: Full}, time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

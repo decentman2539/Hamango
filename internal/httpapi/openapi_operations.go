@@ -235,7 +235,13 @@ func scanScheduleSchema() object {
 func describeAdministration(paths *apiPaths) {
 	g := apiGroup{paths, "书库管理"}
 	g.add("GET filesystem", adminOnly, "浏览服务器目录", "prefix", nil, 200, "最多返回 50 个匹配目录")
-	g.add("POST libraries", adminOnly, "创建书库（默认关闭整理合集和以图搜漫）", "", object{"name": "漫画", "path": "/data/manga", "autoCollections": false, "imageSearch": false}, 201, "新书库信息，含 8 位 id。imageSearch=true 时全量扫描还会为该库正文页建索引并保留缩略图，会占用额外磁盘空间。")
+	create := g.add("POST libraries", adminOnly, "创建书库并在后台扫描", "", object{"name": "漫画", "path": "/data/manga", "autoCollections": false, "imageSearch": false}, 201, "书库已登记，返回含 8 位 id 的书库配置，不含服务器路径。首轮全量扫描（kind=full）可能仍在排队或运行。用响应头 X-Scan-Job-Id 的编号查询 GET /api/tasks/status?jobId=编号。漫画分批上架，扫描失败可按库重试，无需重新创建。")
+	create["description"] = "name 为唯一的非空名称，path 为服务器上可读取且与其他书库不重叠的绝对目录。autoCollections（整理合集）和 imageSearch（以图搜漫）默认关闭。imageSearch=true 时同一次全量扫描还会为正文页建索引并保留缩略图，会占用额外磁盘空间。"
+	create["requestBody"].(object)["content"].(object)["application/json"].(object)["schema"].(object)["required"] = []string{"name", "path"}
+	create["responses"].(object)["400"] = object{"description": "请求体无效、书库重名、目录不可读或与已有书库重叠"}
+	create["responses"].(object)["500"] = object{"description": "未能登记书库和扫描任务，可用 X-Request-ID 排查"}
+	create["responses"].(object)["201"].(object)["headers"] = object{"X-Scan-Job-Id": object{"description": "本库首次全量扫描的任务编号", "schema": object{"type": "integer", "format": "int64", "minimum": 1}}}
+	create.responseExample("201", object{"id": "A0000002", "name": "漫画", "primary": false, "autoCollections": false, "imageSearch": false})
 	g.add("PATCH libraries/{id}", adminOnly, "修改书库名称、整理合集或以图搜漫", "", object{"name": "漫画", "autoCollections": true, "imageSearch": true}, 200, "返回更新后的书库信息。仅提交需要修改的项。imageSearch 从关闭改为开启会对该库发起全量扫描，随后随扫描更新正文页索引，保留缩略图；关闭即退出搜图并停止该库建索引和内页补齐，保留已有缓存。").conflict()
 	g.add("DELETE libraries/{id}", adminOnly, "移除书库", "", nil, 204, "已移除书库及关联记录，保留原文件").conflict()
 	schedule := scanScheduleSchema()
@@ -252,12 +258,12 @@ func describeAdministration(paths *apiPaths) {
 	op := g.add("POST library/scan", adminOnly, "发起扫描、元数据刷新或分析", "library directory kind retryFailed", nil, 202, "返回后台任务 id，用 GET /api/tasks/status?jobId=编号 查询进度。默认增量扫描，变动卷自动更新已开启书库的搜图索引。kind=full 全量核对指定书库或全部书库，复用有效索引，补齐缺失卷；deep 额外强制解析归档。书目先发布，正文页处理完成后同一任务结束。retryFailed=true 同时重试范围内的搜图失败项。指定 directory 仅支持增量扫描；目录不存在、无法读取或经过符号链接会使任务失败，不会扩大扫描范围")
 	op["responses"].(object)["404"] = object{"description": "书库不存在"}
 	op["responses"].(object)["409"] = object{"description": "已有扫描任务，请稍后重试"}
-	op = g.add("GET tasks", adminOnly, "查询后台任务", "page before", nil, 200, "按 id 降序返回任务数组，默认最近 50 条。按 Accept-Encoding 返回 gzip 或原文。用 before 接续读取时不含该编号，也可用 page 按页查询。两者同时传入返回 400。超出范围返回空数组。响应头 X-Total-Count 给出全部任务条数。单库任务含 libraryId，指定子目录时含 directory。state 为 running、done、warning、failed 或 interrupted。warning 表示存在异常，查看 report.errors。kind 省略表示增量扫描，full 为全量扫描，deep 为深度扫描。progress.phase=waitingScan 等待目录扫描，waitingPages 等待正文处理；imageIndex 是扫描中的以图搜漫阶段，processed/total 为已处理卷数/待处理卷数，pages 为已尝试读取页数。report.books、opened 保留书目数量和实际解析的归档数，indexed 和 pages 为本次处理的搜图卷数和成功索引页数，零值省略。")
+	op = g.add("GET tasks", adminOnly, "查询后台任务", "page before", nil, 200, "按 id 降序返回任务数组，默认最近 50 条。按 Accept-Encoding 返回 gzip 或原文。用 before 接续读取时不含该编号，也可用 page 按页查询。两者同时传入返回 400。超出范围返回空数组。响应头 X-Total-Count 给出全部任务条数。单库任务含 libraryId，指定子目录时含 directory。state 为 running、done、warning、failed 或 interrupted。warning 表示存在异常，查看 report.errors。kind 省略表示增量扫描，full 为全量扫描，deep 为深度扫描。progress.phase=waitingScan 等待目录扫描，waitingPages 等待正文处理；imageIndex 是扫描中的以图搜漫阶段，processed/total 为已处理卷数/待处理卷数，pages 为已尝试读取页数。分批上架时，progress.discovered 为已发现的候选卷数，published 为已上架卷数，零值省略。report.books、opened 保留书目数量和实际解析的归档数，indexed 和 pages 为本次处理的搜图卷数和成功索引页数，零值省略。")
 	op["responses"].(object)["200"].(object)["headers"] = object{"X-Total-Count": object{"description": "任务总数", "schema": object{"type": "integer", "minimum": 0}}}
 	op.example([]object{{"id": 3, "libraryId": "A0000001", "libraryName": "漫画", "directory": "作者/星海", "state": "done", "started": int64(1800000000000), "finished": int64(1800000000150), "report": object{"directories": 1, "books": 2, "opened": 1, "errors": []string{}}}})
 	op = g.add("GET tasks/status", adminOnly, "查询单个任务进度", "jobId", nil, 200, "省略编号返回最新任务及 activeLibraries（当前书库编号到 true 的映射，用于更新历史任务的移除标记）。此时 running 按运行中任务编号返回进度（尚无进度为 null），scanRunning 表示目录扫描或维护名额被占用，只有正文处理时为 false。running 同时包括等待或处理正文的扫描。state、kind 和 progress 与任务列表一致。结束后 books 为书库册数，opened 为打开的归档数，unindexed 为其中此前未索引的数量。要查看具体异常请读取任务列表。private, no-store")
 	op["responses"].(object)["204"] = object{"description": "没有任务或指定的任务不存在"}
-	op.example(object{"id": 3, "state": "running", "progress": object{"phase": "archives", "processed": 3, "total": 8}, "books": 0, "opened": 0, "unindexed": 0})
+	op.example(object{"id": 3, "kind": "full", "state": "running", "progress": object{"phase": "archives", "processed": 3, "total": 8, "discovered": 8, "published": 1}, "books": 0, "opened": 0, "unindexed": 0})
 	g.add("GET admin/overview", adminOnly, "获取服务器概览", "", nil, 200, "书库数（含空库）、在线卷册数、目录系列数、原始页数、文件总字节数和账号数（含停用）。支持管理员 API 密钥。").example(object{"libraries": 2, "books": 100, "series": 8, "pages": 3200, "bytes": 987654321, "users": 3})
 	check := g.add("GET admin/update", adminSession, "检查程序更新", "refresh=1 progress", nil, 200, "progress=1 只返回运行版 current、更新方式 mode（manual 手动、source 源码或 compose 镜像）、状态 state 和可选的目标版 target，不访问 GitHub。状态为 idle（空闲）、running（准备）、verifying（验证中）、rolling_back（恢复中）、succeeded（成功）、failed（未切换）、rolled_back（已恢复）或 recovery_failed（需人工处理）。普通检查另返回最新正式版 latest、是否有新版 available、所有比当前版新的正式版 releases，按版本降序，每项含 version 和发行说明 notes（可能为空）。无新版返回 []。成功缓存 6 小时，失败 1 分钟；refresh=1 立即检查。private, no-store。")
 	check.example(object{"current": "1.6.0", "latest": "1.7.0", "available": true, "mode": "source", "state": "idle",
@@ -296,7 +302,7 @@ func describeAdministration(paths *apiPaths) {
 	})
 	limits := object{"scan": 8, "background": 4, "transcodes": 8, "previews": 8}
 	concurrency := object{"threads": 16, "defaults": limits, "limits": limits, "maximum": object{"scan": 16, "background": 16, "transcodes": 16, "previews": 16}}
-	description := "threads 为可用逻辑线程数，defaults 为默认值，limits 为生效值，maximum 为可调上限。后台图片处理 background（搜图索引、内页补齐、封面预热和作品比对）默认占四分之一线程；目录属性扫描 scan、阅读转码 transcodes、预览和封面请求 previews 默认各占一半，均向上取整。范围 1 至 threads，scan 最高 16。前台缩略图生成自动调度，优先于后台任务。"
+	description := "threads 为可用逻辑线程数，defaults 为默认值，limits 为生效值，maximum 为可调上限。后台图片处理 background 默认占四分之一线程，扫描归档、补录摘要、搜图索引、内页补齐、封面预热和作品比对共用该后台读取上限。目录属性扫描 scan、阅读转码 transcodes、预览和封面请求 previews 默认各占一半，均向上取整。范围 1 至 threads，scan 最高 16。前台阅读与缩略图请求优先于后台任务。"
 	g.add("GET admin/concurrency", adminOnly, "读取并发设置", "", nil, 200, description).example(concurrency)
 	g.add("PUT admin/concurrency", adminOnly, "调整并发上限", "", limits, 200, description+"四项必填。保存后对新任务和下一批扫描生效，不中断在途任务。").example(concurrency)
 	cache := g.add("GET admin/image-cache", adminOnly, "查询图片缓存使用情况", "", nil, 200, "全库统计：covers（封面与书卡）、previews（内页预览，含搜图建库保留的缩略图）、reading（阅读转码）分别返回 count、bytes、hits 和 misses；fileBytes 是图片缓存的磁盘占用，不含搜图索引。warm 为封面预热状态。previewWarm 中 enabled 表示至少一个书库已启用以图搜漫，running 表示正在补齐内页，total、checked、failed 分别为总卷数、已检查卷数和失败卷数，lowSpace 表示本次补齐因磁盘空间不足停止。")

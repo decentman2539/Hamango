@@ -61,6 +61,9 @@ func (c *Covers) warmCover(ctx context.Context, id, path, version string, total 
 		if data := c.cachedCoverPage(ctx, key, path, 1, stamp); len(data) > 0 {
 			return false, c.publish(ctx, key, backfill, coverFirst, data, nil)
 		}
+		if err := c.budget.waitForRead(ctx); err != nil {
+			return false, err
+		}
 		_, err = c.budget.run(ctx, "", backfill, func() ([]byte, error) {
 			var first []byte
 			if _, err := c.budget.coverThumbnail(ctx, path, 1, backfill, &first, window, previewHooks{}); err != nil {

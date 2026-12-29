@@ -70,7 +70,7 @@ onUnmounted(() => request.abort())
       </label>
     </div>
     <p v-if="error" role="alert">{{ error }} <button v-if="!config" type="button" @click="load">重试</button></p>
-    <template v-if="config" #hint>后台图片处理用于搜图索引、补齐内页、封面预热和作品比对。优先保障阅读。</template>
+    <template v-if="config" #hint>扫描归档、计算摘要、预热封面、补齐内页、建立搜图索引和比对作品共用「后台图片处理」的读取上限。阅读优先。</template>
     <template #secondary>
       <button class="reset" type="button" :disabled="busy" @click="reset"><RotateCcw :size="14" aria-hidden="true"/>恢复默认</button>
     </template>

@@ -12,7 +12,9 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/mattn/go-sqlite3"
 
@@ -128,6 +130,12 @@ func readSource(row interface{ Scan(...any) error }) (Source, error) {
 }
 
 func (lib *Library) Sources() ([]Source, error) {
+	lib.sourceMu.RLock()
+	defer lib.sourceMu.RUnlock()
+	return lib.readSources()
+}
+
+func (lib *Library) readSources() ([]Source, error) {
 	sources := []Source{}
 	rows, err := lib.sourceReader.Query("SELECT " + sourceColumns + " FROM library_roots ORDER BY is_primary DESC,name")
 	if err != nil {
@@ -172,33 +180,59 @@ func (lib *Library) LibraryStats() ([]LibraryStats, error) {
 	return stats, nil
 }
 
+var ErrLibraryPath = errors.New("请选择可读取的绝对目录")
+var ErrLibraryOverlap = errors.New("书库名称重复或目录重叠")
+
+// Standalone catalogs without a task runner use the normal scoped scan.
+// A failed scan leaves the registered source available for a retry.
 func (lib *Library) AddLibrary(name, path string, autoCollections bool, imageSearch ...bool) (Source, error) {
-	var source Source
+	jobs := lib.imageSearch.jobs
+	source, _, err := lib.RegisterLibrary(jobs, name, path, autoCollections, len(imageSearch) == 1 && imageSearch[0])
+	if err == nil && jobs == nil {
+		_, err = lib.ScanLibrary(source.ID, false)
+	}
+	return source, err
+}
+
+// RegisterLibrary commits the source and its first scan together. The worker
+// reads Sources after the collection and image settings have been published.
+func (lib *Library) RegisterLibrary(jobs *scan.Jobs, name, path string, autoCollections, imageSearch bool) (Source, int64, error) {
 	name = strings.TrimSpace(name)
-	if name == "" || !filepath.IsAbs(path) {
-		return source, errors.New("请填写书库名称及绝对目录")
+	if name == "" {
+		return Source{}, 0, ErrLibraryName
+	}
+	if !filepath.IsAbs(path) {
+		return Source{}, 0, ErrLibraryPath
 	}
 	path, err := filepath.EvalSymlinks(path)
 	if err != nil {
-		return source, err
+		return Source{}, 0, ErrLibraryPath
 	}
-	info, err := os.Stat(path)
+	// Opening "/." requires directory traversal and rules out files (including
+	// FIFOs). Read one name to surface mount errors without walking the root.
+	dir, err := os.Open(path + string(filepath.Separator) + ".")
 	if err != nil {
-		return source, err
+		return Source{}, 0, ErrLibraryPath
 	}
-	if !info.IsDir() {
-		return source, errors.New("请选择目录")
+	info, err := dir.Stat()
+	if err == nil {
+		_, err = dir.Readdirnames(1)
 	}
-	lib.scanMu.Lock()
-	defer lib.scanMu.Unlock()
-	sources, err := lib.Sources()
+	dir.Close()
+	if err != nil && !errors.Is(err, io.EOF) {
+		return Source{}, 0, ErrLibraryPath
+	}
+	// No scanMu: an unrelated library may still be scanning archives.
+	lib.sourceMu.Lock()
+	defer lib.sourceMu.Unlock()
+	sources, err := lib.readSources()
 	if err != nil {
-		return source, err
+		return Source{}, 0, err
 	}
 	for _, existing := range sources {
 		root, err := filepath.Abs(existing.Path)
 		if err != nil {
-			return source, err
+			return Source{}, 0, err
 		}
 		if resolved, err := filepath.EvalSymlinks(root); err == nil {
 			root = resolved
@@ -206,20 +240,33 @@ func (lib *Library) AddLibrary(name, path string, autoCollections bool, imageSea
 		existingInfo, _ := os.Stat(root)
 		if existing.Name == name || containsLibraryPath(root, path) || containsLibraryPath(path, root) ||
 			hasDirectoryAncestor(path, existingInfo) || hasDirectoryAncestor(root, info) {
-			return source, errors.New("书库名称重复或目录重叠")
+			return Source{}, 0, ErrLibraryOverlap
 		}
 	}
-	// scanMu keeps the source list stable until the new library is committed.
 	id, err := newLibraryID(rand.Reader, sources)
 	if err != nil {
-		return source, err
+		return Source{}, 0, err
 	}
-	source = Source{ID: id, Name: name, Path: path, AutoCollections: autoCollections, ImageSearch: len(imageSearch) == 1 && imageSearch[0]}
-	_, err = lib.refresh([]Source{source}, false, false, &source, false, nil, nil)
+	source := Source{ID: id, Name: name, Path: path, AutoCollections: autoCollections, ImageSearch: imageSearch}
+	const insert = "INSERT INTO library_roots(id,name,path,auto_collections,image_search_opt_in) VALUES(?,?,?,?,?)"
+	var jobID int64
+	if jobs == nil {
+		_, err = lib.db.Exec(insert, id, name, path, autoCollections, imageSearch)
+	} else {
+		jobID, err = jobs.QueueFullWith(id, name, func(tx *sql.Tx) error {
+			_, err := tx.Exec(insert, id, name, path, autoCollections, imageSearch)
+			return err
+		})
+	}
 	if err != nil {
-		return Source{}, err
+		return Source{}, 0, err
 	}
-	return source, nil
+	lib.mu.Lock()
+	lib.setWorkParticipation(source)
+	lib.imageSearch.setLibrary(source)
+	lib.version = strconv.FormatInt(time.Now().UnixNano(), 36)
+	lib.mu.Unlock()
+	return source, jobID, nil
 }
 
 // Bind mounts can expose a library root under an unrelated absolute path.
@@ -265,6 +312,8 @@ func (lib *Library) UpdateLibrary(id string, patch LibraryPatch) (Source, error)
 	// Serialize changes to the source list and its published eligibility.
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
+	lib.sourceMu.Lock()
+	defer lib.sourceMu.Unlock()
 	source, err := readSource(lib.db.QueryRow(`UPDATE library_roots SET name=coalesce(?,name), auto_collections=coalesce(?,auto_collections),image_search_opt_in=coalesce(?,image_search_opt_in)
         WHERE id=? RETURNING `+sourceColumns, patch.Name, patch.AutoCollections, patch.ImageSearch, id))
 	var constraint sqlite3.Error

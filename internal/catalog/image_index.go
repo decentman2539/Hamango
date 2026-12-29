@@ -398,6 +398,15 @@ type indexPreviewWriter interface {
 	FlushPreviews(context.Context) (int, int64, error)
 }
 
+func sourceOrder(ctx context.Context, window WorkPreviews, pages []int) []int {
+	if source, ok := window.(interface {
+		SourceOrder(context.Context, []int) []int
+	}); ok {
+		return source.SourceOrder(ctx, pages)
+	}
+	return nil
+}
+
 type imageBuild struct {
 	attempted, saved, bytes, cacheErrors atomic.Int64
 	covers, coverErrors                  atomic.Int64
@@ -597,10 +606,10 @@ func (lib *Library) writeImageEntry(ctx context.Context, b Book, e imageEntry, p
 		cache.RetainPreviews()
 		defer build.flush(ctx, cache, b.ID)
 	}
-	// Do not open successful pages again during a partial repair.
-	if cover, ok := window.(interface {
+	cover, _ := window.(interface {
 		WarmCover(context.Context, int) (bool, error)
-	}); ok && previous == nil {
+	})
+	warm := func() {
 		start := time.Now()
 		hit, err := cover.WarmCover(ctx, b.Pages)
 		if err != nil {
@@ -611,9 +620,38 @@ func (lib *Library) writeImageEntry(ctx context.Context, b Book, e imageEntry, p
 			build.covers.Add(1)
 		}
 	}
+	pages, _ := b.BodyPages(0, b.Pages)
+	order := sourceOrder(ctx, window, pages)
+	// A ZIP suffix can conceal a solid RAR. After a cover miss the open
+	// window knows the actual format; cache hits still require no ZIP I/O.
+	needCover := cover != nil && previous == nil
+	if order == nil && needCover {
+		warm()
+		needCover = false
+		order = sourceOrder(ctx, window, pages)
+	}
+	if order != nil {
+		draft.records = make([]imageRecord, len(pages))
+		// Copy valid tiles sequentially before visiting holes in source order.
+		if previous != nil {
+			for i := range pages {
+				if err := ctx.Err(); err != nil {
+					return 0, err
+				}
+				features, hole, err := readImageFeatures(previous)
+				if err != nil {
+					return 0, err
+				}
+				if !hole {
+					if err := draft.appendPage(dir, i, features, false); err != nil {
+						return 0, err
+					}
+				}
+			}
+		}
+	}
 	missing := 0
 	var firstErr error
-	pages, _ := b.BodyPages(0, b.Pages)
 	// A repair copies valid tiles without touching their source images.
 	// Leave its optional whole-page cache for the first full comparison.
 	var prints []pagePrint
@@ -621,13 +659,23 @@ func (lib *Library) writeImageEntry(ctx context.Context, b Book, e imageEntry, p
 		prints = make([]pagePrint, e.pages)
 	}
 	var extractor visual.Extractor
-	for i, n := range pages {
+	for i := range pages {
 		if err := ctx.Err(); err != nil {
 			return 0, err
 		}
+		if order != nil {
+			i = order[i]
+			if draft.records[i].size != 0 {
+				continue
+			}
+		}
+		if i == 0 && needCover {
+			warm()
+		}
+		n := pages[i]
 		var features []byte
 		load := true
-		if previous != nil {
+		if previous != nil && order == nil {
 			features, load, err = readImageFeatures(previous)
 			if err != nil {
 				return 0, err
@@ -651,7 +699,7 @@ func (lib *Library) writeImageEntry(ctx context.Context, b Book, e imageEntry, p
 			missing++
 			features = nil
 		}
-		if err := draft.append(dir, features, err != nil); err != nil {
+		if err := draft.appendPage(dir, i, features, err != nil); err != nil {
 			return 0, err
 		}
 	}

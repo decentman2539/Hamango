@@ -9,7 +9,63 @@ import (
 
 	"hamango/internal/catalog"
 	"hamango/internal/reader"
+	"hamango/internal/scan"
 )
+
+func TestWarmFirstCoverBeforeScanCompletes(t *testing.T) {
+	db, err := catalog.OpenDatabase(filepath.Join(t.TempDir(), "catalog.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	db.SetMaxOpenConns(1)
+	covers, err := reader.NewCovers(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer covers.Close()
+	root := t.TempDir()
+	data, err := os.ReadFile("../../internal/reader/testdata/jpeg-orientation.cbz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"1.cbz", "2.cbz"} {
+		if err := os.WriteFile(filepath.Join(root, name), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	lib, err := catalog.Open(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib.AcquireBackgroundRead = covers.AcquireBackgroundRead
+	covers.BindCoverSource(lib.CoverSource)
+	changes := lib.FileChanges()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	done := make(chan struct{})
+	go func() { warmCovers(ctx, lib, covers, changes); close(done) }()
+	defer func() { cancel(); <-done }()
+	warmed := false
+	_, err = lib.ScanLibraryWithProgress("", false, func(p scan.Progress) {
+		if p.Published != 1 || warmed {
+			return
+		}
+		for ctx.Err() == nil {
+			s, err := covers.CacheStats(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.Covers.Count == 1 {
+				warmed = true
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	})
+	if err != nil || !warmed {
+		t.Fatal("cover not ready during first scan", err)
+	}
+}
 
 func TestWarmCoversOnStartupAndAdd(t *testing.T) {
 	db, err := catalog.OpenDatabase(filepath.Join(t.TempDir(), "catalog.db"))
@@ -45,7 +101,7 @@ func TestWarmCoversOnStartupAndAdd(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	done := make(chan struct{})
-	go func() { warmCovers(ctx, lib, covers); close(done) }()
+	go func() { warmCovers(ctx, lib, covers, lib.FileChanges()); close(done) }()
 	defer func() { cancel(); <-done }()
 	wait := func(want int) {
 		t.Helper()

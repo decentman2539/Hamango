@@ -39,14 +39,14 @@ function started(at:number) {
         <span :class="{warning:issues}">{{ issues }} 需关注</span>
       </div>
       <ul>
-        <li v-for="task in tasks" :key="task.id" :class="{indexing:task.progress?.phase==='imageIndex'}">
+        <li v-for="task in tasks" :key="task.id" :class="{indexing:task.progress?.phase==='imageIndex' || task.progress?.discovered}">
           <component :is="icons[task.state]" :size="18" :class="task.state" aria-hidden="true"/>
           <div class="info">
             <strong :title="taskTitle(task)">{{ taskTitle(task) }}</strong>
             <div class="meta">
               <time :title="new Date(task.started).toLocaleString()">{{ started(task.started) }}</time>
-              <span v-if="task.issues">{{ task.issues }} 条异常</span>
-              <span v-else-if="task.progress">{{ taskProgress(task.progress) }}</span>
+              <span v-if="task.progress">{{ taskProgress(task.progress,!!task.libraryId) }}</span>
+              <span v-else-if="task.issues">{{ task.issues }} 条异常</span>
               <span v-else-if="task.state !== 'interrupted'">{{ duration(Math.max(0,(task.finished || updated)-task.started)) }}</span>
             </div>
           </div>
@@ -77,7 +77,7 @@ li>span {white-space:nowrap;}
 .failed {color:var(--bad);}
 .running {color:var(--info);}
 .indexing .info {flex-wrap:wrap; row-gap:3px}
-.indexing .meta {flex-wrap:wrap; white-space:normal; row-gap:2px}
+.indexing .meta {flex-wrap:wrap; white-space:normal; row-gap:2px; max-width:100%; overflow-wrap:anywhere}
 @container (max-width:360px) {
   li {gap:7px; font-size:12px;}
   .info,.meta {gap:6px;}

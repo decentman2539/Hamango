@@ -160,6 +160,11 @@ func (c *Covers) cover(ctx context.Context, id, path, version string, total int,
 		return data, nil
 	}
 	key := "cover:" + id + ":" + k.version + ":" + strconv.Itoa(k.page) + ":" + strconv.FormatUint(epoch, 10)
+	if priority == backfill {
+		if err := c.budget.waitForRead(ctx); err != nil {
+			return nil, err
+		}
+	}
 	data, _, err = c.budget.runImage(ctx, key, priority, func(hooks previewHooks) ([]byte, bool, error) {
 		if hit, err := c.variant(ctx, k, coverFull); len(hit) > 0 || err != nil && (priority == backfill || ctx.Err() != nil) {
 			return hit, false, err

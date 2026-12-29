@@ -95,6 +95,7 @@ func (b *renderBudget) applyLimits(l Limits) {
 	b.limits = l
 	b.previewLoads.limit = int64(l.Previews)
 	b.previewLoads.dispatch()
+	b.updateReadLimit()
 	b.notify()
 }
 

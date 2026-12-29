@@ -376,19 +376,30 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			AutoCollections bool `json:"autoCollections"`
 			ImageSearch     bool `json:"imageSearch"`
 		}{}
-		if json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&input) != nil {
+		decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192))
+		if decoder.Decode(&input) != nil || decoder.Decode(new(any)) != io.EOF {
 			http.Error(w, "无效书库", 400)
 			return
 		}
-		start := time.Now()
-		source, err := lib.AddLibrary(input.Name, input.Path, input.AutoCollections, input.ImageSearch)
-		if err != nil {
-			http.Error(w, err.Error(), 400)
+		if jobs == nil {
+			http.Error(w, "扫描任务不可用", 500)
 			return
 		}
+		start := time.Now()
+		source, jobID, err := lib.RegisterLibrary(jobs, input.Name, input.Path, input.AutoCollections, input.ImageSearch)
+		switch {
+		case errors.Is(err, catalog.ErrLibraryName), errors.Is(err, catalog.ErrLibraryPath), errors.Is(err, catalog.ErrLibraryOverlap):
+			http.Error(w, err.Error(), 400)
+			return
+		case err != nil:
+			obs.Fail(w, err, "无法登记书库和扫描任务", 500)
+			return
+		}
+		obs.Note(r.Context(), slog.Int64("job_id", jobID), slog.String("library_id", source.ID))
+		w.Header().Set("X-Scan-Job-Id", strconv.FormatInt(jobID, 10))
 		w.Header().Set("Content-Type", "application/json")
-		obs.Event(r.Context(), "library.image_search", start, nil, slog.String("library_id", source.ID), slog.Bool("enabled", source.ImageSearch))
-		obs.Event(r.Context(), "library.auto_collections", start, nil, slog.String("library_id", source.ID), slog.Bool("enabled", source.AutoCollections))
+		obs.Event(r.Context(), "library.image_search", start, nil, slog.String("library_id", source.ID), slog.Int64("job_id", jobID), slog.Bool("enabled", source.ImageSearch))
+		obs.Event(r.Context(), "library.auto_collections", start, nil, slog.String("library_id", source.ID), slog.Int64("job_id", jobID), slog.Bool("enabled", source.AutoCollections))
 		w.WriteHeader(201)
 		encodeJSON(w, source)
 	})
@@ -680,6 +691,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 		}
 		start := time.Now()
 		var pages []archive.PageSize
+		release := covers.BeginForegroundRead()
 		items := book.Pages
 		if selected == nil {
 			pages, err = archive.PageSizes(r.Context(), book.Path, book.Pages)
@@ -687,6 +699,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			items = len(selected)
 			pages, err = archive.SamplePageSizes(r.Context(), book.Path, book.Pages, selected, false)
 		}
+		release()
 		obs.Note(r.Context(), obs.Elapsed("sizes_ms", start), slog.Int("items", items), slog.Int("pages", book.Pages))
 		if r.Context().Err() != nil {
 			return
@@ -773,6 +786,9 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 			}
 			w.WriteHeader(http.StatusNoContent)
 			return
+		}
+		if !thumbnail {
+			defer covers.BeginForegroundRead()()
 		}
 		var reading *reader.ReadingPage
 		if !thumbnail && !convertPNG && (ext == ".cbz" || ext == ".zip") && !strings.HasPrefix(r.URL.Path, "/api/v1/") {
