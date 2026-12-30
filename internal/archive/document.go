@@ -4,6 +4,9 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -54,8 +57,12 @@ func Analyze(path string) (Analysis, error) {
 }
 
 func (o IOObserver) Analyze(path string) (Analysis, error) {
+	return o.AnalyzeContext(context.Background(), path)
+}
+
+func (o IOObserver) AnalyzeContext(ctx context.Context, path string) (Analysis, error) {
 	if IsPDF(path) {
-		return analyzePDF(path)
+		return analyzePDF(ctx, path)
 	}
 	if IsComicZIP(path) {
 		z, file, err := o.openZIP(path)
@@ -70,6 +77,47 @@ func (o IOObserver) Analyze(path string) (Analysis, error) {
 	}
 	defer volume.Close()
 	return volume.analysis(len(volume.Pages)), nil
+}
+
+// AnalyzeZIPIdentity counts pages and fingerprints the existing directory plus
+// KOReader windows in one open. A prefixed key is not a full-file checksum.
+// Renamed RARs use their normal analyzer and return no ZIP key.
+func (o IOObserver) AnalyzeZIPIdentity(ctx context.Context, path string, size int64) (Analysis, string, string, error) {
+	z, f, err := o.openZIP(path)
+	if f != nil {
+		defer f.Close()
+	}
+	a, err := o.analyzeZIP(path, z, f, err)
+	if err != nil || z == nil {
+		return a, "", "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return a, "", "", err
+	}
+	h := sha256.New()
+	var buf [32]byte
+	writeString := func(s string) {
+		binary.LittleEndian.PutUint64(buf[:], uint64(len(s)))
+		h.Write(buf[:8])
+		h.Write([]byte(s))
+	}
+	binary.LittleEndian.PutUint64(buf[:], uint64(size))
+	binary.LittleEndian.PutUint64(buf[8:], uint64(len(z.File)))
+	h.Write(buf[:16])
+	writeString(z.Comment)
+	for _, m := range z.File {
+		writeString(m.Name)
+		binary.LittleEndian.PutUint64(buf[:], m.CompressedSize64)
+		binary.LittleEndian.PutUint64(buf[8:], m.UncompressedSize64)
+		binary.LittleEndian.PutUint32(buf[16:], m.CRC32)
+		binary.LittleEndian.PutUint16(buf[20:], m.Method)
+		h.Write(buf[:22])
+	}
+	doc, err := documentID(f, h)
+	if err != nil {
+		return a, "", "", err
+	}
+	return a, "zip1:" + hex.EncodeToString(h.Sum(nil)), doc, nil
 }
 
 // AnalyzeZIPBytes uses an entire CBZ/ZIP already read for hashing. Only a
@@ -149,8 +197,8 @@ func poppler(ctx context.Context, name string, args ...string) ([]byte, error) {
 	return data, nil
 }
 
-func analyzePDF(path string) (Analysis, error) {
-	data, err := poppler(context.Background(), "pdfinfo", "-enc", "UTF-8", path)
+func analyzePDF(ctx context.Context, path string) (Analysis, error) {
+	data, err := poppler(ctx, "pdfinfo", "-enc", "UTF-8", path)
 	if err != nil {
 		// pdfinfo reports the same exit status for unreadable and invalid files.
 		file, openErr := os.Open(path)

@@ -591,6 +591,25 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 		}
 		return active, nil
 	}
+	mux.HandleFunc("POST /api/tasks/cancel", func(w http.ResponseWriter, r *http.Request) {
+		if !currentUser(r).Admin {
+			http.Error(w, "需要管理员权限", 403)
+			return
+		}
+		id, ok := optionalPositive(r.URL.Query(), "jobId")
+		if !ok || id == 0 {
+			http.Error(w, "任务编号无效", 400)
+			return
+		}
+		obs.Note(r.Context(), slog.Int64("job_id", id))
+		if err := jobs.Cancel(id); errors.Is(err, scan.ErrNotRunning) {
+			http.Error(w, err.Error(), 409)
+		} else if err != nil {
+			obs.Fail(w, err, "无法停止任务", 500)
+		} else {
+			w.WriteHeader(http.StatusAccepted)
+		}
+	})
 	mux.HandleFunc("GET /api/tasks/status", func(w http.ResponseWriter, r *http.Request) {
 		if !currentUser(r).Admin {
 			http.Error(w, "需要管理员权限", 403)

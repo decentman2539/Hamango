@@ -21,6 +21,9 @@ import (
 
 // One analyzer and digest buffer per scan, shared by streamed and complete walks.
 type scanAnalysis struct {
+	observe                    archive.IOObserver
+	readBytes                  int64
+	ctx                        context.Context
 	lib                        *Library
 	report                     *scan.Report
 	retryFailed, force, scoped bool
@@ -35,23 +38,27 @@ type scanAnalysis struct {
 
 // Scans and manual reanalysis use the same bounded read. A nil digester
 // requests metadata only or indicates that a hard link supplied the IDs.
-func (lib *Library) analyzeArchive(path string, size int64, digester *archiveDigester) (archive.Analysis, archiveIDs, slog.Attr, error) {
+func (lib *Library) analyzeArchive(ctx context.Context, observe archive.IOObserver, path string, size int64, digester *archiveDigester) (archive.Analysis, archiveIDs, slog.Attr, error) {
 	started := time.Now()
-	ctx := context.Background()
+	if err := ctx.Err(); err != nil {
+		return archive.Analysis{}, archiveIDs{}, slog.Attr{}, err
+	}
 	release, err := lib.acquireBackgroundRead(ctx)
 	if err != nil {
 		return archive.Analysis{}, archiveIDs{}, slog.Attr{}, err
 	}
 	defer release()
 	if digester != nil {
-		digester.observe = lib.Scanner.ObserveIO
+		digester.observe = observe
 	}
 	var result archive.Analysis
 	var ids archiveIDs
-	if digester != nil && size <= digestBlock && archive.IsComicZIP(path) {
+	if digester != nil && fastZIP(path, size) {
+		result, ids.digest, ids.documentID, err = digester.observe.AnalyzeZIPIdentity(ctx, path, size)
+	} else if digester != nil && size <= digestBlock && archive.IsComicZIP(path) {
 		result, ids, err = digester.analyzeSmallZIP(path, size)
 	} else {
-		result, err = lib.Scanner.ObserveIO.Analyze(path)
+		result, err = observe.AnalyzeContext(ctx, path)
 	}
 	analyze := obs.Elapsed("analyze_ms", started)
 	if err == nil && digester != nil && ids.digest == "" {
@@ -122,10 +129,14 @@ func (a *scanAnalysis) read(source Source, file scan.File, deferNew bool) (Book,
 		openStart := time.Now()
 		cached := a.digests[file.Stamp]
 		var digester *archiveDigester
-		if cached.digest == "" && (!deferNew || exists) {
+		if cached.digest == "" && (!deferNew || exists || fastZIP(path, file.Size)) {
 			digester = &a.digester
 		}
-		analysis, ids, analyze, err := lib.analyzeArchive(path, file.Size, digester)
+		before := a.readBytes
+		analysis, ids, analyze, err := lib.analyzeArchive(a.ctx, a.observe, path, file.Size, digester)
+		if a.ctx.Err() != nil {
+			return Book{}, false
+		}
 		if cached.digest != "" {
 			ids = cached
 		}
@@ -139,7 +150,7 @@ func (a *scanAnalysis) read(source Source, file scan.File, deferNew bool) (Book,
 		}
 		obs.Measure(context.Background(), "scan.archive", openStart, err,
 			slog.String("run_id", report.RunID), slog.String("library_id", source.ID), fileRef(file.Relative),
-			slog.String("reason", reason), slog.Int("pages", analysis.Pages), slog.Int64("bytes", file.Size), analyze)
+			slog.String("reason", reason), slog.Int("pages", analysis.Pages), slog.Int64("file_bytes", file.Size), slog.Int64("read_bytes", a.readBytes-before), slog.Bool("zip_fingerprint", strings.HasPrefix(ids.digest, "zip1:")), analyze)
 		if err != nil {
 			if errors.Is(err, zip.ErrFormat) {
 				a.invalidZIP[path] = file
@@ -177,7 +188,7 @@ func (a *scanAnalysis) read(source Source, file scan.File, deferNew bool) (Book,
 		reportFileError(file.Relative, errors.New(book.metadataWarning))
 	}
 	if reason == "" && book.documentID == "" && book.digest != "" {
-		release, err := lib.acquireBackgroundRead(context.Background())
+		release, err := lib.acquireBackgroundRead(a.ctx)
 		if err != nil {
 			reportFileError(file.Relative, err)
 			return book, true
@@ -206,6 +217,9 @@ func (a *scanAnalysis) importFresh(source Source, update func(scan.Progress)) er
 	var books []Book
 	publishedPending := 0
 	flush := func() error {
+		if err := a.ctx.Err(); err != nil {
+			return err
+		}
 		if len(books) == 0 {
 			return nil
 		}
@@ -223,9 +237,12 @@ func (a *scanAnalysis) importFresh(source Source, update func(scan.Progress)) er
 	}
 	limit := 1
 	var batchFailed bool
-	count, err := lib.Scanner.WalkBatches(source.Path, func(files []scan.File) error {
+	count, err := lib.Scanner.WithContext(a.ctx).WalkBatches(source.Path, func(files []scan.File) error {
 		progress.Discovered += len(files)
 		for _, f := range files {
+			if err := a.ctx.Err(); err != nil {
+				return err
+			}
 			update(progress)
 			// Hash tiny files while still hot. A large new volume should
 			// become readable without a sequential read of the whole file.
@@ -256,7 +273,7 @@ func (a *scanAnalysis) importFresh(source Source, update func(scan.Progress)) er
 		return nil
 	})
 	r.Directories = count
-	r.WalkFailed = err != nil && !batchFailed
+	r.WalkFailed = err != nil && !batchFailed && a.ctx.Err() == nil
 	if err == nil {
 		err = flush()
 	}

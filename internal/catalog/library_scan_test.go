@@ -52,7 +52,7 @@ func TestInitialScanDoesNotRematchPublishedCopies(t *testing.T) {
 			digestReads++
 		}
 	})
-	report, err := lib.ScanLibraryWithProgress("", false, func(scan.Progress) {})
+	report, err := lib.ScanLibraryWithProgress(context.Background(), "", false, func(scan.Progress) {})
 	if err != nil || report.Books != 130 || report.Opened != 130 {
 		t.Fatalf("initial scan: %+v, %v", report, err)
 	}
@@ -145,12 +145,24 @@ func TestUnchangedScanScopes(t *testing.T) {
 		do   func() (scan.Report, error)
 	}{
 		{"multi", 5, lib.Refresh},
-		{"mixed", 4, func() (scan.Report, error) { return lib.ScanChanges(lib.primaryID, nil, []string{"S", "S-2"}) }},
-		{"reverse", 4, func() (scan.Report, error) { return lib.ScanLibraryWithProgress(lib.primaryID, false, nil, "S-2", "S") }},
-		{"link", 2, func() (scan.Report, error) { return lib.ScanChanges(lib.primaryID, nil, []string{"S/link.cbz"}) }},
-		{"directory", 3, func() (scan.Report, error) { return lib.ScanLibraryWithProgress(lib.primaryID, false, nil, "S") }},
-		{"file", 1, func() (scan.Report, error) { return lib.ScanChanges(lib.primaryID, nil, []string{"S/a.cbz"}) }},
-		{"missing", 0, func() (scan.Report, error) { return lib.ScanChanges(lib.primaryID, nil, []string{"missing.cbz"}) }},
+		{"mixed", 4, func() (scan.Report, error) {
+			return lib.ScanChanges(context.Background(), lib.primaryID, nil, []string{"S", "S-2"})
+		}},
+		{"reverse", 4, func() (scan.Report, error) {
+			return lib.ScanLibraryWithProgress(context.Background(), lib.primaryID, false, nil, "S-2", "S")
+		}},
+		{"link", 2, func() (scan.Report, error) {
+			return lib.ScanChanges(context.Background(), lib.primaryID, nil, []string{"S/link.cbz"})
+		}},
+		{"directory", 3, func() (scan.Report, error) {
+			return lib.ScanLibraryWithProgress(context.Background(), lib.primaryID, false, nil, "S")
+		}},
+		{"file", 1, func() (scan.Report, error) {
+			return lib.ScanChanges(context.Background(), lib.primaryID, nil, []string{"S/a.cbz"})
+		}},
+		{"missing", 0, func() (scan.Report, error) {
+			return lib.ScanChanges(context.Background(), lib.primaryID, nil, []string{"missing.cbz"})
+		}},
 	} {
 		transactions = 0
 		r, err := tc.do()
@@ -179,7 +191,7 @@ func TestInitialScanRetriesOnlyUnpublishedSuffix(t *testing.T) {
 		t.Fatal(err)
 	}
 	scanAll := func() (scan.Report, error) {
-		return lib.ScanLibraryWithProgress("", false, func(scan.Progress) {})
+		return lib.ScanLibraryWithProgress(context.Background(), "", false, func(scan.Progress) {})
 	}
 	if _, err := scanAll(); err == nil {
 		t.Fatal("expected the last batch to roll back")
@@ -254,7 +266,7 @@ func TestScanChangesPublishesOnlyNewOrReplacedBook(t *testing.T) {
 	for _, content := range []string{"one", "alternative"} {
 		notified = nil
 		archiveFixture(t, root, "New/1.cbz", content)
-		report, err := lib.ScanChanges(lib.primaryID, nil, []string{"New/1.cbz"})
+		report, err := lib.ScanChanges(context.Background(), lib.primaryID, nil, []string{"New/1.cbz"})
 		if err != nil || report.Opened != 1 || len(report.ImageIDs) != 1 || report.Books != 1 || len(report.Errors) > 0 {
 			t.Fatal(report, err)
 		}
@@ -316,7 +328,7 @@ func TestScanChangesPreservesWalkOrderAndMixedSeries(t *testing.T) {
 	ref := SeriesRef{lib.primaryID, "X"}
 	check := func(name string, groups int, known bool) {
 		t.Helper()
-		if _, err := lib.ScanChanges(lib.primaryID, nil, []string{name}); err != nil {
+		if _, err := lib.ScanChanges(context.Background(), lib.primaryID, nil, []string{name}); err != nil {
 			t.Fatal(err)
 		}
 		stats, err := lib.LibraryStats()
@@ -356,7 +368,7 @@ func TestScanChangesPreserveUnrelatedLibraryOrder(t *testing.T) {
 	}
 	before := lib.List()
 	archiveFixture(t, root, "A/first.cbz", "replace")
-	if _, err := lib.ScanChanges(lib.primaryID, nil, []string{"A/first.cbz"}); err != nil {
+	if _, err := lib.ScanChanges(context.Background(), lib.primaryID, nil, []string{"A/first.cbz"}); err != nil {
 		t.Fatal(err)
 	}
 	after := lib.List()
@@ -389,7 +401,7 @@ func TestScanChangesDisjointScope(t *testing.T) {
 	for _, name := range []string{"A/a.cbz", "B/b.cbz", "E/e.cbz", "F/f.cbz"} {
 		archiveFixture(t, root, name, name+"-new")
 	}
-	report, err := lib.ScanChanges(lib.primaryID, nil, []string{"F", "B/b.cbz", "A", "E/e.cbz"})
+	report, err := lib.ScanChanges(context.Background(), lib.primaryID, nil, []string{"F", "B/b.cbz", "A", "E/e.cbz"})
 	if err != nil || report.Opened != 4 || report.Books != 4 {
 		t.Fatal(report, err)
 	}
@@ -471,7 +483,7 @@ func TestEmptyWarmScanAvoidsWriteTransaction(t *testing.T) {
 	if report, err := lib.Refresh(); err != nil || report.Books != 0 || tx != 0 {
 		t.Fatalf("empty warm scan: %+v err=%v tx=%d", report, err, tx)
 	}
-	if r, err := lib.ScanLibraryWithProgress("", false, func(scan.Progress) {}); err != nil || r.Books != 0 || tx != 0 {
+	if r, err := lib.ScanLibraryWithProgress(context.Background(), "", false, func(scan.Progress) {}); err != nil || r.Books != 0 || tx != 0 {
 		t.Fatal(r, err, tx)
 	}
 	fixture(t, root, "first.cbz")

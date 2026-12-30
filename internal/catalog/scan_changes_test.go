@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"context"
 	"maps"
 	"os"
 	"path/filepath"
@@ -67,7 +68,7 @@ func TestScanChangesRefreshesHardLinks(t *testing.T) {
 	// Truncate and rewrite the same inode. Directory watchers only report
 	// the path used for writing; both catalog entries need the new version.
 	archiveFixture(t, root, first, "changed in place")
-	if _, err := lib.ScanChanges(lib.primaryID, nil, []string{first}); err != nil {
+	if _, err := lib.ScanChanges(context.Background(), lib.primaryID, nil, []string{first}); err != nil {
 		t.Fatal(err)
 	}
 	for _, before := range books {
@@ -113,7 +114,7 @@ func TestScanChangesNewHardLinkRefreshesOriginal(t *testing.T) {
 	if err := os.Link(original.Path, filepath.Join(root, "new.cbz")); err != nil {
 		t.Fatal(err)
 	}
-	report, err := lib.ScanChanges(lib.primaryID, nil, []string{"new.cbz"})
+	report, err := lib.ScanChanges(context.Background(), lib.primaryID, nil, []string{"new.cbz"})
 	if err != nil || report.Directories != 0 || len(lib.List()) != 3 {
 		t.Fatalf("unexpected scan scope: %+v, %v", report, err)
 	}
@@ -142,7 +143,7 @@ func TestScanChangesIgnoresRecycledInode(t *testing.T) {
 		lib.books = append(lib.books, Book{LibraryID: "main", Source: name, version: files[0]})
 	}
 	publishLinkFixture(&lib)
-	got, _, err := lib.filesChanged(Source{ID: "main", Path: root}, changes)
+	got, _, err := lib.filesChanged(lib.Scanner, Source{ID: "main", Path: root}, changes)
 	if err != nil || len(got) != 1 || len(changes) != 1 {
 		t.Fatalf("expanded unrelated paths: %+v, %v", changes, err)
 	}
@@ -181,7 +182,7 @@ func TestScanChangesDoesNotWalkUnrelatedBooks(t *testing.T) {
 	if err := os.Rename(filepath.Join(root, "move.cbz"), filepath.Join(root, "new/moved.cbz")); err != nil {
 		t.Fatal(err)
 	}
-	report, err := lib.ScanChanges(lib.primaryID, nil, []string{"sub", "move.cbz", "new", "new/a.cbz", "new"})
+	report, err := lib.ScanChanges(context.Background(), lib.primaryID, nil, []string{"sub", "move.cbz", "new", "new/a.cbz", "new"})
 	if err != nil || report.Directories != 1 || report.Opened != 2 || len(lib.List()) != 3 {
 		t.Fatalf("bad delta %+v %v", report, err)
 	}
@@ -192,24 +193,24 @@ func TestScanChangesDoesNotWalkUnrelatedBooks(t *testing.T) {
 		t.Fatal("processed unrelated root file")
 	}
 	archiveFixture(t, root, "root.cbz", "root")
-	report, err = lib.ScanChanges(lib.primaryID, nil, []string{"root.cbz"})
+	report, err = lib.ScanChanges(context.Background(), lib.primaryID, nil, []string{"root.cbz"})
 	if err != nil || report.Directories != 0 || report.Opened != 1 || len(lib.List()) != 4 {
 		t.Fatal(report, err)
 	}
-	if _, err := lib.ScanChanges(lib.primaryID, nil, []string{"../unsafe"}); err == nil {
+	if _, err := lib.ScanChanges(context.Background(), lib.primaryID, nil, []string{"../unsafe"}); err == nil {
 		t.Fatal("accepted external path")
 	}
 	if err := os.Symlink(t.TempDir(), filepath.Join(root, "external")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := lib.ScanChanges(lib.primaryID, nil, []string{"external/test.cbz"}); err == nil {
+	if _, err := lib.ScanChanges(context.Background(), lib.primaryID, nil, []string{"external/test.cbz"}); err == nil {
 		t.Fatal("followed symlink")
 	}
 	if err := os.Rename(root, root+".offline"); err != nil {
 		t.Fatal(err)
 	}
 	defer os.Rename(root+".offline", root)
-	if _, err := lib.ScanChanges(lib.primaryID, nil, []string{"keep.cbz"}); err == nil || len(lib.List()) != 4 {
+	if _, err := lib.ScanChanges(context.Background(), lib.primaryID, nil, []string{"keep.cbz"}); err == nil || len(lib.List()) != 4 {
 		t.Fatal("unavailable root removed books", err)
 	}
 }

@@ -100,6 +100,21 @@ func ensureShelfSchema(tx *sql.Tx) error {
 	if _, err := tx.Exec(shelfSchema); err != nil {
 		return err
 	}
+	// Only legacy ZIPs missing at upgrade have no known size (-1).
+	// Online identities and new ZIP fingerprints need no fallback (0).
+	var hasSize bool
+	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('volume_identity') WHERE name='offline_bytes')").Scan(&hasSize); err != nil {
+		return err
+	}
+	if !hasSize {
+		if _, err := tx.Exec(`ALTER TABLE volume_identity ADD COLUMN offline_bytes INTEGER NOT NULL DEFAULT 0;
+		UPDATE volume_identity SET offline_bytes=-1 WHERE length(digest)=64 AND NOT EXISTS (SELECT 1 FROM shelf WHERE id=volume_identity.id)`); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.Exec("CREATE INDEX IF NOT EXISTS legacy_offline ON volume_identity(library_id) WHERE offline_bytes<>0"); err != nil {
+		return err
+	}
 	if needsTotals {
 		// Both indexes can cover this query. Avoid reading every book title.
 		_, err := tx.Exec(`INSERT INTO shelf_totals(library_id,books)

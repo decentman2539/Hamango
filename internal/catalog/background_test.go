@@ -37,7 +37,7 @@ func TestFirstIncrementalIncludesCheckpoints(t *testing.T) {
 	}))
 	fixture(t, root, "01.cbz")
 	fixture(t, root, "02.cbz")
-	report, err := lib.ScanLibraryWithProgress("", false, func(scan.Progress) {})
+	report, err := lib.ScanLibraryWithProgress(context.Background(), "", false, func(scan.Progress) {})
 	if err != nil || report.Books != 2 || len(report.ImageIDs) != 2 || report.ImageIDs[0] == report.ImageIDs[1] {
 		t.Fatal("lost first-scan pages", report, err)
 	}
@@ -150,8 +150,8 @@ func TestScanIncludesPages(t *testing.T) {
 	awaitIndex(t, func() bool { return lib.ImageSearchStatus(func(string) bool { return true }).Indexed == 3 })
 	workFixture(t, root, "added.cbz")
 	scope := scan.Scope{LibraryID: lib.primaryID}
-	id, err := jobs.StartChanges(scope, scan.ChangeJob{Scheduled: true, Run: func(update func(scan.Progress)) (scan.Report, error) {
-		return lib.ScanChanges(lib.primaryID, update, []string{"added.cbz"})
+	id, err := jobs.StartChanges(scope, scan.ChangeJob{Scheduled: true, Run: func(ctx context.Context, update func(scan.Progress)) (scan.Report, error) {
+		return lib.ScanChanges(ctx, lib.primaryID, update, []string{"added.cbz"})
 	}})
 	if err != nil {
 		t.Fatal(err)
@@ -211,8 +211,8 @@ func TestPageReservationReleased(t *testing.T) {
 				}
 				lib.ConfigureImageSearch(t.TempDir(), jobs)
 				workFixture(t, root, "added.cbz")
-				_, err = jobs.StartChanges(scan.Scope{LibraryID: lib.primaryID}, scan.ChangeJob{Scheduled: true, Run: func(update func(scan.Progress)) (scan.Report, error) {
-					r, err := lib.ScanChanges(lib.primaryID, update, []string{"added.cbz"})
+				_, err = jobs.StartChanges(scan.Scope{LibraryID: lib.primaryID}, scan.ChangeJob{Scheduled: true, Run: func(ctx context.Context, update func(scan.Progress)) (scan.Report, error) {
+					r, err := lib.ScanChanges(ctx, lib.primaryID, update, []string{"added.cbz"})
 					if err != nil || len(r.ImageIDs) != 1 {
 						t.Error(r, err)
 						return r, os.ErrInvalid
@@ -457,5 +457,81 @@ func BenchmarkMatchedImport(b *testing.B) {
 			b.Fatal(stats, err)
 		}
 		b.ReportMetric(288*float64(b.N)/b.Elapsed().Seconds(), "pages/s")
+	}
+}
+
+func TestCancelPageWorkAndRescan(t *testing.T) {
+	_, lib, _, _, _ := recommendationFixture(t)
+	jobs, err := scan.NewJobs(lib.db, lib.db, lib.ScanLibraryWithProgress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib.ConfigureImageSearch(t.TempDir(), jobs)
+	setImageLibrary(t, lib, lib.primaryID, true)
+	jobs.Wait()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	first, err := jobs.Status(ctx, 0)
+	if err != nil || first == nil || first.Progress == nil || first.Progress.Phase != "waitingPages" {
+		t.Fatal(first, err)
+	}
+	next, err := jobs.Start(scan.Scope{Kind: scan.Full}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs.Wait()
+	if err := jobs.Cancel(next); err != nil {
+		t.Fatal(err)
+	}
+	status, err := jobs.Status(ctx, next)
+	if err != nil || status.State != "canceled" {
+		t.Fatal(status, err)
+	}
+	ready := make(chan struct{}, 4)
+	retry := make(chan struct{})
+	raw := workImage(36, 6, false)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		lib.RunImageSearch(ctx, testWorkPages(func(ctx context.Context, b Book, n int) ([]byte, error) {
+			select {
+			case <-retry:
+				return raw, nil
+			default:
+			}
+			ready <- struct{}{}
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}))
+	}()
+	defer func() { cancel(); <-done }()
+	select {
+	case <-ready:
+	case <-ctx.Done():
+		t.Fatal("no page read")
+	}
+	if err := jobs.Cancel(first.ID); err != nil {
+		t.Fatal(err)
+	}
+	awaitIndex(t, func() bool { s, e := jobs.Status(ctx, first.ID); return e == nil && s.State == "canceled" })
+	lib.mu.RLock()
+	waiting := len(lib.imageSearch.libraries[lib.primaryID].planned)
+	lib.mu.RUnlock()
+	if waiting != 0 {
+		t.Fatal("stranded reservations", waiting)
+	}
+	if s := lib.ImageSearchStatus(func(string) bool { return true }); s.Indexed != 0 || s.Failed != 0 {
+		t.Fatal(s)
+	}
+
+	close(retry)
+	id, err := jobs.Start(scan.Scope{Kind: scan.Full}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs.Wait()
+	awaitIndex(t, func() bool { s, e := jobs.Status(ctx, id); return e == nil && s.State == "done" })
+	if s := lib.ImageSearchStatus(func(string) bool { return true }); s.Indexed != 2 || s.Failed != 0 {
+		t.Fatal(s)
 	}
 }

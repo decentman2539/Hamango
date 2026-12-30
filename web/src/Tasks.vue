@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import ConfirmButton from './ConfirmButton.vue'
 import LoadingIndicator from './LoadingIndicator.vue'
-import {RefreshCw} from '@lucide/vue'
+import {RefreshCw, Square} from '@lucide/vue'
 import {computed, ref, shallowRef, watch} from 'vue'
-import {taskHistory, taskStatus, scan, scanning, scanStateLabels, taskProgress, taskTitle, processingPages, type ScanJob} from './library'
+import {taskHistory, taskStatus, stopTask, scan, scanning, scanStateLabels, taskProgress, taskTitle, processingPages, type ScanJob} from './library'
 import {user} from './session'
 
 const reasonLabels: Record<string, string> = {
@@ -51,9 +51,14 @@ const loadingMore = ref(false)
 const moreError = ref(false)
 const hasMore = computed(() => tasks.value.length < total.value)
 let retryMore: () => void
+let stop: (id:number) => Promise<void>
+const stopping = ref(new Set<number>())
+const stopError = ref('')
 
 watch(user, (owner, _, cleanup) => {
   tasks.value = []
+  stopping.value.clear()
+  stopError.value = ''
   pinned.value = undefined
   total.value = 0
   loaded.value = moreError.value = loadingMore.value = false
@@ -74,6 +79,20 @@ watch(user, (owner, _, cleanup) => {
     total.value = 0
     error.value = '无法访问后台任务，请检查登录状态和管理员权限'
     return true
+  }
+
+  stop = async id => {
+    if (stopping.value.has(id)) return
+    stopping.value.add(id)
+    stopError.value = ''
+    try {
+      await stopTask(id,signal)
+      if (!signal.aborted) await refresh()
+    } catch (cause) {
+      if (signal.aborted || denied(cause)) return
+      stopping.value.delete(id)
+      stopError.value = '无法停止任务 #' + id + '，请重试'
+    }
   }
 
   async function loadMore() {
@@ -170,6 +189,9 @@ watch(user, (owner, _, cleanup) => {
           return t.state==='running' && t.id in running ? {...t,progress:running[t.id] ?? undefined} : t
         })
       }
+      for (const id of stopping.value) {
+        if (!displayed.value.some(t=>t.id===id && t.state==='running')) stopping.value.delete(id)
+      }
       error.value = ''
     } catch (cause) {
       if (!signal.aborted && !denied(cause)) error.value = '无法读取后台任务'
@@ -204,6 +226,7 @@ function startScan(task?:ScanJob) {
         </ConfirmButton>
       </div>
 
+      <p v-if="stopError" role="alert">{{ stopError }}</p>
       <p v-if="error" role="alert">{{ error }}</p>
       <p v-else-if="loaded && !tasks.length" class="empty-state">暂无任务记录</p>
       <LoadingIndicator v-else-if="!loaded && !tasks.length" label="正在加载任务"/>
@@ -233,9 +256,13 @@ function startScan(task?:ScanJob) {
                 <span v-for="reason in reasonChips(task.report)" :key="reason" class="metric-chip metric-reason">{{ reason }}</span>
               </template>
 
-              <span v-if="task.libraryRemoved" class="metric-chip metric-muted">书库已移除</span>
+              <button v-if="task.state==='running'" type="button" class="btn-xs"
+                :aria-label="'停止任务 #' + task.id" :disabled="stopping.has(task.id)" @click="stop(task.id)">
+                <Square :size="12" aria-hidden="true"/>{{ stopping.has(task.id) ? '停止中…' : '停止' }}
+              </button>
+              <span v-else-if="task.libraryRemoved" class="metric-chip metric-muted">书库已移除</span>
               <button
-                v-else-if="['warning', 'failed', 'interrupted'].includes(task.state)"
+                v-else-if="['warning', 'failed', 'interrupted', 'canceled'].includes(task.state)"
                 type="button"
                 class="btn-xs"
                 :disabled="scanActive"
@@ -344,6 +371,10 @@ function startScan(task?:ScanJob) {
   font-size: 11.5px;
   font-weight: 600;
   flex-shrink: 0;
+}
+.pill-canceled {
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
 }
 .pill-done {
   background: rgba(34, 197, 94, 0.14);

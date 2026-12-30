@@ -201,7 +201,7 @@ func TestRecommendationSourceChangedByScan(t *testing.T) {
 	// the worker starts. A rescan can change the title without changing IDs.
 	s.recommendations.wake = make(chan struct{}, 1)
 	metadataBook(t, filepath.Join(root, "Forest.cbz"), "Moon 2", "")
-	if _, err := lib.RefreshLibraryMetadata(lib.primaryID); err != nil {
+	if _, err := lib.RefreshLibraryMetadata(context.Background(), lib.primaryID); err != nil {
 		t.Fatal(err)
 	}
 	items, err := s.Recommendations(ctx, lib, a, 1, func(string) bool { return true }, 8)

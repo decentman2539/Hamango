@@ -854,7 +854,7 @@ func TestImageIndexTaskAndOptOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	jobs, err := scan.NewJobs(lib.db, lib.db, func(_ string, _ bool, _ func(scan.Progress), _ ...string) (scan.Report, error) {
+	jobs, err := scan.NewJobs(lib.db, lib.db, func(_ context.Context, _ string, _ bool, _ func(scan.Progress), _ ...string) (scan.Report, error) {
 		return scan.Report{Books: 2}, nil
 	})
 	if err != nil {

@@ -38,7 +38,7 @@ ZIP/CBZ 的原图、尺寸、在线封面、预览和 Mihon 页列表共用 arch
 
 scan 分批读取文件属性，事件批次只复核公共父目录和命中的子树。catalog 以各库的路径顺序对照上次书目，在同一事务中处理新增、变化和删除。无卷册身份历史的单库扫描任务通过 Walker.WalkBatches 交给 scan_analysis.go，首本及后续批次用 recordDiscoveries、publishDelta 提交并发布。重启走正常身份核对。cmd 在启动扫描前订阅 FileChanges，空库可以随首批预热，已有书目先等启动核对。
 
-archive.Analyze 与阅读共用 ZIP 条目筛选，扫描只计页数、取资料。catalog.analyzeArchive 统一扫描和手工分析。需计算摘要且不超过 512 KiB 的 CBZ/ZIP 复用同一缓冲，SHA-256 与 KOReaderSamples 一次读取得出。新库首次上架时把不小于 1 MiB 的卷册留给 RunDigests，合并唤醒，后台按书目缺失项补录并复核文件版本。
+archive.Analyze 与阅读共用 ZIP 条目筛选，扫描只计页数、取资料。catalog.analyzeArchive 统一扫描和手工分析。不超过 512 KiB 的 CBZ/ZIP 复用同一缓冲取得完整 SHA-256 和 KOReader 文档标识。较大的常规 ZIP 用同一次打开的目录、条目 CRC、大小、名称及 KOReader 原始采样生成 zip1 标识，不是整包校验。旧版已入库卷册不统一重读，legacyZIPMoves 对可能的移动核对原始摘要，沿用原有唯一匹配规则后转为 zip1。volume_identity.offline_bytes 在旧卷离线时保存大小，-1 表示升级前已离线、大小未知。其他格式新库的大卷可延后给 RunDigests 补录并复核文件版本。
 
 | 位置 | 负责的规则与数据 | 谁来调用 |
 | --- | --- | --- |
@@ -55,7 +55,7 @@ archive.Analyze 与阅读共用 ZIP 条目筛选，扫描只计页数、取资�
 | `web/src/diagnostics.ts`、`internal/httpapi/diagnostics.go` | 同源资源加载和分页阅读中每张图片解码的异常、慢样本 | main 和 ComicPage 采样，已登录接口校验类别、时间和请求号，再写入诊断日志。 |
 | `scripts/export_komga.py`、`cmd/import-komga/` | 从 Komga 只读导出 JSON Lines，提供离线预览、导入和词典安装参数 | 管理员在数据库所在主机导出，在本地调用 catalog 导入 |
 | `scripts/samples.py` | 用固定标题和页数绘制 PNG，打包为本地 CBZ | 开发者在启动前运行 |
-| `internal/catalog/` | 书库、系列、稳定的书籍 ID、按书库和完整 SHA-256 唯一匹配移动文件，持久化卷册最后路径与摘要、手工标签、有序阅读列表、按书库区分系列的合集。缓存文档标识并按书库权限匹配设备文件。维护书目写入、标签补全、筛选、排序、分页、计数及相应的存储查询 | 基准命令和 HTTP 查询书目，扫描模块调用其写入入口 |
+| `internal/catalog/` | 书库、系列、稳定的书籍 ID、按书库和卷册内容标识唯一匹配移动文件，持久化卷册最后路径与摘要、手工标签、有序阅读列表、按书库区分系列的合集。缓存文档标识并按书库权限匹配设备文件。维护书目写入、标签补全、筛选、排序、分页、计数及相应的存储查询 | 基准命令和 HTTP 查询书目，扫描模块调用其写入入口 |
 | `web/src/LibrarySettingsPanel.vue`、`Libraries.vue` | 书库工具栏下的设置面板。Libraries 管理展开、切换和返回焦点，LibrarySettingsPanel 共用表单、收起、Esc、保存和原位反馈 | LibrarySchedule、ConcurrencyPanel 和 PreviewStoragePanel 各自维护设置和草稿。切换时保留草稿，不打开模态框。 |
 | `web/src/LibrarySchedule.vue`、`internal/scan/schedule.go`、`internal/catalog/libraries.go` | 书库工具栏的全局定时扫描。scan.Plan 校验、计算服务器本地到期时间并按库跟踪本轮提交进度。月度选固定日期或第几个星期几。catalog 维护主库 scan_schedule 单例 | 管理员 GET/PUT /api/admin/scan-schedule；首次建表默认周日 03:00，清除旧书库计划。cmd/hamango 的调度循环复用同一读取入口。 |
 | `cmd/hamango/watch.go`、`internal/scan/watch.go`、`change_batch.go`、`changes.go`、`notify_fs_*.go`、`internal/catalog/scan_changes.go` | 按库共享实时和定时监听，合并变动的文件和子树。定时无变化跳过，忙时保留。首次、通知丢失、无法可靠监听或累计超过 4096 个不同路径时核对该库版本 | cmd 只管订阅生命周期和任务提交。scan.Walker 校验边界并读文件属性，catalog 在书目扫描锁内扩展同库硬链接，沿用身份匹配、离线处理、版本和发布逻辑。 |
@@ -109,7 +109,7 @@ archive.Analyze 与阅读共用 ZIP 条目筛选，扫描只计页数、取资�
 | `internal/catalog/work_editions.go`、`work_candidates.go` | 在自动合集内部复用 work_prints，按页数限定候选。密集大组按有序匹配的位置范围和指纹分段筛选。从原始末十页识别公共附页，筛选和正文复核共用调整后的结尾。成员指针和结尾调整量一致的组复用直接证据和采样窗口 | work_match 在别名发布后调用。work_series 和 recommendations 先检查可读性，再共用 editionLinks.cluster 选择可读的最大文件。 |
 | `internal/catalog/work_variants.go`、`work_chapters.go`、`work_volumes.go` | 按署名和有旁证的分支、角色、遮字、连续卷号、章节格式和合订出处生成关联。chapterBranch 识别短名分篇；work_volumes 识别副题前后的罗马卷号、特装附册、英文分期与话数。recommendation_index 解析章节与排序，推荐快照保存匹配依赖，变动后由后台重新计算 | localTitleEvidence 汇总标题证据；work_match 复用按库见证，在开头比对时核对简称合订本和异写标题。work_series 为列表、详情和收藏选出可见主名。 |
 | `internal/catalog/work_title.go` | 在推荐快照中保存主标题边界，按署名、独立书名与明确的分卷或合订标记生成关联。 | recommendation_index 在书目变化时更新特征。recommendation_title 复用长标题匹配计算相关度。work_match 按书库保存直接证据，work_series 按权限选主标题，版本由 work_editions 核对 |
-| `internal/catalog/work_match.go`、`collection_filter.go` | 推荐索引发布后由单个后台任务查各个标题和署名，复用首页起和合订本末卷附近的五页亮度指纹。按书库保存可验证的同作品关联。workCache 由 RunWorkMatching 独占，保留上次完整匹配的指纹、无署名候选和版本关系。可读版本的标签取并集，先筛选后分页 | cmd/hamango 将 reader.Covers.IndexPreviews 接到 Tags.RunWorkMatching。发布书目和入队时为启用搜图的卷登记正文处理。后台采样、封面预热和摘要补录通过 Library.AcquireBackgroundBook 等待该卷输出，等待不占解码名额，前台独立。catalog 在窗口前后核对文件版本，reader 按窗口复用打开的归档，逐页释放计算资源。采样优先使用整卷指纹，不可用时按需取页。压缩包摘要仍从文件原始字节计算。相同文件先用扫描摘要建立直接证据，再按权限选代表。后台和 HTTP 共用 reader.PageValidator。开头、内页和版本由 readWindows 统一调度，采样后批量写入 work_prints。work_series 和 recommendations 按当前权限调用 family，手动合集与目录合集共用标签规则。 |
+| `internal/catalog/work_match.go`、`collection_filter.go` | 推荐索引发布后由单个后台任务查各个标题和署名，复用首页起和合订本末卷附近的五页亮度指纹。按书库保存可验证的同作品关联。workCache 由 RunWorkMatching 独占，保留上次完整匹配的指纹、无署名候选和版本关系。可读版本的标签取并集，先筛选后分页 | cmd/hamango 将 reader.Covers.IndexPreviews 接到 Tags.RunWorkMatching。发布书目和入队时为启用搜图的卷登记正文处理。后台采样、封面预热和摘要补录通过 Library.AcquireBackgroundBook 等待该卷输出，等待不占解码名额，前台独立。catalog 在窗口前后核对文件版本，reader 按窗口复用打开的归档，逐页释放计算资源。采样优先使用整卷指纹，不可用时按需取页。卷册身份按前述目录与采样标识或完整摘要计算。相同文件先用扫描标识建立直接证据，再按权限选代表。后台和 HTTP 共用 reader.PageValidator。开头、内页和版本由 readWindows 统一调度，采样后批量写入 work_prints。work_series 和 recommendations 按当前权限调用 family，手动合集与目录合集共用标签规则。 |
 | `internal/catalog/libraries.go`、`web/src/Libraries.vue` | 书库增改、自动合集和以图搜漫开关。library_roots 持久化设置，Library 在书目锁内发布排除范围，资格变更唤醒 RunIndexes | 管理员通过 POST /api/libraries 和 PATCH /api/libraries/{id} 设置 autoCollections 和 imageSearch。创建时 RegisterLibrary 通过 scan.Jobs.QueueFullWith 在同一事务登记库和首轮全量任务，发布配置后返回 201 和 X-Scan-Job-Id。后台复用按库扫描及正文阶段。首次升级移除预览版 image_search 列，忽略全局标记；新列 image_search_opt_in 默认关闭，之后保留手动选择。推荐快照仅为参与者生成作品键，workCandidates 从有键的书构建署名、摘要和页面证据。 |
 | `internal/catalog/readlists.go`、`readlist_members.go`、`internal/httpapi/readlists.go` | 有序书单、归属、公开范围、成员与续读 | 仅 readlists 表带 owner_id 和 public。旧共享书单归首位管理员，保留原公开状态。HTTP 按登录账号调用 ForUser，写入同时校验归属与 revision。书架、搜索、OPDS 和 Mihon 复用可见书单和书库权限，CBL 仅匹配可读卷册。access.DeleteReader 在账号事务内回调 catalog.RemoveReaderLists。 |
 | `web/src/ReadLists.vue`、`ReadListDialog.vue`、`ReadListImport.vue`、`readlists.ts` | 书单目录、创建、设置、成员排序、按书单顺序阅读与 CBL 交换 | Detail 和 SelectionActions 共用加入书单弹窗。ReadLists 用 CollectionEditor 分页选书，excludeList 在查询时排除现有成员。创建与导入走 saveReadList，批量添加走 appendRequest。 |
@@ -150,4 +150,4 @@ archive.Analyze 与阅读共用 ZIP 条目筛选，扫描只计页数、取资�
 
 新增包或更换技术方案前，在任务中记录遇到的问题、已有方案的局限、备选方案、验证依据和影响的调用方。在同一次改动中更新本页，清理已淘汰的实现和引用。实测数据放在任务记录或基准报告中，并从决策处链接过去。
 
-扫描任务由 scan 保存范围和历史，catalog.ScanLibraryWithProgress 统一处理整库和目录批次，合并并发布书目。HTTP 校验库号和相对子目录，Jobs.Start 按指定范围运行，Vue 任务重试沿用该范围。实时和定时变化通过 Jobs.StartChanges 独占提交，catalog.ScanChanges 复用同一刷新入口。实时批次失败立即核对对应书库，定时任务失败保留到下一轮；单卷警告不触发全库重扫。
+扫描任务由 scan 保存范围和历史，catalog.ScanLibraryWithProgress 统一处理整库和目录批次，合并并发布书目。HTTP 校验库号和相对子目录，Jobs.Start 按指定范围运行，Vue 任务重试沿用该范围。实时和定时变化通过 Jobs.StartChanges 独占提交，catalog.ScanChanges 复用同一刷新入口。实时批次失败立即核对对应书库，定时任务失败保留到下一轮；单卷警告不触发全库重扫。后台任务按 jobId 调用管理员 POST /api/tasks/cancel。Jobs.Cancel 移出待执行项或取消对应目录与 PageTask 的共用上下文；catalog 释放未完成页的等待者，复用现有提交边界。主动停止写入 canceled，不触发实时回退或合并重试；服务重启把遗留 running 标成 interrupted，新建按当前配置执行的全量核对。

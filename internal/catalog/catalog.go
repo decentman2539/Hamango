@@ -271,28 +271,28 @@ func (lib *Library) Scan(retryFailed bool) (scan.Report, error) {
 }
 
 func (lib *Library) ScanLibrary(libraryID string, retryFailed bool) (scan.Report, error) {
-	return lib.ScanLibraryWithProgress(libraryID, retryFailed, nil)
+	return lib.ScanLibraryWithProgress(context.Background(), libraryID, retryFailed, nil)
 }
 
-func (lib *Library) ScanLibraryWithProgress(libraryID string, retryFailed bool, update func(scan.Progress), directories ...string) (scan.Report, error) {
-	return lib.scanLibrary(libraryID, retryFailed, false, update, nil, directories...)
+func (lib *Library) ScanLibraryWithProgress(ctx context.Context, libraryID string, retryFailed bool, update func(scan.Progress), directories ...string) (scan.Report, error) {
+	return lib.scanLibrary(ctx, libraryID, retryFailed, false, update, nil, directories...)
 }
 
-func (lib *Library) DeepScanLibrary(libraryID string) (scan.Report, error) {
-	return lib.scanLibrary(libraryID, true, true, nil, nil)
+func (lib *Library) DeepScanLibrary(ctx context.Context, libraryID string) (scan.Report, error) {
+	return lib.scanLibrary(ctx, libraryID, true, true, nil, nil)
 }
 
 // ScanChanges reconciles event paths through the same identity and publication
 // pipeline as a manual scan, without opening unaffected directories.
-func (lib *Library) ScanChanges(libraryID string, update func(scan.Progress), paths []string) (scan.Report, error) {
+func (lib *Library) ScanChanges(ctx context.Context, libraryID string, update func(scan.Progress), paths []string) (scan.Report, error) {
 	changes, err := scan.ChangedPaths(paths)
 	if err != nil {
 		return scan.Report{}, err
 	}
-	return lib.scanLibrary(libraryID, false, false, update, &scanTarget{changes: changes})
+	return lib.scanLibrary(ctx, libraryID, false, false, update, &scanTarget{changes: changes})
 }
 
-func (lib *Library) scanLibrary(libraryID string, retryFailed, force bool, update func(scan.Progress), target *scanTarget, directories ...string) (scan.Report, error) {
+func (lib *Library) scanLibrary(ctx context.Context, libraryID string, retryFailed, force bool, update func(scan.Progress), target *scanTarget, directories ...string) (scan.Report, error) {
 	if (len(directories) > 0 || target != nil) && libraryID == "" {
 		return scan.Report{}, errors.New("目录扫描须指定书库")
 	}
@@ -310,12 +310,12 @@ func (lib *Library) scanLibrary(libraryID string, retryFailed, force bool, updat
 	if libraryID != "" {
 		for _, source := range sources {
 			if source.ID == libraryID {
-				return lib.refresh([]Source{source}, retryFailed, force, true, target, update, directories...)
+				return lib.refresh(ctx, []Source{source}, retryFailed, force, true, target, update, directories...)
 			}
 		}
 		return scan.Report{}, sql.ErrNoRows
 	}
-	return lib.refresh(sources, retryFailed, force, false, nil, update)
+	return lib.refresh(ctx, sources, retryFailed, force, false, nil, update)
 }
 
 func inScanDirectories(path string, directories []string) bool {
@@ -333,11 +333,12 @@ type scanTarget struct {
 	validate  func([]Book) error
 }
 
-func (lib *Library) refresh(sources []Source, retryFailed, force, scoped bool, target *scanTarget, update func(scan.Progress), directories ...string) (report scan.Report, resultErr error) {
+func (lib *Library) refresh(ctx context.Context, sources []Source, retryFailed, force, scoped bool, target *scanTarget, update func(scan.Progress), directories ...string) (report scan.Report, resultErr error) {
 	started := time.Now()
+	var analysis scanAnalysis
 	report = scan.Report{RunID: strconv.FormatInt(started.UnixNano(), 36), Errors: []string{}, OpenReasons: make(map[string]int)}
 	defer func() {
-		obs.Event(context.Background(), "scan.catalog", started, resultErr, slog.String("run_id", report.RunID), slog.Int("libraries", len(sources)), slog.Int("books", report.Books), slog.Int("opened", report.Opened), slog.Int("warnings", len(report.Errors)))
+		obs.Event(context.Background(), "scan.catalog", started, resultErr, slog.String("run_id", report.RunID), slog.Int64("archive_read_bytes", analysis.readBytes), slog.Int("libraries", len(sources)), slog.Int("books", report.Books), slog.Int("opened", report.Opened), slog.Int("warnings", len(report.Errors)))
 	}()
 	var edits map[string]MetadataEdit
 	var excluded map[volumePath]string
@@ -364,7 +365,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force, scoped bool, t
 		}
 	}
 	if !fresh {
-		removed, err := lib.RemovedBooks(context.Background(), "")
+		removed, err := lib.RemovedBooks(ctx, "")
 		if err != nil {
 			return report, err
 		}
@@ -409,11 +410,22 @@ func (lib *Library) refresh(sources []Source, retryFailed, force, scoped bool, t
 		previousPaths = make(map[volumePath]int)
 	}
 	startup := update != nil && !scoped && !force && lib.restoredIndex != nil
-	analysis := scanAnalysis{
+	walker := lib.Scanner.WithContext(ctx)
+	analysis = scanAnalysis{
+		ctx: ctx,
 		lib: lib, report: &report, retryFailed: retryFailed, force: force, scoped: scoped,
 		excluded: excluded, restoreID: restoreID, invalidZIP: invalidZIP, digests: make(map[string]archiveIDs),
 	}
+	analysis.observe = func(elapsed time.Duration, n int) {
+		analysis.readBytes += int64(n)
+		if walker.ObserveIO != nil {
+			walker.ObserveIO(elapsed, n)
+		}
+	}
 	for _, source := range sources {
+		if err := ctx.Err(); err != nil {
+			return report, err
+		}
 		previousCount := lib.libraryStats[source.ID].Books
 		if update != nil {
 			update(scan.Progress{Phase: "directories", LibraryName: source.Name})
@@ -431,9 +443,9 @@ func (lib *Library) refresh(sources []Source, retryFailed, force, scoped bool, t
 		var count int
 		var err error
 		if changes != nil {
-			files, count, err = lib.filesChanged(source, changes)
+			files, count, err = lib.filesChanged(walker, source, changes)
 		} else if !partial {
-			files, count, err = lib.Scanner.FilesInDirectory(source.Path, ".", previousCount)
+			files, count, err = walker.FilesInDirectory(source.Path, ".", previousCount)
 		} else {
 			visited := make(map[string]bool)
 			for _, dir := range directories {
@@ -444,7 +456,7 @@ func (lib *Library) refresh(sources []Source, retryFailed, force, scoped bool, t
 				if inScanDirectories(dir, directories) && dir != "." {
 					continue
 				}
-				found, n, walkErr := lib.Scanner.FilesInDirectory(source.Path, dir, 0)
+				found, n, walkErr := walker.FilesInDirectory(source.Path, dir, 0)
 				count += n
 				if walkErr != nil {
 					err = walkErr
@@ -455,6 +467,9 @@ func (lib *Library) refresh(sources []Source, retryFailed, force, scoped bool, t
 		}
 		obs.Event(context.Background(), "scan.walk", walkStart, err, slog.String("run_id", report.RunID), slog.String("library_id", source.ID), slog.Int("directories", count), slog.Int("files", len(files)), slog.Int("changed_paths", len(changes)))
 		report.Directories += count
+		if ctx.Err() != nil {
+			return report, ctx.Err()
+		}
 		if err != nil {
 			report.WalkFailed = true
 			if partial {
@@ -525,6 +540,9 @@ func (lib *Library) refresh(sources []Source, retryFailed, force, scoped bool, t
 		analysis.previous = previousPaths
 		before := analysis.deferred
 		for i, file := range files {
+			if err := ctx.Err(); err != nil {
+				return report, err
+			}
 			if update != nil {
 				update(scan.Progress{Phase: "archives", LibraryName: source.Name, Processed: i, Total: len(files)})
 			}
@@ -537,6 +555,9 @@ func (lib *Library) refresh(sources []Source, retryFailed, force, scoped bool, t
 			obs.Event(context.Background(), "scan.deferred", walkStart, nil, slog.String("run_id", report.RunID),
 				slog.String("library_id", source.ID), slog.Int("pending", deferred))
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return report, err
 	}
 	if primaryScanErr != nil && !readableSource && len(books)+report.Books == 0 {
 		return report, primaryScanErr
@@ -558,8 +579,15 @@ func (lib *Library) refresh(sources []Source, retryFailed, force, scoped bool, t
 		}
 		slices.SortFunc(books, compareScanBooks)
 	}
+	upgrade, err := lib.legacyZIPMoves(ctx, books, commit.previous, analysis.observe)
+	if err != nil {
+		return report, err
+	}
 	if err := lib.assignIdentities(books, edits, commit); err != nil {
 		return report, err
+	}
+	for i, key := range upgrade {
+		books[i].digest = key
 	}
 	if scoped && !partial && !delta {
 		for _, book := range lib.books {
@@ -577,6 +605,9 @@ func (lib *Library) refresh(sources []Source, retryFailed, force, scoped bool, t
 		if err := target.validate(books); err != nil {
 			return report, err
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return report, err
 	}
 	if err := lib.recordDiscoveries(books, byID, commit); err != nil {
 		return report, err
@@ -915,9 +946,14 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, scope s
 	discoveryWrite := scanWrite{query: "INSERT OR IGNORE INTO discovery(book_id,added) VALUES(?,?)"}
 	indexWriter := newBookIndexWriter()
 	added := time.Now().UnixMilli()
-	for id := range scope.previous {
+	for id, slot := range scope.previous {
 		if _, exists := byID[id]; !exists {
 			removed++
+			if b := &lib.books[slot]; len(b.digest) == 64 && fastZIP(b.Source, b.Bytes) {
+				if _, err := tx.Exec("UPDATE volume_identity SET offline_bytes=? WHERE id=?", b.Bytes, id); err != nil {
+					return err
+				}
+			}
 			if err := removeOnlineBook(tx, id); err != nil {
 				return err
 			}

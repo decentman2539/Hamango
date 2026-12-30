@@ -96,15 +96,15 @@ func startDigestWorker(t *testing.T, lib *Library) {
 func TestRunDigestsIncludesNewLibraryDuringPass(t *testing.T) {
 	root, other := t.TempDir(), t.TempDir()
 	fixture(t, root, "Old.cbz")
-	lib, original := pendingDigests(t, root)
+	lib, _ := pendingDigests(t, root)
 	if _, err := lib.Refresh(); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(original[0].Path)
+	data, err := os.ReadFile("../archive/testdata/panels.epub")
 	if err != nil {
 		t.Fatal(err)
 	}
-	sparseArchive(t, filepath.Join(other, "New.cbz"), data)
+	sparseArchive(t, filepath.Join(other, "New.epub"), data)
 	source, _, err := lib.RegisterLibrary(nil, "New", other, false, false)
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +129,7 @@ func TestRunDigestsIncludesNewLibraryDuringPass(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("startup did not resume the unfinished volume")
 	}
-	report, err := lib.ScanLibraryWithProgress(source.ID, false, func(scan.Progress) {})
+	report, err := lib.ScanLibraryWithProgress(context.Background(), source.ID, false, func(scan.Progress) {})
 	if err != nil || report.Books != 1 {
 		t.Fatal(report, err)
 	}
@@ -138,7 +138,7 @@ func TestRunDigestsIncludesNewLibraryDuringPass(t *testing.T) {
 		t.Fatal("missing published volumes")
 	}
 	for _, b := range published {
-		if b.digest != "" || b.documentID != "" || b.Pages != 1 {
+		if b.digest != "" || b.documentID != "" || b.Pages < 1 {
 			t.Fatal("both volumes should be readable before hashing")
 		}
 	}
@@ -223,7 +223,7 @@ func TestBackfillRechecksAfterWaitingForRead(t *testing.T) {
 			return func() {}, nil
 		}
 		scanned = true
-		if _, err := lib.DeepScanLibrary(b.LibraryID); err != nil {
+		if _, err := lib.DeepScanLibrary(context.Background(), b.LibraryID); err != nil {
 			t.Fatal(err)
 		}
 		// The scan already filled this digest. Any second read will fail.
@@ -293,12 +293,12 @@ func TestBulkStartupBackfillsDocumentAndDigest(t *testing.T) {
 	}
 	known := lib.List()[0]
 	fixture(t, root, "new.cbz")
-	data, err := os.ReadFile(known.Path)
+	data, err := os.ReadFile("../archive/testdata/panels.epub")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i := range 16 {
-		sparseArchive(t, filepath.Join(root, fmt.Sprintf("%02d.cbz", i)), data)
+		sparseArchive(t, filepath.Join(root, fmt.Sprintf("%02d.epub", i)), data)
 	}
 	startup := func() *Library {
 		l, err := Open(root, db)
@@ -306,7 +306,7 @@ func TestBulkStartupBackfillsDocumentAndDigest(t *testing.T) {
 			t.Fatal(err)
 		}
 		start := time.Now()
-		report, err := l.ScanLibraryWithProgress("", false, func(scan.Progress) {})
+		report, err := l.ScanLibraryWithProgress(context.Background(), "", false, func(scan.Progress) {})
 		if err != nil || report.Books != 18 {
 			t.Fatal(report, err)
 		}
@@ -315,7 +315,7 @@ func TestBulkStartupBackfillsDocumentAndDigest(t *testing.T) {
 	}
 	lib = startup()
 	for _, b := range lib.List() {
-		if b.ID != known.ID && (b.digest != "" || b.documentID != "" || b.Pages != 1) {
+		if b.ID != known.ID && (b.digest != "" || b.documentID != "" || b.Pages < 1) {
 			t.Fatal("new volumes should be readable before hashing")
 		}
 	}
@@ -462,5 +462,133 @@ func TestKnownMoveOntoVolumeAwaitingDigest(t *testing.T) {
 	}
 	if _, ok := lib.Lookup(pending.ID); ok {
 		t.Fatal("displaced volume still online")
+	}
+}
+
+func TestLightZIPScanAndMove(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "tiny.cbz")
+	data, err := os.ReadFile(filepath.Join(root, "tiny.cbz"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := OpenDatabase(filepath.Join(t.TempDir(), "catalog.sqlite"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	lib, err := Load(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(root, "large.cbz")
+	sparseArchive(t, src, data)
+	var n int64
+	lib.Scanner.ObserveIO = func(_ time.Duration, size int) { n += int64(size) }
+	check := func(path string) Book {
+		t.Helper()
+		n = 0
+		r, err := lib.Refresh()
+		if err != nil || r.Opened != 1 || len(r.Errors) != 0 {
+			t.Fatal(r, err)
+		}
+		if err := lib.BackfillDigests(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		t.Logf("observed %d bytes", n)
+		if n <= 0 || n > 128<<10 {
+			t.Fatalf("unexpected read volume: %d", n)
+		}
+		for _, b := range lib.List() {
+			if b.Path == path && b.digest != "" && b.Pages == 1 && b.documentID != "" {
+				return b
+			}
+		}
+		t.Fatal("missing document")
+		return Book{}
+	}
+	original := check(src)
+	dest := filepath.Join(root, "new.cbz")
+	if err := os.Rename(src, dest); err != nil {
+		t.Fatal(err)
+	}
+	if got := check(dest); got.ID != original.ID || got.documentID != original.documentID {
+		t.Fatal("lost move")
+	}
+}
+
+func TestLargeZIPMoveFromLegacyChecksum(t *testing.T) {
+	for _, stage := range []string{"oneScan", "offline", "upgrade"} {
+		root := t.TempDir()
+		fixture(t, root, "tiny.cbz")
+		data, err := os.ReadFile(filepath.Join(root, "tiny.cbz"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		path := filepath.Join(root, "old.cbz")
+		sparseArchive(t, path, data)
+		db, err := OpenDatabase(filepath.Join(t.TempDir(), "catalog.sqlite"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		lib, err := Load(root, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var old Book
+		for _, b := range lib.List() {
+			if b.Path == path {
+				old = b
+			}
+		}
+		var d archiveDigester
+		legacy, err := d.identify(context.Background(), path, old.Bytes)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := db.Exec("UPDATE volume_identity SET digest=? WHERE id=?", legacy.digest, old.ID); err != nil {
+			t.Fatal(err)
+		}
+		lib, err = Open(root, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Rename(path, path+".tmp"); err != nil {
+			t.Fatal(err)
+		}
+		if stage != "oneScan" {
+			if _, err := lib.Refresh(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if stage == "upgrade" {
+			// Recreate the old schema after the old book has gone offline.
+			if _, err := db.Exec("DROP INDEX legacy_offline; ALTER TABLE volume_identity DROP COLUMN offline_bytes"); err != nil {
+				t.Fatal(err)
+			}
+			lib, err = Open(root, db)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if stage == "offline" {
+			// Missing old volumes must not force a full read for unrelated new ZIPs.
+			var n int64
+			lib.Scanner.ObserveIO = func(_ time.Duration, size int) { n += int64(size) }
+			sparseArchive(t, filepath.Join(root, "other.zip"), append(data, 0))
+			if r, err := lib.Refresh(); err != nil || r.Opened != 1 || len(r.Errors) > 0 || n > 128<<10 {
+				t.Fatal("unrelated volume", n, r, err)
+			}
+		}
+		if err := os.Rename(path+".tmp", filepath.Join(root, "moved.cbz")); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := lib.Refresh(); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := lib.Lookup(old.ID); !ok || got.Source != "moved.cbz" || got.documentID != legacy.documentID {
+			t.Fatal("lost old reader identity", stage)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -45,6 +46,8 @@ type Scope struct {
 	LibraryName string `json:"libraryName,omitempty"`
 }
 
+var ErrNotRunning = errors.New("任务未在运行")
+
 var ErrBusy = errors.New("已有扫描任务，请稍后重试")
 
 type Progress struct {
@@ -83,6 +86,7 @@ func (live *liveProgress) snapshot(id int64) *Progress {
 
 // PageTask carries the original job through the optional page phase.
 type PageTask struct {
+	Context context.Context // User cancellation, independent of the server lifetime.
 	ID      int64
 	Started time.Time
 	Scope   Scope
@@ -131,19 +135,21 @@ type Status struct {
 	Unindexed   int                 `json:"unindexed"`
 }
 
-type refreshFunc func(libraryID string, retryFailed bool, update func(Progress), directories ...string) (Report, error)
+type refreshFunc func(ctx context.Context, libraryID string, retryFailed bool, update func(Progress), directories ...string) (Report, error)
 
 type Jobs struct {
 	// Bound before serving. The catalog owns the page queue, not the directory slot.
 	QueuePages      func(PageTask) bool
-	DiscardPages    func([]string) // Unblock consumers of already published checkpoints on failure.
-	waiting         sync.Map       // Job ID to pending phase; readable with a DB cursor open.
+	CancelPages     func(int64) (PageTask, bool) // Remove only if still queued.
+	controls        map[int64]jobControl         // Directory and page owners, guarded by mu.
+	DiscardPages    func([]string)               // Unblock consumers of already published checkpoints on failure.
+	waiting         sync.Map                     // Job ID to pending phase; readable with a DB cursor open.
 	fullQueue       []queuedScan
 	live            liveProgress
 	image           atomic.Pointer[imageProgress]
 	db, reads       *sql.DB
 	refresh         refreshFunc
-	maintenance     map[Kind]func(string) (Report, error)
+	maintenance     map[Kind]func(context.Context, string) (Report, error)
 	mu              sync.Mutex
 	active          atomic.Int64 // Written under mu; status polls must not wait for page handoff.
 	activeScope     Scope
@@ -152,7 +158,7 @@ type Jobs struct {
 	drained         chan struct{} // Shared by all directory jobs in one uninterrupted run.
 }
 
-func NewJobs(db, reads *sql.DB, refresh refreshFunc, maintenance ...map[Kind]func(string) (Report, error)) (*Jobs, error) {
+func NewJobs(db, reads *sql.DB, refresh refreshFunc, maintenance ...map[Kind]func(context.Context, string) (Report, error)) (*Jobs, error) {
 	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS scan_jobs(id INTEGER PRIMARY KEY,state TEXT NOT NULL,started INTEGER NOT NULL,finished INTEGER NOT NULL DEFAULT 0,report TEXT NOT NULL DEFAULT '{}')`)
 	if err != nil {
 		return nil, err
@@ -192,7 +198,7 @@ func NewJobs(db, reads *sql.DB, refresh refreshFunc, maintenance ...map[Kind]fun
 			obs.Warn(context.Background(), "scan.interrupted", "interrupted", slog.Int64("count", count))
 		}
 	}
-	jobs := &Jobs{db: db, reads: reads, refresh: refresh}
+	jobs := &Jobs{controls: make(map[int64]jobControl), db: db, reads: reads, refresh: refresh}
 	if len(maintenance) > 0 {
 		jobs.maintenance = maintenance[0]
 	}
@@ -209,9 +215,55 @@ func (j *Jobs) Start(scope Scope, retryFailed bool) (int64, error) {
 	return j.start(scope, retryFailed, false, nil, nil)
 }
 
+type jobControl struct {
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+// Called under mu. The same cancellation signal follows a scan into page work.
+func (j *Jobs) track(id int64) context.Context {
+	if c, ok := j.controls[id]; ok {
+		return c.ctx
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	j.controls[id] = jobControl{ctx, cancel}
+	return ctx
+}
+
+// Cancel never waits for running I/O. Queued jobs have no worker to finish them.
+func (j *Jobs) Cancel(id int64) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	var task PageTask
+	if c, ok := j.controls[id]; ok {
+		c.cancel()
+		if _, waiting := j.waiting.Load(id); !waiting || j.CancelPages == nil {
+			return nil
+		}
+		var removed bool
+		task, removed = j.CancelPages(id)
+		if !removed {
+			return nil
+		}
+	} else {
+		i := slices.IndexFunc(j.fullQueue, func(q queuedScan) bool { return q.id == id })
+		if i < 0 {
+			return ErrNotRunning
+		}
+		task.Scope = j.fullQueue[i].scope
+		task.Started = j.fullQueue[i].started
+		j.fullQueue = slices.Delete(j.fullQueue, i, i+1)
+	}
+	j.waiting.Delete(id)
+	state, encoded := scanResult(task.Report, context.Canceled)
+	reportJob(id, task.Scope, task.Started, state, task.Report, context.Canceled)
+	return j.finish(id, state, encoded)
+}
+
 type queuedScan struct {
-	id    int64
-	scope Scope
+	started time.Time
+	id      int64
+	scope   Scope
 }
 
 // Enabling search is already committed. Unlike a manual request, the scan
@@ -238,7 +290,8 @@ func (j *Jobs) QueueFullWith(libraryID, name string, register func(*sql.Tx) erro
 			}
 		}
 	}
-	id, err := j.insert(scope, time.Now(), register)
+	started := time.Now()
+	id, err := j.insert(scope, started, register)
 	if err != nil {
 		return 0, err
 	}
@@ -246,7 +299,7 @@ func (j *Jobs) QueueFullWith(libraryID, name string, register func(*sql.Tx) erro
 		j.launch(id, scope, false, false, nil, nil)
 	} else {
 		j.waiting.Store(id, "waitingScan")
-		j.fullQueue = append(j.fullQueue, queuedScan{id, scope})
+		j.fullQueue = append(j.fullQueue, queuedScan{started, id, scope})
 	}
 	return id, nil
 }
@@ -255,7 +308,7 @@ func (j *Jobs) QueueFullWith(libraryID, name string, register func(*sql.Tx) erro
 // Done sees the final directory result, including any live fallback.
 type ChangeJob struct {
 	Scheduled bool
-	Run       func(func(Progress)) (Report, error)
+	Run       func(context.Context, func(Progress)) (Report, error)
 	Done      func(report Report, err error, fallback bool)
 }
 
@@ -274,7 +327,7 @@ func (j *Jobs) start(scope Scope, retryFailed, exclusive bool, directories []str
 		return 0, errors.New("书库维护操作不可用")
 	}
 	if active := j.active.Load(); active != 0 {
-		if j.activeExclusive || exclusive || j.activeScope.LibraryID != scope.LibraryID || j.activeScope.Kind != scope.Kind {
+		if j.controls[active].ctx.Err() != nil || j.activeExclusive || exclusive || j.activeScope.LibraryID != scope.LibraryID || j.activeScope.Kind != scope.Kind {
 			return 0, ErrBusy
 		}
 		if retryFailed {
@@ -302,7 +355,7 @@ func (j *Jobs) launch(id int64, scope Scope, retryFailed, exclusive bool, direct
 	if j.drained == nil {
 		j.drained = make(chan struct{})
 	}
-	go j.run(id, scope, retryFailed, directories, changes)
+	go j.run(j.track(id), id, scope, retryFailed, directories, changes)
 }
 
 func (j *Jobs) insert(scope Scope, started time.Time, register func(*sql.Tx) error) (int64, error) {
@@ -342,6 +395,7 @@ func (j *Jobs) queuePages(task PageTask) bool {
 	if j.QueuePages == nil {
 		return false
 	}
+	task.Context = j.track(task.ID)
 	j.waiting.Store(task.ID, "waitingPages")
 	if j.QueuePages(task) {
 		return true
@@ -357,6 +411,9 @@ func (j *Jobs) BeginPages(task *PageTask, read func() Progress) error {
 			return err
 		}
 		task.ID = id
+		j.mu.Lock()
+		task.Context = j.track(id)
+		j.mu.Unlock()
 	}
 	j.image.Store(&imageProgress{task.Started.UnixMilli(), task.ID, task.Scope, read})
 	j.waiting.Delete(task.ID)
@@ -364,9 +421,14 @@ func (j *Jobs) BeginPages(task *PageTask, read func() Progress) error {
 }
 
 func (j *Jobs) FinishPages(task PageTask, interrupted bool, failure error) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
 	defer j.image.Store(nil)
+	if task.Context != nil && task.Context.Err() != nil {
+		failure = context.Canceled
+	}
 	state, encoded := scanResult(task.Report, failure)
-	if interrupted {
+	if interrupted && state != "canceled" {
 		state = "interrupted"
 	}
 	reportJob(task.ID, task.Scope, task.Started, state, task.Report, failure)
@@ -374,11 +436,15 @@ func (j *Jobs) FinishPages(task PageTask, interrupted bool, failure error) error
 }
 
 func (j *Jobs) finish(id int64, state string, encoded []byte) error {
+	if control, ok := j.controls[id]; ok {
+		control.cancel()
+		delete(j.controls, id)
+	}
 	_, err := j.db.Exec("UPDATE scan_jobs SET state=?,finished=?,report=? WHERE id=?", state, time.Now().UnixMilli(), string(encoded), id)
 	return err
 }
 
-func (j *Jobs) run(id int64, scope Scope, retryFailed bool, directories []string, changes *ChangeJob) {
+func (j *Jobs) run(ctx context.Context, id int64, scope Scope, retryFailed bool, directories []string, changes *ChangeJob) {
 	started := time.Now()
 	obs.Event(context.Background(), "scan.start", started, nil, slog.Int64("job_id", id), slog.String("library_id", scope.LibraryID), slog.String("kind", scope.kindName()), slog.Bool("retry_failed", retryFailed), slog.Bool("directory_batch", len(directories) != 0), slog.Bool("explicit_directory", scope.Directory != ""), slog.Bool("scheduled", changes != nil && changes.Scheduled))
 	last := started
@@ -394,17 +460,17 @@ func (j *Jobs) run(id int64, scope Scope, retryFailed bool, directories []string
 	var err error
 	var fallback bool
 	if changes != nil && changes.Run != nil {
-		report, err = changes.Run(update)
+		report, err = changes.Run(ctx, update)
 		// A live notification has no future deadline to recover missed events.
-		if err != nil && !changes.Scheduled && j.refresh != nil {
+		if err != nil && ctx.Err() == nil && !changes.Scheduled && j.refresh != nil {
 			obs.Event(context.Background(), "scan.reconcile", started, err, slog.Int64("job_id", id))
 			fallback = true
-			report, err = j.refresh(scope.LibraryID, false, update)
+			report, err = j.refresh(ctx, scope.LibraryID, false, update)
 		}
 	} else if scope.Kind == Scan || scope.Kind == Full {
-		report, err = j.refresh(scope.LibraryID, retryFailed, update, directories...)
+		report, err = j.refresh(ctx, scope.LibraryID, retryFailed, update, directories...)
 	} else {
-		report, err = j.maintenance[scope.Kind](scope.LibraryID)
+		report, err = j.maintenance[scope.Kind](ctx, scope.LibraryID)
 	}
 	// Completion may lock the watcher, which can submit work under its
 	// own lock. Hand back retries before locking Jobs or admitting another scan.
@@ -412,11 +478,11 @@ func (j *Jobs) run(id int64, scope Scope, retryFailed bool, directories []string
 		changes.Done(report, err, fallback)
 	}
 	j.mu.Lock()
-	if (scope.Kind == Scan || scope.Kind == Full) && j.retryRequested && !retryFailed {
+	if (scope.Kind == Scan || scope.Kind == Full) && j.retryRequested && !retryFailed && ctx.Err() == nil {
 		j.mu.Unlock()
 		first := report
 		obs.Event(context.Background(), "scan.retry", started, err, slog.Int64("job_id", id), slog.String("run_id", report.RunID))
-		report, err = j.refresh(scope.LibraryID, true, update)
+		report, err = j.refresh(ctx, scope.LibraryID, true, update)
 		report.ImageIDs = append(first.ImageIDs, report.ImageIDs...)
 		report.Opened += first.Opened
 		report.Directories += first.Directories
@@ -441,6 +507,9 @@ func (j *Jobs) run(id int64, scope Scope, retryFailed bool, directories []string
 		j.fullQueue = j.fullQueue[1:]
 		j.launch(next.id, next.scope, false, false, nil, nil)
 	}()
+	if ctx.Err() != nil {
+		err = ctx.Err()
+	}
 	if err == nil && j.queuePages(PageTask{ID: id, Started: started, Scope: scope, Report: report, Retry: j.retryRequested}) {
 		return
 	}
@@ -466,7 +535,9 @@ func reportJob(id int64, scope Scope, started time.Time, state string, report Re
 
 func scanResult(report Report, err error) (string, []byte) {
 	state := "done"
-	if err != nil {
+	if errors.Is(err, context.Canceled) {
+		state = "canceled"
+	} else if err != nil {
 		state = "failed"
 		report.Errors = append(report.Errors, err.Error())
 	} else if len(report.Errors) > 0 {
@@ -477,6 +548,8 @@ func scanResult(report Report, err error) (string, []byte) {
 }
 
 func (j *Jobs) RecordStartup(started time.Time, report Report) error {
+	j.mu.Lock()
+	defer j.mu.Unlock()
 	scope := Scope{Kind: Full}
 	id, err := j.insert(scope, started, nil)
 	if err != nil {

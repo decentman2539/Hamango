@@ -46,7 +46,7 @@ func TestWarmFirstCoverBeforeScanCompletes(t *testing.T) {
 	go func() { warmCovers(ctx, lib, covers, changes); close(done) }()
 	defer func() { cancel(); <-done }()
 	warmed := false
-	_, err = lib.ScanLibraryWithProgress("", false, func(p scan.Progress) {
+	_, err = lib.ScanLibraryWithProgress(context.Background(), "", false, func(p scan.Progress) {
 		if p.Published != 1 || warmed {
 			return
 		}

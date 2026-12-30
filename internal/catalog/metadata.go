@@ -209,15 +209,15 @@ func archiveDefaults(info archive.ComicInfo, title string) archive.ComicInfo {
 	return info
 }
 
-func (lib *Library) RefreshLibraryMetadata(id string) (scan.Report, error) {
-	return lib.refreshIndexedBooks(id, false)
+func (lib *Library) RefreshLibraryMetadata(ctx context.Context, id string) (scan.Report, error) {
+	return lib.refreshIndexedBooks(ctx, id, false)
 }
 
-func (lib *Library) AnalyzeLibrary(id string) (scan.Report, error) {
-	return lib.refreshIndexedBooks(id, true)
+func (lib *Library) AnalyzeLibrary(ctx context.Context, id string) (scan.Report, error) {
+	return lib.refreshIndexedBooks(ctx, id, true)
 }
 
-func (lib *Library) refreshIndexedBooks(id string, analyze bool) (scan.Report, error) {
+func (lib *Library) refreshIndexedBooks(ctx context.Context, id string, analyze bool) (scan.Report, error) {
 	lib.scanMu.Lock()
 	defer lib.scanMu.Unlock()
 	report := scan.Report{RunID: strconv.FormatInt(time.Now().UnixNano(), 36), Errors: []string{}, OpenReasons: map[string]int{}}
@@ -232,6 +232,9 @@ func (lib *Library) refreshIndexedBooks(id string, analyze bool) (scan.Report, e
 	var digester archiveDigester
 	books := slices.Clone(lib.books)
 	for i := range books {
+		if err := ctx.Err(); err != nil {
+			return report, err
+		}
 		book := &books[i]
 		if book.LibraryID != id {
 			continue
@@ -248,7 +251,10 @@ func (lib *Library) refreshIndexedBooks(id string, analyze bool) (scan.Report, e
 			}
 			var result archive.Analysis
 			var ids archiveIDs
-			result, ids, _, err = lib.analyzeArchive(book.Path, before.Size(), digest)
+			result, ids, _, err = lib.analyzeArchive(ctx, lib.Scanner.ObserveIO, book.Path, before.Size(), digest)
+			if ctx.Err() != nil {
+				return report, ctx.Err()
+			}
 			if err == nil && !analyze {
 				err = result.MetadataError
 			}
@@ -284,6 +290,9 @@ func (lib *Library) refreshIndexedBooks(id string, analyze bool) (scan.Report, e
 			obs.Event(context.Background(), "scan.file_error", started, err, slog.String("run_id", report.RunID), slog.String("library_id", id), slog.String("book_id", book.ID))
 			report.Errors = append(report.Errors, fmt.Sprintf("%s: %v", book.Source, err))
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return report, err
 	}
 	if err := lib.recordDiscoveries(books, lib.byID, scanCommit{previous: lib.byID, runID: report.RunID}); err != nil {
 		return report, err

@@ -101,7 +101,7 @@ func run() int {
 	if err := tags.EnableShelfRevisions(); err != nil {
 		return failed("revisions", err)
 	}
-	jobs, err := scan.NewJobs(db, reads, lib.ScanLibraryWithProgress, map[scan.Kind]func(string) (scan.Report, error){scan.DeepScan: lib.DeepScanLibrary, scan.Metadata: lib.RefreshLibraryMetadata, scan.Analysis: lib.AnalyzeLibrary})
+	jobs, err := scan.NewJobs(db, reads, lib.ScanLibraryWithProgress, map[scan.Kind]func(context.Context, string) (scan.Report, error){scan.DeepScan: lib.DeepScanLibrary, scan.Metadata: lib.RefreshLibraryMetadata, scan.Analysis: lib.AnalyzeLibrary})
 	if err != nil {
 		return failed("scan_jobs", err)
 	}

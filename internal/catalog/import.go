@@ -336,7 +336,7 @@ func (lib *Library) scanImportedVolume(sources []Source, target, removed string)
 		}
 		return nil
 	}
-	if _, err := lib.refresh(sources, false, false, true, &scanTarget{validate: validate}, nil); err != nil {
+	if _, err := lib.refresh(context.Background(), sources, false, false, true, &scanTarget{validate: validate}, nil); err != nil {
 		return Book{}, err
 	}
 	book, _ := lib.lookup(imported.ID)

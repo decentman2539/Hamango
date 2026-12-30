@@ -138,6 +138,9 @@ func (w *libraryWatch) start(lib *catalog.Library, jobs *scan.Jobs, names []stri
 			// unresolved failures from this baseline still need a retry.
 			w.pending.Covered([]string{"."})
 		}
+		if errors.Is(err, context.Canceled) {
+			return
+		}
 		if err != nil || report.WalkFailed {
 			w.pending.Reconcile()
 		} else {
@@ -145,8 +148,8 @@ func (w *libraryWatch) start(lib *catalog.Library, jobs *scan.Jobs, names []stri
 		}
 	}}
 	if len(names) != 1 || names[0] != "." {
-		job.Run = func(update func(scan.Progress)) (scan.Report, error) {
-			return lib.ScanChanges(scope.LibraryID, update, names)
+		job.Run = func(ctx context.Context, update func(scan.Progress)) (scan.Report, error) {
+			return lib.ScanChanges(ctx, scope.LibraryID, update, names)
 		}
 	}
 	started := time.Now()

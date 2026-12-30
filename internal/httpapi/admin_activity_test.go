@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -81,6 +82,14 @@ func TestTaskPagesAndKeyActivity(t *testing.T) {
 		}
 		return w
 	}
+	t.Run("cancel", func(t *testing.T) {
+		const url = "/api/tasks/cancel"
+		for _, q := range []string{"", "?jobId=0", "?jobId=1&jobId=2"} {
+			request(t, "POST", url+q, "session", sessions[0], 400)
+		}
+		request(t, "POST", url+"?jobId=1", "session", sessions[1], 403)
+		request(t, "POST", url+"?jobId=1", "session", sessions[0], 409)
+	})
 	t.Run("history", func(t *testing.T) {
 		checkJSONTransfer(t, app, "/api/tasks", sessions[0])
 		checkJSONTransfer(t, app, "/api/tasks?before=3", sessions[0])
@@ -192,5 +201,23 @@ func TestTaskPagesAndKeyActivity(t *testing.T) {
 			t.Fatal("date filter ignored")
 		}
 		request(t, "GET", "/api/libraries", "X-API-Key", keys[1], 401)
+	})
+	t.Run("cancel running", func(t *testing.T) {
+		id, err := jobs.StartChanges(scan.Scope{LibraryID: "A0000001"}, scan.ChangeJob{Run: func(ctx context.Context, _ func(scan.Progress)) (scan.Report, error) {
+			select {
+			case <-ctx.Done():
+				return scan.Report{}, ctx.Err()
+			case <-time.After(2 * time.Second):
+				return scan.Report{}, nil
+			}
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		request(t, "POST", "/api/tasks/cancel?jobId="+strconv.FormatInt(id, 10), "session", sessions[0], 202)
+		jobs.Wait()
+		if s, err := jobs.Status(context.Background(), id); err != nil || s.State != "canceled" {
+			t.Fatal(s, err)
+		}
 	})
 }

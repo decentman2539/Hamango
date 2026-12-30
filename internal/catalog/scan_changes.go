@@ -39,8 +39,8 @@ func (lib *Library) selectedSlots(group []int, changes scan.Changes, directories
 }
 
 // Under scanMu, recheck only the additional names sharing a changed inode.
-func (lib *Library) filesChanged(source Source, changes scan.Changes) ([]scan.File, int, error) {
-	files, count, err := lib.Scanner.FilesChanged(source.Path, changes)
+func (lib *Library) filesChanged(walker scan.Walker, source Source, changes scan.Changes) ([]scan.File, int, error) {
+	files, count, err := walker.FilesChanged(source.Path, changes)
 	if err != nil {
 		return nil, count, err
 	}
@@ -48,7 +48,7 @@ func (lib *Library) filesChanged(source Source, changes scan.Changes) ([]scan.Fi
 	if len(linked) == 0 {
 		return files, count, nil
 	}
-	extra, n, err := lib.Scanner.FilesChanged(source.Path, linked)
+	extra, n, err := walker.FilesChanged(source.Path, linked)
 	// A deleted inode may already have been recycled for an unrelated
 	// volume. Expand only if the old name still points to a changed inode.
 	for _, f := range extra {

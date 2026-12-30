@@ -120,7 +120,7 @@ func TestLiveScanRetriesOnlyUnresolvedWorkAtDeadline(t *testing.T) {
 	w, lib, db := scheduledLibrary(t)
 	writeTestVolumes(t, w.source.Path, "retry.epub", "other.epub")
 	var baselines int
-	jobs, err := scan.NewJobs(db, db, func(_ string, _ bool, _ func(scan.Progress), _ ...string) (scan.Report, error) {
+	jobs, err := scan.NewJobs(db, db, func(_ context.Context, _ string, _ bool, _ func(scan.Progress), _ ...string) (scan.Report, error) {
 		baselines++
 		switch baselines {
 		case 1:
@@ -232,7 +232,7 @@ func TestScheduledWarningAndBusyPreserveOnlyPendingChanges(t *testing.T) {
 
 	writeTestVolumes(t, w.source.Path, "new.epub")
 	hold := make(chan struct{})
-	_, err = jobs.StartChanges(scopeFor(w.source), scan.ChangeJob{Scheduled: true, Run: func(func(scan.Progress)) (scan.Report, error) {
+	_, err = jobs.StartChanges(scopeFor(w.source), scan.ChangeJob{Scheduled: true, Run: func(context.Context, func(scan.Progress)) (scan.Report, error) {
 		<-hold
 		return scan.Report{}, nil
 	}})

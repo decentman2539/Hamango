@@ -419,6 +419,42 @@ async function verifyFirstImport(page, base, temp) {
     await progress.waitFor({state:'hidden'})
     const finished = await checkTask('done')
     assert.equal(finished.report.opened, batch + gates.length)
+
+    // Cancel a real, blocked pdfinfo after the first checkpoint. Retry must
+    // reuse the published CBZ, and the canceled job must remain in history.
+    const staged = path.join(temp, 'cancel-import')
+    fs.mkdirSync(staged)
+    fs.copyFileSync(path.join(directory,'1000.cbz'),path.join(staged,'0.cbz'))
+    const blocked = path.join(staged,'1.pdf')
+    fs.copyFileSync(path.join(directory,'2.pdf'),blocked)
+    gates.push(blocked + '.hold')
+    fs.writeFileSync(blocked + '.hold','')
+    const added = await createdLibrary(await page.request.post(base+'/api/libraries',{data:{name:'停止测试',path:staged}}))
+    await page.goto(base+'/#/library/'+added.source.id)
+    await cards.first().waitFor()
+    const saved = await cards.first().evaluate(a=>a.href)
+    await page.goto(base+'/#/tasks')
+    const row = page.locator('.task-row').filter({hasText:'停止测试'}).first()
+    const [stopped] = await Promise.all([
+      page.waitForResponse(r=>r.url()===base+'/api/tasks/cancel?jobId='+added.jobId),
+      row.getByRole('button',{name:'停止任务 #'+added.jobId,exact:true}).click(),
+    ])
+    assert.equal(stopped.status(),202)
+    await row.getByText('已停止',{exact:true}).waitFor()
+    await page.goto(saved)
+    await page.getByRole('link',{name:'阅读',exact:true}).click()
+    await page.getByAltText('第 1 页',{exact:true}).evaluate(image=>image.decode())
+    fs.unlinkSync(blocked+'.hold')
+    await page.goto(base+'/#/tasks')
+    const [retried] = await Promise.all([
+      page.waitForResponse(r=>r.url().startsWith(base+'/api/library/scan?')),
+      row.getByRole('button',{name:'重试',exact:true}).click(),
+    ])
+    const retry = await retried.json()
+    await waitForScan(page,retry.id)
+    const history = await (await page.request.get(base+'/api/tasks')).json()
+    assert.equal(history.find(t=>t.id===added.jobId).state,'canceled')
+    assert.equal(history.find(t=>t.id===retry.id).report.opened,1)
   } finally {
     for (const gate of gates) fs.rmSync(gate, {force:true})
   }

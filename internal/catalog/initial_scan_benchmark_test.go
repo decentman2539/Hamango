@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"context"
 	"database/sql"
 	"fmt"
 	"hamango/internal/scan"
@@ -35,7 +36,7 @@ func BenchmarkScanSingleVolume(b *testing.B) {
 			start := time.Now()
 			var report scan.Report
 			if i == 2 {
-				report, err = lib.DeepScanLibrary(lib.primaryID)
+				report, err = lib.DeepScanLibrary(context.Background(), lib.primaryID)
 			} else {
 				report, err = lib.ScanLibrary(lib.primaryID, false)
 			}
@@ -91,7 +92,7 @@ func benchmarkInitialScan(b *testing.B, sample, extension string) {
 		if err != nil {
 			b.Fatal(err)
 		}
-		report, err := lib.ScanLibraryWithProgress("", false, func(scan.Progress) {})
+		report, err := lib.ScanLibraryWithProgress(context.Background(), "", false, func(scan.Progress) {})
 		if err != nil || report.Books != volumes {
 			b.Fatalf("%+v %v", report, err)
 		}
@@ -163,7 +164,7 @@ func BenchmarkLibraryScan5000CBZ(b *testing.B) {
 				b.Fatal(err)
 			}
 			b.StartTimer()
-			report, err := lib.ScanLibraryWithProgress("", false, func(scan.Progress) {})
+			report, err := lib.ScanLibraryWithProgress(context.Background(), "", false, func(scan.Progress) {})
 			b.StopTimer()
 			if err != nil || report.Books != volumes || report.Opened != volumes || len(report.Errors) != 0 {
 				b.Fatalf("%+v %v", report, err)
@@ -192,7 +193,7 @@ func BenchmarkLibraryScan5000CBZ(b *testing.B) {
 		b.ReportAllocs()
 		b.ResetTimer()
 		for range b.N {
-			report, err := lib.ScanLibraryWithProgress(lib.primaryID, false, func(scan.Progress) {})
+			report, err := lib.ScanLibraryWithProgress(context.Background(), lib.primaryID, false, func(scan.Progress) {})
 			if err != nil || report.Books != volumes || report.Opened != 0 || len(report.Errors) != 0 || lib.Version() != version {
 				b.Fatalf("%+v %v", report, err)
 			}
@@ -222,7 +223,7 @@ func benchmarkAddOne(b *testing.B, root string, data []byte, volumes int, nested
 	refresh := lib.Refresh
 	if single {
 		refresh = func() (scan.Report, error) {
-			return lib.ScanLibraryWithProgress(lib.primaryID, false, func(scan.Progress) {})
+			return lib.ScanLibraryWithProgress(context.Background(), lib.primaryID, false, func(scan.Progress) {})
 		}
 	}
 	expectedBooks := volumes + 1
@@ -231,7 +232,9 @@ func benchmarkAddOne(b *testing.B, root string, data []byte, volumes int, nested
 		expectedDirectories += (volumes + 99) / 100
 	}
 	if scoped {
-		refresh = func() (scan.Report, error) { return lib.ScanLibraryWithProgress(lib.primaryID, false, nil, directory) }
+		refresh = func() (scan.Report, error) {
+			return lib.ScanLibraryWithProgress(context.Background(), lib.primaryID, false, nil, directory)
+		}
 		expectedBooks = 101
 		expectedDirectories = 1
 	}
@@ -305,9 +308,9 @@ func BenchmarkScanChanges(b *testing.B) {
 							b.StartTimer()
 						}
 						if action == "Full" {
-							r, err = lib.ScanLibraryWithProgress("", false, update)
+							r, err = lib.ScanLibraryWithProgress(context.Background(), "", false, update)
 						} else {
-							r, err = lib.ScanChanges(lib.primaryID, update, []string{name})
+							r, err = lib.ScanChanges(context.Background(), lib.primaryID, update, []string{name})
 						}
 						if err != nil || len(r.Errors) != 0 || (r.Opened == 1) != change || action == "Full" && r.Books != n+1 || action != "Full" && r.Books != 1 {
 							b.Fatal(r, err)
@@ -317,7 +320,7 @@ func BenchmarkScanChanges(b *testing.B) {
 							if err = os.Remove(filepath.Join(root, name)); err != nil {
 								b.Fatal(err)
 							}
-							if r, err = lib.ScanChanges(lib.primaryID, update, []string{name}); err != nil || r.Books != 0 {
+							if r, err = lib.ScanChanges(context.Background(), lib.primaryID, update, []string{name}); err != nil || r.Books != 0 {
 								b.Fatal(r, err)
 							}
 							b.StartTimer()

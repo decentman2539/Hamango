@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import {computed} from 'vue'
-import {CircleCheck, CircleAlert, CircleX, LoaderCircle, ChevronRight} from '@lucide/vue'
+import {CircleCheck, CircleStop, CircleAlert, CircleX, LoaderCircle, ChevronRight} from '@lucide/vue'
 import {scanStateLabels, taskTitle, taskProgress, type CacheStatus} from './library'
 import {clock, elapsed, type ServerTask} from './serverDashboard'
 const props = defineProps<{tasks:ServerTask[]; updated:number; warm:CacheStatus['warm']}>()
-const icons = {done:CircleCheck, warning:CircleAlert, running:LoaderCircle, failed:CircleX, interrupted:CircleAlert}
+const icons = {done:CircleCheck, warning:CircleAlert, running:LoaderCircle, failed:CircleX, interrupted:CircleAlert, canceled:CircleStop}
 const completed = computed(() => props.tasks.filter(t => t.state === 'done').length)
 const running = computed(() => props.tasks.filter(t => t.state === 'running').length)
-const issues = computed(() => props.tasks.length - running.value - completed.value)
+const issues = computed(() => props.tasks.filter(t => ['warning','failed','interrupted'].includes(t.state)).length)
 const finishedTime = computed(() => props.tasks.reduce((sum,t) =>
   t.finished && t.state !== 'interrupted' ? sum + Math.max(0,t.finished - t.started) : sum, 0))
 function duration(ms:number) {

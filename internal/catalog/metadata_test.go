@@ -295,7 +295,7 @@ func TestRefreshMetadataUsesIndexedBooksAndKeepsLocks(t *testing.T) {
 	}
 	metadataBook(t, filename, "New", "Writer B")
 	metadataBook(t, filepath.Join(root, "Undiscovered.cbz"), "Undiscovered", "Writer C")
-	report, err := lib.RefreshLibraryMetadata(lib.primaryID)
+	report, err := lib.RefreshLibraryMetadata(context.Background(), lib.primaryID)
 	if err != nil || report.Opened != 1 || len(report.Errors) != 0 {
 		t.Fatal(report, err)
 	}
@@ -336,7 +336,7 @@ func TestAnalyzeLibraryUpdatesIndexedPageCount(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture(t, root, "Undiscovered.cbz")
-	report, err := lib.AnalyzeLibrary(lib.primaryID)
+	report, err := lib.AnalyzeLibrary(context.Background(), lib.primaryID)
 	if err != nil || report.Opened != 1 || len(report.Errors) != 0 {
 		t.Fatal(report, err)
 	}

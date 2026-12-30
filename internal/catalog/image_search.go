@@ -48,6 +48,7 @@ type imageSearchIndex struct {
 	libraries map[string]*imageLibrary
 	revision  uint64
 	wake      chan struct{}
+	current   *scan.PageTask
 	pending   []scan.PageTask // Guarded by Library.mu, one writer drains in scan order.
 	warm      chan []string
 	warming   PreviewWarmStatus
@@ -166,6 +167,18 @@ func (lib *Library) ConfigureImageSearch(dir string, jobs *scan.Jobs) {
 				}
 			}
 		}
+		jobs.CancelPages = func(id int64) (scan.PageTask, bool) {
+			lib.mu.Lock()
+			defer lib.mu.Unlock()
+			for i, task := range idx.pending {
+				if task.ID == id {
+					idx.pending = slices.Delete(idx.pending, i, i+1)
+					lib.releaseCanceledPages(task)
+					return task, true
+				}
+			}
+			return scan.PageTask{}, false
+		}
 		jobs.QueuePages = func(task scan.PageTask) bool {
 			lib.mu.Lock()
 			defer lib.mu.Unlock()
@@ -173,6 +186,45 @@ func (lib *Library) ConfigureImageSearch(dir string, jobs *scan.Jobs) {
 		}
 	} else {
 		lib.queueImagePages(scan.PageTask{Scope: scan.Scope{Kind: scan.Full}})
+	}
+}
+
+// Called under mu after removing the job. A different job may still own
+// the same book; keep its cover and collection consumers waiting.
+func (lib *Library) releaseCanceledPages(task scan.PageTask) {
+	idx := &lib.imageSearch
+	keep := make(map[string]bool)
+	full := make(map[string]bool)
+	reserve := func(t scan.PageTask) {
+		if t.Full() {
+			full[t.Scope.LibraryID] = true
+			return
+		}
+		for _, id := range t.Report.ImageIDs {
+			keep[id] = true
+		}
+	}
+	if idx.current != nil {
+		reserve(*idx.current)
+	}
+	for _, pending := range idx.pending {
+		reserve(pending)
+	}
+	release := func(b *Book) {
+		if !full[""] && !full[b.LibraryID] && !keep[b.ID] {
+			if l := idx.libraries[b.LibraryID]; l != nil {
+				l.ready(b.ID)
+			}
+		}
+	}
+	if task.Full() {
+		lib.eachImageBook(task.Scope.LibraryID, release)
+	} else {
+		for _, id := range task.Report.ImageIDs {
+			if i, ok := lib.byID[id]; ok {
+				release(&lib.books[i])
+			}
+		}
 	}
 }
 

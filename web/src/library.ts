@@ -179,7 +179,7 @@ export interface ScanJob {
  libraryName?:string
  libraryRemoved?:boolean
  id:number
- state:'running'|'done'|'warning'|'failed'|'interrupted'
+ state:'running'|'done'|'warning'|'failed'|'interrupted'|'canceled'
  progress?:{phase:'waitingScan'|'directories'|'archives'|'commit'|'waitingPages'|'imageIndex';pages?:number;libraryName?:string;processed:number;total:number;discovered?:number;published?:number}
  started:number
  finished:number
@@ -187,7 +187,7 @@ export interface ScanJob {
 }
 
 export const scanStateLabels:Record<ScanJob['state'],string>={
- running:'运行中',done:'已完成',warning:'部分文件失败',failed:'失败',interrupted:'已中断'
+ running:'运行中',done:'已完成',warning:'部分文件失败',failed:'失败',interrupted:'已中断',canceled:'已停止'
 }
 
 export function taskTitle(task: Pick<ScanJob, 'kind' | 'libraryId' | 'libraryName' | 'directory'>) {
@@ -211,6 +211,12 @@ export function taskProgress(progress: NonNullable<ScanJob['progress']>, scoped=
  }
  if (progress.phase === 'archives') return prefix + '归档 ' + progress.processed + (progress.total ? '/' + progress.total : '')
  return prefix + (progress.phase === 'directories' ? '检查目录' : '更新书目')
+}
+
+export async function stopTask(id:number, signal:AbortSignal) {
+ const response = await fetch('/api/tasks/cancel?jobId='+id,{method:'POST',signal})
+ // Another administrator may already have finished or stopped this job.
+ if (!response.ok && response.status!==409) throw response
 }
 
 export async function taskHistory({before, signal}: {

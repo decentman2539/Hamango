@@ -80,8 +80,8 @@ func TestCreateLibraryQueuesFirstScan(t *testing.T) {
 	primary := primaryLibrary(t, lib)
 	inside, resume := make(chan struct{}), make(chan struct{})
 	release := sync.OnceFunc(func() { close(resume) })
-	jobs, err := scan.NewJobs(db, db, func(id string, retry bool, update func(scan.Progress), dirs ...string) (scan.Report, error) {
-		return lib.ScanLibraryWithProgress(id, retry, func(p scan.Progress) {
+	jobs, err := scan.NewJobs(db, db, func(ctx context.Context, id string, retry bool, update func(scan.Progress), dirs ...string) (scan.Report, error) {
+		return lib.ScanLibraryWithProgress(ctx, id, retry, func(p scan.Progress) {
 			update(p)
 			if id == primary && p.Phase == "directories" {
 				close(inside)

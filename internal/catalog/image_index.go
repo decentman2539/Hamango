@@ -464,7 +464,13 @@ func (lib *Library) buildImageIndex(ctx context.Context, preview workPreview) {
 	start := time.Now()
 	lib.mu.Lock()
 	idx := &lib.imageSearch
+	// A canceled queued task can leave an already delivered wake-up.
+	if len(idx.pending) == 0 {
+		lib.mu.Unlock()
+		return
+	}
 	task := idx.pending[0]
+	idx.current = &scan.PageTask{Scope: task.Scope, Report: scan.Report{ImageIDs: task.Report.ImageIDs}}
 	idx.pending[0] = scan.PageTask{}
 	idx.pending = idx.pending[1:]
 	if len(idx.pending) > 0 {
@@ -474,6 +480,18 @@ func (lib *Library) buildImageIndex(ctx context.Context, preview workPreview) {
 		idx.entries = make(map[string]imageEntry)
 	}
 	lib.mu.Unlock()
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	// Directory jobs can be stopped even during cache inventory. A standalone
+	// repair only receives its user cancellation context in BeginPages.
+	tracked := task.Context != nil
+	if tracked {
+		detach := context.AfterFunc(task.Context, cancel)
+		defer detach()
+		if task.Context.Err() != nil {
+			cancel()
+		}
+	}
 	queue, cached, firstErr := lib.imageQueue(ctx, task)
 	var build imageBuild
 	var checked, failed, failedPages, completed atomic.Int64
@@ -488,6 +506,10 @@ func (lib *Library) buildImageIndex(ctx context.Context, preview workPreview) {
 			obs.Event(ctx, "index.image_task", start, err, slog.String("stage", "start"))
 		} else {
 			jobID = task.ID
+			if !tracked && task.Context != nil {
+				detach := context.AfterFunc(task.Context, cancel)
+				defer detach()
+			}
 		}
 	}
 	progress := func(name string, err error, id string) {
@@ -555,6 +577,12 @@ func (lib *Library) buildImageIndex(ctx context.Context, preview workPreview) {
 			progress("index.image_progress", nil, "")
 		case <-finished:
 			interrupted := ctx.Err() != nil || int(checked.Load()) < len(queue)
+			lib.mu.Lock()
+			idx.current = nil
+			if interrupted {
+				lib.releaseCanceledPages(task)
+			}
+			lib.mu.Unlock()
 			if jobID != 0 {
 				report := &task.Report
 				report.Indexed = int(checked.Load())

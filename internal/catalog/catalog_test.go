@@ -1196,7 +1196,7 @@ func TestDeepScanReopensUnchangedArchives(t *testing.T) {
 	if err != nil || ordinary.Opened != 0 {
 		t.Fatal(ordinary, err)
 	}
-	deep, err := lib.DeepScanLibrary(lib.primaryID)
+	deep, err := lib.DeepScanLibrary(context.Background(), lib.primaryID)
 	if err != nil || deep.Books != 1 || deep.Opened != 1 || deep.OpenReasons["forced"] != 1 {
 		t.Fatal(deep, err)
 	}
@@ -1314,7 +1314,7 @@ func TestInitialScanPublishesReadableVolumeBeforeCompletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	var firstID string
-	report, err := lib.ScanLibraryWithProgress("", false, func(p scan.Progress) {
+	report, err := lib.ScanLibraryWithProgress(context.Background(), "", false, func(p scan.Progress) {
 		if p.Phase != "archives" || p.Processed != 1 {
 			return
 		}
@@ -1373,7 +1373,7 @@ func TestInitialScanResumesFromCommittedVolume(t *testing.T) {
 				panic(value)
 			}
 		}()
-		_, err := lib.ScanLibraryWithProgress("", false, func(p scan.Progress) {
+		_, err := lib.ScanLibraryWithProgress(context.Background(), "", false, func(p scan.Progress) {
 			if p.Phase == "archives" && p.Processed == 1 {
 				books := lib.List()
 				if len(books) != 1 {
@@ -1419,7 +1419,7 @@ func TestScanObservedIO(t *testing.T) {
 		metadata, read = 0, 0
 		var err error
 		if event {
-			_, err = lib.ScanChanges(books[0].LibraryID, nil, []string{"1.cbz"})
+			_, err = lib.ScanChanges(context.Background(), books[0].LibraryID, nil, []string{"1.cbz"})
 		} else {
 			_, err = lib.Refresh()
 		}

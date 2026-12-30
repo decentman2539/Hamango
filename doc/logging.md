@@ -57,6 +57,8 @@ journalctl --user -u hamango.service --since '1 hour ago' -o cat |
 
 书目核对用同一 `run_id` 对照 `scan.walk`、`scan.catalog`、`index.shelf`。`scan.catalog.books` 是本轮范围内的有效卷数；热扫描中 `index.shelf.books` 只计进入提交的卷数，`indexed` 是写入书架分析的卷数，`removed` 是移出在线书目的卷数。无差异时可以没有 `index.shelf`。这几个数字和搜图的 `scan.finish.indexed` 含义不同。
 
+`scan.archive.file_bytes` 是归档大小（原 `bytes`），`read_bytes` 才是单卷分析阶段观察到的原文件读取量，`zip_fingerprint=true` 表示使用 ZIP 目录和采样标识。`scan.catalog.archive_read_bytes` 汇总本次任务书目分析和旧身份兼容校验时经归档读取器返回的字节数，不统计外部 PDF 工具、封面预热、独立补录或正文阶段，也不代表物理磁盘流量。停止任务看任务历史、`POST /api/tasks/cancel` 的 `job_id` 和 debug 级别的 `scan.finish.state=canceled`，原进程留下的运行任务在下次启动记为 `interrupted`。
+
 首次分批上架时，`scan.walk.streaming=true` 的耗时包括遍历、分析和提交，不能与各阶段相加。长任务每约 30 秒的 `scan.progress` 中，`discovered` 为已发现的候选数，`processed` 为已处理数（含坏卷），`published` 只计成功提交的书目。此时 `total=0` 表示尚不确定总数。失败时按同一 `run_id` 核对最后成功的 `index.shelf`。后台归档读取的等待时间包含在 `scan.archive`、`image.codec` 或对应外层任务的耗时中。
 
 `POST /api/libraries` 的 201 表示库和首次全量任务已登记。按 `request_id` 查看 `library.image_search`、`library.auto_collections` 的 `library_id`、`job_id` 和登记耗时。任务号同响应头 `X-Scan-Job-Id`，可查 `GET /api/tasks/status?jobId=编号`；排队时尚无 `scan.start`，运行后按同一 `job_id` 对照 `scan.finish`。登记失败查 HTTP 500；权限、目录校验和请求取消查 HTTP 结果。任务受理后不随请求结束取消。示例：`jq -c 'select(.job_id == 42)'`。

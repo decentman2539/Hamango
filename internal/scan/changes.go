@@ -140,6 +140,9 @@ func (w Walker) visitChanges(base string, changes Changes, dirs map[string]check
 		return nil
 	}
 	for name := range changes {
+		if err := w.err(); err != nil {
+			return err
+		}
 		if name == "." || validateScanPath(name) != nil {
 			return fs.ErrInvalid
 		}

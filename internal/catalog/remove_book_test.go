@@ -29,7 +29,7 @@ func TestRemovalPreviewIncludesWholeDirectoryOnly(t *testing.T) {
 		t.Fatal(preview, err)
 	}
 	fixture(t, root, "Moon/03.cbz")
-	if _, err = lib.DeepScanLibrary(lib.primaryID); err != nil {
+	if _, err = lib.DeepScanLibrary(context.Background(), lib.primaryID); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = lib.RemoveBooks(ctx, selection, preview.Revision); !errors.Is(err, ErrRemovalChanged) || len(lib.List()) != 5 {
@@ -54,7 +54,7 @@ func TestRemovalPreviewIncludesWholeDirectoryOnly(t *testing.T) {
 	if n, err := lib.RemoveBooks(ctx, selection, preview.Revision); err != nil || n != 3 {
 		t.Fatal(n, err)
 	}
-	if _, err = lib.DeepScanLibrary(lib.primaryID); err != nil {
+	if _, err = lib.DeepScanLibrary(context.Background(), lib.primaryID); err != nil {
 		t.Fatal(err)
 	}
 	if len(lib.List()) != 2 {
@@ -106,7 +106,7 @@ func TestRemovedVolumeIsReservedUntilRestored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = lib.DeepScanLibrary(original.LibraryID); err != nil {
+	if _, err = lib.DeepScanLibrary(context.Background(), original.LibraryID); err != nil {
 		t.Fatal(err)
 	}
 	if books := lib.List(); len(books) != 1 || books[0].ID == id || books[0].Title != "Embedded" {

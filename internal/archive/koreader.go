@@ -56,11 +56,19 @@ func KOReaderDocumentID(path string) (string, error) {
 		return "", err
 	}
 	defer file.Close()
+	return documentID(file, nil)
+}
+
+// Include the raw samples in a catalog fingerprint without a second read.
+func documentID(file io.ReaderAt, fingerprint hash.Hash) (string, error) {
 	digest := md5.New()
 	var sample [2048]byte
 	for _, w := range koWindows {
 		n, err := file.ReadAt(sample[:w.size], w.offset)
 		digest.Write(sample[:n])
+		if fingerprint != nil {
+			fingerprint.Write(sample[:n])
+		}
 		if err == io.EOF {
 			break
 		}

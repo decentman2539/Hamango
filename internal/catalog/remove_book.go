@@ -189,7 +189,7 @@ func (lib *Library) RestoreBook(ctx context.Context, id string) (Book, error) {
 			}
 			return ErrRestoreBook
 		}}
-		if _, err = lib.refresh([]Source{source}, true, false, true, target, nil, path.Dir(item.Source)); err != nil {
+		if _, err = lib.refresh(context.Background(), []Source{source}, true, false, true, target, nil, path.Dir(item.Source)); err != nil {
 			if errors.Is(err, fs.ErrNotExist) || errors.Is(err, fs.ErrPermission) {
 				return Book{}, ErrRestoreBook
 			}

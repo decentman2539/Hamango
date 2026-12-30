@@ -2,6 +2,7 @@
 package scan
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -34,8 +35,18 @@ const (
 
 // Walker reads the current concurrency cap at each metadata batch.
 type Walker struct {
+	ctx       context.Context
 	Limit     func() int
 	ObserveIO archive.IOObserver
+}
+
+// WithContext returns a copy for one walk. Background callers can use the zero value.
+func (w Walker) WithContext(ctx context.Context) Walker { w.ctx = ctx; return w }
+func (w Walker) err() error {
+	if w.ctx == nil {
+		return nil
+	}
+	return w.ctx.Err()
 }
 
 func FilesInDirectory(root, directory string, previousCount int) ([]File, int, error) {
@@ -200,6 +211,9 @@ func (w Walker) walk(start, directory string, files []File, batch func([]File) e
 	directories := 0
 	var visit func(string, string) error
 	visit = func(dir, prefix string) error {
+		if err := w.err(); err != nil {
+			return err
+		}
 		directories++
 		entries, err := os.ReadDir(dir)
 		if err != nil {
@@ -274,6 +288,9 @@ func (w Walker) statBatch(n int, stat func(int) error) error {
 	// Timing every cached stat would add work to the hottest scan path.
 	run := func(i int) error {
 		for k := i * n / workers; k < (i+1)*n/workers; k++ {
+			if err := w.err(); err != nil {
+				return err
+			}
 			if w.ObserveIO != nil && k%8 == 0 {
 				start := time.Now()
 				if err := stat(k); err != nil {

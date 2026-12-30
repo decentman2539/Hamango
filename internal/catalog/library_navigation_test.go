@@ -312,7 +312,7 @@ func BenchmarkLibraryNavigation(b *testing.B) {
 		if err = writer.queueBook(tx, book); err != nil {
 			b.Fatal(err)
 		}
-		if _, err = tx.Exec("INSERT INTO volume_identity VALUES(?,?,?,'')", id, book.LibraryID, book.Source); err != nil {
+		if _, err = tx.Exec("INSERT INTO volume_identity(id,library_id,source,digest) VALUES(?,?,?,'')", id, book.LibraryID, book.Source); err != nil {
 			b.Fatal(err)
 		}
 	}

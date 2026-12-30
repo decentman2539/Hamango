@@ -20,12 +20,12 @@ import (
 )
 
 const identitySchema = `CREATE TABLE IF NOT EXISTS volume_identity (
- id TEXT PRIMARY KEY, library_id TEXT NOT NULL, source TEXT NOT NULL, digest TEXT NOT NULL
+ id TEXT PRIMARY KEY, library_id TEXT NOT NULL, source TEXT NOT NULL, digest TEXT NOT NULL, offline_bytes INTEGER NOT NULL DEFAULT 0
 ) WITHOUT ROWID;
  CREATE INDEX IF NOT EXISTS volume_identity_digest ON volume_identity(digest);
  CREATE INDEX IF NOT EXISTS volume_identity_source ON volume_identity(library_id,source);`
 
-const identityInsert = "INSERT OR REPLACE INTO volume_identity VALUES"
+const identityInsert = "INSERT OR REPLACE INTO volume_identity(id,library_id,source,digest) VALUES"
 const identityRow = "(?,?,?,?)"
 const identityBatchSize = 64
 
@@ -71,6 +71,10 @@ type archiveDigester struct {
 }
 
 const digestBlock = 512 << 10
+
+func fastZIP(path string, size int64) bool {
+	return size > digestBlock && archive.IsComicZIP(path)
+}
 
 func (d *archiveDigester) buffer(size int64) []byte {
 	// Leave room for EOF on small volumes, and grow geometrically.
@@ -181,6 +185,101 @@ func newVolumeID() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(key[:]), nil
+}
+
+// Before zip1, large ZIPs used a full-file SHA. Only a missing or replaced
+// legacy volume could have moved. Reject candidates by size and KOReader
+// sample first; an already offline legacy row has neither hint.
+func (lib *Library) legacyZIPMoves(ctx context.Context, books []Book, previous map[string]int, observe archive.IOObserver) (map[int]string, error) {
+	type hint struct {
+		library, document string
+		size              int64
+	}
+	affected := make(map[string]bool)
+	for i := range books {
+		b := &books[i]
+		if strings.HasPrefix(b.digest, "zip1:") {
+			if old, ok := lib.byID[b.ID]; !ok || lib.books[old].digest != b.digest {
+				affected[b.LibraryID] = true
+			}
+		}
+	}
+	if len(affected) == 0 {
+		return nil, nil
+	}
+	retained := make(map[string]bool)
+	for i := range books {
+		b := &books[i]
+		if len(b.digest) == 64 {
+			retained[b.ID] = true
+		}
+	}
+	candidates := make(map[hint]bool)
+	legacy := make(map[volumeContent]bool)
+	for id, i := range previous {
+		b := &lib.books[i]
+		if affected[b.LibraryID] && !retained[id] && len(b.digest) == 64 && fastZIP(b.Source, b.Bytes) {
+			candidates[hint{b.LibraryID, b.documentID, b.Bytes}] = true
+			legacy[volumeContent{b.LibraryID, b.digest}] = true
+		}
+	}
+	for library := range affected {
+		rows, err := lib.db.QueryContext(ctx, `SELECT source,digest,offline_bytes FROM volume_identity v
+		 WHERE library_id=? AND offline_bytes<>0
+		 AND NOT EXISTS(SELECT 1 FROM removed_books WHERE book_id=v.id)`, library)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var source, digest string
+			var size int64
+			if err := rows.Scan(&source, &digest, &size); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			if archive.IsComicZIP(source) {
+				candidates[hint{library: library, size: max(0, size)}] = true
+				legacy[volumeContent{library, digest}] = true
+			}
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	if len(legacy) == 0 {
+		return nil, nil
+	}
+	upgrade := make(map[int]string)
+	d := archiveDigester{observe: observe}
+	for i := range books {
+		b := &books[i]
+		if !strings.HasPrefix(b.digest, "zip1:") {
+			continue
+		}
+		if old, ok := lib.byID[b.ID]; ok && lib.books[old].digest == b.digest {
+			continue
+		}
+		if !candidates[hint{library: b.LibraryID}] && !candidates[hint{b.LibraryID, "", b.Bytes}] && !candidates[hint{b.LibraryID, b.documentID, b.Bytes}] {
+			continue
+		}
+		release, err := lib.acquireBackgroundRead(ctx)
+		if err != nil {
+			return nil, err
+		}
+		ids, err := d.identify(ctx, b.Path, b.Bytes)
+		release()
+		if err != nil {
+			return nil, err
+		}
+		if _, err := b.CheckedStamp(); err != nil {
+			return nil, err
+		}
+		if legacy[volumeContent{b.LibraryID, ids.digest}] {
+			upgrade[i], b.digest = b.digest, ids.digest
+		}
+	}
+	return upgrade, nil
 }
 
 // Reconcile the selected scan before publishing any path changes. Rows remain
@@ -428,9 +527,14 @@ func (lib *Library) BackfillDigests(ctx context.Context) (result error) {
 		fileStart := time.Now()
 		b, ids := lib.pendingDigest(id)
 		if b.ID != "" && ids.digest == "" {
-			ids, err = digester.identify(ctx, b.Path, b.Bytes)
-			if err == nil {
-				bytes += b.Bytes
+			if fastZIP(b.Path, b.Bytes) {
+				_, ids.digest, ids.documentID, err = digester.observe.AnalyzeZIPIdentity(ctx, b.Path, b.Bytes)
+			}
+			if err == nil && ids.digest == "" {
+				ids, err = digester.identify(ctx, b.Path, b.Bytes)
+				if err == nil {
+					bytes += b.Bytes
+				}
 			}
 		}
 		releaseRead()

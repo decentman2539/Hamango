@@ -32,7 +32,7 @@ func TestConcurrentRequestsShareScan(t *testing.T) {
 	stop := obs.Start(&events, "info")
 	db := memoryJobDB(t)
 	release := make(chan struct{})
-	jobs, err := NewJobs(db, db, func(_ string, retryFailed bool, _ func(Progress), _ ...string) (Report, error) {
+	jobs, err := NewJobs(db, db, func(_ context.Context, _ string, retryFailed bool, _ func(Progress), _ ...string) (Report, error) {
 		<-release
 		return Report{Books: 2, Opened: 1, Errors: []string{"damaged.cbz"}}, nil
 	})
@@ -88,7 +88,7 @@ func TestRetryDuringScanRechecksFailedArchives(t *testing.T) {
 	started, release := make(chan struct{}), make(chan struct{})
 	var passes []bool
 	scope := Scope{LibraryID: "B0000002", LibraryName: "第二书库"}
-	jobs, err := NewJobs(db, db, func(libraryID string, retry bool, _ func(Progress), _ ...string) (Report, error) {
+	jobs, err := NewJobs(db, db, func(_ context.Context, libraryID string, retry bool, _ func(Progress), _ ...string) (Report, error) {
 		if libraryID != scope.LibraryID {
 			return Report{}, errors.New("unexpected library")
 		}
@@ -190,7 +190,7 @@ func TestActivationQueuesBehindScan(t *testing.T) {
 	resume := make(chan struct{})
 	next, finish := make(chan struct{}), make(chan struct{})
 	calls := make(chan string, 3)
-	jobs, err := NewJobs(db, db, func(id string, _ bool, update func(Progress), _ ...string) (Report, error) {
+	jobs, err := NewJobs(db, db, func(_ context.Context, id string, _ bool, update func(Progress), _ ...string) (Report, error) {
 		calls <- id
 		if id == "" {
 			<-resume
@@ -242,7 +242,7 @@ func TestActivationQueuesBehindScan(t *testing.T) {
 
 func TestQueueFullWithRollsBackRegistrationAndJob(t *testing.T) {
 	db := memoryJobDB(t)
-	jobs, err := NewJobs(db, db, func(string, bool, func(Progress), ...string) (Report, error) {
+	jobs, err := NewJobs(db, db, func(context.Context, string, bool, func(Progress), ...string) (Report, error) {
 		t.Error("ran a scan without a committed registration")
 		return Report{}, nil
 	})
@@ -287,7 +287,7 @@ func TestQueueFullWithRegistersWhileBusy(t *testing.T) {
 	}
 	release := make(chan struct{})
 	var scanned []string
-	jobs, err := NewJobs(db, db, func(id string, _ bool, _ func(Progress), _ ...string) (Report, error) {
+	jobs, err := NewJobs(db, db, func(_ context.Context, id string, _ bool, _ func(Progress), _ ...string) (Report, error) {
 		if id == "" {
 			<-release
 			return Report{}, nil
@@ -337,7 +337,7 @@ func TestRecentShowsLiveScanProgress(t *testing.T) {
 	defer db.Close()
 	published, release := make(chan struct{}), make(chan struct{})
 	advance, updated := make(chan struct{}), make(chan struct{})
-	jobs, err := NewJobs(db, db, func(_ string, _ bool, update func(Progress), _ ...string) (Report, error) {
+	jobs, err := NewJobs(db, db, func(_ context.Context, _ string, _ bool, update func(Progress), _ ...string) (Report, error) {
 		update(Progress{Phase: "archives", LibraryName: "Sample", Processed: 1, Total: 3, Published: 1, Discovered: 3})
 		close(published)
 		select {
@@ -378,7 +378,7 @@ func TestRecentShowsLiveScanProgress(t *testing.T) {
 
 func TestStatusResponsiveDuringPageHandoff(t *testing.T) {
 	db := memoryJobDB(t)
-	jobs, err := NewJobs(db, db, func(_ string, _ bool, _ func(Progress), _ ...string) (Report, error) {
+	jobs, err := NewJobs(db, db, func(_ context.Context, _ string, _ bool, _ func(Progress), _ ...string) (Report, error) {
 		return Report{Books: 1}, nil
 	})
 	if err != nil {
@@ -461,7 +461,7 @@ func TestStatusUsesSameProgressForLatestAndRunning(t *testing.T) {
 
 func BenchmarkScanProgress50000(b *testing.B) {
 	db := memoryJobDB(b)
-	jobs, err := NewJobs(db, db, func(_ string, _ bool, update func(Progress), _ ...string) (Report, error) {
+	jobs, err := NewJobs(db, db, func(_ context.Context, _ string, _ bool, update func(Progress), _ ...string) (Report, error) {
 		for i := range 50000 {
 			update(Progress{Phase: "archives", LibraryName: "Sample", Processed: i, Total: 50000})
 		}
@@ -488,7 +488,7 @@ func TestChangeJobFallsBackAndDoesNotAbsorbManualScan(t *testing.T) {
 	defer db.Close()
 	fallback := 0
 	release := make(chan struct{})
-	jobs, err := NewJobs(db, db, func(id string, _ bool, _ func(Progress), dirs ...string) (Report, error) {
+	jobs, err := NewJobs(db, db, func(_ context.Context, id string, _ bool, _ func(Progress), dirs ...string) (Report, error) {
 		fallback++
 		if id != "A0000001" {
 			t.Errorf("unexpected library %s", id)
@@ -499,7 +499,7 @@ func TestChangeJobFallsBackAndDoesNotAbsorbManualScan(t *testing.T) {
 		t.Fatal(err)
 	}
 	var completed int
-	id, err := jobs.StartChanges(Scope{LibraryID: "A0000001"}, ChangeJob{Run: func(func(Progress)) (Report, error) {
+	id, err := jobs.StartChanges(Scope{LibraryID: "A0000001"}, ChangeJob{Run: func(context.Context, func(Progress)) (Report, error) {
 		<-release
 		return Report{}, errors.New("directory disappeared")
 	}, Done: func(r Report, e error, reconciled bool) {
@@ -531,7 +531,10 @@ func TestWatcherReconcileWaitsForActiveScan(t *testing.T) {
 	}
 	defer db.Close()
 	release := make(chan struct{})
-	jobs, err := NewJobs(db, db, func(_ string, _ bool, _ func(Progress), _ ...string) (Report, error) { <-release; return Report{}, nil })
+	jobs, err := NewJobs(db, db, func(_ context.Context, _ string, _ bool, _ func(Progress), _ ...string) (Report, error) {
+		<-release
+		return Report{}, nil
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -551,5 +554,63 @@ func TestWatcherReconcileWaitsForActiveScan(t *testing.T) {
 	jobs.Wait()
 	if err != nil || second == first {
 		t.Fatalf("expected new job, got %d, %v", second, err)
+	}
+}
+
+func TestCancelOnlySelectedJobs(t *testing.T) {
+	db := memoryJobDB(t)
+	entered := make(chan struct{})
+	jobs, err := NewJobs(db, db, func(ctx context.Context, id string, retry bool, _ func(Progress), _ ...string) (Report, error) {
+		if id == "first" && !retry {
+			close(entered)
+			select {
+			case <-ctx.Done():
+				return Report{Books: 1}, ctx.Err()
+			case <-time.After(2 * time.Second):
+				return Report{}, errors.New("not stopped")
+			}
+		}
+		if id != "last" {
+			t.Errorf("unexpected run: %s retry=%v", id, retry)
+		}
+		return Report{}, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := jobs.Start(Scope{Kind: Full, LibraryID: "first"}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-entered
+	if _, err = jobs.Start(Scope{Kind: Full, LibraryID: "first"}, true); err != nil {
+		t.Fatal(err)
+	}
+	next, err := jobs.QueueFullWith("next", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last, err := jobs.QueueFullWith("last", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []int64{next, first} {
+		if err := jobs.Cancel(id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs.Wait()
+	reopened, err := NewJobs(db, db, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for id, state := range map[int64]string{first: "canceled", next: "canceled", last: "done"} {
+		status, err := reopened.Status(context.Background(), id)
+		if err != nil || status.State != state || id == first && status.Books != 1 {
+			t.Fatal(status, err)
+		}
+	}
+	if !errors.Is(jobs.Cancel(last), ErrNotRunning) {
+		t.Fatal("cannot cancel terminal job")
 	}
 }

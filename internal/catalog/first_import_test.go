@@ -32,7 +32,7 @@ func TestFreshLibraryStreamsBeforeLastDirectory(t *testing.T) {
 		archiveFixture(t, other, fmt.Sprintf("z/%02d.cbz", i), "next")
 	}
 	var first string
-	r, err := lib.ScanLibraryWithProgress(source.ID, false, func(p scan.Progress) {
+	r, err := lib.ScanLibraryWithProgress(context.Background(), source.ID, false, func(p scan.Progress) {
 		if p.Published != 1 || first != "" {
 			return
 		}
@@ -80,7 +80,7 @@ func TestBackgroundReadIncludesScanAndReanalysis(t *testing.T) {
 		}
 		return func() { busy-- }, nil
 	}
-	for i, run := range []func() (scan.Report, error){lib.Refresh, func() (scan.Report, error) { return lib.AnalyzeLibrary(lib.primaryID) }, func() (scan.Report, error) { return lib.RefreshLibraryMetadata(lib.primaryID) }} {
+	for i, run := range []func() (scan.Report, error){lib.Refresh, func() (scan.Report, error) { return lib.AnalyzeLibrary(context.Background(), lib.primaryID) }, func() (scan.Report, error) { return lib.RefreshLibraryMetadata(context.Background(), lib.primaryID) }} {
 		before := reads
 		r, err := run()
 		if err != nil || r.Opened != 1 || busy != 0 || reads <= before {
