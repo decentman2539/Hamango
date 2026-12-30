@@ -41,6 +41,7 @@ type renderBudget struct {
 	limits              Limits // effective admission limits
 	automatic           bool
 	pressure            ioPressure
+	pacer               scanPacer
 	fgPressure          foregroundPressure
 	transcodeJobs       int
 	previewLoads        renderQueue
@@ -49,6 +50,8 @@ type renderBudget struct {
 	foregroundActive    int
 	activeScans         int
 	scanWarmRemaining   int
+	scanPauses          int
+	scanWait            time.Duration
 	warmIdleUntil       time.Time
 	warmCooldown        time.Duration
 	mu                  sync.Mutex
@@ -336,21 +339,12 @@ func (b *renderBudget) runImage(ctx context.Context, key string, priority render
 		// Cap jobs before they take CPU or memory. A shared key still joins
 		// its existing job even when there is no room for a new one.
 		for b.jobs[key] == nil && !b.canStart(priority) {
-			if b.changed == nil {
-				b.changed = make(chan struct{})
-			}
-			changed := b.changed
 			// A waiting reader must win the next job even if the index
 			// asks for another page before the reader wakes up.
 			if priority != backfill {
 				b.pending++
 			}
-			b.mu.Unlock()
-			select {
-			case <-ctx.Done():
-			case <-changed:
-			}
-			b.mu.Lock()
+			b.waitChange(ctx, 0)
 			if priority != backfill {
 				b.pending--
 			}

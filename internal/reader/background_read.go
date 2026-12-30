@@ -12,9 +12,26 @@ import (
 // image inputs. Release before waiting for a decoder or another reader.
 func (c *Covers) AcquireBackgroundRead(ctx context.Context) (func(), error) {
 	b := c.budget
-	if err := b.acquireRead(ctx, backfill); err != nil {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	// Wait outside the FIFO: page streams can still fill and release
+	// their decoder. Recheck the same deadline after a settings change.
+	for waited := false; b.pacer.active && ctx.Err() == nil; waited = true {
+		now := time.Now()
+		delay := b.pacer.delay(now, b.foregroundReads > 0 || b.foregroundActive > 0)
+		if delay == 0 {
+			break
+		}
+		if !waited {
+			b.scanPauses++
+		}
+		b.waitChange(ctx, delay)
+		b.scanWait += time.Since(now)
+	}
+	if err := b.backgroundReads.acquire(ctx, &b.mu, backfill, 1); err != nil {
 		return nil, err
 	}
+	b.pacer.rest = 0
 	return b.releaseRead, nil
 }
 
@@ -60,10 +77,11 @@ func (c *Covers) BeginForeground(slowThreshold time.Duration) func() {
 }
 
 // BeginScan marks an active catalog scan so bulk cover warmup defers until
-// the scan finishes instead of competing for storage I/O.
-func (c *Covers) BeginScan() func() {
+// the scan finishes instead of competing for storage I/O. End returns
+// the number and total duration of pauses for the scan summary.
+func (c *Covers) BeginScan() func() (int, time.Duration) {
 	if c == nil || c.budget == nil {
-		return func() {}
+		return func() (int, time.Duration) { return 0, 0 }
 	}
 	b := c.budget
 	b.mu.Lock()
@@ -72,11 +90,17 @@ func (c *Covers) BeginScan() func() {
 	}
 	b.activeScans++
 	b.mu.Unlock()
-	return func() {
+	return func() (pauses int, wait time.Duration) {
 		b.mu.Lock()
+		defer b.mu.Unlock()
 		b.activeScans--
+		if b.activeScans == 0 {
+			pauses, wait = b.scanPauses, b.scanWait
+			b.scanPauses, b.scanWait = 0, 0
+			b.pacer = scanPacer{}
+		}
 		b.notify()
-		b.mu.Unlock()
+		return pauses, wait
 	}
 }
 
@@ -109,11 +133,12 @@ func (b *renderBudget) updateReadLimit() {
 // Reserve one dispatch across all batches in this scan. If blocked while
 // workers are active, collect a result before waiting on the next budget change.
 func (b *renderBudget) admitWarm(ctx context.Context, active int) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	for {
 		if err := ctx.Err(); err != nil {
 			return false
 		}
-		b.mu.Lock()
 		limit := max(1, b.limits.Background)
 		if b.activeScans > 0 {
 			limit = min(1, b.scanWarmRemaining)
@@ -131,36 +156,35 @@ func (b *renderBudget) admitWarm(ctx context.Context, active int) bool {
 			if b.activeScans > 0 {
 				b.scanWarmRemaining--
 			}
-			b.mu.Unlock()
 			return true
 		}
 		if active > 0 {
-			b.mu.Unlock()
 			return false
 		}
-		if b.changed == nil {
-			b.changed = make(chan struct{})
-		}
-		changed := b.changed
-		b.mu.Unlock()
-		if delay > 0 {
-			timer := time.NewTimer(delay)
-			select {
-			case <-ctx.Done():
-				timer.Stop()
-				return false
-			case <-timer.C:
-			case <-changed:
-				timer.Stop()
-			}
-		} else {
-			select {
-			case <-ctx.Done():
-				return false
-			case <-changed:
-			}
-		}
+		b.waitChange(ctx, delay)
 	}
+}
+
+// Called with mu held. Drop it while waiting for cancellation, a budget
+// change or an optional deadline, then recheck eligibility under the lock.
+func (b *renderBudget) waitChange(ctx context.Context, delay time.Duration) {
+	if b.changed == nil {
+		b.changed = make(chan struct{})
+	}
+	changed := b.changed
+	b.mu.Unlock()
+	var timeout <-chan time.Time
+	if delay > 0 {
+		timer := time.NewTimer(delay)
+		defer timer.Stop()
+		timeout = timer.C
+	}
+	select {
+	case <-ctx.Done():
+	case <-changed:
+	case <-timeout:
+	}
+	b.mu.Lock()
 }
 
 func (b *renderBudget) acquireRead(ctx context.Context, priority renderPriority) error {

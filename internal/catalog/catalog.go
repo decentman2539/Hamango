@@ -51,7 +51,7 @@ type Library struct {
 	Scanner               scan.Walker
 	BackgroundLimit       func() int // Bound before startup; reads the live image limit.
 	AcquireBackgroundRead func(context.Context) (func(), error)
-	BeginScan             func() func()
+	BeginScan             func() func() (int, time.Duration)
 	digestWake            chan struct{}
 	sourceMu              sync.RWMutex
 	primaryID             string
@@ -354,14 +354,21 @@ type scanTarget struct {
 }
 
 func (lib *Library) refresh(ctx context.Context, sources []Source, retryFailed, force, scoped bool, target *scanTarget, update func(scan.Progress), directories ...string) (report scan.Report, resultErr error) {
+	var endScan func() (int, time.Duration)
 	if lib.BeginScan != nil {
-		defer lib.BeginScan()()
+		endScan = lib.BeginScan()
 	}
 	started := time.Now()
 	var analysis scanAnalysis
 	report = scan.Report{RunID: strconv.FormatInt(started.UnixNano(), 36), Errors: []string{}, OpenReasons: make(map[string]int)}
 	defer func() {
+		var pauses int
+		var wait time.Duration
+		if endScan != nil {
+			pauses, wait = endScan()
+		}
 		obs.Event(context.Background(), "scan.catalog", started, resultErr, slog.String("run_id", report.RunID), slog.Int64("archive_read_bytes", analysis.readBytes), slog.Int("external_pdfs", analysis.externalPDFs),
+			slog.Int("io_pauses", pauses), slog.Int64("io_pause_ms", wait.Milliseconds()),
 			slog.Int("libraries", len(sources)), slog.Int("books", report.Books), slog.Int("opened", report.Opened), slog.Int("warnings", len(report.Errors)))
 	}()
 	var edits map[string]MetadataEdit

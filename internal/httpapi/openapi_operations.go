@@ -313,7 +313,7 @@ func describeAdministration(paths *apiPaths) {
 		"effective": object{"scan": 4, "background": 2, "transcodes": 8, "previews": 8}, "backgroundReads": 2,
 		"maximum": object{"scan": 16, "background": 16, "transcodes": 16, "previews": 16}}
 	description := "threads 为可用逻辑线程数，defaults 为默认上限，limits 为设定上限，maximum 为可调上限，effective 为当前派发上限，backgroundReads 为当前后台读取上限（阅读期间收至 1）。" +
-		"automatic 为自动调节：按实际文件响应时间调整目录扫描 scan 和后台图片处理 background，不影响阅读转码 transcodes 和预览加载 previews。未保存过设置时默认开启，旧设置保留固定模式。" +
+		"automatic 为自动调节：按实际文件响应时间调整目录扫描 scan 和后台图片处理 background，不影响阅读转码 transcodes 和预览加载 previews。扫描持续等待小块读取时，会在归档之间短暂让出磁盘，即使后台读取上限已为 1。未保存过设置时默认开启，旧设置保留固定模式。" +
 		"后台图片处理默认上限为四分之一线程，扫描归档、补录摘要、搜图索引、内页补齐、封面预热和作品比对共用该后台读取额度。其余三项默认上限为一半线程，均向上取整。范围 1 至 threads，scan 最高 16。"
 	g.add("GET admin/concurrency", adminOnly, "读取并发设置", "", nil, 200, description).example(concurrency)
 	settings := object{"automatic": true, "scan": 8, "background": 4, "transcodes": 8, "previews": 8}

@@ -32,14 +32,14 @@ func TestAdaptiveIOFeedback(t *testing.T) {
 	feed := func(count, bytes int, latency time.Duration) {
 		for range count {
 			now = now.Add(100 * time.Millisecond)
-			c.budget.recordIO(now, latency, bytes)
+			c.budget.recordIO(now, latency, bytes, true)
 		}
 	}
 	check(8, 4)
 	// A sleeping disk may unblock a whole batch at once.
 	feed(10, 0, time.Millisecond)
 	for range 16 {
-		c.budget.recordIO(now, 3*time.Second, 0)
+		c.budget.recordIO(now, 3*time.Second, 0, true)
 	}
 	feed(25, 0, time.Millisecond)
 	feed(20, 512<<10, 25*time.Millisecond)
@@ -48,7 +48,7 @@ func TestAdaptiveIOFeedback(t *testing.T) {
 	for range 15 {
 		feed(1, 32<<10, 90*time.Millisecond)
 		for range 100 {
-			c.budget.recordIO(now, time.Microsecond, 4096)
+			c.budget.recordIO(now, time.Microsecond, 4096, true)
 		}
 	}
 	check(4, 2)
@@ -71,6 +71,117 @@ func TestAdaptiveIOFeedback(t *testing.T) {
 	check(8, 4)
 }
 
+func TestAutoScanYieldsWithOneReader(t *testing.T) {
+	c := &Covers{budget: newRenderBudget(4)}
+	b := c.budget
+	b.applyLimits(defaults(4), true)
+	end := c.BeginScan()
+	// Each individual seek is well below the slow-read threshold, but
+	// together they occupy virtually all of the single reader's time.
+	now := time.Now()
+	for i := 200; i >= 0; i-- {
+		b.recordIO(now.Add(-time.Duration(i)*6*time.Millisecond), 6*time.Millisecond, 4096, true)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Millisecond)
+	defer cancel()
+	release, err := c.AcquireBackgroundRead(ctx)
+	if release != nil {
+		release()
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("single reader did not yield between archives: %v", err)
+	}
+	if err := b.acquireRead(context.Background(), speculative); err != nil {
+		t.Fatal("waiting scan blocked image input", err)
+	}
+	b.releaseRead()
+	if pauses, wait := end(); pauses != 1 || wait <= 0 {
+		t.Fatalf("missing canceled wait in scan summary: pauses=%d wait=%v", pauses, wait)
+	}
+}
+
+func TestScanPacingScalesWithSeeks(t *testing.T) {
+	now := time.Now()
+	sample := func(latency, interval time.Duration, size int) scanPacer {
+		var p scanPacer
+		for i := int(2 * time.Second / interval); i >= 0; i-- {
+			p.rest = 0
+			p.sample(now.Add(-time.Duration(i)*interval), latency, size)
+		}
+		return p
+	}
+	for _, p := range []scanPacer{
+		sample(time.Millisecond, time.Millisecond, 4096),
+		sample(20*time.Millisecond, 20*time.Millisecond, 0),
+		sample(20*time.Millisecond, 20*time.Millisecond, 512<<10),
+		sample(5*time.Millisecond, 20*time.Millisecond, 4096),
+	} {
+		if p.delay(now, false) > 0 {
+			t.Fatal("fast, metadata, sequential or sparse reads were paced")
+		}
+	}
+	p := sample(10*time.Millisecond, 10*time.Millisecond, 4096)
+	slow := sample(30*time.Millisecond, 30*time.Millisecond, 4096)
+	stalled := sample(120*time.Millisecond, 120*time.Millisecond, 4096)
+	if stalled.delay(now, false) == 0 {
+		t.Fatal("sustained heavy contention disabled pacing")
+	}
+	normal := p.delay(now, false)
+	if normal <= 0 || slow.delay(now, false) <= 3*normal || p.delay(now, true) <= normal {
+		t.Fatalf("expected extra headroom on slow or shared storage: normal=%v slow=%v interactive=%v", normal, slow.delay(now, false), p.delay(now, true))
+	}
+	if p.delay(now.Add(normal), false) > 0 {
+		t.Fatal("already elapsed time was charged twice")
+	}
+	p.sample(now.Add(5*time.Second), 4*time.Second, 4096)
+	if p.delay(now.Add(5*time.Second), true) > 0 {
+		t.Fatal("one wake after idle should not engage pacing")
+	}
+}
+
+func TestScanPacingResets(t *testing.T) {
+	c := &Covers{budget: newRenderBudget(4)}
+	b := c.budget
+	b.applyLimits(defaults(4), true)
+	now := time.Now()
+	feed := func(catalog bool) {
+		for range 130 {
+			now = now.Add(10 * time.Millisecond)
+			b.recordIO(now, 9*time.Millisecond, 4096, catalog)
+		}
+	}
+	feed(true)
+	end := c.BeginScan()
+	feed(false)
+	if b.pacer.delay(now, false) != 0 {
+		t.Fatal("unrelated reads paced a new scan")
+	}
+	feed(true)
+	if b.pacer.delay(now, true) > 80*time.Millisecond || b.pacer.delay(now, false) == 0 {
+		t.Fatal("expected a bounded pause")
+	}
+	// Long gaps between seeks mean the device now has ample idle time.
+	for range 24 {
+		now = now.Add(100 * time.Millisecond)
+		b.recordIO(now, 4*time.Millisecond, 4096, true)
+	}
+	if b.pacer.delay(now, false) > 0 {
+		t.Fatal("pacing did not subside")
+	}
+	feed(true)
+	end()
+	if b.pacer.delay(now, false) > 0 {
+		t.Fatal("scan ended with a pending delay")
+	}
+	defer c.BeginScan()()
+	feed(true)
+	b.applyLimits(defaults(4), false)
+	feed(true)
+	if b.pacer.delay(now, false) > 0 {
+		t.Fatal("manual mode inherited or recreated a pause")
+	}
+}
+
 func TestAdaptiveIOSettings(t *testing.T) {
 	c := testCovers(t)
 	c.budget = newRenderBudget(16)
@@ -86,7 +197,7 @@ func TestAdaptiveIOSettings(t *testing.T) {
 		now := time.Now()
 		for range 40 {
 			now = now.Add(150 * time.Millisecond)
-			c.budget.recordIO(now, 120*time.Millisecond, 4096)
+			c.budget.recordIO(now, 120*time.Millisecond, 4096, true)
 		}
 		got := c.Concurrency()
 		if got.Automatic != auto || got.Limits != upper {
@@ -114,7 +225,7 @@ func TestAdaptiveIOContinuousStall(t *testing.T) {
 	now := time.Now()
 	for range 4 {
 		now = now.Add(7 * time.Second)
-		c.budget.recordIO(now, 7*time.Second, 4096)
+		c.budget.recordIO(now, 7*time.Second, 4096, true)
 	}
 	if c.BackgroundLimit() != 2 {
 		t.Fatal("time spent reading counted as idle", c.Concurrency())
@@ -153,7 +264,7 @@ func TestAdaptiveIOReadQueue(t *testing.T) {
 		feed := func(count int, elapsed time.Duration) {
 			for range count {
 				now = now.Add(100 * time.Millisecond)
-				b.recordIO(now, elapsed, 64<<10)
+				b.recordIO(now, elapsed, 64<<10, true)
 			}
 		}
 		before := slots()

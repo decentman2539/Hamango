@@ -126,6 +126,7 @@ func (b *renderBudget) applyLimits(l Limits, automatic bool) {
 		}
 	} else {
 		b.pressure = ioPressure{}
+		b.pacer = scanPacer{}
 		b.fgPressure = foregroundPressure{}
 	}
 	b.configured = l

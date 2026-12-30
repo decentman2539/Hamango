@@ -8,6 +8,8 @@ import (
 	obs "hamango/internal/observability"
 )
 
+const maxIOSample = 250 * time.Millisecond
+
 // Compare time spent stalled, not the fraction of calls: a single cold
 // archive read may be interleaved with hundreds of page-cache hits.
 type ioPressure struct {
@@ -54,7 +56,7 @@ func (p *ioPressure) sample(now time.Time, elapsed time.Duration, bytes int, cur
 	p.samples++
 	// Allow transfer time for large digest blocks. Bound the weight of
 	// a wake from standby and require slow completions separated in time.
-	cost := min(elapsed, 250*time.Millisecond)
+	cost := min(elapsed, maxIOSample)
 	p.wait += cost
 	if elapsed >= 30*time.Millisecond+time.Duration(bytes)*time.Second/(24<<20) {
 		if p.slow == 0 {
@@ -84,19 +86,68 @@ func (p *ioPressure) sample(now time.Time, elapsed time.Duration, bytes int, cur
 	return current
 }
 
+// A single archive reader can keep a spindle busy with seeks too short
+// to trip ioPressure. Measure their share of wall time, including natural
+// gaps and our own pauses. Ignore metadata, large transfers and cache hits.
+type scanPacer struct {
+	since, last time.Time
+	wait, rest  time.Duration
+	active      bool
+}
+
+func (p *scanPacer) sample(now time.Time, elapsed time.Duration, bytes int) {
+	if bytes <= 0 || bytes > 64<<10 || elapsed < 2*time.Millisecond {
+		return
+	}
+	if !now.After(p.last) {
+		return
+	}
+	if p.last.IsZero() || now.Sub(p.last) > 2*time.Second {
+		*p = scanPacer{since: now, last: now}
+		return
+	}
+	// Count overlapping reads only once, and bound a single wake-up.
+	cost := min(elapsed, now.Sub(p.last), maxIOSample)
+	p.last = now
+	p.wait += cost
+	// Ordinary seeks leave about a quarter of the time free. Give back
+	// more for stalls beyond 15 ms, up to 30 ms per seek.
+	p.rest += min(30*time.Millisecond, max(cost/3, cost-10*time.Millisecond))
+	if window := now.Sub(p.since); window >= time.Second {
+		// Separate thresholds keep the pauses from switching themselves off.
+		p.active = p.wait*5 >= window*3 || p.active && p.wait*3 >= window
+		p.since, p.wait = now, 0
+	}
+}
+
+func (p *scanPacer) delay(now time.Time, interactive bool) time.Duration {
+	if !p.active {
+		return 0
+	}
+	rest := p.rest
+	if interactive {
+		rest *= 2
+	}
+	// Credit time already spent on metadata, SQLite or other work.
+	return max(0, min(rest, 80*time.Millisecond)-now.Sub(p.last))
+}
+
 func (c *Covers) ObserveIO(elapsed time.Duration, bytes int) {
-	c.budget.observeIO(elapsed, bytes)
+	c.budget.recordIO(time.Now(), elapsed, bytes, true)
 }
 
 func (b *renderBudget) observeIO(elapsed time.Duration, bytes int) {
-	b.recordIO(time.Now(), elapsed, bytes)
+	b.recordIO(time.Now(), elapsed, bytes, false)
 }
 
-func (b *renderBudget) recordIO(now time.Time, elapsed time.Duration, bytes int) {
+func (b *renderBudget) recordIO(now time.Time, elapsed time.Duration, bytes int, catalog bool) {
 	b.mu.Lock()
 	if !b.automatic {
 		b.mu.Unlock()
 		return
+	}
+	if catalog && b.activeScans > 0 {
+		b.pacer.sample(now, elapsed, bytes)
 	}
 	before := b.limits
 	next := b.pressure.sample(now, elapsed, bytes, before, b.configured)
