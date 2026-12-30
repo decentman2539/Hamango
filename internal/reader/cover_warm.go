@@ -128,53 +128,36 @@ func (c *Covers) WarmBatch(ctx context.Context, ids map[string]struct{}, acquire
 		}
 		update()
 	}
-	const scanWarmHead = 16
-	bulk := len(ids) > 32
-	warmLimit := func() int {
-		b := c.budget
-		b.mu.Lock()
-		limit := max(1, b.limits.Background)
-		scanning := b.activeScans > 0
-		auto := b.automatic
-		b.mu.Unlock()
-		if scanning {
-			return 1
+	warm := func(id string) result {
+		r := result{id: id}
+		if acquire != nil {
+			release, err := acquire(ctx, id)
+			if err != nil {
+				r.err = err
+				return r
+			}
+			defer release()
 		}
-		if bulk && auto {
-			return max(1, limit/2)
+		path, version, pages, _, _, _ := c.current(id, 1, 0)
+		if pages > 0 && c.epoch.Load() == epoch {
+			r.hit, r.err = c.WarmCover(ctx, id, path, version, pages)
 		}
-		return limit
+		return r
 	}
-	dispatched := 0
+dispatch:
 	for id := range ids {
-		for active >= warmLimit() {
+		for !c.budget.admitWarm(ctx, active) {
+			if active == 0 {
+				break dispatch // canceled
+			}
 			finish()
-		}
-		if err := c.budget.waitForWarm(ctx, dispatched < scanWarmHead); err != nil {
-			break
 		}
 		if ctx.Err() != nil || c.epoch.Load() != epoch {
 			break
 		}
-		dispatched++
 		active++
-		go func() {
-			r := result{id: id}
-			if acquire != nil {
-				release, err := acquire(ctx, id)
-				if err != nil {
-					r.err = err
-					done <- r
-					return
-				}
-				defer release()
-			}
-			path, version, pages, _, _, _ := c.current(id, 1, 0)
-			if pages > 0 && c.epoch.Load() == epoch {
-				r.hit, r.err = c.WarmCover(ctx, id, path, version, pages)
-			}
-			done <- r
-		}()
+		// Return the per-book lease before reporting, even while paused.
+		go func() { done <- warm(id) }()
 	}
 	for active > 0 {
 		finish()

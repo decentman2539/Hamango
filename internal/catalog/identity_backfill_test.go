@@ -532,7 +532,7 @@ func TestLightZIPScanAndMove(t *testing.T) {
 }
 
 func TestLargeZIPMoveFromLegacyChecksum(t *testing.T) {
-	for _, stage := range []string{"oneScan", "offline", "upgrade"} {
+	for _, stage := range []string{"oneScan", "offline", "upgrade", "upgradeRename"} {
 		root := t.TempDir()
 		fixture(t, root, "tiny.cbz")
 		data, err := os.ReadFile(filepath.Join(root, "tiny.cbz"))
@@ -576,7 +576,7 @@ func TestLargeZIPMoveFromLegacyChecksum(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if stage == "upgrade" {
+		if strings.HasPrefix(stage, "upgrade") {
 			// Recreate the old schema after the old book has gone offline.
 			if _, err := db.Exec("DROP INDEX legacy_offline; ALTER TABLE volume_identity DROP COLUMN offline_bytes; ALTER TABLE volume_identity DROP COLUMN offline_doc"); err != nil {
 				t.Fatal(err)
@@ -586,12 +586,18 @@ func TestLargeZIPMoveFromLegacyChecksum(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if stage == "offline" || stage == "upgrade" {
+		if stage != "oneScan" {
 			// Missing old volumes (including pre-upgrade unknown-size rows) must
 			// not force a full read for unrelated new ZIPs.
 			var n int64
 			lib.Scanner.ObserveIO = func(_ time.Duration, size int) { n += int64(size) }
-			sparseArchive(t, filepath.Join(root, "other.zip"), append(data, 0))
+			other := filepath.Join(root, "other.cbz")
+			sparseArchive(t, other, append(data, 0))
+			// Make this independent of filesystem timestamp resolution.
+			newer := time.UnixMilli(old.Added).Add(time.Minute)
+			if err := os.Chtimes(other, newer, newer); err != nil {
+				t.Fatal(err)
+			}
 			if r, err := lib.Refresh(); err != nil || r.Opened != 1 || len(r.Errors) > 0 || n > 128<<10 {
 				t.Fatal("unrelated volume", stage, n, r, err)
 			}
@@ -613,7 +619,7 @@ func TestLargeZIPMoveFromLegacyChecksum(t *testing.T) {
 		if _, err := lib.Refresh(); err != nil {
 			t.Fatal(err)
 		}
-		if got, ok := lib.Lookup(old.ID); !ok || got.Source != wantSource || got.documentID != legacy.documentID {
+		if got, ok := lib.Lookup(old.ID); !ok || got.Source != wantSource || got.documentID != legacy.documentID || got.Added != old.Added {
 			t.Fatal("lost old reader identity", stage)
 		}
 	}
@@ -682,8 +688,8 @@ func TestLargeEPUBAndPDFLightweightIdentityAndMove(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// Pad with a harmless PDF comment after %%EOF so the file exceeds 512 KiB
-		// while remaining a valid PDF for pdfinfo.
+		// Cross the fast-identity threshold with trailing comments. The byte
+		// assertions cover Go reads only; pdfinfo may scan the entire file.
 		padded := append(append([]byte{}, pdfData...), bytes.Repeat([]byte("\n%pad0123456789abcdef"), 60000)...)
 		src := filepath.Join(root, "large.pdf")
 		if err := os.WriteFile(src, padded, 0600); err != nil {
@@ -696,7 +702,7 @@ func TestLargeEPUBAndPDFLightweightIdentityAndMove(t *testing.T) {
 			t.Fatal(r, err)
 		}
 		if n <= 0 || n > 128<<10 {
-			t.Fatalf("large PDF read too many bytes: %d (file=%d)", n, len(padded))
+			t.Fatalf("large PDF fingerprint read too many bytes: %d (file=%d)", n, len(padded))
 		}
 		book := lib.List()[0]
 		if !strings.HasPrefix(book.digest, "pdf1:") || book.documentID == "" || book.Pages != 2 {

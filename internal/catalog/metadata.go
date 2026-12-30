@@ -251,7 +251,7 @@ func (lib *Library) refreshIndexedBooks(ctx context.Context, id string, analyze 
 			}
 			var result archive.Analysis
 			var ids archiveIDs
-			result, ids, _, err = lib.analyzeArchive(ctx, lib.Scanner.ObserveIO, book.Path, before.Size(), digest)
+			result, ids, _, err = lib.analyzeArchive(ctx, lib.Scanner.ObserveIO, book.Path, before.Size(), digest, true)
 			if ctx.Err() != nil {
 				return report, ctx.Err()
 			}

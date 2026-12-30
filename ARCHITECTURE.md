@@ -26,7 +26,7 @@ catalog 在独立的书库配置锁内检查名称和目录重叠，分配 8 位
 
 Komga 的只读导出由 `scripts/export_komga.py` 处理。`cmd/import-komga` 调用 `catalog.ImportKomga`，通过在线卷册的库名、相对路径和字节数确认身份。catalog 在启动时按稳定 ID 恢复 source_metadata。资料优先级依次为手工设置、导入值、归档值。book_tags 存储可筛选的标签，tag_aliases 提供中英文双向查询。转译、筛选和计数均在 catalog，HTTP 限定可见库，ShelfFilters 和 BookTags 沿用书架 URL。
 
-catalog.FileChanges 合并启动、添加书库、扫描发布和管理员请求预热的卷册 ID。cmd/hamango 的单个消费者调用 reader.Covers.WarmBatch，按最新书目核对手动选择与图片清单，释放查询连接后仅补缺图。扫描期间 WarmBatch 仅以单路预热首批（最多 16 本）并延后余量，有前台交互请求及其短冷却期内自动暂停派发，自动模式下的大批量预热使用较低并发。有正文建库计划时，先由同一 reader.IndexWindow 生成封面、书卡和整页缩图，WarmBatch 复核结果。Reader.vue 在页面显示并停留后请求附近预览，HTTP 检查权限和文件版本。封面选页与内页预览共用缓存键。reader 统一分配渲染名额，按容器内存和预计的 JPEG、AVIF 解码开销限制并发。archive 在 nativeimages 构建中调用 libavif、libwebp、libjpeg-turbo、libpng 和 Little CMS 2。
+catalog.FileChanges 合并启动、添加书库、扫描发布和管理员请求预热的卷册 ID。cmd/hamango 的单个消费者调用 reader.Covers.WarmBatch，按最新书目核对手动选择与图片清单，释放查询连接后仅补缺图。BeginScan 在 renderBudget 中划定扫描周期，各批 WarmBatch 共用 16 本的单路预热额度。前台交互期间及其短冷却期内暂停派发，继续收取完成结果；工作者先归还同卷占用再上报。空闲后按当前后台并发额度补齐。有正文建库计划时，先由同一 reader.IndexWindow 生成封面、书卡和整页缩图，WarmBatch 复核结果。Reader.vue 在页面显示并停留后请求附近预览，HTTP 检查权限和文件版本。封面选页与内页预览共用缓存键。reader 统一分配渲染名额，按容器内存和预计的 JPEG、AVIF 解码开销限制并发。archive 在 nativeimages 构建中调用 libavif、libwebp、libjpeg-turbo、libpng 和 Little CMS 2。
 
 服务入口将 SQLite WAL 只读池注入 catalog 和 reader，详情、首页、版本、阅读进度和偏好等短查询共用；WAL 模式下主库启用 `synchronous=NORMAL` 及连接级 `busy_timeout=5000`，Tags 另为书架、系列、筛选选项维护独立只读查询池 `queries`（2–4 连接），避免与写连接和标签索引构建串行争用。卷序复用 catalog 的只读标签索引，版本与详情事务匹配时按库和系列定位，否则读原事务内的 series_members。详情不触发全库建索引。
 
@@ -38,7 +38,11 @@ ZIP/CBZ 的原图、尺寸、在线封面、预览和 Mihon 页列表共用 arch
 
 scan 分批读取文件属性并观测 `ReadDir` 与抽样 `stat` 耗时，事件批次只复核公共父目录和命中的子树。catalog 以各库的路径顺序对照上次书目，在同一事务中处理新增、变化和删除。无卷册身份历史的单库扫描任务通过 Walker.WalkBatches 交给 scan_analysis.go，首本及后续批次（单批上限 512 本）用 recordDiscoveries、publishDelta 提交并发布。启动恢复核对书架索引字段一致后立即释放 restoredIndex，无变化重启直接走 delta 零写入快路径。cmd 在启动扫描前订阅 FileChanges，空库可以随首批预热，已有书目先等启动核对。
 
-archive.Analyze 与阅读共用 ZIP/RAR 条目筛选，扫描只计页数、取资料（固实 RAR 中位于 >4 MiB 压缩数据之后的 ComicInfo.xml 跳过解压）。catalog.analyzeArchive 统一扫描和手工分析。不超过 512 KiB 的 CBZ/ZIP 复用同一缓冲取得完整 SHA-256 和 KOReader 文档标识。大于 512 KiB 的支持格式均走 archive.AnalyzeFastIdentity：ZIP/CBZ/EPUB 用同一次打开的目录和 KOReader 采样生成 zip1 标识；RAR/CBR（含误命名 RAR）用目录头和采样生成 rar1 标识；PDF 用 pdfinfo 计数加头尾 12 KiB 与采样生成 pdf1 标识，均不顺读整包也不提供整包校验。旧版已入库卷册不统一重读，legacyZIPMoves 按离线记录的体积与 offline_doc（升级前未知体积的离线行仅按同文件名）筛选候选后核对原 SHA 并转为轻量标识，避免历史离线记录触发无关新卷整包读取。
+catalog.analyzeArchive 统一扫描和手工分析，archive 与阅读共用 ZIP/RAR 条目筛选。快速扫描遇到位于超过 4 MiB 压缩数据之后的固实 RAR ComicInfo.xml，保留延迟读取入口。scanAnalysis 在身份匹配后仅对同一 ID、同一内容复用已知资料；刷新元数据、分析书库和深度扫描显式补读。
+
+不超过 512 KiB 的 CBZ/ZIP 复用同一缓冲取得完整 SHA-256 和 KOReader 文档标识。大于 512 KiB 的支持格式走 archive.AnalyzeFastIdentity：ZIP/CBZ/EPUB 用目录和 KOReader 采样生成 zip1 标识；RAR/CBR（含误命名 RAR）用目录头和采样生成 rar1 标识；PDF 用 pdfinfo 计数加头尾与采样生成 pdf1 标识。轻量标识不提供整包校验；外部 pdfinfo 可能读完整文件，不计入 Go 归档读取量。
+
+legacyMoves 仅对可能移动的旧 SHA 卷核对完整摘要，按体积与 offline_doc 筛选。升级前离线且缺体积的卷按原文件名或同库最晚登记时间筛选改名候选，缺时间时保守核对。由原身份匹配逻辑消除歧义，再换为轻量标识。
 
 | 位置 | 负责的规则与数据 | 谁来调用 |
 | --- | --- | --- |

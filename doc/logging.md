@@ -57,7 +57,9 @@ journalctl --user -u hamango.service --since '1 hour ago' -o cat |
 
 书目核对用同一 `run_id` 对照 `scan.walk`、`scan.catalog`、`index.shelf`。`scan.catalog.books` 是本轮范围内的有效卷数；热扫描中 `index.shelf.books` 只计进入提交的卷数，`indexed` 是写入书架分析的卷数，`removed` 是移出在线书目的卷数。无差异时可以没有 `index.shelf`。这几个数字和搜图的 `scan.finish.indexed` 含义不同。
 
-`scan.archive.file_bytes` 是归档大小（原 `bytes`），`read_bytes` 才是单卷分析阶段观察到的原文件读取量，`zip_fingerprint=true` 表示使用 `zip1:` 标识，`fast_fingerprint=true` 涵盖大 ZIP/CBZ/EPUB（`zip1:`）、RAR/CBR（`rar1:`）与 PDF（`pdf1:`）的轻量识别。`scan.catalog.archive_read_bytes` 汇总本次任务书目分析和旧身份兼容校验时经归档读取器返回的字节数，不统计外部 PDF 工具、封面预热、独立补录或正文阶段，也不代表物理磁盘流量。停止任务看任务历史、`POST /api/tasks/cancel` 的 `job_id` 和 debug 级别的 `scan.finish.state=canceled`，原进程留下的运行任务在下次启动记为 `interrupted`。
+`scan.archive.file_bytes` 是归档大小（原 `bytes`），`read_bytes` 才是单卷分析阶段观察到的原文件读取量，`zip_fingerprint=true` 表示使用 `zip1:` 标识，`fast_fingerprint=true` 涵盖大 ZIP/CBZ/EPUB（`zip1:`）、RAR/CBR（`rar1:`）与 PDF（`pdf1:`）的轻量识别。`metadata_deferred=true` 表示快速扫描暂缓读取固实 RAR 深处的 ComicInfo.xml，可用「刷新元数据」「分析书库」或「深度扫描」补读。
+
+`scan.archive.external_pdf=true` 表示 PDF 计页走外部工具，`scan.catalog.external_pdfs` 统计本次尝试分析的 PDF 数。即使 `read_bytes` 很小，`pdfinfo` 也可能读取整个文件或重复读取同一区段。`scan.catalog.archive_read_bytes` 汇总本次任务书目分析和旧身份兼容校验时经归档读取器返回的字节数，不统计外部 PDF 工具、封面预热、独立补录或正文阶段，也不代表物理磁盘流量。停止任务看任务历史、`POST /api/tasks/cancel` 的 `job_id` 和 debug 级别的 `scan.finish.state=canceled`，原进程留下的运行任务在下次启动记为 `interrupted`。
 
 首次分批上架时，`scan.walk.streaming=true` 的耗时包括遍历、分析和提交，不能与各阶段相加。长任务每约 30 秒的 `scan.progress` 中，`discovered` 为已发现的候选数，`processed` 为已处理数（含坏卷），`published` 只计成功提交的书目。此时 `total=0` 表示尚不确定总数。失败时按同一 `run_id` 核对最后成功的 `index.shelf`。后台归档读取的等待时间包含在 `scan.archive`、`image.codec` 或对应外层任务的耗时中。
 

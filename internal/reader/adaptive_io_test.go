@@ -224,6 +224,7 @@ func TestWarmBatchDefersDuringScanAndForeground(t *testing.T) {
 
 	// 1. Active scan caps warmup to the initial head (16) until scan ends.
 	endScan := c.BeginScan()
+	c.WarmBatch(ctx, map[string]struct{}{"first": {}, "second": {}}, nil)
 	ids := make(map[string]struct{}, 24)
 	for i := range 24 {
 		ids["b"+strconv.Itoa(i)] = struct{}{}
@@ -243,8 +244,14 @@ func TestWarmBatchDefersDuringScanAndForeground(t *testing.T) {
 	}
 	endScan()
 	<-done
-	if got := seen.Load(); got != 24 {
-		t.Fatalf("after scan ended warmed %d books, want 24", got)
+	if got := seen.Load(); got != 26 {
+		t.Fatalf("after scan ended warmed %d books, want 26", got)
+	}
+	endScan = c.BeginScan()
+	c.WarmBatch(ctx, map[string]struct{}{"next": {}}, nil)
+	endScan()
+	if got := seen.Load(); got != 27 {
+		t.Fatalf("next scan did not get a new quota: %d", got)
 	}
 
 	// 2. Active foreground pauses WarmBatch until foreground finishes.
@@ -290,5 +297,53 @@ func BenchmarkScanObservation(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestWarmBatchReleasesCompletedBooksDuringForeground(t *testing.T) {
+	c := testCovers(t)
+	c.budget = newRenderBudget(8)
+	c.budget.applyLimits(Limits{Scan: 4, Background: 2, Transcodes: 4, Previews: 4}, false)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	begun := make(chan struct{}, 3)
+	gate := make(chan struct{})
+	freed := make(chan struct{}, 3)
+	done := make(chan struct{})
+	c.BindCoverSource(func(string, int, int) (string, string, int, int, []int, string) {
+		begun <- struct{}{}
+		select {
+		case <-gate:
+		case <-ctx.Done():
+		}
+		return "", "", 0, 0, nil, ""
+	})
+	go func() {
+		defer close(done)
+		c.WarmBatch(ctx, map[string]struct{}{"a": {}, "b": {}, "c": {}}, func(context.Context, string) (func(), error) {
+			return func() { freed <- struct{}{} }, nil
+		})
+	}()
+	defer func() { cancel(); <-done }()
+	for range 2 {
+		select {
+		case <-begun:
+		case <-ctx.Done():
+			t.Fatal("expected two in-flight covers")
+		}
+	}
+	defer c.BeginForeground(0)()
+	close(gate)
+	for range 2 {
+		select {
+		case <-freed:
+		case <-ctx.Done():
+			t.Fatal("completed cover still owns book during foreground pause")
+		}
+	}
+	cancel()
+	<-done
+	if len(begun) != 0 {
+		t.Fatal("third cover started during foreground pause")
 	}
 }

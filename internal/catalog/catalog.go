@@ -361,7 +361,8 @@ func (lib *Library) refresh(ctx context.Context, sources []Source, retryFailed, 
 	var analysis scanAnalysis
 	report = scan.Report{RunID: strconv.FormatInt(started.UnixNano(), 36), Errors: []string{}, OpenReasons: make(map[string]int)}
 	defer func() {
-		obs.Event(context.Background(), "scan.catalog", started, resultErr, slog.String("run_id", report.RunID), slog.Int64("archive_read_bytes", analysis.readBytes), slog.Int("libraries", len(sources)), slog.Int("books", report.Books), slog.Int("opened", report.Opened), slog.Int("warnings", len(report.Errors)))
+		obs.Event(context.Background(), "scan.catalog", started, resultErr, slog.String("run_id", report.RunID), slog.Int64("archive_read_bytes", analysis.readBytes), slog.Int("external_pdfs", analysis.externalPDFs),
+			slog.Int("libraries", len(sources)), slog.Int("books", report.Books), slog.Int("opened", report.Opened), slog.Int("warnings", len(report.Errors)))
 	}()
 	var edits map[string]MetadataEdit
 	var excluded map[volumePath]string
@@ -609,13 +610,14 @@ func (lib *Library) refresh(ctx context.Context, sources []Source, retryFailed, 
 		}
 		slices.SortFunc(books, compareScanBooks)
 	}
-	upgrade, err := lib.legacyZIPMoves(ctx, books, commit.previous, analysis.observe)
+	upgrade, err := lib.legacyMoves(ctx, books, commit.previous, analysis.observe)
 	if err != nil {
 		return report, err
 	}
 	if err := lib.assignIdentities(books, edits, commit); err != nil {
 		return report, err
 	}
+	analysis.reuseDeferredMetadata(books)
 	for i, key := range upgrade {
 		books[i].digest = key
 	}

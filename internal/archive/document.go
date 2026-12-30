@@ -42,6 +42,20 @@ type Analysis struct {
 	Pages         int
 	Metadata      ComicInfo
 	MetadataError error
+	deferred      *member
+}
+
+// MetadataDeferred distinguishes a costly solid RAR entry from a missing one.
+func (a Analysis) MetadataDeferred() bool { return a.deferred != nil }
+
+// CompleteMetadata resolves a deferred entry on an explicit analysis request.
+// The entry holds only the path and its stream position, not an open file.
+func (a *Analysis) CompleteMetadata() {
+	if a.deferred != nil {
+		v := Volume{metadata: a.deferred}
+		a.Metadata, a.MetadataError = v.Metadata()
+		a.deferred = nil
+	}
 }
 
 func IsComicZIP(path string) bool {
@@ -73,7 +87,8 @@ func (o IOObserver) AnalyzeContext(ctx context.Context, path string) (Analysis, 
 	}
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".rar", ".cbr":
-		a, _, err := o.analyzeRAR(path, standardOrder)
+		a, _, err := o.analyzeRAR(ctx, path)
+		a.CompleteMetadata()
 		return a, err
 	}
 	volume, err := o.OpenVolume(path)
@@ -120,7 +135,7 @@ func (o IOObserver) AnalyzeZIPIdentity(ctx context.Context, path string, size in
 		defer f.Close()
 	}
 	if err == errRenamedRAR {
-		return o.analyzeRARIdentity(ctx, path, size, renamedRAROrder)
+		return o.analyzeRARIdentity(ctx, path, size)
 	}
 	a, err := o.analyzeZIP(path, z, f, err)
 	if err != nil || z == nil {
@@ -134,13 +149,13 @@ func (o IOObserver) AnalyzeZIPIdentity(ctx context.Context, path string, size in
 }
 
 // AnalyzeFastIdentity analyzes any supported format and computes a lightweight
-// structural + KOReader-sampled identity without reading the full file payload.
+// structural + KOReader-sampled identity. PDF parsing may still read the whole file.
 func (o IOObserver) AnalyzeFastIdentity(ctx context.Context, path string, size int64) (Analysis, string, string, error) {
 	switch strings.ToLower(filepath.Ext(path)) {
 	case ".zip", ".cbz":
 		return o.AnalyzeZIPIdentity(ctx, path, size)
 	case ".rar", ".cbr":
-		return o.analyzeRARIdentity(ctx, path, size, standardOrder)
+		return o.analyzeRARIdentity(ctx, path, size)
 	case ".epub":
 		return o.analyzeEPUBIdentity(ctx, path, size)
 	case ".pdf":
@@ -251,7 +266,7 @@ func (o IOObserver) analyzeZIP(path string, z *zip.Reader, r io.ReaderAt, err er
 
 func (v *Volume) analysis(pages int) Analysis {
 	info, warning := v.Metadata()
-	return Analysis{pages, info, errors.Join(warning, v.pageWarning)}
+	return Analysis{Pages: pages, Metadata: info, MetadataError: errors.Join(warning, v.pageWarning)}
 }
 
 var pdfWorkers = make(chan struct{}, 2)

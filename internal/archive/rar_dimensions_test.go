@@ -297,3 +297,29 @@ func TestSolidRARLightweightIdentitySkipsBuriedMetadata(t *testing.T) {
 		t.Fatalf("solid RAR lightweight analysis read too many bytes: %d (file=%d)", readBytes, info.Size())
 	}
 }
+
+func TestSolidRARExplicitMetadata(t *testing.T) {
+	path := solidSizeFixture(t, []rarSizeEntry{
+		{name: "01.jpg", data: append(rarSizeJPEG(t, 40), make([]byte, 5<<20)...)},
+		{name: "ComicInfo.xml", data: []byte("<ComicInfo><Title>Original Title</Title><Writer>Author</Writer></ComicInfo>")},
+	})
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := Analyze(path)
+	if err != nil || result.MetadataError != nil || result.Metadata.Writer != "Author" {
+		t.Fatalf("explicit analysis lost ComicInfo: %+v %v", result, err)
+	}
+	if err := os.Rename(path, path+".cbz"); err != nil {
+		t.Fatal(err)
+	}
+	fast, digest, _, err := IOObserver(nil).AnalyzeFastIdentity(context.Background(), path+".cbz", info.Size())
+	if err != nil || !fast.MetadataDeferred() || fast.Metadata.Writer != "" || !strings.HasPrefix(digest, "rar1:") {
+		t.Fatal(fast, digest, err)
+	}
+	fast.CompleteMetadata()
+	if fast.MetadataDeferred() || fast.MetadataError != nil || fast.Metadata != result.Metadata {
+		t.Fatal("explicit analysis did not recover metadata", fast)
+	}
+}

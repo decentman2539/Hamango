@@ -67,6 +67,9 @@ func (c *Covers) BeginScan() func() {
 	}
 	b := c.budget
 	b.mu.Lock()
+	if b.activeScans == 0 {
+		b.scanWarmRemaining = 16
+	}
 	b.activeScans++
 	b.mu.Unlock()
 	return func() {
@@ -103,16 +106,19 @@ func (b *renderBudget) updateReadLimit() {
 	b.backgroundReads.dispatch()
 }
 
-// waitForWarm pauses low-priority cover preheating while interactive traffic is
-// active (plus a brief idle cooldown), or while a catalog scan is running once
-// the small initial head batch has been warmed.
-func (b *renderBudget) waitForWarm(ctx context.Context, allowDuringScan bool) error {
+// Reserve one dispatch across all batches in this scan. If blocked while
+// workers are active, collect a result before waiting on the next budget change.
+func (b *renderBudget) admitWarm(ctx context.Context, active int) bool {
 	for {
 		if err := ctx.Err(); err != nil {
-			return err
+			return false
 		}
 		b.mu.Lock()
-		blocked := b.foregroundReads > 0 || b.foregroundActive > 0 || (!allowDuringScan && b.activeScans > 0)
+		limit := max(1, b.limits.Background)
+		if b.activeScans > 0 {
+			limit = min(1, b.scanWarmRemaining)
+		}
+		blocked := b.foregroundReads > 0 || b.foregroundActive > 0 || active >= limit
 		var delay time.Duration
 		if !blocked && !b.warmIdleUntil.IsZero() {
 			delay = time.Until(b.warmIdleUntil)
@@ -122,8 +128,15 @@ func (b *renderBudget) waitForWarm(ctx context.Context, allowDuringScan bool) er
 			}
 		}
 		if !blocked && delay == 0 {
+			if b.activeScans > 0 {
+				b.scanWarmRemaining--
+			}
 			b.mu.Unlock()
-			return nil
+			return true
+		}
+		if active > 0 {
+			b.mu.Unlock()
+			return false
 		}
 		if b.changed == nil {
 			b.changed = make(chan struct{})
@@ -135,7 +148,7 @@ func (b *renderBudget) waitForWarm(ctx context.Context, allowDuringScan bool) er
 			select {
 			case <-ctx.Done():
 				timer.Stop()
-				return ctx.Err()
+				return false
 			case <-timer.C:
 			case <-changed:
 				timer.Stop()
@@ -143,7 +156,7 @@ func (b *renderBudget) waitForWarm(ctx context.Context, allowDuringScan bool) er
 		} else {
 			select {
 			case <-ctx.Done():
-				return ctx.Err()
+				return false
 			case <-changed:
 			}
 		}

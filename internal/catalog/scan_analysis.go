@@ -23,6 +23,7 @@ import (
 type scanAnalysis struct {
 	observe                    archive.IOObserver
 	readBytes                  int64
+	externalPDFs               int
 	ctx                        context.Context
 	lib                        *Library
 	report                     *scan.Report
@@ -34,11 +35,12 @@ type scanAnalysis struct {
 	digester                   archiveDigester
 	digests                    map[string]archiveIDs
 	deferred                   int
+	skippedMetadata            map[volumePath]bool
 }
 
 // Scans and manual reanalysis use the same bounded read. A nil digester
 // requests metadata only or indicates that a hard link supplied the IDs.
-func (lib *Library) analyzeArchive(ctx context.Context, observe archive.IOObserver, path string, size int64, digester *archiveDigester) (archive.Analysis, archiveIDs, slog.Attr, error) {
+func (lib *Library) analyzeArchive(ctx context.Context, observe archive.IOObserver, path string, size int64, digester *archiveDigester, completeMetadata bool) (archive.Analysis, archiveIDs, slog.Attr, error) {
 	started := time.Now()
 	if err := ctx.Err(); err != nil {
 		return archive.Analysis{}, archiveIDs{}, slog.Attr{}, err
@@ -54,7 +56,10 @@ func (lib *Library) analyzeArchive(ctx context.Context, observe archive.IOObserv
 	var result archive.Analysis
 	var ids archiveIDs
 	if digester != nil && fastIdentity(path, size) {
-		result, ids.digest, ids.documentID, err = digester.observe.AnalyzeFastIdentity(ctx, path, size)
+		result, ids.digest, ids.documentID, err = observe.AnalyzeFastIdentity(ctx, path, size)
+		if err == nil && completeMetadata {
+			result.CompleteMetadata()
+		}
 	} else if digester != nil && size <= digestBlock && archive.IsComicZIP(path) {
 		result, ids, err = digester.analyzeSmallZIP(path, size)
 	} else {
@@ -129,11 +134,16 @@ func (a *scanAnalysis) read(source Source, file scan.File, deferNew bool) (Book,
 		openStart := time.Now()
 		cached := a.digests[file.Stamp]
 		var digester *archiveDigester
-		if cached.digest == "" && (!deferNew || exists || fastIdentity(path, file.Size)) {
+		// A cached RAR identity still needs the bounded metadata path, including
+		// RAR archives with a misleading .cbz extension.
+		if (cached.digest == "" && (!deferNew || exists || fastIdentity(path, file.Size))) || strings.HasPrefix(cached.digest, "rar1:") {
 			digester = &a.digester
 		}
+		if archive.IsPDF(path) {
+			a.externalPDFs++
+		}
 		before := a.readBytes
-		analysis, ids, analyze, err := lib.analyzeArchive(a.ctx, a.observe, path, file.Size, digester)
+		analysis, ids, analyze, err := lib.analyzeArchive(a.ctx, a.observe, path, file.Size, digester, a.force || reason == "retry")
 		if a.ctx.Err() != nil {
 			return Book{}, false
 		}
@@ -150,7 +160,9 @@ func (a *scanAnalysis) read(source Source, file scan.File, deferNew bool) (Book,
 		}
 		obs.Measure(context.Background(), "scan.archive", openStart, err,
 			slog.String("run_id", report.RunID), slog.String("library_id", source.ID), fileRef(file.Relative),
-			slog.String("reason", reason), slog.Int("pages", analysis.Pages), slog.Int64("file_bytes", file.Size), slog.Int64("read_bytes", a.readBytes-before), slog.Bool("zip_fingerprint", strings.HasPrefix(ids.digest, "zip1:")), slog.Bool("fast_fingerprint", hasFastFingerprint(ids.digest)), analyze)
+			slog.String("reason", reason), slog.Int("pages", analysis.Pages), slog.Int64("file_bytes", file.Size), slog.Int64("read_bytes", a.readBytes-before),
+			slog.Bool("zip_fingerprint", strings.HasPrefix(ids.digest, "zip1:")), slog.Bool("fast_fingerprint", hasFastFingerprint(ids.digest)),
+			slog.Bool("metadata_deferred", analysis.MetadataDeferred()), slog.Bool("external_pdf", archive.IsPDF(path)), analyze)
 		if err != nil {
 			if errors.Is(err, zip.ErrFormat) {
 				a.invalidZIP[path] = file
@@ -178,6 +190,12 @@ func (a *scanAnalysis) read(source Source, file scan.File, deferNew bool) (Book,
 			series = title
 		}
 		info, metadataErr := analysis.Metadata, analysis.MetadataError
+		if analysis.MetadataDeferred() && a.previous != nil {
+			if a.skippedMetadata == nil {
+				a.skippedMetadata = make(map[volumePath]bool)
+			}
+			a.skippedMetadata[volumePath{source.ID, file.Relative}] = true
+		}
 
 		book = Book{ArchiveMetadata: archiveDefaults(info, title), LibraryID: source.ID, Source: file.Relative, Bytes: file.Size, Modified: file.Modified.Format(time.RFC3339Nano), ID: id, Series: series, Path: path, Pages: analysis.Pages, digest: ids.digest, documentID: ids.documentID, analysisVersion: archive.AnalysisVersion(path), version: file}
 		if metadataErr != nil {
@@ -202,6 +220,35 @@ func (a *scanAnalysis) read(source Source, file scan.File, deferNew bool) (Book,
 		}
 	}
 	return book, true
+}
+
+// A deferred ComicInfo entry is not a deletion. Wait until moves have
+// been resolved and the compared digests still use the same format.
+func (a *scanAnalysis) reuseDeferredMetadata(books []Book) {
+	if len(a.skippedMetadata) == 0 {
+		return
+	}
+	for i := range books {
+		b := &books[i]
+		if !a.skippedMetadata[volumePath{b.LibraryID, b.Source}] {
+			continue
+		}
+		slot, ok := a.lib.byID[b.ID]
+		if !ok || a.lib.books[slot].digest != b.digest {
+			continue
+		}
+		old := &a.lib.books[slot]
+		info := old.ArchiveMetadata
+		// Preserve raw metadata, not an edited title. Generated titles
+		// should follow the new filename.
+		name := filepath.Base(old.Source)
+		if info.Title == strings.TrimSuffix(name, filepath.Ext(name)) {
+			info.Title = b.ArchiveMetadata.Title
+		}
+		b.ArchiveMetadata = info
+		b.metadataWarning = old.metadataWarning
+		b.apply(b.Edits)
+	}
 }
 
 // No historical ID is available in a new library. Each published batch is

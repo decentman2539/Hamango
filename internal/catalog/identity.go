@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,12 +73,8 @@ type archiveDigester struct {
 
 const digestBlock = 512 << 10
 
-func fastIdentityFormat(path string) bool {
-	return archive.Supported(path)
-}
-
 func fastIdentity(path string, size int64) bool {
-	return size > digestBlock && fastIdentityFormat(path)
+	return size > digestBlock && archive.Supported(path)
 }
 
 func hasFastFingerprint(digest string) bool {
@@ -197,15 +194,14 @@ func newVolumeID() (string, error) {
 
 // Before fast fingerprints, large volumes used a full-file SHA. Only a missing
 // or replaced legacy volume could have moved. Filter by exact size and KOReader
-// document ID when known; pre-upgrade offline rows with unknown size only match
-// by filename so unrelated new volumes never trigger a full-file read.
-func (lib *Library) legacyZIPMoves(ctx context.Context, books []Book, previous map[string]int, observe archive.IOObserver) (map[int]string, error) {
+// document ID when known. A pre-upgrade offline row may have only a path,
+// digest and discovery time. A rename normally preserves the original mtime;
+// include those candidates and same-name restores even if timestamps changed.
+// Only a unique full digest match can actually transfer a reader identity.
+func (lib *Library) legacyMoves(ctx context.Context, books []Book, previous map[string]int, observe archive.IOObserver) (map[int]string, error) {
 	type hint struct {
 		library, document string
 		size              int64
-	}
-	type nameHint struct {
-		library, base string
 	}
 	affected := make(map[string]bool)
 	for i := range books {
@@ -227,7 +223,8 @@ func (lib *Library) legacyZIPMoves(ctx context.Context, books []Book, previous m
 		}
 	}
 	candidates := make(map[hint]bool)
-	unknownSizeNames := make(map[nameHint]bool)
+	unknownSizeNames := make(map[volumePath]bool)
+	latestDiscovery := make(map[string]int64)
 	legacy := make(map[volumeContent]bool)
 	for id, i := range previous {
 		b := &lib.books[i]
@@ -237,7 +234,8 @@ func (lib *Library) legacyZIPMoves(ctx context.Context, books []Book, previous m
 		}
 	}
 	for library := range affected {
-		rows, err := lib.db.QueryContext(ctx, `SELECT source,digest,offline_bytes,offline_doc FROM volume_identity v
+		rows, err := lib.db.QueryContext(ctx, `SELECT source,digest,offline_bytes,offline_doc,coalesce(d.added,0)
+		 FROM volume_identity v LEFT JOIN discovery d ON d.book_id=v.id
 		 WHERE library_id=? AND offline_bytes<>0
 		 AND NOT EXISTS(SELECT 1 FROM removed_books WHERE book_id=v.id)`, library)
 		if err != nil {
@@ -245,16 +243,21 @@ func (lib *Library) legacyZIPMoves(ctx context.Context, books []Book, previous m
 		}
 		for rows.Next() {
 			var source, digest, doc string
-			var size int64
-			if err := rows.Scan(&source, &digest, &size, &doc); err != nil {
+			var size, added int64
+			if err := rows.Scan(&source, &digest, &size, &doc, &added); err != nil {
 				rows.Close()
 				return nil, err
 			}
-			if fastIdentityFormat(source) {
+			if archive.Supported(source) {
 				if size > 0 {
 					candidates[hint{library: library, document: doc, size: size}] = true
-				} else if base := filepath.Base(source); base != "" && base != "." {
-					unknownSizeNames[nameHint{library: library, base: base}] = true
+				} else {
+					unknownSizeNames[volumePath{library, filepath.Base(source)}] = true
+					if added == 0 {
+						// No timestamp to exclude a candidate in very old catalogs.
+						added = math.MaxInt64
+					}
+					latestDiscovery[library] = max(latestDiscovery[library], added)
 				}
 				legacy[volumeContent{library, digest}] = true
 			}
@@ -279,7 +282,8 @@ func (lib *Library) legacyZIPMoves(ctx context.Context, books []Book, previous m
 		}
 		matchedHint := candidates[hint{b.LibraryID, b.documentID, b.Bytes}] ||
 			candidates[hint{b.LibraryID, "", b.Bytes}] ||
-			unknownSizeNames[nameHint{b.LibraryID, filepath.Base(b.Source)}]
+			unknownSizeNames[volumePath{b.LibraryID, filepath.Base(b.Source)}] ||
+			(latestDiscovery[b.LibraryID] > 0 && b.version.Modified.UnixMilli() <= latestDiscovery[b.LibraryID])
 		if !matchedHint {
 			continue
 		}

@@ -48,6 +48,7 @@ type renderBudget struct {
 	foregroundReads     int
 	foregroundActive    int
 	activeScans         int
+	scanWarmRemaining   int
 	warmIdleUntil       time.Time
 	warmCooldown        time.Duration
 	mu                  sync.Mutex

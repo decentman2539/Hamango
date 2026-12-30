@@ -23,11 +23,16 @@ type rarMember struct {
 }
 
 func (m rarMember) Open() (io.ReadCloser, error) {
+	return m.open(context.Background())
+}
+
+func (m rarMember) open(ctx context.Context) (io.ReadCloser, error) {
 	if !m.Solid {
 		return m.File.Open()
 	}
 	var stream SolidReader
-	if err := stream.advance(context.Background(), m.path, m.index, m.observe); err != nil {
+	if err := stream.advance(ctx, m.path, m.index, m.observe); err != nil {
+		stream.Close()
 		return nil, err
 	}
 	return stream.stream, nil
@@ -162,7 +167,7 @@ const solidMetadataMaxSkip = 4 << 20
 // analyzeRAR counts pages and reads ComicInfo.xml without sorting every page
 // name. In a solid RAR, skip decompressing ComicInfo.xml if reaching it would
 // require unpacking more than 4 MiB of preceding compressed entries.
-func (o IOObserver) analyzeRAR(path string, _ pageOrder) (Analysis, []*rardecode.File, error) {
+func (o IOObserver) analyzeRAR(ctx context.Context, path string) (Analysis, []*rardecode.File, error) {
 	dictionary := rardecode.MaxDictionarySize(RARDictionary)
 	files, err := rardecode.List(path, dictionary, rardecode.FileSystem(o))
 	if err != nil {
@@ -189,15 +194,17 @@ func (o IOObserver) analyzeRAR(path string, _ pageOrder) (Analysis, []*rardecode
 		return Analysis{}, nil, errNoPages
 	}
 	if v.metadata != nil {
-		if m, ok := v.metadata.memberSource.(rarMember); ok && m.Solid && metaPackedBefore > solidMetadataMaxSkip {
-			v.metadata = nil
+		m := v.metadata.memberSource.(rarMember)
+		v.metadata.memberSource = openFunc(func() (io.ReadCloser, error) { return m.open(ctx) })
+		if m.Solid && metaPackedBefore > solidMetadataMaxSkip {
+			return Analysis{Pages: count, deferred: v.metadata}, files, nil
 		}
 	}
 	return v.analysis(count), files, nil
 }
 
-func (o IOObserver) analyzeRARIdentity(ctx context.Context, path string, size int64, order pageOrder) (Analysis, string, string, error) {
-	a, files, err := o.analyzeRAR(path, order)
+func (o IOObserver) analyzeRARIdentity(ctx context.Context, path string, size int64) (Analysis, string, string, error) {
+	a, files, err := o.analyzeRAR(ctx, path)
 	if err != nil {
 		return a, "", "", err
 	}
