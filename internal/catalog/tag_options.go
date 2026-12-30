@@ -44,7 +44,7 @@ func (s *Tags) tagPage(ctx context.Context, libraries []string, series, search, 
 	if limit < 1 || limit > 100 {
 		return page, errors.New("invalid tag limit")
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.queryDB().BeginTx(ctx, nil)
 	if err != nil {
 		return page, err
 	}

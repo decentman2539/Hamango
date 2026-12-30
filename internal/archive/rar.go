@@ -2,6 +2,9 @@ package archive
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
 	"io"
 	"slices"
 
@@ -152,6 +155,94 @@ func (o IOObserver) openRAR(path string, order pageOrder) (*Volume, error) {
 		return nil, err
 	}
 	return v.ordered(order)
+}
+
+const solidMetadataMaxSkip = 4 << 20
+
+// analyzeRAR counts pages and reads ComicInfo.xml without sorting every page
+// name. In a solid RAR, skip decompressing ComicInfo.xml if reaching it would
+// require unpacking more than 4 MiB of preceding compressed entries.
+func (o IOObserver) analyzeRAR(path string, _ pageOrder) (Analysis, []*rardecode.File, error) {
+	dictionary := rardecode.MaxDictionarySize(RARDictionary)
+	files, err := rardecode.List(path, dictionary, rardecode.FileSystem(o))
+	if err != nil {
+		return Analysis{}, nil, err
+	}
+	var v Volume
+	var count int
+	var packedBefore int64
+	var metaPackedBefore int64
+	for index, file := range files {
+		if file.Mode().IsRegular() {
+			hadMeta := v.metadata != nil
+			source := rarMember{File: file, path: path, observe: o, index: index, window: RARDictionary}
+			v.visitMember(file.Name, source, func(member) { count++ })
+			if !hadMeta && v.metadata != nil {
+				metaPackedBefore = packedBefore
+			}
+		}
+		if file.PackedSize > 0 {
+			packedBefore += file.PackedSize
+		}
+	}
+	if count == 0 {
+		return Analysis{}, nil, errNoPages
+	}
+	if v.metadata != nil {
+		if m, ok := v.metadata.memberSource.(rarMember); ok && m.Solid && metaPackedBefore > solidMetadataMaxSkip {
+			v.metadata = nil
+		}
+	}
+	return v.analysis(count), files, nil
+}
+
+func (o IOObserver) analyzeRARIdentity(ctx context.Context, path string, size int64, order pageOrder) (Analysis, string, string, error) {
+	a, files, err := o.analyzeRAR(path, order)
+	if err != nil {
+		return a, "", "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return a, "", "", err
+	}
+	h := sha256.New()
+	var buf [40]byte
+	writeString := func(s string) {
+		binary.LittleEndian.PutUint64(buf[:], uint64(len(s)))
+		h.Write(buf[:8])
+		h.Write([]byte(s))
+	}
+	binary.LittleEndian.PutUint64(buf[:], uint64(size))
+	binary.LittleEndian.PutUint64(buf[8:], uint64(len(files)))
+	h.Write(buf[:16])
+	for _, m := range files {
+		writeString(m.Name)
+		var flags byte
+		if m.IsDir {
+			flags |= 1
+		}
+		if m.Solid {
+			flags |= 2
+		}
+		if m.UnKnownSize {
+			flags |= 4
+		}
+		buf[0] = flags
+		binary.LittleEndian.PutUint64(buf[1:], uint64(m.PackedSize))
+		binary.LittleEndian.PutUint64(buf[9:], uint64(m.UnPackedSize))
+		binary.LittleEndian.PutUint64(buf[17:], uint64(m.ModificationTime.UnixNano()))
+		binary.LittleEndian.PutUint32(buf[25:], uint32(m.Version))
+		h.Write(buf[:29])
+	}
+	f, err := o.OpenFile(path)
+	if err != nil {
+		return a, "", "", err
+	}
+	defer f.Close()
+	doc, err := documentID(f, h)
+	if err != nil {
+		return a, "", "", err
+	}
+	return a, "rar1:" + hex.EncodeToString(h.Sum(nil)), doc, nil
 }
 
 func (v *Volume) loadRAR(path string, observe IOObserver) error {

@@ -62,7 +62,7 @@ func TestManualSeriesVisibilityAndIndex(t *testing.T) {
 			t.Fatal(err)
 		}
 		mux := http.NewServeMux()
-		registerShelf(mux, lib, tags)
+		registerShelf(mux, lib, tags, nil)
 		registerManualSeries(mux, collections, lib, tags)
 		return mux
 	}

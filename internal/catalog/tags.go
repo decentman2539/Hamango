@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -18,7 +19,7 @@ func init() {
 	sql.Register("catalog-sqlite3", &sqlite3.SQLiteDriver{ConnectHook: func(conn *sqlite3.SQLiteConn) error {
 		// mmap_size is per connection. This caps the mapped address range,
 		// not resident memory, and lets readers share the OS page cache.
-		if _, err := conn.Exec("PRAGMA mmap_size=2147483648", nil); err != nil {
+		if _, err := conn.Exec("PRAGMA busy_timeout=5000; PRAGMA mmap_size=2147483648", nil); err != nil {
 			return err
 		}
 		if err := conn.RegisterFunc("unicode_lower", strings.ToLower, true); err != nil {
@@ -37,9 +38,16 @@ func init() {
 }
 
 type Tags struct {
-	db, reads       *sql.DB
-	recommendations recommendationIndex
-	filter          atomic.Pointer[tagIndex]
+	db, reads, queries *sql.DB
+	recommendations    recommendationIndex
+	filter             atomic.Pointer[tagIndex]
+}
+
+func (s *Tags) queryDB() *sql.DB {
+	if s.queries != nil {
+		return s.queries
+	}
+	return s.db
 }
 
 // OpenDatabase opens SQLite with the Unicode functions used by catalog queries.
@@ -102,13 +110,34 @@ func OpenTagsWithReader(path string, reads *sql.DB) (*Tags, error) {
 		db.Close()
 		return nil, err
 	}
+	queries := db
 	if reads == nil {
 		reads = db
+	} else if path != "" && path != ":memory:" {
+		if q, qErr := OpenReadOnlyDatabase(path); qErr == nil {
+			limit := min(4, max(2, runtime.GOMAXPROCS(0)/2))
+			q.SetMaxOpenConns(limit)
+			q.SetMaxIdleConns(limit)
+			if q.Ping() == nil {
+				queries = q
+			} else {
+				q.Close()
+			}
+		}
 	}
-	return &Tags{db: db, reads: reads}, nil
+	return &Tags{db: db, reads: reads, queries: queries}, nil
 }
 
-func (s *Tags) Close() error { return s.db.Close() }
+func (s *Tags) Close() error {
+	var err error
+	if s.queries != nil && s.queries != s.db {
+		err = s.queries.Close()
+	}
+	if dbErr := s.db.Close(); err == nil {
+		err = dbErr
+	}
+	return err
+}
 
 func cleanTags(input []string) []string {
 	tags := make([]string, 0, len(input))

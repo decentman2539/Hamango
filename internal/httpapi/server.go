@@ -40,7 +40,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 	registerManagement(mux, lib, accounts)
 	registerUpdate(mux)
 	registerBookNavigation(mux, lib, tags)
-	registerShelf(mux, lib, tags)
+	registerShelf(mux, lib, tags, covers)
 	registerMihonBrowserLinks(mux)
 	registerMihonSeries(mux, lib, tags)
 	registerMihonReadLists(mux, lib, tags, lists)
@@ -404,6 +404,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 		encodeJSON(w, source)
 	})
 	mux.HandleFunc("GET /api/books/{id}", func(w http.ResponseWriter, r *http.Request) {
+		defer covers.BeginForeground(150 * time.Millisecond)()
 		book, ok := lib.Lookup(r.PathValue("id"))
 		if !ok || !currentUser(r).CanRead(book.LibraryID) {
 			http.NotFound(w, r)
@@ -710,6 +711,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 		}
 		start := time.Now()
 		var pages []archive.PageSize
+		defer covers.BeginForeground(300 * time.Millisecond)()
 		release := covers.BeginForegroundRead()
 		items := book.Pages
 		if selected == nil {
@@ -756,6 +758,9 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 		thumbnail := warm || strip || query.Get("thumbnail") == "1"
 		convertPNG := streamType == "image/png" || (!thumbnail && query.Get("convert") == "png")
 		obs.Note(r.Context(), slog.String("book_id", book.ID), slog.String("library_id", book.LibraryID), slog.Int("page", n))
+		if !warm {
+			defer covers.BeginForeground(300 * time.Millisecond)()
+		}
 		ext := strings.ToLower(filepath.Ext(book.Path))
 		if thumbnail {
 			if err := covers.AcquirePreview(r.Context()); err != nil {

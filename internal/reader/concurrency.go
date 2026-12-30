@@ -86,7 +86,16 @@ func (c *Covers) Concurrency() Concurrency {
 
 func (c *Covers) BackgroundLimit() int { return c.Concurrency().Effective.Background }
 
-func (c *Covers) ScanLimit() int { return c.Concurrency().Effective.Scan }
+func (c *Covers) ScanLimit() int {
+	b := c.budget
+	b.mu.Lock()
+	limit := b.limits.Scan
+	if b.foregroundReads > 0 || b.foregroundActive > 0 {
+		limit = 1
+	}
+	b.mu.Unlock()
+	return limit
+}
 
 func (c *Covers) SetLimits(ctx context.Context, l Limits, automatic bool) error {
 	if l != l.bounded(int(c.budget.cpu.limit)) {
@@ -117,6 +126,7 @@ func (b *renderBudget) applyLimits(l Limits, automatic bool) {
 		}
 	} else {
 		b.pressure = ioPressure{}
+		b.fgPressure = foregroundPressure{}
 	}
 	b.configured = l
 	b.automatic = automatic

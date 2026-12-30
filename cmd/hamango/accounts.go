@@ -17,6 +17,9 @@ func openAccounts(db *sql.DB, path string) (*access.Accounts, *sql.DB, error) {
 	if journal != "wal" {
 		return nil, nil, fmt.Errorf("SQLite returned journal mode %q, expected WAL", journal)
 	}
+	if _, err := db.Exec("PRAGMA synchronous=NORMAL"); err != nil {
+		return nil, nil, err
+	}
 	reads, err := catalog.OpenReadOnlyDatabase(path)
 	if err != nil {
 		return nil, nil, err

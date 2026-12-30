@@ -53,8 +53,8 @@ func (lib *Library) analyzeArchive(ctx context.Context, observe archive.IOObserv
 	}
 	var result archive.Analysis
 	var ids archiveIDs
-	if digester != nil && fastZIP(path, size) {
-		result, ids.digest, ids.documentID, err = digester.observe.AnalyzeZIPIdentity(ctx, path, size)
+	if digester != nil && fastIdentity(path, size) {
+		result, ids.digest, ids.documentID, err = digester.observe.AnalyzeFastIdentity(ctx, path, size)
 	} else if digester != nil && size <= digestBlock && archive.IsComicZIP(path) {
 		result, ids, err = digester.analyzeSmallZIP(path, size)
 	} else {
@@ -129,7 +129,7 @@ func (a *scanAnalysis) read(source Source, file scan.File, deferNew bool) (Book,
 		openStart := time.Now()
 		cached := a.digests[file.Stamp]
 		var digester *archiveDigester
-		if cached.digest == "" && (!deferNew || exists || fastZIP(path, file.Size)) {
+		if cached.digest == "" && (!deferNew || exists || fastIdentity(path, file.Size)) {
 			digester = &a.digester
 		}
 		before := a.readBytes
@@ -150,7 +150,7 @@ func (a *scanAnalysis) read(source Source, file scan.File, deferNew bool) (Book,
 		}
 		obs.Measure(context.Background(), "scan.archive", openStart, err,
 			slog.String("run_id", report.RunID), slog.String("library_id", source.ID), fileRef(file.Relative),
-			slog.String("reason", reason), slog.Int("pages", analysis.Pages), slog.Int64("file_bytes", file.Size), slog.Int64("read_bytes", a.readBytes-before), slog.Bool("zip_fingerprint", strings.HasPrefix(ids.digest, "zip1:")), analyze)
+			slog.String("reason", reason), slog.Int("pages", analysis.Pages), slog.Int64("file_bytes", file.Size), slog.Int64("read_bytes", a.readBytes-before), slog.Bool("zip_fingerprint", strings.HasPrefix(ids.digest, "zip1:")), slog.Bool("fast_fingerprint", hasFastFingerprint(ids.digest)), analyze)
 		if err != nil {
 			if errors.Is(err, zip.ErrFormat) {
 				a.invalidZIP[path] = file
@@ -211,8 +211,9 @@ func (a *scanAnalysis) importFresh(source Source, update func(scan.Progress)) er
 	started := time.Now()
 	progress := scan.Progress{Phase: "archives", LibraryName: source.Name}
 	// Grow batches geometrically, with a time bound between successive
-	// archives on slow mounts. The whole catalog is never staged twice.
-	const maxBatch = 4096
+	// archives on slow mounts. Keep commits bounded so WAL writes do not
+	// stall concurrent interactive progress or login writes.
+	const maxBatch = 512
 	last := started
 	var books []Book
 	publishedPending := 0

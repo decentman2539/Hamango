@@ -59,7 +59,7 @@ func TestSeriesDownload(t *testing.T) {
 		}
 	}
 	mux := http.NewServeMux()
-	registerShelf(mux, lib, store)
+	registerShelf(mux, lib, store, nil)
 	request := func(query string, allowed bool) *httptest.ResponseRecorder {
 		r := httptest.NewRequest("GET", "/api/series/file?"+query, nil)
 		r = r.WithContext(context.WithValue(r.Context(), scopeKey{}, access.User{Permissions: map[string]bool{firstKey: true}, Download: allowed}))

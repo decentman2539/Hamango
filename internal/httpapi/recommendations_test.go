@@ -59,7 +59,7 @@ func TestRecommendationScope(t *testing.T) {
 		books[title] = b.ID
 	}
 	mux := http.NewServeMux()
-	registerShelf(mux, lib, store)
+	registerShelf(mux, lib, store, nil)
 	request := func(title, query string, admin bool) *httptest.ResponseRecorder {
 		req := httptest.NewRequest("GET", "/api/books/"+books[title]+"/recommendations"+query, nil)
 		user := access.User{Admin: admin, Permissions: map[string]bool{primaryLibrary(t, lib): true}}

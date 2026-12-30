@@ -215,7 +215,15 @@ func (w Walker) walk(start, directory string, files []File, batch func([]File) e
 			return err
 		}
 		directories++
-		entries, err := os.ReadDir(dir)
+		var entries []fs.DirEntry
+		var err error
+		if w.ObserveIO != nil {
+			start := time.Now()
+			entries, err = os.ReadDir(dir)
+			w.ObserveIO(time.Since(start), 0)
+		} else {
+			entries, err = os.ReadDir(dir)
+		}
 		if err != nil {
 			return err
 		}

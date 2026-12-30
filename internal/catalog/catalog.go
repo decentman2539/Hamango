@@ -51,12 +51,14 @@ type Library struct {
 	Scanner               scan.Walker
 	BackgroundLimit       func() int // Bound before startup; reads the live image limit.
 	AcquireBackgroundRead func(context.Context) (func(), error)
+	BeginScan             func() func()
 	digestWake            chan struct{}
 	sourceMu              sync.RWMutex
 	primaryID             string
 	imported              map[string]*SourceMetadata    // Loaded once, keyed by stable volume identity.
 	invalidZIP            map[string]scan.File          // Previous scan, guarded by scanMu.
-	restoredIndex         map[string]restoredShelfEntry // Released after the startup scan reconciles the on-disk index.
+	restoredIndex         map[string]restoredShelfEntry // Released once the on-disk shelf index is verified current.
+	startupChecked        bool                          // Guarded by scanMu; first full scan may defer large digests.
 	db                    *sql.DB
 	sourceReader          *sql.DB
 	scanMu                sync.Mutex
@@ -231,6 +233,24 @@ func OpenWithReader(root string, db, reads *sql.DB) (*Library, error) {
 	if err := lib.backfillCreatorIndex(); err != nil {
 		return nil, err
 	}
+	if lib.restoredIndex != nil {
+		stale := false
+		for i := range lib.books {
+			b := &lib.books[i]
+			indexed, ok := lib.restoredIndex[b.ID]
+			if !ok || b.analysisVersion == 0 ||
+				indexed.search != searchText(*b) ||
+				indexed.volumeKey != volumeKey(b.Number) ||
+				indexed.writerKey != writerKey(b.Writer) ||
+				indexed.releaseDate != b.ReleaseDate {
+				stale = true
+				break
+			}
+		}
+		if !stale {
+			lib.restoredIndex = nil
+		}
+	}
 	lib.publishBooks(lib.books, lib.byID, false)
 	return lib, nil
 }
@@ -334,6 +354,9 @@ type scanTarget struct {
 }
 
 func (lib *Library) refresh(ctx context.Context, sources []Source, retryFailed, force, scoped bool, target *scanTarget, update func(scan.Progress), directories ...string) (report scan.Report, resultErr error) {
+	if lib.BeginScan != nil {
+		defer lib.BeginScan()()
+	}
 	started := time.Now()
 	var analysis scanAnalysis
 	report = scan.Report{RunID: strconv.FormatInt(started.UnixNano(), 36), Errors: []string{}, OpenReasons: make(map[string]int)}
@@ -409,7 +432,7 @@ func (lib *Library) refresh(ctx context.Context, sources []Source, retryFailed, 
 		commit.previous = make(map[string]int)
 		previousPaths = make(map[volumePath]int)
 	}
-	startup := update != nil && !scoped && !force && lib.restoredIndex != nil
+	startup := update != nil && !scoped && !force && !lib.startupChecked
 	walker := lib.Scanner.WithContext(ctx)
 	analysis = scanAnalysis{
 		ctx: ctx,
@@ -531,8 +554,12 @@ func (lib *Library) refresh(ctx context.Context, sources []Source, retryFailed, 
 		}
 		books = slices.Grow(books, len(files))
 		deferNew := false
-		if startup && len(files)-previousCount >= 16 {
-			deferNew, err = lib.canDeferDigests(source, files, previousPaths, previousCount)
+		if startup {
+			if delta && len(commit.previous) == 0 && len(files) >= 16 {
+				deferNew, err = lib.canDeferDigests(source, files, previousPaths, 0)
+			} else if !delta && len(files)-previousCount >= 16 {
+				deferNew, err = lib.canDeferDigests(source, files, previousPaths, previousCount)
+			}
 			if err != nil {
 				return report, err
 			}
@@ -564,6 +591,9 @@ func (lib *Library) refresh(ctx context.Context, sources []Source, retryFailed, 
 	}
 	if delta && len(commit.previous) == 0 && len(books) == 0 {
 		lib.invalidZIP = invalidZIP
+		if startup {
+			lib.startupChecked = true
+		}
 		return report, nil
 	}
 	if update != nil {
@@ -611,6 +641,9 @@ func (lib *Library) refresh(ctx context.Context, sources []Source, retryFailed, 
 	}
 	if err := lib.recordDiscoveries(books, byID, commit); err != nil {
 		return report, err
+	}
+	if startup {
+		lib.startupChecked = true
 	}
 	lib.invalidZIP = invalidZIP
 	// No surviving slot needs to be patched if the entire shelf vanished.
@@ -949,8 +982,8 @@ func (lib *Library) recordDiscoveries(books []Book, byID map[string]int, scope s
 	for id, slot := range scope.previous {
 		if _, exists := byID[id]; !exists {
 			removed++
-			if b := &lib.books[slot]; len(b.digest) == 64 && fastZIP(b.Source, b.Bytes) {
-				if _, err := tx.Exec("UPDATE volume_identity SET offline_bytes=? WHERE id=?", b.Bytes, id); err != nil {
+			if b := &lib.books[slot]; len(b.digest) == 64 && fastIdentity(b.Source, b.Bytes) {
+				if _, err := tx.Exec("UPDATE volume_identity SET offline_bytes=?,offline_doc=? WHERE id=?", b.Bytes, b.documentID, id); err != nil {
 					return err
 				}
 			}

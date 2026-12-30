@@ -97,6 +97,7 @@ func run() int {
 	lib.Scanner.ObserveIO = covers.ObserveIO
 	lib.BackgroundLimit = covers.BackgroundLimit
 	lib.AcquireBackgroundRead = covers.AcquireBackgroundRead
+	lib.BeginScan = covers.BeginScan
 	covers.BindCoverSource(lib.CoverSource)
 	if err := tags.EnableShelfRevisions(); err != nil {
 		return failed("revisions", err)

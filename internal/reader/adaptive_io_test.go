@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -169,6 +170,100 @@ func TestAdaptiveIOReadQueue(t *testing.T) {
 		if before != 4 || after != 4 || automatic && during != 1 || !automatic && during != 4 {
 			t.Fatal("unexpected background read capacity")
 		}
+	}
+}
+
+func TestForegroundBackoffAndScanThrottle(t *testing.T) {
+	c := testCovers(t)
+	c.budget = newRenderBudget(16)
+	if err := c.loadLimits(); err != nil {
+		t.Fatal(err)
+	}
+	if c.ScanLimit() != 8 || c.Concurrency().BackgroundReads != 4 {
+		t.Fatalf("unexpected defaults: %+v", c.Concurrency())
+	}
+	endFG := c.BeginForeground(0)
+	if c.ScanLimit() != 1 || c.Concurrency().BackgroundReads != 1 {
+		t.Fatalf("foreground did not throttle scan/background reads: scan=%d reads=%d", c.ScanLimit(), c.Concurrency().BackgroundReads)
+	}
+	endFG()
+	if c.ScanLimit() != 8 || c.Concurrency().BackgroundReads != 4 {
+		t.Fatalf("limits did not restore after foreground: scan=%d reads=%d", c.ScanLimit(), c.Concurrency().BackgroundReads)
+	}
+
+	// Sustained slow foreground responses while background work is active halve limits.
+	now := time.Now()
+	c.budget.recordForegroundSlow(now, 200*time.Millisecond, 150*time.Millisecond)
+	if c.Concurrency().Effective.Scan != 8 || c.Concurrency().Effective.Background != 4 {
+		t.Fatalf("single borderline slow foreground dropped concurrency: %+v", c.Concurrency().Effective)
+	}
+	c.budget.recordForegroundSlow(now.Add(300*time.Millisecond), 220*time.Millisecond, 150*time.Millisecond)
+	if c.Concurrency().Effective.Scan != 4 || c.Concurrency().Effective.Background != 2 {
+		t.Fatalf("sustained slow foreground did not halve limits: %+v", c.Concurrency().Effective)
+	}
+	// A severely slow foreground response after the 1s drop interval halves again.
+	c.budget.recordForegroundSlow(now.Add(1500*time.Millisecond), 600*time.Millisecond, 150*time.Millisecond)
+	if c.Concurrency().Effective.Scan != 2 || c.Concurrency().Effective.Background != 1 {
+		t.Fatalf("severe slow foreground did not halve limits: %+v", c.Concurrency().Effective)
+	}
+}
+
+func TestWarmBatchDefersDuringScanAndForeground(t *testing.T) {
+	c := testCovers(t)
+	c.budget = newRenderBudget(8)
+	c.budget.warmCooldown = 30 * time.Millisecond
+	c.budget.applyLimits(Limits{Scan: 4, Background: 4, Transcodes: 4, Previews: 4}, true)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	var seen atomic.Int32
+	c.BindCoverSource(func(string, int, int) (string, string, int, int, []int, string) {
+		seen.Add(1)
+		return "", "", 0, 0, nil, ""
+	})
+
+	// 1. Active scan caps warmup to the initial head (16) until scan ends.
+	endScan := c.BeginScan()
+	ids := make(map[string]struct{}, 24)
+	for i := range 24 {
+		ids["b"+strconv.Itoa(i)] = struct{}{}
+	}
+	done := make(chan struct{})
+	go func() {
+		c.WarmBatch(ctx, ids, nil)
+		close(done)
+	}()
+	deadline := time.Now().Add(time.Second)
+	for seen.Load() < 16 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(30 * time.Millisecond)
+	if got := seen.Load(); got != 16 {
+		t.Fatalf("during active scan warmed %d books, want 16", got)
+	}
+	endScan()
+	<-done
+	if got := seen.Load(); got != 24 {
+		t.Fatalf("after scan ended warmed %d books, want 24", got)
+	}
+
+	// 2. Active foreground pauses WarmBatch until foreground finishes.
+	seen.Store(0)
+	endFG := c.BeginForeground(0)
+	small := map[string]struct{}{"x1": {}, "x2": {}}
+	done2 := make(chan struct{})
+	go func() {
+		c.WarmBatch(ctx, small, nil)
+		close(done2)
+	}()
+	time.Sleep(30 * time.Millisecond)
+	if got := seen.Load(); got != 0 {
+		t.Fatalf("warmed %d books while foreground was active", got)
+	}
+	endFG()
+	<-done2
+	if got := seen.Load(); got != 2 {
+		t.Fatalf("warmed %d books after foreground finished, want 2", got)
 	}
 }
 

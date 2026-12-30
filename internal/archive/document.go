@@ -71,6 +71,11 @@ func (o IOObserver) AnalyzeContext(ctx context.Context, path string) (Analysis, 
 		}
 		return o.analyzeZIP(path, z, file, err)
 	}
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".rar", ".cbr":
+		a, _, err := o.analyzeRAR(path, standardOrder)
+		return a, err
+	}
 	volume, err := o.OpenVolume(path)
 	if err != nil {
 		return Analysis{}, err
@@ -79,21 +84,7 @@ func (o IOObserver) AnalyzeContext(ctx context.Context, path string) (Analysis, 
 	return volume.analysis(len(volume.Pages)), nil
 }
 
-// AnalyzeZIPIdentity counts pages and fingerprints the existing directory plus
-// KOReader windows in one open. A prefixed key is not a full-file checksum.
-// Renamed RARs use their normal analyzer and return no ZIP key.
-func (o IOObserver) AnalyzeZIPIdentity(ctx context.Context, path string, size int64) (Analysis, string, string, error) {
-	z, f, err := o.openZIP(path)
-	if f != nil {
-		defer f.Close()
-	}
-	a, err := o.analyzeZIP(path, z, f, err)
-	if err != nil || z == nil {
-		return a, "", "", err
-	}
-	if err := ctx.Err(); err != nil {
-		return a, "", "", err
-	}
+func zipFingerprint(z *zip.Reader, f io.ReaderAt, size int64) (string, string, error) {
 	h := sha256.New()
 	var buf [32]byte
 	writeString := func(s string) {
@@ -115,9 +106,113 @@ func (o IOObserver) AnalyzeZIPIdentity(ctx context.Context, path string, size in
 	}
 	doc, err := documentID(f, h)
 	if err != nil {
+		return "", "", err
+	}
+	return "zip1:" + hex.EncodeToString(h.Sum(nil)), doc, nil
+}
+
+// AnalyzeZIPIdentity counts pages and fingerprints the existing directory plus
+// KOReader windows in one open. A prefixed key is not a full-file checksum.
+// Renamed RARs use the lightweight RAR fingerprint instead of a full read.
+func (o IOObserver) AnalyzeZIPIdentity(ctx context.Context, path string, size int64) (Analysis, string, string, error) {
+	z, f, err := o.openZIP(path)
+	if f != nil {
+		defer f.Close()
+	}
+	if err == errRenamedRAR {
+		return o.analyzeRARIdentity(ctx, path, size, renamedRAROrder)
+	}
+	a, err := o.analyzeZIP(path, z, f, err)
+	if err != nil || z == nil {
 		return a, "", "", err
 	}
-	return a, "zip1:" + hex.EncodeToString(h.Sum(nil)), doc, nil
+	if err := ctx.Err(); err != nil {
+		return a, "", "", err
+	}
+	digest, doc, err := zipFingerprint(z, f, size)
+	return a, digest, doc, err
+}
+
+// AnalyzeFastIdentity analyzes any supported format and computes a lightweight
+// structural + KOReader-sampled identity without reading the full file payload.
+func (o IOObserver) AnalyzeFastIdentity(ctx context.Context, path string, size int64) (Analysis, string, string, error) {
+	switch strings.ToLower(filepath.Ext(path)) {
+	case ".zip", ".cbz":
+		return o.AnalyzeZIPIdentity(ctx, path, size)
+	case ".rar", ".cbr":
+		return o.analyzeRARIdentity(ctx, path, size, standardOrder)
+	case ".epub":
+		return o.analyzeEPUBIdentity(ctx, path, size)
+	case ".pdf":
+		return o.analyzePDFIdentity(ctx, path, size)
+	default:
+		a, err := o.AnalyzeContext(ctx, path)
+		return a, "", "", err
+	}
+}
+
+func (o IOObserver) analyzeEPUBIdentity(ctx context.Context, path string, size int64) (Analysis, string, string, error) {
+	z, f, err := o.openZIP(path)
+	if err != nil {
+		return Analysis{}, "", "", err
+	}
+	defer f.Close()
+	var v Volume
+	if err := v.loadEPUB(z.File, 0); err != nil {
+		return Analysis{}, "", "", err
+	}
+	a := v.analysis(len(v.Pages))
+	if err := ctx.Err(); err != nil {
+		return a, "", "", err
+	}
+	digest, doc, err := zipFingerprint(z, f, size)
+	return a, digest, doc, err
+}
+
+func (o IOObserver) analyzePDFIdentity(ctx context.Context, path string, size int64) (Analysis, string, string, error) {
+	a, err := analyzePDF(ctx, path)
+	if err != nil {
+		return a, "", "", err
+	}
+	if err := ctx.Err(); err != nil {
+		return a, "", "", err
+	}
+	f, err := o.OpenFile(path)
+	if err != nil {
+		return a, "", "", err
+	}
+	defer f.Close()
+	h := sha256.New()
+	var buf [16]byte
+	writeString := func(s string) {
+		binary.LittleEndian.PutUint64(buf[:], uint64(len(s)))
+		h.Write(buf[:8])
+		h.Write([]byte(s))
+	}
+	binary.LittleEndian.PutUint64(buf[:], uint64(size))
+	binary.LittleEndian.PutUint64(buf[8:], uint64(a.Pages))
+	h.Write(buf[:16])
+	writeString(a.Metadata.Title)
+	writeString(a.Metadata.Writer)
+	var head [4096]byte
+	n, err := f.ReadAt(head[:], 0)
+	if err != nil && err != io.EOF {
+		return a, "", "", err
+	}
+	h.Write(head[:n])
+	const tailSize = 8192
+	var tail [tailSize]byte
+	tailOffset := max(int64(0), size-tailSize)
+	n, err = f.ReadAt(tail[:], tailOffset)
+	if err != nil && err != io.EOF {
+		return a, "", "", err
+	}
+	h.Write(tail[:n])
+	doc, err := documentID(f, h)
+	if err != nil {
+		return a, "", "", err
+	}
+	return a, "pdf1:" + hex.EncodeToString(h.Sum(nil)), doc, nil
 }
 
 // AnalyzeZIPBytes uses an entire CBZ/ZIP already read for hashing. Only a

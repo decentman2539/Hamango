@@ -86,7 +86,7 @@ func TestWorkSeriesScopeAndPaging(t *testing.T) {
 		}
 	}
 	mux := http.NewServeMux()
-	registerShelf(mux, lib, store)
+	registerShelf(mux, lib, store, nil)
 	request := func(path string, admin bool, code int, out any) {
 		t.Helper()
 		req := httptest.NewRequest("GET", path, nil)

@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -138,8 +140,14 @@ func TestRunDigestsIncludesNewLibraryDuringPass(t *testing.T) {
 		t.Fatal("missing published volumes")
 	}
 	for _, b := range published {
-		if b.digest != "" || b.documentID != "" || b.Pages < 1 {
-			t.Fatal("both volumes should be readable before hashing")
+		if b.Pages < 1 {
+			t.Fatal("missing page count")
+		}
+		if b.Source == "Old.cbz" && (b.digest != "" || b.documentID != "") {
+			t.Fatal("pending volume should wait for digest worker")
+		}
+		if b.Source == "New.epub" && (!strings.HasPrefix(b.digest, "zip1:") || b.documentID == "") {
+			t.Fatalf("large EPUB should use lightweight fingerprint immediately: %+v", b)
 		}
 	}
 	close(resume)
@@ -315,14 +323,20 @@ func TestBulkStartupBackfillsDocumentAndDigest(t *testing.T) {
 	}
 	lib = startup()
 	for _, b := range lib.List() {
-		if b.ID != known.ID && (b.digest != "" || b.documentID != "" || b.Pages < 1) {
-			t.Fatal("new volumes should be readable before hashing")
+		if b.Pages < 1 {
+			t.Fatal("missing pages")
+		}
+		if b.Source == "new.cbz" && (b.digest != "" || b.documentID != "") {
+			t.Fatal("small deferred volume should be readable before hashing")
+		}
+		if strings.HasSuffix(b.Source, ".epub") && (!strings.HasPrefix(b.digest, "zip1:") || b.documentID == "") {
+			t.Fatalf("large EPUB should receive lightweight fingerprint without backfill: %s %q", b.Source, b.digest)
 		}
 	}
 	lib = startup()
 	for _, b := range lib.List() {
-		if b.ID != known.ID && b.digest != "" {
-			t.Fatal("pending volumes hashed before backfill")
+		if b.Source == "new.cbz" && b.digest != "" {
+			t.Fatal("pending small volume hashed before backfill")
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -564,7 +578,7 @@ func TestLargeZIPMoveFromLegacyChecksum(t *testing.T) {
 		}
 		if stage == "upgrade" {
 			// Recreate the old schema after the old book has gone offline.
-			if _, err := db.Exec("DROP INDEX legacy_offline; ALTER TABLE volume_identity DROP COLUMN offline_bytes"); err != nil {
+			if _, err := db.Exec("DROP INDEX legacy_offline; ALTER TABLE volume_identity DROP COLUMN offline_bytes; ALTER TABLE volume_identity DROP COLUMN offline_doc"); err != nil {
 				t.Fatal(err)
 			}
 			lib, err = Open(root, db)
@@ -572,23 +586,165 @@ func TestLargeZIPMoveFromLegacyChecksum(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if stage == "offline" {
-			// Missing old volumes must not force a full read for unrelated new ZIPs.
+		if stage == "offline" || stage == "upgrade" {
+			// Missing old volumes (including pre-upgrade unknown-size rows) must
+			// not force a full read for unrelated new ZIPs.
 			var n int64
 			lib.Scanner.ObserveIO = func(_ time.Duration, size int) { n += int64(size) }
 			sparseArchive(t, filepath.Join(root, "other.zip"), append(data, 0))
 			if r, err := lib.Refresh(); err != nil || r.Opened != 1 || len(r.Errors) > 0 || n > 128<<10 {
-				t.Fatal("unrelated volume", n, r, err)
+				t.Fatal("unrelated volume", stage, n, r, err)
 			}
 		}
-		if err := os.Rename(path+".tmp", filepath.Join(root, "moved.cbz")); err != nil {
+		dest := filepath.Join(root, "moved.cbz")
+		wantSource := "moved.cbz"
+		if stage == "upgrade" {
+			// Pre-upgrade offline rows without recorded size still recover on
+			// directory moves that keep the filename, without scanning unrelated books.
+			if err := os.MkdirAll(filepath.Join(root, "moved"), 0700); err != nil {
+				t.Fatal(err)
+			}
+			dest = filepath.Join(root, "moved", "old.cbz")
+			wantSource = "moved/old.cbz"
+		}
+		if err := os.Rename(path+".tmp", dest); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := lib.Refresh(); err != nil {
 			t.Fatal(err)
 		}
-		if got, ok := lib.Lookup(old.ID); !ok || got.Source != "moved.cbz" || got.documentID != legacy.documentID {
+		if got, ok := lib.Lookup(old.ID); !ok || got.Source != wantSource || got.documentID != legacy.documentID {
 			t.Fatal("lost old reader identity", stage)
 		}
+	}
+}
+
+func TestLargeEPUBAndPDFLightweightIdentityAndMove(t *testing.T) {
+	t.Run("epub", func(t *testing.T) {
+		root := t.TempDir()
+		db, err := OpenDatabase(filepath.Join(t.TempDir(), "catalog.sqlite"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		lib, err := Load(root, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile("../archive/testdata/panels.epub")
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := filepath.Join(root, "large.epub")
+		sparseArchive(t, src, data)
+		var n int64
+		lib.Scanner.ObserveIO = func(_ time.Duration, size int) { n += int64(size) }
+		r, err := lib.Refresh()
+		if err != nil || r.Opened != 1 || len(r.Errors) != 0 {
+			t.Fatal(r, err)
+		}
+		if n <= 0 || n > 128<<10 {
+			t.Fatalf("large EPUB read too many bytes: %d", n)
+		}
+		book := lib.List()[0]
+		if !strings.HasPrefix(book.digest, "zip1:") || book.documentID == "" {
+			t.Fatalf("unexpected EPUB identity: %+v", book)
+		}
+		dest := filepath.Join(root, "renamed.epub")
+		if err := os.Rename(src, dest); err != nil {
+			t.Fatal(err)
+		}
+		n = 0
+		if _, err := lib.Refresh(); err != nil {
+			t.Fatal(err)
+		}
+		got, ok := lib.Lookup(book.ID)
+		if !ok || got.Source != "renamed.epub" || n > 128<<10 {
+			t.Fatalf("EPUB move lost ID or read too much: ok=%v got=%+v bytes=%d", ok, got, n)
+		}
+	})
+
+	t.Run("pdf", func(t *testing.T) {
+		if _, err := exec.LookPath("pdfinfo"); err != nil {
+			t.Skip("pdfinfo unavailable")
+		}
+		root := t.TempDir()
+		db, err := OpenDatabase(filepath.Join(t.TempDir(), "catalog.sqlite"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		lib, err := Load(root, db)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pdfData, err := os.ReadFile("../archive/testdata/colors.pdf")
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Pad with a harmless PDF comment after %%EOF so the file exceeds 512 KiB
+		// while remaining a valid PDF for pdfinfo.
+		padded := append(append([]byte{}, pdfData...), bytes.Repeat([]byte("\n%pad0123456789abcdef"), 60000)...)
+		src := filepath.Join(root, "large.pdf")
+		if err := os.WriteFile(src, padded, 0600); err != nil {
+			t.Fatal(err)
+		}
+		var n int64
+		lib.Scanner.ObserveIO = func(_ time.Duration, size int) { n += int64(size) }
+		r, err := lib.Refresh()
+		if err != nil || r.Opened != 1 || len(r.Errors) != 0 {
+			t.Fatal(r, err)
+		}
+		if n <= 0 || n > 128<<10 {
+			t.Fatalf("large PDF read too many bytes: %d (file=%d)", n, len(padded))
+		}
+		book := lib.List()[0]
+		if !strings.HasPrefix(book.digest, "pdf1:") || book.documentID == "" || book.Pages != 2 {
+			t.Fatalf("unexpected PDF identity: %+v", book)
+		}
+		dest := filepath.Join(root, "moved.pdf")
+		if err := os.Rename(src, dest); err != nil {
+			t.Fatal(err)
+		}
+		n = 0
+		if _, err := lib.Refresh(); err != nil {
+			t.Fatal(err)
+		}
+		got, ok := lib.Lookup(book.ID)
+		if !ok || got.Source != "moved.pdf" || n > 128<<10 {
+			t.Fatalf("PDF move lost ID or read too much: ok=%v got=%+v bytes=%d", ok, got, n)
+		}
+	})
+}
+
+func TestUnchangedStartupUsesDeltaFastPath(t *testing.T) {
+	root := t.TempDir()
+	fixture(t, root, "a.cbz")
+	dbPath := filepath.Join(t.TempDir(), "catalog.sqlite")
+	db, err := OpenDatabase(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := Load(root, db); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(root, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reopened.restoredIndex != nil {
+		t.Fatal("clean restored catalog retained restoredIndex")
+	}
+	var revBefore int64
+	if err := db.QueryRow("PRAGMA data_version").Scan(&revBefore); err != nil {
+		t.Fatal(err)
+	}
+	report, err := reopened.ScanLibraryWithProgress(context.Background(), "", false, func(scan.Progress) {})
+	if err != nil || report.Opened != 0 || report.Books != 1 {
+		t.Fatalf("unexpected unchanged startup scan: %+v %v", report, err)
+	}
+	if !reopened.startupChecked {
+		t.Fatal("startupChecked was not marked after startup scan")
 	}
 }

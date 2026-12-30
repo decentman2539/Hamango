@@ -20,7 +20,7 @@ import (
 )
 
 const identitySchema = `CREATE TABLE IF NOT EXISTS volume_identity (
- id TEXT PRIMARY KEY, library_id TEXT NOT NULL, source TEXT NOT NULL, digest TEXT NOT NULL, offline_bytes INTEGER NOT NULL DEFAULT 0
+ id TEXT PRIMARY KEY, library_id TEXT NOT NULL, source TEXT NOT NULL, digest TEXT NOT NULL, offline_bytes INTEGER NOT NULL DEFAULT 0, offline_doc TEXT NOT NULL DEFAULT ''
 ) WITHOUT ROWID;
  CREATE INDEX IF NOT EXISTS volume_identity_digest ON volume_identity(digest);
  CREATE INDEX IF NOT EXISTS volume_identity_source ON volume_identity(library_id,source);`
@@ -72,8 +72,16 @@ type archiveDigester struct {
 
 const digestBlock = 512 << 10
 
-func fastZIP(path string, size int64) bool {
-	return size > digestBlock && archive.IsComicZIP(path)
+func fastIdentityFormat(path string) bool {
+	return archive.Supported(path)
+}
+
+func fastIdentity(path string, size int64) bool {
+	return size > digestBlock && fastIdentityFormat(path)
+}
+
+func hasFastFingerprint(digest string) bool {
+	return strings.HasPrefix(digest, "zip1:") || strings.HasPrefix(digest, "rar1:") || strings.HasPrefix(digest, "pdf1:")
 }
 
 func (d *archiveDigester) buffer(size int64) []byte {
@@ -187,18 +195,22 @@ func newVolumeID() (string, error) {
 	return hex.EncodeToString(key[:]), nil
 }
 
-// Before zip1, large ZIPs used a full-file SHA. Only a missing or replaced
-// legacy volume could have moved. Reject candidates by size and KOReader
-// sample first; an already offline legacy row has neither hint.
+// Before fast fingerprints, large volumes used a full-file SHA. Only a missing
+// or replaced legacy volume could have moved. Filter by exact size and KOReader
+// document ID when known; pre-upgrade offline rows with unknown size only match
+// by filename so unrelated new volumes never trigger a full-file read.
 func (lib *Library) legacyZIPMoves(ctx context.Context, books []Book, previous map[string]int, observe archive.IOObserver) (map[int]string, error) {
 	type hint struct {
 		library, document string
 		size              int64
 	}
+	type nameHint struct {
+		library, base string
+	}
 	affected := make(map[string]bool)
 	for i := range books {
 		b := &books[i]
-		if strings.HasPrefix(b.digest, "zip1:") {
+		if hasFastFingerprint(b.digest) {
 			if old, ok := lib.byID[b.ID]; !ok || lib.books[old].digest != b.digest {
 				affected[b.LibraryID] = true
 			}
@@ -215,30 +227,35 @@ func (lib *Library) legacyZIPMoves(ctx context.Context, books []Book, previous m
 		}
 	}
 	candidates := make(map[hint]bool)
+	unknownSizeNames := make(map[nameHint]bool)
 	legacy := make(map[volumeContent]bool)
 	for id, i := range previous {
 		b := &lib.books[i]
-		if affected[b.LibraryID] && !retained[id] && len(b.digest) == 64 && fastZIP(b.Source, b.Bytes) {
+		if affected[b.LibraryID] && !retained[id] && len(b.digest) == 64 && fastIdentity(b.Source, b.Bytes) {
 			candidates[hint{b.LibraryID, b.documentID, b.Bytes}] = true
 			legacy[volumeContent{b.LibraryID, b.digest}] = true
 		}
 	}
 	for library := range affected {
-		rows, err := lib.db.QueryContext(ctx, `SELECT source,digest,offline_bytes FROM volume_identity v
+		rows, err := lib.db.QueryContext(ctx, `SELECT source,digest,offline_bytes,offline_doc FROM volume_identity v
 		 WHERE library_id=? AND offline_bytes<>0
 		 AND NOT EXISTS(SELECT 1 FROM removed_books WHERE book_id=v.id)`, library)
 		if err != nil {
 			return nil, err
 		}
 		for rows.Next() {
-			var source, digest string
+			var source, digest, doc string
 			var size int64
-			if err := rows.Scan(&source, &digest, &size); err != nil {
+			if err := rows.Scan(&source, &digest, &size, &doc); err != nil {
 				rows.Close()
 				return nil, err
 			}
-			if archive.IsComicZIP(source) {
-				candidates[hint{library: library, size: max(0, size)}] = true
+			if fastIdentityFormat(source) {
+				if size > 0 {
+					candidates[hint{library: library, document: doc, size: size}] = true
+				} else if base := filepath.Base(source); base != "" && base != "." {
+					unknownSizeNames[nameHint{library: library, base: base}] = true
+				}
 				legacy[volumeContent{library, digest}] = true
 			}
 		}
@@ -254,13 +271,16 @@ func (lib *Library) legacyZIPMoves(ctx context.Context, books []Book, previous m
 	d := archiveDigester{observe: observe}
 	for i := range books {
 		b := &books[i]
-		if !strings.HasPrefix(b.digest, "zip1:") {
+		if !hasFastFingerprint(b.digest) {
 			continue
 		}
 		if old, ok := lib.byID[b.ID]; ok && lib.books[old].digest == b.digest {
 			continue
 		}
-		if !candidates[hint{library: b.LibraryID}] && !candidates[hint{b.LibraryID, "", b.Bytes}] && !candidates[hint{b.LibraryID, b.documentID, b.Bytes}] {
+		matchedHint := candidates[hint{b.LibraryID, b.documentID, b.Bytes}] ||
+			candidates[hint{b.LibraryID, "", b.Bytes}] ||
+			unknownSizeNames[nameHint{b.LibraryID, filepath.Base(b.Source)}]
+		if !matchedHint {
 			continue
 		}
 		release, err := lib.acquireBackgroundRead(ctx)
@@ -527,8 +547,8 @@ func (lib *Library) BackfillDigests(ctx context.Context) (result error) {
 		fileStart := time.Now()
 		b, ids := lib.pendingDigest(id)
 		if b.ID != "" && ids.digest == "" {
-			if fastZIP(b.Path, b.Bytes) {
-				_, ids.digest, ids.documentID, err = digester.observe.AnalyzeZIPIdentity(ctx, b.Path, b.Bytes)
+			if fastIdentity(b.Path, b.Bytes) {
+				_, ids.digest, ids.documentID, err = digester.observe.AnalyzeFastIdentity(ctx, b.Path, b.Bytes)
 			}
 			if err == nil && ids.digest == "" {
 				ids, err = digester.identify(ctx, b.Path, b.Bytes)

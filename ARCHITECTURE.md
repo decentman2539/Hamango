@@ -26,9 +26,9 @@ catalog 在独立的书库配置锁内检查名称和目录重叠，分配 8 位
 
 Komga 的只读导出由 `scripts/export_komga.py` 处理。`cmd/import-komga` 调用 `catalog.ImportKomga`，通过在线卷册的库名、相对路径和字节数确认身份。catalog 在启动时按稳定 ID 恢复 source_metadata。资料优先级依次为手工设置、导入值、归档值。book_tags 存储可筛选的标签，tag_aliases 提供中英文双向查询。转译、筛选和计数均在 catalog，HTTP 限定可见库，ShelfFilters 和 BookTags 沿用书架 URL。
 
-catalog.FileChanges 合并启动、添加书库、扫描发布和管理员请求预热的卷册 ID。cmd/hamango 的单个消费者调用 reader.Covers.WarmBatch，按最新书目核对手动选择与图片清单，释放查询连接后仅补缺图。有正文建库计划时，先由同一 reader.IndexWindow 生成封面、书卡和整页缩图，WarmBatch 复核结果。Reader.vue 在页面显示并停留后请求附近预览，HTTP 检查权限和文件版本。封面选页与内页预览共用缓存键。reader 统一分配渲染名额，按容器内存和预计的 JPEG、AVIF 解码开销限制并发。archive 在 nativeimages 构建中调用 libavif、libwebp、libjpeg-turbo、libpng 和 Little CMS 2。
+catalog.FileChanges 合并启动、添加书库、扫描发布和管理员请求预热的卷册 ID。cmd/hamango 的单个消费者调用 reader.Covers.WarmBatch，按最新书目核对手动选择与图片清单，释放查询连接后仅补缺图。扫描期间 WarmBatch 仅以单路预热首批（最多 16 本）并延后余量，有前台交互请求及其短冷却期内自动暂停派发，自动模式下的大批量预热使用较低并发。有正文建库计划时，先由同一 reader.IndexWindow 生成封面、书卡和整页缩图，WarmBatch 复核结果。Reader.vue 在页面显示并停留后请求附近预览，HTTP 检查权限和文件版本。封面选页与内页预览共用缓存键。reader 统一分配渲染名额，按容器内存和预计的 JPEG、AVIF 解码开销限制并发。archive 在 nativeimages 构建中调用 libavif、libwebp、libjpeg-turbo、libpng 和 Little CMS 2。
 
-服务入口将 SQLite WAL 只读池注入 catalog 和 reader，详情、首页、版本、阅读进度和偏好等短查询共用。重查询与索引构建保留独立连接。卷序复用 catalog 的只读标签索引，版本与详情事务匹配时按库和系列定位，否则读原事务内的 series_members。详情不触发全库建索引。
+服务入口将 SQLite WAL 只读池注入 catalog 和 reader，详情、首页、版本、阅读进度和偏好等短查询共用；WAL 模式下主库启用 `synchronous=NORMAL` 及连接级 `busy_timeout=5000`，Tags 另为书架、系列、筛选选项维护独立只读查询池 `queries`（2–4 连接），避免与写连接和标签索引构建串行争用。卷序复用 catalog 的只读标签索引，版本与详情事务匹配时按库和系列定位，否则读原事务内的 series_members。详情不触发全库建索引。
 
 书架与系列列表由 httpapi 在鉴权和范围计算后验证 ETag。web/src/shelfPages.ts 按用户与查询缓存页面，等候本地写入后发一次条件请求。阅读器由 readingQuality.ts 选取画质，reader.ReadingPage 复用一次归档访问进行判断、转码或回退原图。scripts/benchmark_journey.cjs 在主库及图片库的副本上测浏览器整条路径。
 
@@ -36,9 +36,9 @@ catalog.FileChanges 合并启动、添加书库、扫描发布和管理员请求
 
 ZIP/CBZ 的原图、尺寸、在线封面、预览和 Mihon 页列表共用 archive.OpenForReading。Linux 下按 archive.FileVersion 复用只读目录和已确认的原页显示尺寸。连续阅读长 ZIP 时，Reader 按正文页序分批请求原页尺寸，Webtoon 补齐尺寸时保持阅读位置。局部查询和条漫识别共用 SamplePageSizes。仅发布成功的批次，后续窗口和全卷请求只补缺页。 内页预览和预热通过 archive.WithReadingVersion 传入本次请求刚核对的路径与版本，有读者持有同版本文件时可直接借用。最后一个读者关闭文件，空闲索引按最近使用顺序淘汰。后台补封面走 archive.Open，不占阅读缓存。nativeimages 使用 zlib 流式解压 Deflate 条目，archive/zip 继续负责条目边界、长度与 CRC。
 
-scan 分批读取文件属性，事件批次只复核公共父目录和命中的子树。catalog 以各库的路径顺序对照上次书目，在同一事务中处理新增、变化和删除。无卷册身份历史的单库扫描任务通过 Walker.WalkBatches 交给 scan_analysis.go，首本及后续批次用 recordDiscoveries、publishDelta 提交并发布。重启走正常身份核对。cmd 在启动扫描前订阅 FileChanges，空库可以随首批预热，已有书目先等启动核对。
+scan 分批读取文件属性并观测 `ReadDir` 与抽样 `stat` 耗时，事件批次只复核公共父目录和命中的子树。catalog 以各库的路径顺序对照上次书目，在同一事务中处理新增、变化和删除。无卷册身份历史的单库扫描任务通过 Walker.WalkBatches 交给 scan_analysis.go，首本及后续批次（单批上限 512 本）用 recordDiscoveries、publishDelta 提交并发布。启动恢复核对书架索引字段一致后立即释放 restoredIndex，无变化重启直接走 delta 零写入快路径。cmd 在启动扫描前订阅 FileChanges，空库可以随首批预热，已有书目先等启动核对。
 
-archive.Analyze 与阅读共用 ZIP 条目筛选，扫描只计页数、取资料。catalog.analyzeArchive 统一扫描和手工分析。不超过 512 KiB 的 CBZ/ZIP 复用同一缓冲取得完整 SHA-256 和 KOReader 文档标识。较大的常规 ZIP 用同一次打开的目录、条目 CRC、大小、名称及 KOReader 原始采样生成 zip1 标识，不是整包校验。旧版已入库卷册不统一重读，legacyZIPMoves 对可能的移动核对原始摘要，沿用原有唯一匹配规则后转为 zip1。volume_identity.offline_bytes 在旧卷离线时保存大小，-1 表示升级前已离线、大小未知。其他格式新库的大卷可延后给 RunDigests 补录并复核文件版本。
+archive.Analyze 与阅读共用 ZIP/RAR 条目筛选，扫描只计页数、取资料（固实 RAR 中位于 >4 MiB 压缩数据之后的 ComicInfo.xml 跳过解压）。catalog.analyzeArchive 统一扫描和手工分析。不超过 512 KiB 的 CBZ/ZIP 复用同一缓冲取得完整 SHA-256 和 KOReader 文档标识。大于 512 KiB 的支持格式均走 archive.AnalyzeFastIdentity：ZIP/CBZ/EPUB 用同一次打开的目录和 KOReader 采样生成 zip1 标识；RAR/CBR（含误命名 RAR）用目录头和采样生成 rar1 标识；PDF 用 pdfinfo 计数加头尾 12 KiB 与采样生成 pdf1 标识，均不顺读整包也不提供整包校验。旧版已入库卷册不统一重读，legacyZIPMoves 按离线记录的体积与 offline_doc（升级前未知体积的离线行仅按同文件名）筛选候选后核对原 SHA 并转为轻量标识，避免历史离线记录触发无关新卷整包读取。
 
 | 位置 | 负责的规则与数据 | 谁来调用 |
 | --- | --- | --- |
@@ -64,8 +64,8 @@ archive.Analyze 与阅读共用 ZIP 条目筛选，扫描只计页数、取资�
 | `internal/archive/` | 文件版本、阅读目录与尺寸缓存，分析 ZIP、CBZ、RAR、CBR、PDF 和含图像或正文章节的 EPUB，确定页序和页面方向、计算 KOReader 文档标识、读取原图或渲染 PDF 页面 | scan、catalog、HTTP 和阅读流程共用文件版本规则，扫描分析与阅读共用归档读取行为。zip_diagnostics.go 对无页 ZIP 有界核对本地文件头和视频条目；ZIP 目录格式错误时检查 RAR 签名，确认后分析、预热和阅读复用同一 RAR 入口 |
 | `internal/httpapi/koreader.go` | KOReader 同步协议、重复上报保护 | keyUser 和 catalog.DocumentBook 鉴权定位后调用 reader.Progress。按账号、设备密钥 ID、卷册在进程内保留至多 1024 个上报或拉取位置。同一设备重发旧位置时返回当前记录，不更新阅读时间。 |
 | `internal/reader/` | 页面与封面交付、缩略图缓存失效、按用户和书籍保存进度、按用户保存阅读设置 | 阅读接口调用，书籍身份取自 catalog，页面取自 archive |
-| `internal/archive/io_observer.go`、`internal/reader/adaptive_io.go` | 测量后台打开、原始读和目录属性，按持续慢读比例降低并发，平稳后逐步恢复至配置上限。无需物理盘识别，无额外文件操作 | cmd 将 Covers.ObserveIO 注入 scan.Walker；catalog 扫描和摘要、reader 后台图片通过 archive.IOObserver 采样解压前的 ZIP、EPUB、RAR 和摘要读取。reader 在 renderBudget 锁下调整目录和后台派发额度，沿用读取队列及其前台优先规则，不持久化实时值。 |
-| `internal/reader/background_read.go` | 归档后台读取共用 renderQueue，复用 background 上限，不按挂载路径分组。目录属性、解码和数据库各自保留原限制 | cmd 将 Covers.AcquireBackgroundRead 注入 catalog。图片任务在开卷、打开成员和读流时申请，读完即还。HTTP 原页和尺寸请求、前台渲染使后续后台读取收至一路，不抢占在途读取。 |
+| `internal/archive/io_observer.go`、`internal/reader/adaptive_io.go` | 测量后台打开、原始读、`ReadDir`、目录属性及前台慢响应，按持续慢读或前台受阻降低并发，平稳后逐步恢复至配置上限。无需物理盘识别，无额外文件操作 | cmd 将 Covers.ObserveIO 注入 scan.Walker；catalog 扫描和摘要、reader 后台图片通过 archive.IOObserver 采样读取。httpapi 交互路由通过 Covers.BeginForeground 报告在途前台活动与慢响应，持续慢响应触发后台并发减半。reader 在 renderBudget 锁下调整目录和后台派发额度，不持久化实时值。 |
+| `internal/reader/background_read.go` | 归档后台读取共用 renderQueue，复用 background 上限，不按挂载路径分组；跟踪在途扫描、前台交互与预热冷却窗口 | cmd 将 Covers.AcquireBackgroundRead 与 BeginScan 注入 catalog。图片任务在开卷、打开成员和读流时申请，读完即还。HTTP 浏览、搜索、详情、封面、原页和尺寸请求使目录扫描与后续后台读取收至一路并暂停封面预热派发，不抢占在途读取。 |
 | `internal/archive/rar.go`、`internal/reader/index_solid.go`、`internal/catalog/image_features.go` | 固实 RAR 的顺读、字典预算及索引页序 | IndexWindow 独占 SolidReader，页间可回收字典。catalog 按物理顺序处理正文和补图，按阅读顺序写指纹和索引，部分修复沿用成功记录。 |
 | `internal/archive/jpeg_orientation.go`、`jpeg_profile.go`、`color_profile.go`、`color_native.go` | 解析 JPEG 方向和分段、PNG 头、静态 WebP 的 ICC、常见 SDR 颜色参数；配置上限 256 KiB | reader 的 decodeImage、cardImage、convertPNG 复用 ColorProfile。输出颜色空间匹配时写回 ICC；原生构建用 Little CMS 2 在逐行解码 CMYK 时或缩放后合成透明度前转换，灰度 PNG 可保留灰度 ICC。PNG 头同时判断是否允许省流。 |
 | `internal/archive/avif_boxes.go`、`avif_native.go`、`images_portable.go` | AVIF 尺寸、像素和主图颜色属性 | DecodeOptions.DecodeAVIF 由 reader 在缩图和转 PNG 时调用。原生构建复用 libavif 主图元数据；普通构建从有界头部读取常用短编号关联。AVIF 属性定位与空 pixi 兼容共用分层解析。 |

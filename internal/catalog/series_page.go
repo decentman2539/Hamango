@@ -95,7 +95,7 @@ func (s *Tags) seriesPage(ctx context.Context, filter ShelfFilter, seriesName st
 		sortArgs = []any{strings.ToLower(seed)}
 		order = "visible.shuffled,visible.series,visible.library_id"
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.queryDB().BeginTx(ctx, nil)
 	if err != nil {
 		return page, err
 	}

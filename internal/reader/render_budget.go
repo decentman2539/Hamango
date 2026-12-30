@@ -41,10 +41,15 @@ type renderBudget struct {
 	limits              Limits // effective admission limits
 	automatic           bool
 	pressure            ioPressure
+	fgPressure          foregroundPressure
 	transcodeJobs       int
 	previewLoads        renderQueue
 	backgroundReads     renderQueue
 	foregroundReads     int
+	foregroundActive    int
+	activeScans         int
+	warmIdleUntil       time.Time
+	warmCooldown        time.Duration
 	mu                  sync.Mutex
 	cpu                 renderQueue
 	memory              renderQueue
@@ -81,7 +86,7 @@ func renderCores() int {
 }
 
 func newRenderBudget(cores int) *renderBudget {
-	b := &renderBudget{jobs: make(map[string]*renderJob)}
+	b := &renderBudget{jobs: make(map[string]*renderJob), warmCooldown: 1500 * time.Millisecond}
 	b.cpu.limit = int64(cores)
 	b.limits.Background = defaults(cores).Background
 	b.configured = b.limits

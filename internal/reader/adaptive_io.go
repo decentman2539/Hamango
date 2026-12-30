@@ -16,6 +16,36 @@ type ioPressure struct {
 	samples, slow, quiet             int
 }
 
+// Track slow foreground responses occurring while background work is active.
+// Require either two spaced slow responses or one severely slow response before
+// halving background concurrency, and rate-limit consecutive drops.
+type foregroundPressure struct {
+	firstSlow, lastSlow, lastDrop time.Time
+	slow                          int
+}
+
+func (p *foregroundPressure) sample(now time.Time, elapsed, threshold time.Duration, current Limits) Limits {
+	if !p.lastDrop.IsZero() && now.Sub(p.lastDrop) < time.Second {
+		return current
+	}
+	if p.lastSlow.IsZero() || now.Sub(p.lastSlow) > 3*time.Second {
+		p.firstSlow = now
+		p.slow = 0
+	}
+	p.lastSlow = now
+	p.slow++
+	severe := elapsed >= max(500*time.Millisecond, threshold*3)
+	sustained := p.slow >= 2 && now.Sub(p.firstSlow) >= 250*time.Millisecond
+	if !severe && !sustained {
+		return current
+	}
+	p.slow = 0
+	p.lastDrop = now
+	current.Scan = max(1, current.Scan/2)
+	current.Background = max(1, current.Background/2)
+	return current
+}
+
 func (p *ioPressure) sample(now time.Time, elapsed time.Duration, bytes int, current, ceiling Limits) Limits {
 	if p.last.IsZero() || now.Sub(p.last)-elapsed > 5*time.Second {
 		*p = ioPressure{since: now}
@@ -81,4 +111,27 @@ func (b *renderBudget) recordIO(now time.Time, elapsed time.Duration, bytes int)
 	obs.Event(context.Background(), "library.io_concurrency", now, nil,
 		slog.Int("scan", next.Scan), slog.Int("background", next.Background),
 		slog.Int("previous_scan", before.Scan), slog.Int("previous_background", before.Background))
+}
+
+func (b *renderBudget) recordForegroundSlow(now time.Time, elapsed, threshold time.Duration) {
+	b.mu.Lock()
+	if !b.automatic {
+		b.mu.Unlock()
+		return
+	}
+	before := b.limits
+	next := b.fgPressure.sample(now, elapsed, threshold, before)
+	if next == before {
+		b.mu.Unlock()
+		return
+	}
+	b.limits = next
+	b.pressure = ioPressure{since: now, last: now}
+	b.updateReadLimit()
+	b.notify()
+	b.mu.Unlock()
+	obs.Event(context.Background(), "library.io_concurrency", now, nil,
+		slog.Int("scan", next.Scan), slog.Int("background", next.Background),
+		slog.Int("previous_scan", before.Scan), slog.Int("previous_background", before.Background),
+		slog.String("reason", "foreground"))
 }

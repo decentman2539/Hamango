@@ -100,15 +100,22 @@ func ensureShelfSchema(tx *sql.Tx) error {
 	if _, err := tx.Exec(shelfSchema); err != nil {
 		return err
 	}
-	// Only legacy ZIPs missing at upgrade have no known size (-1).
-	// Online identities and new ZIP fingerprints need no fallback (0).
-	var hasSize bool
-	if err := tx.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('volume_identity') WHERE name='offline_bytes')").Scan(&hasSize); err != nil {
+	// Only legacy volumes missing at upgrade have no known size (-1).
+	// Online identities and new fingerprints need no fallback (0).
+	var hasSize, hasDoc bool
+	if err := tx.QueryRow(`SELECT
+ EXISTS(SELECT 1 FROM pragma_table_info('volume_identity') WHERE name='offline_bytes'),
+ EXISTS(SELECT 1 FROM pragma_table_info('volume_identity') WHERE name='offline_doc')`).Scan(&hasSize, &hasDoc); err != nil {
 		return err
 	}
 	if !hasSize {
 		if _, err := tx.Exec(`ALTER TABLE volume_identity ADD COLUMN offline_bytes INTEGER NOT NULL DEFAULT 0;
 		UPDATE volume_identity SET offline_bytes=-1 WHERE length(digest)=64 AND NOT EXISTS (SELECT 1 FROM shelf WHERE id=volume_identity.id)`); err != nil {
+			return err
+		}
+	}
+	if !hasDoc {
+		if _, err := tx.Exec(`ALTER TABLE volume_identity ADD COLUMN offline_doc TEXT NOT NULL DEFAULT ''`); err != nil {
 			return err
 		}
 	}
@@ -370,7 +377,7 @@ func (s *Tags) Shelf(ctx context.Context, q ShelfFilter) (ShelfPage, error) {
 	default:
 		return result, ErrShelfSort
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.queryDB().BeginTx(ctx, nil)
 	if err != nil {
 		return result, err
 	}
@@ -702,7 +709,7 @@ func (s *Tags) ShelfCreators(ctx context.Context, libraries []string, series str
 		scope += " AND series=?"
 		args = append(args, series)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT c.role,min(c.name) FROM book_creators c
+	rows, err := s.queryDB().QueryContext(ctx, `SELECT c.role,min(c.name) FROM book_creators c
  JOIN shelf s ON s.id=c.book_id WHERE `+scope+`
  GROUP BY c.role,c.name_key ORDER BY c.role,c.name_key`, args...)
 	if err != nil {
@@ -731,7 +738,7 @@ func (s *Tags) WriterSuggestions(ctx context.Context, libraries []string, series
 		scope += " AND series=?"
 		args = append(args, series)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT c.name_key FROM book_creators c JOIN shelf s ON s.id=c.book_id WHERE `+scope+` AND c.role='writer' AND instr(c.name_key,?)>0 ORDER BY c.name_key LIMIT 12`, append(args, term)...)
+	rows, err := s.queryDB().QueryContext(ctx, `SELECT DISTINCT c.name_key FROM book_creators c JOIN shelf s ON s.id=c.book_id WHERE `+scope+` AND c.role='writer' AND instr(c.name_key,?)>0 ORDER BY c.name_key LIMIT 12`, append(args, term)...)
 	if err != nil {
 		return nil, err
 	}
@@ -768,7 +775,7 @@ func (s *Tags) seriesMetadataOptions(ctx context.Context, libraries []string, se
 	}
 	value := "trim(" + column + ")"
 	key := "unicode_lower(" + value + ")"
-	rows, err := s.db.QueryContext(ctx, `SELECT min(`+value+`) FROM series_metadata m WHERE `+scope+`
+	rows, err := s.queryDB().QueryContext(ctx, `SELECT min(`+value+`) FROM series_metadata m WHERE `+scope+`
  AND `+value+`<>'' AND instr(`+key+`,?)>0
  AND EXISTS (SELECT 1 FROM shelf s WHERE s.library_id=m.library_id AND s.series=m.series)
  GROUP BY `+key+` ORDER BY `+key+limit, append(args, term)...)
@@ -793,7 +800,7 @@ func (s *Tags) ShelfGenres(ctx context.Context, libraries []string, series strin
 		scope += " AND series=?"
 		args = append(args, series)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT min(g.name) FROM series_genres g WHERE `+scope+`
+	rows, err := s.queryDB().QueryContext(ctx, `SELECT min(g.name) FROM series_genres g WHERE `+scope+`
  AND EXISTS (SELECT 1 FROM shelf s WHERE s.library_id=g.library_id AND s.series=g.series)
  GROUP BY g.genre_key ORDER BY g.genre_key`, args...)
 	if err != nil {
@@ -816,7 +823,7 @@ func (s *Tags) ShelfAgeRatings(ctx context.Context, libraries []string, series s
 		scope += " AND series=?"
 		args = append(args, series)
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT DISTINCT age_rating
+	rows, err := s.queryDB().QueryContext(ctx, `SELECT DISTINCT age_rating
  FROM (SELECT DISTINCT library_id,series FROM shelf WHERE `+scope+`) AS visible_series
  LEFT JOIN series_metadata USING(library_id,series) ORDER BY age_rating`, args...)
 	if err != nil {
@@ -868,7 +875,7 @@ func (s *Tags) ShelfReleaseYears(ctx context.Context, libraries []string, series
 		scope += " AND series=?"
 		args = append(args, series)
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT DISTINCT substr(release_date,1,4) AS year FROM shelf WHERE "+scope+" AND release_date<>'' ORDER BY year DESC", args...)
+	rows, err := s.queryDB().QueryContext(ctx, "SELECT DISTINCT substr(release_date,1,4) AS year FROM shelf WHERE "+scope+" AND release_date<>'' ORDER BY year DESC", args...)
 	if err != nil {
 		return nil, err
 	}

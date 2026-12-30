@@ -17,6 +17,7 @@ import (
 	"hamango/internal/archive"
 	"hamango/internal/catalog"
 	obs "hamango/internal/observability"
+	"hamango/internal/reader"
 )
 
 const maxTagFilters = 64
@@ -35,11 +36,12 @@ func validLibraryPath(value string) bool {
 	return true
 }
 
-func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags) {
+func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags, covers *reader.Covers) {
 	registerWorkSeries(mux, lib, store)
 	registerSeriesMetadata(mux, lib, store)
 	registerSeriesDownload(mux, lib, store)
 	mux.HandleFunc("GET /api/books/{id}/recommendations", func(w http.ResponseWriter, r *http.Request) {
+		defer covers.BeginForeground(150 * time.Millisecond)()
 		limit := 8
 		if q := r.URL.Query(); q.Has("limit") {
 			n, err := strconv.Atoi(q.Get("limit"))
@@ -66,6 +68,7 @@ func registerShelf(mux routes, lib *catalog.Library, store *catalog.Tags) {
 	})
 	epoch := time.Now().UnixNano()
 	handler := func(w http.ResponseWriter, r *http.Request) {
+		defer covers.BeginForeground(150 * time.Millisecond)()
 		started := time.Now()
 		query, parseErr := url.ParseQuery(r.URL.RawQuery)
 		if parseErr != nil {

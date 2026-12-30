@@ -13,7 +13,9 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
+	"time"
 )
 
 type rarSizeEntry struct {
@@ -266,5 +268,32 @@ func BenchmarkSolidRARBody(b *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestSolidRARLightweightIdentitySkipsBuriedMetadata(t *testing.T) {
+	// Put a >4 MiB payload before a solid ComicInfo.xml so lightweight analysis
+	// counts pages and produces rar1: without unpacking the solid stream.
+	big := append(rarSizeJPEG(t, 40), bytes.Repeat([]byte{0}, 5<<20)...)
+	path := solidSizeFixture(t, []rarSizeEntry{
+		{name: "01.jpg", data: big},
+		{name: "02.jpg", data: rarSizeJPEG(t, 40)},
+		{name: "ComicInfo.xml", data: []byte("<ComicInfo><Title>Buried</Title></ComicInfo>")},
+	})
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var readBytes int64
+	obs := IOObserver(func(_ time.Duration, n int) { readBytes += int64(n) })
+	a, digest, docID, err := obs.AnalyzeFastIdentity(context.Background(), path, info.Size())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a.Pages != 2 || !strings.HasPrefix(digest, "rar1:") || docID == "" {
+		t.Fatalf("unexpected RAR analysis: pages=%d digest=%q doc=%q", a.Pages, digest, docID)
+	}
+	if readBytes <= 0 || readBytes > 256<<10 {
+		t.Fatalf("solid RAR lightweight analysis read too many bytes: %d (file=%d)", readBytes, info.Size())
 	}
 }

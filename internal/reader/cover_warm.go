@@ -128,13 +128,35 @@ func (c *Covers) WarmBatch(ctx context.Context, ids map[string]struct{}, acquire
 		}
 		update()
 	}
+	const scanWarmHead = 16
+	bulk := len(ids) > 32
+	warmLimit := func() int {
+		b := c.budget
+		b.mu.Lock()
+		limit := max(1, b.limits.Background)
+		scanning := b.activeScans > 0
+		auto := b.automatic
+		b.mu.Unlock()
+		if scanning {
+			return 1
+		}
+		if bulk && auto {
+			return max(1, limit/2)
+		}
+		return limit
+	}
+	dispatched := 0
 	for id := range ids {
-		for active >= max(1, c.BackgroundLimit()) {
+		for active >= warmLimit() {
 			finish()
+		}
+		if err := c.budget.waitForWarm(ctx, dispatched < scanWarmHead); err != nil {
+			break
 		}
 		if ctx.Err() != nil || c.epoch.Load() != epoch {
 			break
 		}
+		dispatched++
 		active++
 		go func() {
 			r := result{id: id}

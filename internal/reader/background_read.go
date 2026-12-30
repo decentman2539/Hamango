@@ -3,6 +3,7 @@ package reader
 import (
 	"context"
 	"io"
+	"time"
 
 	"hamango/internal/archive"
 )
@@ -25,10 +26,69 @@ func (c *Covers) BeginForegroundRead() func() {
 	return func() { b.foregroundRead(-1) }
 }
 
+// BeginForeground tracks interactive browse, search, detail, cover and page
+// requests so background scans and cover warmup immediately yield, and slow
+// foreground responses trigger adaptive concurrency backoff.
+func (c *Covers) BeginForeground(slowThreshold time.Duration) func() {
+	if c == nil || c.budget == nil {
+		return func() {}
+	}
+	b := c.budget
+	started := time.Now()
+	b.mu.Lock()
+	b.foregroundActive++
+	b.updateReadLimit()
+	b.mu.Unlock()
+	return func() {
+		now := time.Now()
+		elapsed := now.Sub(started)
+		b.mu.Lock()
+		b.foregroundActive--
+		if b.warmCooldown > 0 {
+			if until := now.Add(b.warmCooldown); until.After(b.warmIdleUntil) {
+				b.warmIdleUntil = until
+			}
+		}
+		b.updateReadLimit()
+		b.notify()
+		bgBusy := b.activeScans > 0 || b.background > 0 || b.backgroundReads.used > 0
+		b.mu.Unlock()
+		if slowThreshold > 0 && elapsed >= slowThreshold && bgBusy {
+			b.recordForegroundSlow(now, elapsed, slowThreshold)
+		}
+	}
+}
+
+// BeginScan marks an active catalog scan so bulk cover warmup defers until
+// the scan finishes instead of competing for storage I/O.
+func (c *Covers) BeginScan() func() {
+	if c == nil || c.budget == nil {
+		return func() {}
+	}
+	b := c.budget
+	b.mu.Lock()
+	b.activeScans++
+	b.mu.Unlock()
+	return func() {
+		b.mu.Lock()
+		b.activeScans--
+		b.notify()
+		b.mu.Unlock()
+	}
+}
+
 func (b *renderBudget) foregroundRead(delta int) {
 	b.mu.Lock()
 	b.foregroundReads += delta
+	if delta < 0 && b.warmCooldown > 0 {
+		if until := time.Now().Add(b.warmCooldown); until.After(b.warmIdleUntil) {
+			b.warmIdleUntil = until
+		}
+	}
 	b.updateReadLimit()
+	if delta < 0 {
+		b.notify()
+	}
 	b.mu.Unlock()
 }
 
@@ -36,11 +96,58 @@ func (b *renderBudget) foregroundRead(delta int) {
 // also need their next stream fill to finish and return CPU and memory.
 func (b *renderBudget) updateReadLimit() {
 	limit := int64(max(1, b.limits.Background))
-	if b.foregroundReads > 0 {
+	if b.foregroundReads > 0 || b.foregroundActive > 0 {
 		limit = 1
 	}
 	b.backgroundReads.limit = limit
 	b.backgroundReads.dispatch()
+}
+
+// waitForWarm pauses low-priority cover preheating while interactive traffic is
+// active (plus a brief idle cooldown), or while a catalog scan is running once
+// the small initial head batch has been warmed.
+func (b *renderBudget) waitForWarm(ctx context.Context, allowDuringScan bool) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		b.mu.Lock()
+		blocked := b.foregroundReads > 0 || b.foregroundActive > 0 || (!allowDuringScan && b.activeScans > 0)
+		var delay time.Duration
+		if !blocked && !b.warmIdleUntil.IsZero() {
+			delay = time.Until(b.warmIdleUntil)
+			if delay <= 0 {
+				b.warmIdleUntil = time.Time{}
+				delay = 0
+			}
+		}
+		if !blocked && delay == 0 {
+			b.mu.Unlock()
+			return nil
+		}
+		if b.changed == nil {
+			b.changed = make(chan struct{})
+		}
+		changed := b.changed
+		b.mu.Unlock()
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			case <-changed:
+				timer.Stop()
+			}
+		} else {
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-changed:
+			}
+		}
+	}
 }
 
 func (b *renderBudget) acquireRead(ctx context.Context, priority renderPriority) error {

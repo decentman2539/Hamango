@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"hamango/internal/archive"
 )
@@ -264,5 +265,23 @@ func TestChangedTreeRequiresLocalNames(t *testing.T) {
 		if _, _, err := (Walker{}).FilesChanged(root, Changes{name: {}}); err == nil {
 			t.Errorf("accepted direct change %q", name)
 		}
+	}
+}
+
+func TestWalkerObservesReadDir(t *testing.T) {
+	root := t.TempDir()
+	for _, sub := range []string{"a", "b", "c"} {
+		if err := os.MkdirAll(filepath.Join(root, sub), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := 0
+	w := Walker{ObserveIO: func(time.Duration, int) { calls++ }}
+	files, dirs, err := w.FilesInDirectory(root, ".", 0)
+	if err != nil || len(files) != 0 || dirs != 4 {
+		t.Fatalf("got files=%d dirs=%d err=%v", len(files), dirs, err)
+	}
+	if calls < 4 {
+		t.Fatalf("expected ReadDir observations for all 4 dirs, got %d", calls)
 	}
 }

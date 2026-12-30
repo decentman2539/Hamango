@@ -57,7 +57,7 @@ journalctl --user -u hamango.service --since '1 hour ago' -o cat |
 
 书目核对用同一 `run_id` 对照 `scan.walk`、`scan.catalog`、`index.shelf`。`scan.catalog.books` 是本轮范围内的有效卷数；热扫描中 `index.shelf.books` 只计进入提交的卷数，`indexed` 是写入书架分析的卷数，`removed` 是移出在线书目的卷数。无差异时可以没有 `index.shelf`。这几个数字和搜图的 `scan.finish.indexed` 含义不同。
 
-`scan.archive.file_bytes` 是归档大小（原 `bytes`），`read_bytes` 才是单卷分析阶段观察到的原文件读取量，`zip_fingerprint=true` 表示使用 ZIP 目录和采样标识。`scan.catalog.archive_read_bytes` 汇总本次任务书目分析和旧身份兼容校验时经归档读取器返回的字节数，不统计外部 PDF 工具、封面预热、独立补录或正文阶段，也不代表物理磁盘流量。停止任务看任务历史、`POST /api/tasks/cancel` 的 `job_id` 和 debug 级别的 `scan.finish.state=canceled`，原进程留下的运行任务在下次启动记为 `interrupted`。
+`scan.archive.file_bytes` 是归档大小（原 `bytes`），`read_bytes` 才是单卷分析阶段观察到的原文件读取量，`zip_fingerprint=true` 表示使用 `zip1:` 标识，`fast_fingerprint=true` 涵盖大 ZIP/CBZ/EPUB（`zip1:`）、RAR/CBR（`rar1:`）与 PDF（`pdf1:`）的轻量识别。`scan.catalog.archive_read_bytes` 汇总本次任务书目分析和旧身份兼容校验时经归档读取器返回的字节数，不统计外部 PDF 工具、封面预热、独立补录或正文阶段，也不代表物理磁盘流量。停止任务看任务历史、`POST /api/tasks/cancel` 的 `job_id` 和 debug 级别的 `scan.finish.state=canceled`，原进程留下的运行任务在下次启动记为 `interrupted`。
 
 首次分批上架时，`scan.walk.streaming=true` 的耗时包括遍历、分析和提交，不能与各阶段相加。长任务每约 30 秒的 `scan.progress` 中，`discovered` 为已发现的候选数，`processed` 为已处理数（含坏卷），`published` 只计成功提交的书目。此时 `total=0` 表示尚不确定总数。失败时按同一 `run_id` 核对最后成功的 `index.shelf`。后台归档读取的等待时间包含在 `scan.archive`、`image.codec` 或对应外层任务的耗时中。
 
@@ -65,7 +65,7 @@ journalctl --user -u hamango.service --since '1 hour ago' -o cat |
 
 全局定时扫描按 `GET/PUT /api/admin/scan-schedule` 排查读取、权限、参数、取消和写库失败，保存成功记录 `library.scan_schedule` 的 `mode` 和耗时。调度读取或提交失败查 `scan.schedule_read`、`scan.schedule_start`。按书库查看 `scan.start.scheduled`，用 `scan.finish` 的 `run_id` 对照 `scan.walk`：`changed_paths` 为合并后的增量路径数，`files` 为检查的文件数，`directories` 为递归遍历的目录数。基线或降级核对时 `changed_paths=0`，未变归档不应计入 `opened`。无变化的库没有扫描任务；分钟汇总或 debug 查 `scan.schedule_idle`。debug 下 `scan.schedule_start` 中 `fallback=true` 表示未能使用可靠的通知。监听错误查 `scan.watch`，丢失事件后重新建立基线。`scan.watch` 带 `stage=submit` 表示实时批次登记失败，保留原批次重试。实时监听已经提交的变化不再由后续计划重复提交，计划仍接管未解决范围。示例：`jq -c 'select(.msg=="scan.watch" or .msg=="scan.schedule_idle" or .msg=="scan.walk" or (.msg=="scan.start" and .scheduled))'`。不记录路径或文件名。
 
-自动调节只在额度变化时记录 `library.io_concurrency`。比较 `previous_scan`、`previous_background` 与 `scan`、`background`，下降为持续慢读，上升为连续平稳。对照 `GET /api/admin/concurrency` 的 `limits`（设定上限）、`effective`（当前派发上限）及 `backgroundReads`（阅读优先后实际读取额度）。单次慢读、阅读临时收紧和无样本期间不记录调档事件。不能据此定位物理盘或其他进程。
+自动调节只在额度变化时记录 `library.io_concurrency`。比较 `previous_scan`、`previous_background` 与 `scan`、`background`，下降为持续慢读（含 `ReadDir` 与前台交互慢响应，后者附 `reason=foreground`），上升为连续平稳。对照 `GET /api/admin/concurrency` 的 `limits`（设定上限）、`effective`（当前派发上限）及 `backgroundReads`（阅读和浏览优先后实际读取额度）。单次慢读、前台临时收紧和无样本期间不记录调档事件。不能据此定位物理盘或其他进程。
 
 保存并发上限的成功事件为 `library.concurrency`，查看 `automatic`、`scan`、`background`、`transcodes`、`previews` 和 `duration_ms`。不接受 gzip 或 identity 时返回 406，设置不会写入。参数错误、非管理员、落库失败和取消按 `PUT /api/admin/concurrency` 查统一 HTTP 结果。概览看 `GET /api/admin/overview` 的 `query_ms`，引导按 `PUT /api/me/guide` 查 204、400、401 和服务端失败；400 时核对 OpenAPI 中的现行区域，单步引导已移除，均不打印请求内容。本人头像按 `PUT /api/me/avatar`、`DELETE /api/me/avatar` 查 HTTP 汇总及耗时，设置成功 200、移除成功 204；400 检查格式与尺寸，401 检查会话，413 检查 64 KiB 上限，500 按请求号核对编码或存储故障。日志不记录图片、邮箱和密钥。看板「书库分布」环图下的图片缓存操作查 `cache.admin`、`covers.warm` 和 `cache.preview_warm`。
 
