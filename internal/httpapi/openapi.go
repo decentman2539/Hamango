@@ -25,7 +25,7 @@ var nativeSpec = sync.OnceValue(func() specContent {
 	describeAdministration(paths)
 	doc := object{
 		"openapi": "3.0.3",
-		"info":    object{"title": "Hamango API", "version": "1.7.2", "description": "原生接口。分页从 1 开始，书卡列表默认每页 24 条，支持 pageSize 的接口可按需调整；正文列表每页 24 条。读取范围由当前账号决定。多值筛选重复传参。"},
+		"info":    object{"title": "Hamango API", "version": "1.9.0", "description": "原生接口。分页从 1 开始，书卡列表默认每页 24 条，支持 pageSize 的接口可按需调整；正文列表每页 24 条。读取范围由当前账号决定。多值筛选重复传参。"},
 		"components": object{"securitySchemes": object{
 			"apiKey":  object{"type": "apiKey", "in": "header", "name": "X-API-Key"},
 			"session": object{"type": "apiKey", "in": "cookie", "name": sessionCookieName},
@@ -130,7 +130,7 @@ func pathParam(path, name string) parameter {
 		p.Description = "8 位书库标识"
 	case "book":
 		p.Description = "卷册 ID"
-	case "page":
+	case "page", "first", "second":
 		p.Description = "从 1 开始的原文件页码"
 		p.Example = 1
 		p.Schema = object{"type": "integer", "minimum": 1}
@@ -159,6 +159,7 @@ var queryDescriptions = map[string]string{
 	"progress":    "1 只查询本地更新状态，不访问 GitHub。不可重复或与 refresh 同时传入",
 	"exact":       "true 固定原页，选第 1 页时不裁切、不自动顺延。默认 false",
 	"fileVersion": "可传卷册详情返回的文件版本，已变化则返回 409",
+	"v":           "卷册详情返回的文件版本，必须与当前文件一致",
 	"pages":       "用逗号分隔 1～64 个严格递增的原文件页码，从 1 开始，不可重复或越界。省略则返回全卷",
 	"other":       "另一本可读卷册的 ID，须与路径中的卷册不同",
 	"reader":      "1 附加条漫尺寸识别结果 webtoon",

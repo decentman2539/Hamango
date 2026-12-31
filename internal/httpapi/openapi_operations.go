@@ -53,6 +53,15 @@ func describeCatalog(paths *apiPaths) {
 	op := g.add("GET "+bookPath+"pages/{page}", member, "读取原页、缩略图或省流图", "thumbnail quality convert warm", nil, 200, "*/* | 原文件页码对应的图像或章节，支持 ETag 校验。ZIP/CBZ 与 RAR/CBR 按目录和文件名自然排序，同目录纯数字页优先，不按文件大小。扩展名为 CBZ/ZIP 但签名为 RAR 的下载可直接读取，零号封面（如 00_cover.png）排在第 1 页正文前。thumbnail=strip 对长页按需取景，合成一张分段 JPEG，普通页保留完整画面。预览变体独立校验。缩略图、省流图和 convert=png 会保留匹配的 ICC（最多 256 KiB）或按源图颜色转换。原生版支持灰度、CMYK、常见 SDR 广色域和透明图校色。PNG 原页请求转 PNG 时原样返回。渐进式 JPEG 的首轮缩略图在后台校验完成前返回 private, no-store，不带 ETag。校验失败后再次请求该页缩略图可能返回 500"+scaledImages)
 	op["responses"].(object)["204"] = object{"description": "已处理预热请求"}
 	g.add("GET "+bookPath+"page-sizes", member, "获取原页尺寸", "pages=1,3,4", nil, 200, "按所选原页顺序返回显示尺寸数组（width、height），省略 pages 返回全卷。非法页码或重复参数返回 400，EPUB 除外")
+	cross := g.add("GET "+bookPath+"cross-pages", member, "读取已确认的跨页组", "", nil, 200, "只返回当前文件版本下管理员确认的跨页组；firstPage 和 secondPage 仍是原文件页码，direction 表示视觉左右顺序，gap 是估计的接缝缺失宽度，合成图会以白色空隙保留该宽度")
+	cross.example(object{"fileVersion": "FILE_VERSION", "items": []object{{"firstPage": 180, "secondPage": 181, "direction": "rtl", "leftCrop": 2, "rightCrop": 1, "offsetY": 0, "gap": 8, "confidence": 0.86, "algorithm": "cross-page-v1"}}})
+	detect := g.add("POST "+bookPath+"cross-pages/detect", adminOnly, "识别卷册中的跨页候选", "", nil, 200, "管理员扫描相邻原页并返回候选，不会自动保存；候选允许少量水平裁切、上下错位和接缝缺失，needsReview 表示需要人工复核")
+	detect.example(object{"fileVersion": "FILE_VERSION", "items": []object{{"firstPage": 180, "secondPage": 181, "direction": "rtl", "leftCrop": 2, "rightCrop": 1, "offsetY": 1, "gap": 8, "confidence": 0.86, "needsReview": true}}})
+	g.add("PUT "+bookPath+"cross-pages", adminOnly, "确认跨页组", "", object{"fileVersion": "FILE_VERSION", "firstPage": 180, "secondPage": 181, "direction": "rtl", "leftCrop": 2, "rightCrop": 1, "offsetY": 0, "gap": 8, "confidence": 0.86}, 204, "按当前文件版本保存一组跨页；原始页和阅读进度不变").conflict()
+	g.add("DELETE "+bookPath+"cross-pages/{first}/{second}", adminOnly, "删除已确认的跨页组", "v=FILE_VERSION", nil, 204, "删除当前文件版本的一组跨页").conflict()
+	stitched := g.add("GET "+bookPath+"cross-pages/{first}/{second}", member, "读取合成跨页图", "v=FILE_VERSION", nil, 200, "image/jpeg | 仅当前文件版本下已确认的跨页组；缺失确认记录返回 404；文件版本变化返回 409；gap 对应的缺失区域保留为空白")
+	stitched.conflict()
+	stitched["responses"].(object)["200"] = object{"description": "image/jpeg | 合成跨页图", "content": object{"image/jpeg": object{"schema": object{"type": "string", "format": "binary"}}}}
 	compare := g.add("GET "+bookPath+"similarity", member, "比对两卷的相似页面", "other!=BOOK_ID_2", nil, 200, "两卷均须可读，EPUB 除外。排除广告，按原页码有序一对一配对。与系列合集共用 16×16 亮度指纹，differentBits 不超过 42，单页 similarity=1−differentBits/256。pages 为正文数，comparable 排除低信息量 ignored 和读取失败 failed；coverage 为命中数除以本卷可比页数。整卷 similarity=2×命中数/双方可比页数之和，无可比页时为 0。")
 	compare.example(object{"left": object{"id": "BOOK_ID", "pages": 2, "comparable": 1, "coverage": 1.0, "ignored": []int{2}, "failed": []int{}}, "right": object{"id": "BOOK_ID_2", "pages": 4, "comparable": 3, "coverage": 0.3333333333333333, "ignored": []int{}, "failed": []int{4}}, "matched": 1, "similarity": 0.5, "matches": []object{{"page": 1, "otherPage": 2, "similarity": 0.96875, "differentBits": 8}}})
 	compare.conflict()

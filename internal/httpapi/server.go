@@ -40,6 +40,7 @@ func registerLibraryRoutes(mux routes, lib *catalog.Library, tags *catalog.Tags,
 	registerManagement(mux, lib, accounts)
 	registerUpdate(mux)
 	registerBookNavigation(mux, lib, tags)
+	registerCrossPages(mux, lib)
 	registerShelf(mux, lib, tags, covers)
 	registerMihonBrowserLinks(mux)
 	registerMihonSeries(mux, lib, tags)

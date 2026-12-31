@@ -12,7 +12,7 @@ import Webtoon from './Webtoon.vue'
 import EpubPage from './EpubPage.vue'
 import EpubContents from './EpubContents.vue'
 import BookLoadStatus from './BookLoadStatus.vue'
-import {pageOrder,useBookDetail} from './bookDetail'
+import {crossPageURL,pageOrder,useBookDetail} from './bookDetail'
 import {useReadingQuality} from './readingQuality'
 import {useReaderZoom} from './readerZoom'
 import {enterFullscreen, exitFullscreen, fullscreenMode} from './fullscreen'
@@ -24,12 +24,39 @@ import {setBookCover} from './bookEdits'
 defineProps<{guiding?:boolean}>()
 const route=useRoute(), router=useRouter()
 const {book,detail,body,isEpub,fileVersion,imageURL:physicalURL,previewURL,error,refresh}=useBookDetail()
+interface CrossPage {fileVersion:string; firstPage:number; secondPage:number; direction:'ltr'|'rtl'; leftCrop:number; rightCrop:number; offsetY:number; gap:number; confidence:number}
+const crossPages=ref<CrossPage[]>([])
+const crossPageError=ref(false)
+const crossPageRevision=ref(0)
+watch([() => book.value?.id, fileVersion, crossPageRevision], async ([id, version], _, cleanup) => {
+  crossPages.value=[]
+  crossPageError.value=false
+  if (!id || !version || isEpub.value) return
+  const request=new AbortController()
+  cleanup(()=>request.abort())
+  try {
+    const response=await fetch('/api/books/'+encodeURIComponent(id)+'/cross-pages',{signal:request.signal})
+    if (!response.ok) throw Error()
+    const result=await response.json()
+    if (!request.signal.aborted && result.fileVersion===decodeURIComponent(version)) crossPages.value=Array.isArray(result.items)?result.items:[]
+  } catch {
+    if (!request.signal.aborted) crossPageError.value=true
+  }
+},{immediate:true})
 const showAds=ref(false)
 const position=ref(1)
 const order=computed(()=>showAds.value ? pageOrder(book.value?.pages ?? 0) : body.value)
 const n=computed({
   get:()=>order.value.ordinal(position.value) || 1,
   set:(value:number)=>{position.value=order.value.physical(value)}
+})
+const crossByOrdinal=computed(() => {
+  const result:Array<CrossPage|undefined>=[]
+  for (const item of crossPages.value) {
+    const first=order.value.ordinal(item.firstPage), second=order.value.ordinal(item.secondPage)
+    if (first>0 && second===first+1) { result[first]=item; result[second]=item }
+  }
+  return result
 })
 const previewBodyURL=(page:number)=>previewURL(order.value.physical(page))
 const imageURL=(page:number)=>physicalURL(order.value.physical(page))
@@ -41,7 +68,10 @@ function adsSaved(pages:number[]){
   refreshCover(detail.value.book)
   refresh()
 }
-const pageURL = computed(() => imageURL(n.value))
+const pageURL = computed(() => {
+  const cross=activeCross.value
+  return cross ? crossPageURL(book.value?.id ?? '',cross.firstPage,cross.secondPage,fileVersion.value) : imageURL(n.value)
+})
 const privateMode=computed(()=>route.query.incognito==='true')
 const returnShelf = useShelfReturn()
 const returnShelfLabel = computed(() => returnShelf.value && (router.resolve(returnShelf.value).meta.returnLabel || '返回书架'))
@@ -149,7 +179,9 @@ watch([() => String(route.params.id),privateMode,resumeAttempt], ([id,incognito]
 function move(delta: number, repeat?: boolean) {
   if (!book.value || !canRender.value || preferencesState.value === 'loading') return
   const group = activeSpread.value
-  const target = group ? (delta < 0 ? group.first - 1 : group.last + 1) : n.value + delta
+  const target = activeCross.value
+    ? (delta < 0 ? order.value.ordinal(activeCross.value.firstPage) - 1 : order.value.ordinal(activeCross.value.secondPage) + 1)
+    : group ? (delta < 0 ? group.first - 1 : group.last + 1) : n.value + delta
   if (target >= 1 && target <= order.value.count) {
     boundaryBook.value = undefined
     goToPage(target)
@@ -171,8 +203,8 @@ function recordScroll(){
 const failedSave = ref<{id:string; page:number; block:number}>()
 let latestRecord = 0
 const displayedPage = ref('')
-function record(block=0, page=activeSpread.value?.last ?? n.value){
- if (!isEpub.value && ready.value) displayedPage.value = imageURL(page)
+function record(block=0, page=activeCross.value?.secondPage ? order.value.ordinal(activeCross.value.secondPage) : activeSpread.value?.last ?? n.value){
+ if (!isEpub.value && ready.value) displayedPage.value = pageURL.value
  const b=book.value
  if(!b||privateMode.value||!ready.value||(!isEpub.value && preferencesState.value === 'loading'))return
  const attempt = ++latestRecord
@@ -182,7 +214,7 @@ function record(block=0, page=activeSpread.value?.last ?? n.value){
    method:'PUT', headers:{'Content-Type':'application/json'}, keepalive:true, body:JSON.stringify({page:order.value.physical(page),block})
  }, '?location=true').catch(() => {
    if (book.value?.id === b.id && attempt !== latestRecord) return
-   if (viewport.value && book.value?.id === b.id && (activeSpread.value?.last ?? n.value) === page && !privateMode.value) {
+   if (viewport.value && book.value?.id === b.id && (activeCross.value?.secondPage ? order.value.ordinal(activeCross.value.secondPage) : activeSpread.value?.last ?? n.value) === page && !privateMode.value) {
      failedSave.value = {id:b.id, page, block}
      return
    }
@@ -293,6 +325,7 @@ async function readPreferences() {
 
 const isPDF = computed(() => detail.value?.format === 'pdf')
 const continuous = computed(() => !isEpub.value && readingLayout.value === 'webtoon')
+const activeCross=computed(() => !continuous.value ? crossByOrdinal.value[n.value] : undefined)
 const {quality, current, next, limited, prefetch} = useReadingQuality(pageURL)
 const isZip = computed(() => detail.value?.format === 'zip')
 const originalScale = computed(() => (continuous.value ? preferences.value.continuousScale : preferences.value.scale) === 'original')
@@ -301,7 +334,13 @@ function qualityQuery(mode:typeof current.value) {
   return '&quality=' + mode
 }
 const variant = computed(() => qualityQuery(current.value))
-const readingURL = (page:number, preload = false) => imageURL(page) + (preload ? qualityQuery(next.value) : variant.value)
+const readingURL = (page:number, preload = false) => {
+  if (page < 0) {
+    const cross=crossPages.value.find(item=>item.firstPage===-page)
+    return cross ? crossPageURL(book.value?.id ?? '',cross.firstPage,cross.secondPage,fileVersion.value) : ''
+  }
+  return imageURL(page) + (preload ? qualityQuery(next.value) : variant.value)
+}
 watch(variant, () => { pageFailed.value = false })
 const vertical = computed(() => !isEpub.value && !continuous.value && readingDirection.value === 'vertical')
 const horizontalDirection = computed(() => readingDirection.value === 'rtl' ? 'rtl' : 'ltr')
@@ -451,6 +490,8 @@ const spreadByPage = computed(() => {
 })
 const activeSpread = computed(() => spreadByPage.value[n.value])
 const displayedPages = computed(() => {
+  const cross=activeCross.value
+  if (cross) return [-cross.firstPage]
   const group = activeSpread.value
   if (!group) return [n.value]
   if (group.first !== group.last) return [group.first, group.last]
@@ -462,6 +503,39 @@ const coverMenu = ref<HTMLElement>()
 const coverSaving = ref(false)
 const coverNotice = ref('')
 let coverTimer: number | undefined
+const crossPanel = ref(false)
+const crossDetecting = ref(false)
+const crossCandidates = ref<(CrossPage & {needsReview?:boolean})[]>([])
+const crossNotice = ref('')
+async function detectCrossPages() {
+  if (!book.value || crossDetecting.value) return
+  crossDetecting.value=true
+  crossNotice.value=''
+  try {
+    const response=await fetch('/api/books/'+encodeURIComponent(book.value.id)+'/cross-pages/detect',{method:'POST'})
+    if (!response.ok) throw Error()
+    const result=await response.json()
+    crossCandidates.value=Array.isArray(result.items)?result.items:[]
+    crossPanel.value=true
+    crossNotice.value=crossCandidates.value.length ? `找到 ${crossCandidates.value.length} 个候选，请逐项确认` : '没有找到可靠候选'
+  } catch { crossNotice.value='跨页识别失败，请重试' }
+  finally { crossDetecting.value=false }
+}
+async function confirmCrossPage(candidate:CrossPage & {needsReview?:boolean}) {
+  if (!book.value || !detail.value) return
+  const response=await fetch('/api/books/'+encodeURIComponent(book.value.id)+'/cross-pages',{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({...candidate,fileVersion:detail.value.fileVersion})})
+  if (!response.ok) { crossNotice.value=response.status===409?'文件已变化，请重新识别':'跨页保存失败'; return }
+  crossCandidates.value=crossCandidates.value.filter(item=>item.firstPage!==candidate.firstPage || item.secondPage!==candidate.secondPage)
+  crossPageRevision.value++
+  crossNotice.value=`已确认第 ${candidate.firstPage}–${candidate.secondPage} 页`
+}
+async function deleteCrossPage(item:CrossPage) {
+  if (!book.value) return
+  const response=await fetch('/api/books/'+encodeURIComponent(book.value.id)+'/cross-pages/'+item.firstPage+'/'+item.secondPage+'?v='+fileVersion.value,{method:'DELETE'})
+  if (!response.ok) { crossNotice.value=response.status===409?'文件已变化，请重新读取':'取消拼接失败'; return }
+  crossPageRevision.value++
+  crossNotice.value=`已取消第 ${item.firstPage}–${item.secondPage} 页的拼接`
+}
 const coverPages = computed(() => {
   const pages = displayedPages.value.filter(page => page > 0 && !detail.value?.adPages?.includes(order.value.physical(page)))
   return horizontalDirection.value === 'rtl' ? pages.reverse() : pages
@@ -684,8 +758,8 @@ function tap(event: MouseEvent) {
 
 const explorer=ref<InstanceType<typeof PageExplorer>>()
 watch([displayedPage, pageURL, explorerOpen, visible, pageFailed, limited], ([displayed], _, cleanup) => {
-  const page = activeSpread.value?.last ?? n.value
-  if (displayed !== imageURL(page) || explorerOpen.value || !visible.value || pageFailed.value || limited.value) return
+  const page = activeCross.value?.secondPage ? order.value.ordinal(activeCross.value.secondPage) : activeSpread.value?.last ?? n.value
+  if (displayed !== pageURL.value || activeCross.value || explorerOpen.value || !visible.value || pageFailed.value || limited.value) return
   const request = new AbortController()
   const url = previewBodyURL(page)+'&warm=1'
   const timer = window.setTimeout(() => {
@@ -985,11 +1059,27 @@ onUnmounted(() => {
                 {{index ? '右页' : '左页'}} · 第 {{page}} 页
               </button>
             </div>
+            <button aria-label="跨页识别" :aria-expanded="crossPanel" :aria-busy="crossDetecting" title="识别跨页" @click="crossPanel ? crossPanel=false : detectCrossPages()">↔</button>
           </template>
           <button aria-keyshortcuts="H" title="快捷键 (H)" @click="shortcutHelp?.showModal()" aria-label="快捷键"><Keyboard :size="18"/></button>
           <button aria-keyshortcuts="F" :title="fullscreenMode ? '退出全屏 (F)' : '全屏 (F)'" @click="fullscreen" :aria-label="fullscreenMode ? '退出全屏' : '全屏'"><component :is="fullscreenMode ? Minimize : Maximize" :size="18"/></button>
           <button ref="settingsButton" aria-controls="reader-settings" @keydown.tab="enterPanel" :aria-expanded="settings" aria-keyshortcuts="S" title="阅读设置 (S)" @click="toggleSettings" aria-label="阅读设置"><Settings2 :size="18"/></button>
           <button ref="controlsButton" aria-keyshortcuts="M" @click="toggleControls" aria-label="隐藏工具栏" title="隐藏工具栏 (M)"><EyeOff :size="18"/></button>
+        </div>
+        <div v-if="crossPanel" class="reader-cross-panel" role="group" aria-label="跨页识别">
+          <header><strong>跨页拼接</strong><button @click="crossPanel=false">关闭</button></header>
+          <button :disabled="crossDetecting" @click="detectCrossPages">{{crossDetecting?'识别中…':'重新识别本卷'}}</button>
+          <p v-if="crossPageError" role="alert">无法读取已确认的跨页组</p>
+          <p v-if="crossNotice" role="status">{{crossNotice}}</p>
+          <div v-for="item in crossPages" :key="'saved-'+item.firstPage+'-'+item.secondPage" class="cross-candidate saved-cross">
+            <span>已确认第 {{item.firstPage}}–{{item.secondPage}} 页 · {{item.direction.toUpperCase()}} · 缺失约 {{item.gap}} px</span>
+            <button @click="deleteCrossPage(item)">取消拼接</button>
+          </div>
+          <div v-for="candidate in crossCandidates" :key="candidate.firstPage+'-'+candidate.secondPage" class="cross-candidate">
+            <span>第 {{candidate.firstPage}}–{{candidate.secondPage}} 页 · {{candidate.direction.toUpperCase()}} · 缺失约 {{candidate.gap}} px · {{Math.round(candidate.confidence*100)}}%</span>
+            <small v-if="candidate.needsReview">需复核裁切或错位</small>
+            <button @click="confirmCrossPage(candidate)">确认拼接</button>
+          </div>
         </div>
         <div v-if="settings" id="reader-settings" ref="settingsPanel" class="reader-options" role="group" aria-label="阅读设置" @keydown.esc.stop="dismissSettings">
           <p v-if="preferencesState === 'failed'" role="alert">无法读取阅读设置 <button @click="readPreferences">重新读取设置</button></p>
@@ -1049,19 +1139,19 @@ onUnmounted(() => {
       </nav>
       <footer ref="footer" v-if="ready" class="reader-bottom">
         <RouterLink v-if="siblings?.previous" :to="{path:'/book/'+siblings.previous+'/read',query:readingQuery}" aria-label="阅读上一本" title="阅读上一本"><SkipBack :size="18"/></RouterLink>
-        <button ref="previousPageButton" :disabled="!canRender || (activeSpread?.first ?? n)===1" @click="move(-1)" aria-label="上一页" title="上一页"><ChevronLeft/></button>
+        <button ref="previousPageButton" :disabled="!canRender || ((activeCross?.firstPage ? order.ordinal(activeCross.firstPage) : activeSpread?.first) ?? n)===1" @click="move(-1)" aria-label="上一页" title="上一页"><ChevronLeft/></button>
         <PageSlider ref="pageSlider" :key="book.id+fileVersion+order.key" :page="n" :count="order.count" :dir="continuous ? 'ltr' : horizontalDirection"
           :timeline="stripBook && continuous ? webtoon?.timeline : undefined" :estimated="pageSizes?.includes(undefined)"
           :url="isEpub ? undefined : previewBodyURL" :webtoon="stripBook" @jump="goToPage"/>
         <input v-if="editingPage" class="jump-page" aria-label="跳至页码" type="number" inputmode="numeric" min="1" :max="order.count" :value="n"
           ref="jumpInput" @keydown.enter.prevent="submitPage($event.target as HTMLInputElement)" @blur="editingPage=false" @keydown.esc.stop.prevent="editingPage=false; pageSlider?.focus()">
-        <button v-else class="page-number" title="跳至页码" aria-label="跳至页码" @click="editingPage=true"><output>{{activeSpread && activeSpread.first !== activeSpread.last ? `${activeSpread.first}–${activeSpread.last}` : n}} / {{order.count}}</output></button>
-        <button ref="nextPageButton" :disabled="!canRender || (activeSpread?.last ?? n)===order.count" @click="move(1)" aria-label="下一页" title="下一页"><ChevronRight/></button>
+        <button v-else class="page-number" title="跳至页码" aria-label="跳至页码" @click="editingPage=true"><output>{{activeCross ? `${activeCross.firstPage}–${activeCross.secondPage}` : activeSpread && activeSpread.first !== activeSpread.last ? `${activeSpread.first}–${activeSpread.last}` : n}} / {{order.count}}</output></button>
+        <button ref="nextPageButton" :disabled="!canRender || ((activeCross?.secondPage ? order.ordinal(activeCross.secondPage) : activeSpread?.last) ?? n)===order.count" @click="move(1)" aria-label="下一页" title="下一页"><ChevronRight/></button>
         <RouterLink v-if="siblings?.next" :to="{path:'/book/'+siblings.next+'/read',query:readingQuery}" aria-label="阅读下一本" title="阅读下一本"><SkipForward :size="18"/></RouterLink>
       </footer>
     </template>
     <BookLoadStatus v-if="error" class="reader-message" :error="error" @retry="refresh"/>
-    <p v-else-if="failedSave?.id === book.id && failedSave.page === (activeSpread?.last ?? n) && !privateMode" role="alert" class="reader-message">
+    <p v-else-if="failedSave?.id === book.id && failedSave.page === (activeCross?.secondPage ? order.ordinal(activeCross.secondPage) : activeSpread?.last ?? n) && !privateMode" role="alert" class="reader-message">
       第 {{failedSave.page}} 页的阅读进度保存失败
       <button @click="record(failedSave.block)">重试保存进度</button>
       <button @click="failedSave=undefined">关闭</button>
@@ -1102,6 +1192,14 @@ onUnmounted(() => {
 .reader-top .actions > button[aria-busy=true] {color:var(--accent)}
 .reader-top .actions > button {padding:0;width:40px;height:40px;background:transparent;border-color:transparent}
 .reader-top .actions > button:is(:hover,[aria-expanded=true]) {color:var(--accent);background:var(--accent-soft)}
+.reader-cross-panel{position:absolute;right:8px;top:calc(100% + 4px);z-index:2;width:min(430px,calc(100vw - 16px));max-height:calc(100dvh - 100% - 8px);overflow:auto;padding:10px 12px;background:var(--bg-surface);border:1px solid var(--border-strong);border-radius:var(--radius-md);box-shadow:var(--shadow-lg);font-size:13px}
+.reader-cross-panel header{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+.reader-cross-panel header button{background:transparent;border:0;color:var(--text-secondary)}
+.reader-cross-panel>button{min-height:34px}
+.cross-candidate{display:grid;gap:3px;padding:8px 0;border-top:1px solid var(--border-subtle)}
+.cross-candidate small{color:var(--warning)}
+.cross-candidate button{justify-self:start;min-height:32px}
+.saved-cross{color:var(--text-secondary)}
 .reader-bottom {justify-content:center;padding:8px;border-top:1px solid var(--border-subtle)}
 .reader-bottom input {accent-color:var(--accent)}
 .reader-top > a {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

@@ -184,6 +184,9 @@ func OpenWithReader(root string, db, reads *sql.DB) (*Library, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := initCrossPages(db); err != nil {
+		return nil, err
+	}
 	var hasReleaseDate bool
 	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM pragma_table_info('shelf') WHERE name='release_date')").Scan(&hasReleaseDate); err != nil {
 		return nil, err

@@ -81,6 +81,7 @@ legacyMoves 仅对可能移动的旧 SHA 卷核对完整摘要，按体积与 of
 | `internal/reader/preview_capacity.go`、`index_space_linux.go`、`web/src/PreviewStoragePanel.vue` | 主库 preview_capacity 保存全局 MiB 上限（0 不限）。图片库 page_cache_stats 统计有效字节。savePreviews 统一检查额度和实际挂载点的可用空间，写满或空间不明时暂停并复查 | 管理书库在工具栏下展开面板，通过管理员 GET/PUT /api/admin/image-cache 读取统计和调用 Covers.SetPreviewLimit。清理或淘汰旧文件版本后重查额度。看板与面板共用 previewStorage 和暂停原因。 |
 | `web/src/ImageCachePanel.vue`、`SizeRing.vue`、`internal/httpapi/image_cache.go` | 服务器看板中的图片统计、按库清理与预热 | LibraryDistribution 在书库环图下方用快照 fileBytes 单独显示图片缓存磁盘占用，不计入原文件合计。LibraryDistribution 原位展开图片缓存面板，共用 SizeRing；操作后通知 ServerDashboard 刷新统计。管理员接口调用 Covers.CacheStats、ClearCache 和 catalog.QueueCoverWarm、QueuePreviewWarm。封面预热与扫描共用队列；补齐内页只取缺失页，进度通过 PreviewWarmStatus 返回。 |
 | `web/src/ComicPage.vue` | 漫画与 PDF 分页解码、整组换帧、滑动动画和漫画单页预取 | Reader 提供版本化 URL、页组与方向，整组显示后记录进度。连续阅读和 EPUB 使用各自的视图 |
+| `internal/crosspage/`、`internal/catalog/cross_pages.go`、`internal/httpapi/cross_pages.go` | 跨页候选识别、接缝缺失宽度/裁切/垂直偏移参数、按文件版本保存管理员确认组和合成图 | 管理员在 Reader 原位识别并确认；Reader 只读取当前版本确认组，原页码和进度保持不变 |
 | `web/src/renderedImage.ts`、`RenderedImage.vue` | 可取消的渲染图请求及临时图片地址 | ComicPage 与 RenderedImage 共用请求，各自负责释放地址。Webtoon 的 PDF 和 CoverPicker 使用 RenderedImage |
 | `web/src/main.ts`、`shelfScroll.ts` | 管理返回书架和详情的位置、键盘焦点及加载时的临时高度 | 路由在新开页面时对齐布局视口和缩放后的可视区域，返回时按历史条目恢复位置，页面成功或失败后释放占位。Dashboard、Search 与 BookPreviews 按历史记录保存局部滚动位置。 |
 | `web/src/readingQuality.ts` | 设备画质偏好、同源传输测速和预取策略 | Reader 按页选择原图或省流图，单页、双页和连续滚动共用同一 URL 规则 |

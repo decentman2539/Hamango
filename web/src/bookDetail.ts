@@ -53,6 +53,10 @@ export function pagePreviewURL(id:string, page:number, version='', strip=false) 
   return pageURL(id,page,version) + (strip ? '&thumbnail=strip' : '&thumbnail=1')
 }
 
+export function crossPageURL(id:string, first:number, second:number, version:string) {
+  return '/api/books/'+encodeURIComponent(id)+'/cross-pages/'+first+'/'+second+'?v='+version
+}
+
 export function useBookDetail(overview = false) {
   const route = useRoute()
   const detail = ref<Detail>()

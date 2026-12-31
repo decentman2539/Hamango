@@ -15,7 +15,7 @@ let timer: number | undefined
 
 function request(page:number, priority:'low'|'high') {
   const image = new Image()
-  image.alt = '第 '+page+' 页'
+  image.alt = page > 0 ? '第 '+page+' 页' : '跨页合成图'
   image.fetchPriority = priority
   image.draggable = false
   const url = props.url(page, priority === 'low')
@@ -144,7 +144,7 @@ async function show() {
   slow.value = false
   present(current, page)
   emit('load')
-  const next = page + (page < previous ? -1 : 1)
+  const next = page > 0 ? page + (page < previous ? -1 : 1) : 0
   if (next >= 1 && next <= props.count && props.prefetch) speculative = request(next, 'low')
 }
 
@@ -171,7 +171,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div ref="surface" class="page-surface"></div>
-  <LoadingIndicator v-if="slow" immediate :label="'正在加载第 '+firstPage+' 页'"/>
+  <LoadingIndicator v-if="slow" immediate :label="firstPage > 0 ? '正在加载第 '+firstPage+' 页' : '正在加载跨页合成图'"/>
 </template>
 
 <style scoped>
