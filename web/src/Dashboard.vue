@@ -5,6 +5,7 @@ const positions = historyPositions<Record<string, number>>()
 
 <script setup lang="ts">
 import LoadingIndicator from './LoadingIndicator.vue'
+import ViewportPager from './ViewportPager.vue'
 import GridCapacity from './GridCapacity.vue'
 import CatalogPagination from './CatalogPagination.vue'
 import ReadBadge from './ReadBadge.vue'
@@ -29,6 +30,10 @@ const error=ref(''), loading=ref(true), retry=ref(0), hasNext=ref(false)
 const pageSize = ref(0)
 const page=computed(()=>routePage(route.query.page, 10_000_000))
 const historyPage = ref(0)
+const nextHistoryPage = ref(0)
+const loadingMoreHistory = ref(false)
+const moreHistoryError = ref(false)
+let historyMoreController: AbortController | undefined
 // Only a completed history request tells us whether a later page exists.
 const moreHistory = computed(() => {
   if (page.value === historyPage.value) return hasNext.value
@@ -58,7 +63,16 @@ watch([()=>props.historyOnly,page,()=>user.value?.id,retry,completedScan,pageSiz
  const refreshing = entry === nextEntry && !loading.value && !error.value
  entry = nextEntry
  const controller=new AbortController()
- cleanup(()=>controller.abort())
+ historyMoreController?.abort()
+ historyMoreController=undefined
+ loadingMoreHistory.value=false
+ moreHistoryError.value=false
+ cleanup(()=>{
+  controller.abort()
+  historyMoreController?.abort()
+  historyMoreController=undefined
+  loadingMoreHistory.value=false
+ })
  error.value=''
  if (!refreshing) {
   loading.value=true
@@ -79,6 +93,7 @@ watch([()=>props.historyOnly,page,()=>user.value?.id,retry,completedScan,pageSiz
     }
     history.value = data.items
     historyPage.value = currentPage
+    nextHistoryPage.value = currentPage + 1
     hasNext.value = data.hasNext
   }
   else {history.value=data.recent;ongoing.value=data.continue;newest.value=data.books;series.value=data.series}
@@ -102,6 +117,36 @@ watch([()=>props.historyOnly,page,()=>user.value?.id,retry,completedScan,pageSiz
   }
  }
 },{immediate:true})
+async function loadMoreHistory() {
+ if (!props.historyOnly || loadingMoreHistory.value || moreHistoryError.value || !hasNext.value || !historyPage.value || !pageSize.value) return
+ const pageToLoad = nextHistoryPage.value
+ if (!pageToLoad) return
+ const controller = new AbortController()
+ historyMoreController = controller
+ loadingMoreHistory.value = true
+ try {
+  await waitForLibraryWrites()
+  const response = await fetch('/api/me/history?page='+pageToLoad+'&pageSize='+pageSize.value,{signal:controller.signal})
+  if (!response.ok) throw Error()
+  const data = await response.json() as {items:HistoryEntry[]; hasNext:boolean}
+  if (controller.signal.aborted || historyMoreController !== controller) return
+  const seen = new Set(history.value.map(entry => entry.book.id))
+  history.value = [...history.value, ...data.items.filter(entry => !seen.has(entry.book.id))]
+  nextHistoryPage.value = pageToLoad + 1
+  hasNext.value = data.hasNext
+ } catch {
+  if (!controller.signal.aborted && historyMoreController===controller) moreHistoryError.value=true
+ } finally {
+  if (historyMoreController === controller) {
+   historyMoreController = undefined
+   loadingMoreHistory.value = false
+  }
+ }
+}
+function retryMoreHistory() {
+ moreHistoryError.value=false
+ void loadMoreHistory()
+}
 const shortDate = new Intl.DateTimeFormat('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})
 const sections=computed(()=>[
   {id:'continue-reading',name:'继续阅读',items:ongoing.value.map(e=>({book:e.book,title:e.book.title,link:'/book/'+e.book.id+'/read?from=home',progress:e.page,note:'第 '+e.page+' 页 / '+e.book.pages+' 页'}))},
@@ -132,6 +177,9 @@ const sections=computed(()=>[
         </small>
       </ResumeCard>
     </div>
+    <ViewportPager v-if="hasNext" :has-more="hasNext" :loading="loadingMoreHistory" :generation="history.length" @load="loadMoreHistory"/>
+    <LoadingIndicator v-if="loadingMoreHistory" inline label="正在加载更多阅读记录"/>
+    <p v-if="moreHistoryError" class="pager-error" role="alert">无法加载更多阅读记录 <button @click="retryMoreHistory">重试</button></p>
     </template>
   </template>
   <template v-else>

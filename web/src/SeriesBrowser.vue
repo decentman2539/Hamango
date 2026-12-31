@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import LoadingIndicator from './LoadingIndicator.vue'
+import ViewportPager from './ViewportPager.vue'
 import SelectionActions from './SelectionActions.vue'
 import ReadBadge from './ReadBadge.vue'
 import SortNote from './SortNote.vue'
@@ -20,8 +21,11 @@ import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './s
 import {vNearbyCover} from './nearbyCover'
 import {user} from './session'
 import {randomSeriesSort,loadSeriesPage,seriesCounts,ShelfFilterError,type SeriesCard} from './shelfPages'
+import {ensureShelfPreferences,saveShelfPreference,shelfPreferences} from './shelfPreferences'
 const route=useRoute(), router=useRouter()
 const items=ref<SeriesCard[]>([]), total=ref(0), loading=ref(true), error=ref<Error>(), retry=ref(0)
+const nextPage=ref(0), loadingMore=ref(false), moreError=ref(false)
+let moreController:AbortController|undefined
 const library=computed(()=>String(route.params.library || ''))
 const title=computed(()=>libraries.value.find(l=>l.id===library.value)?.name || (library.value ? '书库不可用' : '全部书库'))
 const shelf=computed(()=>library.value ? '/library/'+library.value+'/volumes' : '/library')
@@ -36,11 +40,16 @@ const page=computed(()=>routePage(route.query.page))
 const pages=computed(()=>Math.max(1,Math.ceil(total.value/pageSize.value)))
 const query=computed(()=>String(route.query.q || ''))
 
+watch(() => user.value?.id, owner => { void ensureShelfPreferences(owner) }, {immediate:true})
+
 const randomSort = computed(() => typeof route.query.sort === 'string' && /^random-[0-9a-f]{8}$/i.test(route.query.sort))
-const sort = computed(() => typeof route.query.sort==='string' ? route.query.sort : '')
+const sort = computed(() => typeof route.query.sort==='string' ? route.query.sort : shelfPreferences.value.seriesSort)
 function changeSort(value:string) {
   if (value === 'random') reshuffle()
-  else router.push({query: {...route.query, sort: value || undefined, page: undefined}})
+  else {
+    void saveShelfPreference('seriesSort', value || '')
+    router.push({query: {...route.query, sort: value || undefined, page: undefined}})
+  }
 }
 function reshuffle() {
   router.push({query: {...route.query, sort: randomSeriesSort(), page: undefined}})
@@ -83,7 +92,16 @@ const scanRevision = useShelfRevision(saving)
 watch([requestQuery,userId,retry,scanRevision],async ([params,owner],_,cleanup)=>{
   if (!pageSize.value) return
   const controller=new AbortController()
-  cleanup(()=>controller.abort())
+  moreController?.abort()
+  moreController=undefined
+  loadingMore.value=false
+  moreError.value=false
+  cleanup(()=>{
+    controller.abort()
+    moreController?.abort()
+    moreController=undefined
+    loadingMore.value=false
+  })
   const requestedPage = page.value
   loading.value=true
   error.value=undefined
@@ -97,6 +115,7 @@ watch([requestQuery,userId,retry,scanRevision],async ([params,owner],_,cleanup)=
     displayedPage.value = {query: params, userId: owner}
     total.value=data.total
     counts.value = seriesCounts(data)
+    nextPage.value = requestedPage + 1
     const last=pages.value
     if(requestedPage>last)await router.replace({query:{...route.query,page:String(last)}})
   } catch (cause) {
@@ -110,6 +129,33 @@ watch([requestQuery,userId,retry,scanRevision],async ([params,owner],_,cleanup)=
     }
   }
 },{immediate:true})
+async function loadMore() {
+  const owner=userId.value
+  const pageToLoad=nextPage.value
+  if (owner === undefined || loadingMore.value || moreError.value || !items.value.length || items.value.length >= total.value || !pageToLoad) return
+  const request=new URLSearchParams(requestQuery.value)
+  request.set('page',String(pageToLoad))
+  const controller=new AbortController()
+  moreController=controller
+  loadingMore.value=true
+  try {
+    const data=await loadSeriesPage(owner,request.toString(),controller.signal)
+    if(controller.signal.aborted || moreController!==controller) return
+    const seen=new Set(items.value.map(key))
+    items.value=[...items.value,...data.items.filter(item=>!seen.has(key(item)))]
+    total.value=data.total
+    counts.value=seriesCounts(data)
+    nextPage.value=pageToLoad+1
+  } catch {
+    if (!controller.signal.aborted && moreController===controller) moreError.value=true
+  } finally {
+    if(moreController===controller){moreController=undefined;loadingMore.value=false}
+  }
+}
+function retryMore() {
+  moreError.value=false
+  void loadMore()
+}
 const sortSelect = ref<InstanceType<typeof ShelfSort>>()
 function retrySeries(event: MouseEvent) {
   if (event.detail === 0) sortSelect.value?.focus()
@@ -168,6 +214,9 @@ watch(filtersReady, restoreWhenReady, {flush: 'post'})
       <SortNote :sort="sort" :item="s"/>
       </RouterLink>
     </div></div>
+    <ViewportPager v-if="items.length < total" :has-more="items.length < total" :loading="loadingMore" :generation="items.length" @load="loadMore"/>
+    <LoadingIndicator v-if="loadingMore" inline label="正在加载更多"/>
+    <p v-if="moreError" class="pager-error" role="alert">无法加载更多系列 <button @click="retryMore">重试</button></p>
   </template>
 </div>
 </template>

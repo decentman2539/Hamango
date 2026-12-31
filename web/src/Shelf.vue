@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import LoadingIndicator from './LoadingIndicator.vue'
+import ViewportPager from './ViewportPager.vue'
 import {vImagePlaceholder, vNearbyCover} from "./nearbyCover"
 import GridCapacity from './GridCapacity.vue'
 import CatalogPagination from './CatalogPagination.vue'
@@ -24,6 +25,7 @@ import ShelfScanStatus from './ShelfScanStatus.vue'
 import ShelfFilters from './ShelfFilters.vue'
 import {appendShelfFilters, shelfFilters} from './shelfFilters'
 import {rememberKeyboardLink, restoreKeyboardLink, restoreShelfScroll} from './shelfScroll'
+import {ensureShelfPreferences,saveShelfPreference,shelfPreferences} from './shelfPreferences'
 const route=useRoute()
 const router=useRouter()
 const current=computed(()=>libraries.value.find(lib=>lib.id===route.params.library))
@@ -38,9 +40,13 @@ const seriesView=computed(()=>({
   page:route.query.seriesPage,volumePage:route.query.page
  }
 }))
+watch(() => user.value?.id, owner => { void ensureShelfPreferences(owner) }, {immediate:true})
 const sort=computed({
- get:()=>String(route.query.sort || 'series'),
- set:(value:string)=>router.push({query:{...route.query,sort:value==='series'?undefined:value,page:undefined}})
+ get:()=>String(route.query.sort || shelfPreferences.value.volumeSort || 'series'),
+ set:(value:string)=>{
+  void saveShelfPreference('volumeSort', value || 'series')
+  return router.push({query:{...route.query,sort:value==='series'?undefined:value,page:undefined}})
+ }
 })
 const pageSize = ref(0)
 const page=computed(() => routePage(route.query.page))
@@ -48,6 +54,8 @@ const page=computed(() => routePage(route.query.page))
 const results=ref<ShelfCard[]>([]), total=ref(0)
 const subtitles=computed(() => cardSubtitles(results.value, b => series.value ? undefined : cardSeries(b)))
 const loading=ref(true), error=ref<Error>(), retry=ref(0)
+const nextPage=ref(0), loadingMore=ref(false), moreError=ref(false)
+let moreController:AbortController|undefined
 const displayedPage = ref<{query:string; userId:number}>()
 const pages=computed(()=>Math.max(1,Math.ceil(total.value/pageSize.value)))
 const scope=computed(()=>{
@@ -92,7 +100,16 @@ const scanRevision = useShelfRevision(savingSelection)
 watch([query,retry,scanRevision],async ([params],_,onCleanup)=>{
  if (!pageSize.value) return
  const controller=new AbortController()
- onCleanup(()=>controller.abort())
+ moreController?.abort()
+ moreController=undefined
+ loadingMore.value=false
+ moreError.value=false
+ onCleanup(()=>{
+  controller.abort()
+  moreController?.abort()
+  moreController=undefined
+  loadingMore.value=false
+ })
  loading.value=true
  error.value=undefined
  try{
@@ -104,6 +121,7 @@ watch([query,retry,scanRevision],async ([params],_,onCleanup)=>{
   const visible = new Set(data.items.map(book => book.id))
   selectedBooks.value = selectedBooks.value.filter(id => visible.has(id))
   total.value=data.total
+  nextPage.value=page.value+1
   if(page.value>pages.value)await router.replace({query:{...route.query,page:String(pages.value)}})
  }catch(cause){
   if(!controller.signal.aborted)error.value=cause instanceof ShelfFilterError ? cause : new Error('无法加载书架')
@@ -116,6 +134,32 @@ watch([query,retry,scanRevision],async ([params],_,onCleanup)=>{
   }
  }
 },{immediate:true})
+async function loadMore() {
+ const owner=user.value?.id
+ const pageToLoad=nextPage.value
+ if (!owner || loadingMore.value || moreError.value || !results.value.length || results.value.length>=total.value || !pageToLoad) return
+ const request=new URLSearchParams(query.value)
+ request.set('page',String(pageToLoad))
+ const controller=new AbortController()
+ moreController=controller
+ loadingMore.value=true
+ try {
+  const data=await loadShelfPage(owner,request.toString(),controller.signal)
+  if(controller.signal.aborted || moreController!==controller) return
+  const seen=new Set(results.value.map(book=>book.id))
+  results.value=[...results.value,...data.items.filter(book=>!seen.has(book.id))]
+  total.value=data.total
+  nextPage.value=pageToLoad+1
+ } catch {
+  if (!controller.signal.aborted && moreController===controller) moreError.value=true
+ } finally {
+  if(moreController===controller){moreController=undefined;loadingMore.value=false}
+ }
+}
+function retryMore() {
+ moreError.value=false
+ void loadMore()
+}
 const filtered = computed(() => !!series.value || !!route.query.q || Object.values(shelfFilters(route.query)).some(Boolean) || page.value !== 1)
 const filtersReady = ref(true)
 const layoutReady=computed(()=>!loading.value && !error.value && filtersReady.value)
@@ -173,6 +217,9 @@ watch(filtersReady, () => restoreWhenReady(), {flush: 'post'})
 <div ref="shelfGrid" class="grid" :class="{'shelf-ready':layoutReady}"><div class="volume-card selectable-card" v-for="b in results" :key="b.id">
 <label class="cover-select"><input type="checkbox" v-model="selectedBooks" :value="b.id" :aria-label="'选择 '+b.title" :disabled="savingSelection"></label>
 <RouterLink class="card" @click.capture="rememberKeyboardLink" :to="{path:'/book/'+b.id, query:{list:route.query.readList, shelf:route.fullPath}}"><div class="card-cover"><img v-nearby-cover="coverURL(b)" alt=""><ReadBadge v-if="b.completed"/></div><strong class="card-title" :title="b.title">{{series ? seriesVolumeTitle(b) : b.title}}</strong><small class="card-meta"><span v-if="subtitles.get(b)" class="series-name" :title="subtitles.get(b)">{{subtitles.get(b)}}</span><span>{{subtitles.get(b) ? '· ' : ''}}{{b.pages}} 页</span></small><SortNote :sort="sort" :item="b"/></RouterLink></div></div>
+<ViewportPager v-if="results.length < total" :has-more="results.length < total" :loading="loadingMore" :generation="results.length" @load="loadMore"/>
+<LoadingIndicator v-if="loadingMore" inline label="正在加载更多"/>
+<p v-if="moreError" class="pager-error" role="alert">无法加载更多书籍 <button @click="retryMore">重试</button></p>
 </template></div></template>
 
 <style scoped>

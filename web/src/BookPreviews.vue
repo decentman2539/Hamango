@@ -81,7 +81,14 @@ onBeforeUnmount(() => {
 <style scoped>
 .preview-header {display:flex;align-items:center;justify-content:space-between;margin-bottom:12px}
 .preview-header span {font-size:13px;font-variant-numeric:tabular-nums;color:var(--text-secondary)}
-.preview-strip {overflow-y:auto}
+.preview-strip {
+  overflow-y:auto;
+  /* Keep fast touch drags inside the preview scroller. Without an explicit
+     boundary, mobile browsers can chain the same gesture to the detail page
+     when a drag starts in the virtual grid's empty padding. */
+  overscroll-behavior:contain;
+  touch-action:pan-y;
+}
 .preview-rows {display:grid;align-content:start;box-sizing:border-box}
 .preview-strip button {
   display:block;
@@ -91,6 +98,9 @@ onBeforeUnmount(() => {
   padding:0;
   overflow:hidden;
   min-height:0;
+  touch-action:pan-y;
+  user-select:none;
+  -webkit-touch-callout:none;
   background:var(--bg-input);
   border-radius:var(--radius-md);
 }

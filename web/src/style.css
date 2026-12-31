@@ -379,6 +379,8 @@ a:focus-visible {
 
 .catalog-title {display:flex; align-items:center; gap:10px; min-width:0}
 .catalog-title > h1 {margin:0; min-width:0; overflow-wrap:anywhere}
+/* Keep the pager's compact controls on the same optical baseline as the title. */
+.catalog-title:has(> .catalog-pagination) > .catalog-pagination {transform:translateY(2px)}
 /* The first toolbar should start at its sticky position, even after paging back to the top. */
 .wrap:has(> .catalog-toolbar:first-child .catalog-pagination, > .shelf-header:first-child .catalog-pagination) {
   padding-top:8px;
@@ -411,6 +413,8 @@ html:has(.catalog-pagination) {scroll-padding-top:calc(var(--header-h) + 72px)}
   .catalog-title:has(.catalog-pagination) .shelf-count {font-size:12px;white-space:normal}
 }
 .empty-state {padding:48px 16px;text-align:center;color:var(--text-secondary)}
+.pager-error {margin:12px 0;color:var(--text-secondary);font-size:13px}
+.pager-error button {margin-left:8px}
 :focus-visible {outline:2px solid var(--accent); outline-offset:3px}
 
 .detail {

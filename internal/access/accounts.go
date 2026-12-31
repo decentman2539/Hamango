@@ -46,6 +46,7 @@ func NewWithCredentialReader(db, credentials *sql.DB) (*Accounts, error) {
  CREATE TABLE IF NOT EXISTS sessions(hash BLOB PRIMARY KEY,user_id INTEGER NOT NULL,expires INTEGER NOT NULL);
  CREATE TABLE IF NOT EXISTS user_avatars(user_id INTEGER PRIMARY KEY,jpeg BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS guide_steps(user_id INTEGER NOT NULL,step TEXT NOT NULL,PRIMARY KEY(user_id,step)) WITHOUT ROWID;
+ CREATE TABLE IF NOT EXISTS shelf_preferences(user_id INTEGER PRIMARY KEY,series_sort TEXT NOT NULL DEFAULT '',volume_sort TEXT NOT NULL DEFAULT 'series');
  CREATE TABLE IF NOT EXISTS library_permissions(user_id INTEGER NOT NULL,library_id TEXT NOT NULL,allowed INTEGER NOT NULL,PRIMARY KEY(user_id,library_id));`); err != nil {
 		return nil, err
 	}
@@ -247,7 +248,7 @@ func (a *Accounts) DeleteReader(id int64, remove ...func(*sql.Tx, int64) error) 
 	if err = tx.QueryRow("DELETE FROM users WHERE id=? AND admin=0 RETURNING id", id).Scan(&id); err != nil {
 		return err
 	}
-	for _, table := range []string{"sessions", "api_keys", "library_permissions", "guide_steps", "user_avatars"} {
+	for _, table := range []string{"sessions", "api_keys", "library_permissions", "guide_steps", "user_avatars", "shelf_preferences"} {
 		if _, err = tx.Exec("DELETE FROM "+table+" WHERE user_id=?", id); err != nil {
 			return err
 		}

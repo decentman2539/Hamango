@@ -11,6 +11,7 @@ import CatalogPagination from './CatalogPagination.vue'
 import CollectionEditor from './CollectionEditor.vue'
 import {collectionCount, folderCover, folderName, type CollectionDraft, type FolderCollection} from './CollectionData'
 import LoadingIndicator from './LoadingIndicator.vue'
+import ViewportPager from './ViewportPager.vue'
 import ReadBadge from './ReadBadge.vue'
 import {waitForLibraryWrites} from './bookEdits'
 import {cardSeries, cardSubtitles, completedScan, workRevision, coverURL, message, seriesPath} from './library'
@@ -48,6 +49,10 @@ const draft = shallowRef<CollectionDraft>()
 const grid = ref<HTMLElement>(), header = ref<HTMLElement>()
 const result = shallowRef<Result>(), error = ref(''), retry = ref(0)
 const loadedEndpoint = ref('')
+const nextPage = ref(0)
+const loadingMore = ref(false)
+const moreError = ref(false)
+let moreController: AbortController | undefined
 function indexLink(kind:Tab, q = '', at = 1) {
   return {path:'/collections', query:{...tags.value, tab:kind === 'auto' ? undefined : kind, q:q || undefined, page:at > 1 ? String(at) : undefined}}
 }
@@ -86,7 +91,16 @@ const endpoint = computed(() => {
 watch([endpoint, user, retry, completedScan, () => tab.value === 'auto' && workRevision.value], async ([url, owner], previous, cleanup) => {
   const controller = new AbortController()
   const {signal} = controller
-  cleanup(() => controller.abort())
+  cleanup(() => {
+    controller.abort()
+    moreController?.abort()
+    moreController = undefined
+    loadingMore.value = false
+  })
+  moreController?.abort()
+  moreController = undefined
+  loadingMore.value = false
+  moreError.value = false
   if (previous[1] !== owner || previous[2] !== retry.value || !samePageSet(previous[0], url)) result.value = undefined
   error.value = ''
   if (!owner || (tab.value !== 'folders' && !pageSize.value)) return
@@ -110,10 +124,48 @@ watch([endpoint, user, retry, completedScan, () => tab.value === 'auto' && workR
       result.value = {kind:'folders', rows:data}
     } else if (id.value) result.value = {kind:'detail', data}
     else result.value = {kind:'list', items:data.items, total:data.total}
+    nextPage.value = page.value + 1
   } catch {
     if (!signal.aborted) error.value = '无法读取合集'
   }
 }, {immediate:true})
+
+async function loadMore() {
+  const current = result.value
+  const pageToLoad = nextPage.value
+  if (!current || current.kind === 'folders' || !pageToLoad || loadingMore.value || moreError.value || !view.value || view.value.cards.length >= view.value.total || loadedEndpoint.value !== endpoint.value) return
+  const url = new URL(endpoint.value, window.location.origin)
+  url.searchParams.set('page', String(pageToLoad))
+  const controller = new AbortController()
+  moreController = controller
+  loadingMore.value = true
+  try {
+    await waitForLibraryWrites()
+    const response = await fetch(url.pathname + url.search, {signal:controller.signal})
+    if (!response.ok) throw Error()
+    const data = await response.json()
+    if (controller.signal.aborted || moreController !== controller || loadedEndpoint.value !== endpoint.value) return
+    if (current.kind === 'list') {
+      const seen = new Set(current.items.map(item => item.id))
+      result.value = {kind:'list', total:data.total, items:[...current.items, ...data.items.filter((item:Group) => !seen.has(item.id))]}
+    } else {
+      const seen = new Set(current.data.items.map(item => item.id))
+      result.value = {kind:'detail', data:{...current.data, total:data.total, items:[...current.data.items, ...data.items.filter((item:ShelfCard) => !seen.has(item.id))]}}
+    }
+    nextPage.value = pageToLoad + 1
+  } catch {
+    if (!controller.signal.aborted && moreController === controller) moreError.value = true
+  } finally {
+    if (moreController === controller) {
+      moreController = undefined
+      loadingMore.value = false
+    }
+  }
+}
+function retryMore() {
+  moreError.value = false
+  void loadMore()
+}
 
 // The directory endpoint supplies the complete visible set. Book groups are paged on the server.
 const view = computed<View | undefined>(() => {
@@ -244,6 +296,9 @@ function retryLoad() {
         </RouterLink>
         </div>
       </div>
+      <ViewportPager v-if="tab !== 'folders' && view.cards.length < view.total" :has-more="view.cards.length < view.total" :loading="loadingMore" :generation="view.cards.length" @load="loadMore"/>
+      <LoadingIndicator v-if="loadingMore" inline label="正在加载更多"/>
+      <p v-if="moreError" class="pager-error" role="alert">无法加载更多合集 <button @click="retryMore">重试</button></p>
     </template>
     <CollectionEditor v-if="draft && user?.admin" :draft="draft" @dismiss="draft = undefined" @saved="saved" @conflict="conflict"/>
   </div>

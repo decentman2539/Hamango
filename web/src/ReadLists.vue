@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import LoadingIndicator from './LoadingIndicator.vue'
+import ViewportPager from './ViewportPager.vue'
 import CatalogPagination from './CatalogPagination.vue'
 import {vNearbyCover} from './nearbyCover'
 import {routePage} from './pagination'
@@ -38,6 +39,10 @@ const memberOffset=computed(()=>(memberPage.value-1)*24)
 const reading=ref<{bookId:string;page:number}>()
 const members=ref<string[]>([])
 const membersLoading=ref(false)
+const nextMemberPage=ref(0)
+const loadingMoreMembers=ref(false)
+const moreMembersError=ref(false)
+let memberMoreController: AbortController | undefined
 const listReady = computed(() => loadState.value === 'ready' &&
   (!route.params.id || (!!selected.value && !membersLoading.value && !memberError.value)))
 const memberList = ref<HTMLOListElement>()
@@ -59,7 +64,16 @@ function readerLink(bookID:string) {
 }
 watch([selected,memberPage,retryMembers],async ([list,page],[previousList,previousPage],cleanup)=>{
  const controller=new AbortController()
- cleanup(()=>controller.abort())
+ memberMoreController?.abort()
+ memberMoreController=undefined
+ loadingMoreMembers.value=false
+ moreMembersError.value=false
+ cleanup(()=>{
+  controller.abort()
+  memberMoreController?.abort()
+  memberMoreController=undefined
+  loadingMoreMembers.value=false
+ })
  if (!list || list.id !== previousList?.id || page !== previousPage) {
   cards.value=[]
   members.value=[]
@@ -74,7 +88,7 @@ watch([selected,memberPage,retryMembers],async ([list,page],[previousList,previo
   const response=await fetch('/api/readlists/'+list.id+'/members?page='+page,{signal:controller.signal})
   if(!response.ok)throw Error()
   const result=await response.json()
-  if(!controller.signal.aborted){cards.value=result.cards;members.value=result.ids;reading.value=result.reading}
+  if(!controller.signal.aborted){cards.value=result.cards;members.value=result.ids;reading.value=result.reading;nextMemberPage.value=page+1}
  }catch{
   if(!controller.signal.aborted){
    cards.value=[]
@@ -83,6 +97,44 @@ watch([selected,memberPage,retryMembers],async ([list,page],[previousList,previo
   }
  }finally{if(!controller.signal.aborted)membersLoading.value=false}
 },{immediate:true})
+const hasMoreMembers = computed(() => !!selected.value && nextMemberPage.value > 0 && memberOffset.value + members.value.length < selected.value.count)
+async function loadMoreMembers() {
+ const list=selected.value
+ const pageToLoad=nextMemberPage.value
+ if (!list || !hasMoreMembers.value || loadingMoreMembers.value || moreMembersError.value || !pageToLoad) return
+ const controller=new AbortController()
+ memberMoreController=controller
+ loadingMoreMembers.value=true
+ try {
+  await waitForLibraryWrites()
+  const response=await fetch('/api/readlists/'+list.id+'/members?page='+pageToLoad,{signal:controller.signal})
+  if (!response.ok) throw Error()
+  const result=await response.json() as {cards:Card[]; ids:string[]}
+  if (controller.signal.aborted || memberMoreController !== controller || selected.value?.id !== list.id) return
+  const seen=new Set(members.value)
+  const additions=result.ids.filter(id=>{
+   if (seen.has(id)) return false
+   seen.add(id)
+   return true
+  })
+  members.value=[...members.value,...additions]
+  const cardsByID=new Map(cards.value.map(book=>[book.id,book]))
+  for (const book of result.cards) cardsByID.set(book.id,book)
+  cards.value=[...cardsByID.values()]
+  nextMemberPage.value=result.ids.length ? pageToLoad+1 : 0
+ } catch {
+  if (!controller.signal.aborted && memberMoreController===controller) moreMembersError.value=true
+ } finally {
+  if (memberMoreController===controller) {
+   memberMoreController=undefined
+   loadingMoreMembers.value=false
+  }
+ }
+}
+function retryMoreMembers() {
+ moreMembersError.value=false
+ void loadMoreMembers()
+}
 let pending: AbortController | undefined
 async function refresh() {
   pending?.abort()
@@ -221,6 +273,9 @@ async function change(book:string,action:'up'|'down'|'remove'){
         </div>
       </li>
     </ol>
+    <ViewportPager v-if="hasMoreMembers" :has-more="hasMoreMembers" :loading="loadingMoreMembers" :generation="members.length" @load="loadMoreMembers"/>
+    <LoadingIndicator v-if="loadingMoreMembers" inline label="正在加载书单成员"/>
+    <p v-if="moreMembersError" class="pager-error" role="alert">无法加载更多书单成员 <button @click="retryMoreMembers">重试</button></p>
     <ReadListDialog v-if="panel==='edit' && selected.owned" :list="selected" @dismiss="panel=undefined" @saved="saved" @conflict="refresh" @deleted="router.replace('/shared-lists')"/>
     <CollectionEditor v-if="panel==='pick' && selected.owned" :draft="selected" @dismiss="panel=undefined" @saved="saved" @conflict="conflict"/>
   </template>

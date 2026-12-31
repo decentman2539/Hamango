@@ -151,6 +151,9 @@ func describePersonal(paths *apiPaths) {
 		"continuousScale": "width", "pageGap": 0, "sidePadding": 0, "swipe": true, "animate": true}
 	g.add("GET me/reader-preferences", member, "读取阅读偏好", "", nil, 200, "阅读方向、布局、缩放、间距、背景及翻页设置。background 默认 auto，跟随网页主题。全屏仅在当前网页生效，不随账号同步。").example(preferences)
 	g.add("PUT me/reader-preferences", member, "保存阅读偏好", "", preferences, 204, "已替换账号的阅读偏好，不保存全屏状态。background 可选 auto（跟随主题）、black、gray 或 white。")
+	shelfSortPreferences := object{"seriesSort": "name-asc", "volumeSort": "updated-desc"}
+	g.add("GET me/shelf-preferences", member, "读取书架排序偏好", "", nil, 200, "返回账号在系列层级和卷册层级最近选择的稳定排序；不同书库和系列共享对应层级的偏好。未选择时 seriesSort 为空、volumeSort 为 series。").example(shelfSortPreferences)
+	g.add("PUT me/shelf-preferences", member, "保存书架排序偏好", "", shelfSortPreferences, 204, "替换账号的系列和卷册排序偏好。seriesSort 可为空、name-asc、name-desc、volumes-asc、volumes-desc、read-asc、read-desc、release-asc、release-desc、added-asc、added-desc、updated-asc 或 updated-desc；volumeSort 可为 series、title、title-desc、oldest、newest、read-asc、read-desc、release-asc、release-desc、updated-asc、updated-desc、file-size-asc、file-size-desc、file-name-asc、file-name-desc、pages-asc 或 pages-desc。")
 	g.add("POST me/diagnostics", member, "上报慢加载或失败样本", "", object{"kind": "cover", "failed": true}, 204, "已接收诊断数据")
 	g = apiGroup{paths, "账号与密钥"}
 	g.add("GET docs", public, "浏览 API 文档", "", nil, 200, "text/html | 可搜索的独立文档页面")

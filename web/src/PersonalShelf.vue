@@ -3,6 +3,7 @@ import {computed, nextTick, ref, watch} from 'vue'
 import {useRoute, useRouter} from 'vue-router'
 import {Search} from '@lucide/vue'
 import LoadingIndicator from './LoadingIndicator.vue'
+import ViewportPager from './ViewportPager.vue'
 import GridCapacity from './GridCapacity.vue'
 import CatalogPagination from './CatalogPagination.vue'
 import MixedSearch from './MixedSearch.vue'
@@ -31,6 +32,10 @@ const grid = ref<HTMLElement>()
 type SeriesCard = SeriesTarget & {name:string; count:number; editions?:number; cover?:ShelfCard; coverFolder?:FolderRef}
 const result = ref<{items:(ShelfCard|SeriesCard)[], total:number}>()
 const loadedParams = ref('')
+const nextPage = ref(0)
+const loadingMore = ref(false)
+const moreError = ref(false)
+let moreController: AbortController | undefined
 const favorite = computed(() => props.kind==='favorite')
 const only = computed(() => favorite.value && (route.query.type==='book' || route.query.type==='series') ? route.query.type : '')
 const tags = computed(() => ({tag:filterValues(route.query,'tag'),excludeTag:filterValues(route.query,'excludeTag')}))
@@ -73,7 +78,16 @@ watch([() => props.kind, () => user.value?.id, query, page, params, completedSca
     // Keep the current page as an undo surface across background index refreshes.
     else if (removed.value.size && !failed.value) return
     const controller = new AbortController(), signal = controller.signal
-    cleanup(() => controller.abort())
+    moreController?.abort()
+    moreController = undefined
+    loadingMore.value = false
+    moreError.value = false
+    cleanup(() => {
+      controller.abort()
+      moreController?.abort()
+      moreController = undefined
+      loadingMore.value = false
+    })
     if (kind !== old[0] || q !== old[2]) search.value = q
     if (kind !== old[0] || account !== old[1] || !samePageSet(old[4], filters)) result.value = undefined
     failed.value = false
@@ -93,6 +107,7 @@ watch([() => props.kind, () => user.value?.id, query, page, params, completedSca
       }
       loadedParams.value = filters
       result.value = data
+      nextPage.value = at + 1
     } catch {
       if (signal.aborted) return
       failed.value = true
@@ -103,6 +118,45 @@ watch([() => props.kind, () => user.value?.id, query, page, params, completedSca
       restoreKeyboardLink(grid.value)
     }
   },{immediate:true})
+
+async function loadMore() {
+  const current = result.value
+  const owner = user.value?.id
+  const pageToLoad = nextPage.value
+  if (!current || !owner || !pageToLoad || loadingMore.value || moreError.value || current.items.length >= current.total || loadedParams.value !== params.value) return
+  const request = new URLSearchParams(params.value)
+  request.set('page', String(pageToLoad))
+  const controller = new AbortController()
+  moreController = controller
+  loadingMore.value = true
+  try {
+    await Promise.all([waitForMarks(props.kind),waitForLibraryWrites(),favorite.value && waitForSeries()])
+    const response = await fetch('/api/me/marks/'+props.kind+'?'+request, {signal:controller.signal})
+    if (!response.ok) throw Error()
+    const data = await response.json() as {items:(ShelfCard|SeriesCard)[]; total:number}
+    if (controller.signal.aborted || moreController !== controller || loadedParams.value !== params.value) return
+    const seen = new Set(current.items.map(item => 'title' in item ? item.id : 'series:'+('folder' in item ? seriesPath(item.folder) : item.id)))
+    const additions = data.items.filter(item => {
+      const key = 'title' in item ? item.id : 'series:'+('folder' in item ? seriesPath(item.folder) : item.id)
+      if (seen.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    result.value = {items:[...current.items,...additions], total:data.total}
+    nextPage.value = pageToLoad + 1
+  } catch {
+    if (!controller.signal.aborted && moreController === controller) moreError.value = true
+  } finally {
+    if (moreController === controller) {
+      moreController = undefined
+      loadingMore.value = false
+    }
+  }
+}
+function retryMore() {
+  moreError.value = false
+  void loadMore()
+}
 
 async function toggle(id:string) {
   const pageMarks = removed.value, enabled = pageMarks.has(id)
@@ -166,6 +220,9 @@ async function toggle(id:string) {
           </template>
         </div>
       </div>
+      <ViewportPager :has-more="result.items.length < result.total" :loading="loadingMore" :generation="result.items.length" @load="loadMore"/>
+      <LoadingIndicator v-if="loadingMore" inline label="正在加载更多"/>
+      <p v-if="moreError" class="pager-error" role="alert">无法加载更多{{favorite?'收藏':'稍后阅读'}} <button @click="retryMore">重试</button></p>
     </template>
   </div>
 </template>

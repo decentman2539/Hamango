@@ -20,7 +20,7 @@ catalog 在书架事务内用触发器更新 `shelf_totals`，首次创建时用
 
 catalog 在独立的书库配置锁内检查名称和目录重叠，分配 8 位字母数字 ID，发生碰撞就重新生成。新库登记无需等候扫描锁。library_roots.id 是唯一的书库标识，使用 TEXT 主键和 WITHOUT ROWID。所有关联字段、合集成员、接口与浏览器路由共用这个值。is_primary 表示启动目录绑定的主库，access 按该标记计算默认权限，显式授权或拒绝优先。httpapi 的 readableSources 和 libraryScope 限定可读范围。Vue 用 library.ts 生成地址并校验可读书库。登录状态、可读书库和版本可由 `/api/session?catalog=1` 一次取得。旧库离线转换使用 `scripts/migrate_library_ids.py`。
 
-本地阅读使用 Go、SQLite、从 SQLite 分析记录和扫描结果恢复的内存书目，以及 Vue 3、TypeScript 和 Vite 构建的前端。access 管理账号、角色和登录会话，reader 按用户和书籍保存页码。管理员维护书库目录和读者授权。access 按会话取得书库范围，HTTP 在书目、历史、页面和下载入口检查范围。目录和授权保存在 SQLite。scan 发现文件，catalog 按扫描到的文件版本判断是否需要重新分析，Linux 还核对设备、inode 和状态变更时间，HTTP 读取最新快照。按业务能力组织 Go 包，先从一个包内的函数和文件开始。
+本地阅读使用 Go、SQLite、从 SQLite 分析记录和扫描结果恢复的内存书目，以及 Vue 3、TypeScript 和 Vite 构建的前端。access 管理账号、角色、登录会话和账号级书架排序偏好，reader 按用户和书籍保存页码。管理员维护书库目录和读者授权。access 按会话取得书库范围，HTTP 在书目、历史、页面和下载入口检查范围。目录、授权和账号偏好保存在 SQLite。scan 发现文件，catalog 按扫描到的文件版本判断是否需要重新分析，Linux 还核对设备、inode 和状态变更时间，HTTP 读取最新快照。按业务能力组织 Go 包，先从一个包内的函数和文件开始。
 
 扫描发布的书目版本由 catalog 维护，HTTP 将版本提供给已登录用户。Vue 在书架和搜索中检查版本并复用现有刷新流程。Libraries 在工具栏内添加新库，library.ts 按账号和书库在当前标签页记录首次任务号。Shelf 和 SeriesBrowser 共用 ShelfScanStatus，借用 App 的版本检查节奏按编号更新进度，任务页和看板共用 taskProgress。
 
@@ -125,7 +125,7 @@ legacyMoves 仅对可能移动的旧 SHA 卷核对完整摘要，按体积与 of
 | `web/src/fullscreen.ts` | 在当前文档内区分阅读器全屏和本次浏览全屏 | App 监听退出、失焦和页面隐藏，Reader 仅在离开正文时结束普通全屏。全屏状态不写入账号偏好。 |
 | `web/src/Reader.vue`、`PageSlider.vue` | Reader 管理手势与页序，PageSlider 管理拖动期间的目标页、缩略图和取消 | 使用 Reader 的逻辑页到原页映射。释放后才调用 goToPage，浏览缩略图不写进度。 |
 | `web/src/Tasks.vue`、`library.ts` | 后台任务历史和自动续读 | taskHistory 读取最新一批，Tasks 观察列表末端，用末条任务编号读取更早的记录。定时检查、扫描进度和空库页用 taskStatus 请求单条状态，根据运行任务编号分别更新进度，正在处理正文的扫描置顶但不改变续读游标；任务编号或状态变化后再读历史。 |
-| `web/src/ShelfSort.vue`、`CatalogPagination.vue`、`GridCapacity.vue`、`pagination.ts` | 系列与卷册排序、翻页、跳页和键盘导航 | 排序值由页面写入路由。GridCapacity 共用网格样式和 SortNote 测量整行容量，书卡列表传 pageSize 给 httpapi.gridPage，目录合集用同一容量本地切片。 书架、收藏、合集和书单只在标题旁显示一组分页，支持原位输入跳页，保留查询参数与焦点。只切换页码时保留工具栏，列表按本次请求显示；阅读历史用 hasNext。固定位置与窄屏布局由 style.css 统一处理，ShelfFilters 等筛选项就绪后通知页面恢复位置。 |
+| `web/src/ShelfSort.vue`、`CatalogPagination.vue`、`GridCapacity.vue`、`ViewportPager.vue`、`shelfPreferences.ts`、`pagination.ts`、`internal/access/preferences.go` | 系列与卷册排序、账号记忆、翻页、跳页和键盘导航 | `shelf_preferences` 按账号保存系列层级与卷册层级的稳定排序，`/api/me/shelf-preferences` 校验并读写；`shelfPreferences.ts` 负责账号切换时读取并串行保存，显式 URL 排序优先，随机排序不持久化。GridCapacity 共用网格样式和 SortNote 测量整行容量，书卡列表传 pageSize 给 httpapi.gridPage，目录合集用同一容量本地切片。书架、系列、收藏、合集、书单和历史在末端通过 ViewportPager 按需追加页面，同时保留标题旁的分页和跳页入口；请求可取消并按查询去重。只切换页码时保留工具栏，固定位置与窄屏布局由 style.css 统一处理，ShelfFilters 等筛选项就绪后通知页面恢复位置。 |
 | `web/src/ReadBadge.vue`、`readStatus.ts` | 封面已读角标、读取进度、等待进度写入 | 书架和首页由 catalog 在列表中返回当前账号的完成状态，详情以 overview=1 一并获取当前用户进度和下载权限 |
 | `web/src/MetadataValues.vue`、`BookTagEditor.vue` | 系列多值字段与卷册标签输入、逐项增删 | SeriesMetadata 保存题材和别名。BookTags 展示全部筛选链接，BookTagEditor 通过 bookEdits 仅提交标签差量 |
 | `internal/httpapi/openapi*.go`、`web/docs.html`、`web/src/docs.ts`、`web/src/ApiDocs.vue` | 原生接口的权限、参数、示例和响应说明 | 账号层公开 `GET /api/docs` 和 `GET /api/openapi.json`。独立入口不启动主应用和会话加载，和密钥页共用 ApiDocs。Go 生成与账号和主机无关的 OpenAPI，路由测试核对两层注册的方法和路径。Vue 在本地检索并按当前站点生成示例。 |
